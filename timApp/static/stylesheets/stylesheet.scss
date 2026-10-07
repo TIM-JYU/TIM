@@ -273,6 +273,7 @@ a .glyphicon {
     .border      { border: 1.00pt solid #000000; }
     .radius      { border-radius: 0.3em; }
     .bgreadline  { background: #ff6600c0; }
+    .bgtoggleReadline { background: #5cb85c; }
     .bgreadmodified  { background: #ffff00c0; }
     .obs         { border: 1.00pt solid #000000; padding: 0.1em; background: #e6e6e6;}
     /* .note .answer TODO: do we dare to use pure .answer?  Otherwise it is not visible in preview */
@@ -582,7 +583,7 @@ div.error {
     border-radius: 5px;
     background: inherit;
 
-    .editline, .readline {
+    .editline, .readline, .toggleReadline {
         display: none;
     }
 
@@ -857,6 +858,20 @@ a.timButton {
             display: none;
         }
 
+        &.toggleReadline {
+            border-color: transparent;
+
+            &:hover {
+                background: rgba(92, 184, 92, 0.5);
+                border-color: transparent;
+            }
+
+            &.read {
+                border-color: rgb(92, 184, 92);
+                display: block;
+            }
+        }
+
         &.read-modified {
             border-color: yellow;
 
@@ -875,6 +890,7 @@ a.timButton {
             }
         }
     }
+
     &.noscroll pre {
         overflow: visible;
     }
@@ -1078,7 +1094,7 @@ input[type="number"].no-step {
         width: 100%;
     }
 
-    .readline {
+    .readline, .toggleReadline {
         display: none;
     }
 

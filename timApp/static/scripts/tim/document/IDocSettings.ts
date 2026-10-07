@@ -80,6 +80,7 @@ export interface IDocSettings {
     nonAnswerAnnotationsDisabled?: string;
     showFullLanguageNames?: boolean;
     edit_buttons?: IEditButton[];
+    useToggleReadlines?: boolean;
 }
 
 export interface ISlideDocSettings extends IDocSettings {

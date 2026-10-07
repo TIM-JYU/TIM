@@ -83,6 +83,7 @@ export async function markParRead(par: ParContext, readingType: ReadingType) {
     if (!readline) {
         return;
     }
+    readline.classList.add("toggleReadline");
     readline.classList.add(readClassName);
     readline.setAttribute(`time-${readClassName}`, moment().toISOString());
     if (!Users.isLoggedIn() || !docId) {
