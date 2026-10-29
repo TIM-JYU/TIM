@@ -63,6 +63,10 @@ function isAlreadyRead(par: ParContext, readingType: ReadingType) {
     return timeSinceLastRead < getActiveDocument().readExpiry();
 }
 
+function checkReadForToggle(readline: Element, readClassName: string) {
+    return readline.classList.contains(readClassName);
+}
+
 export async function markParRead(par: ParContext, readingType: ReadingType) {
     const readClassName = readClasses[readingType];
     if (isAlreadyRead(par, readingType)) {
@@ -83,7 +87,7 @@ export async function markParRead(par: ParContext, readingType: ReadingType) {
     if (!readline) {
         return;
     }
-    readline.classList.add("toggleReadline");
+
     readline.classList.add(readClassName);
     readline.setAttribute(`time-${readClassName}`, moment().toISOString());
     if (!Users.isLoggedIn() || !docId) {
@@ -213,7 +217,11 @@ async function readlineHandler(elem: JQuery, e: OnClickArg) {
     if (par.isHelp) {
         return;
     }
-    await markParRead(par.readLineCtx, ReadingType.ClickRed);
+    console.log("ReadlineHandler checkin click.");
+    if (!par.par.htmlElement.querySelector(":scope > .toggleReadline")) {
+        console.log("ReadlineHandler click. No toggle readline");
+        await markParRead(par.readLineCtx, ReadingType.ClickRed);
+    }
 }
 
 export async function initReadings(item: IItem) {
@@ -262,6 +270,57 @@ export async function initReadings(item: IItem) {
         // Go through pars since areas can get their own section markers
         pars.forEach((p) => p.getReadSectionMark()?.remove());
     });
+
+    onClick(
+        ".readline.toggleReadline",
+        async function toggleReadlineHandler($elem, e) {
+            console.log("toggleReadlineHandler");
+            if ((e.target as HTMLElement).tagName === "BUTTON") {
+                return;
+            }
+            const par = createParContextOrHelp(findParentPar($elem));
+            if (par.isHelp) {
+                return;
+            }
+
+            const readline = par.getReadline();
+            if (!readline) {
+                return;
+            }
+            console.log(
+                "Check for readline: ",
+                checkReadForToggle(readline, "click")
+            );
+
+            if (
+                checkReadForToggle(readline, readClasses[ReadingType.ClickRed])
+            ) {
+                console.log(
+                    "The paragraph is already read. Unreading paragraph."
+                );
+                // await markParRead(par.readLineCtx, ReadingType.ClickRed);
+                const result = await to(
+                    $http.put<IOkResponse & {latest?: unknown}>(
+                        `/unread/${par.par.docId}/${par.par.id}`,
+                        {}
+                    )
+                );
+                if (!result.ok) {
+                    console.log("Error unreading readline");
+                    return;
+                }
+                readline.classList.remove("read", "read-modified");
+                if (result.result.data.latest) {
+                    readline.classList.add("read-modified");
+                }
+            } else {
+                console.log("Paragraph not read. Marking as read");
+                await markParRead(par.readLineCtx, ReadingType.ClickRed);
+            }
+        },
+        false,
+        (e) => e.classList.contains("read-modified") && isIOS()
+    );
 
     onMouseOverOut(
         "#pars .par:not('.preamble')",
