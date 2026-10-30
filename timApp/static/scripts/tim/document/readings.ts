@@ -217,17 +217,13 @@ async function readlineHandler(elem: JQuery, e: OnClickArg) {
     if (par.isHelp) {
         return;
     }
-    console.log("ReadlineHandler checkin click.");
-    if (!par.par.htmlElement.querySelector(":scope > .toggleReadline")) {
-        console.log("ReadlineHandler click. No toggle readline");
-        await markParRead(par.readLineCtx, ReadingType.ClickRed);
-    }
+    await markParRead(par.readLineCtx, ReadingType.ClickRed);
 }
 
 export async function initReadings(item: IItem) {
     onClick(".readline > button", handleSeeChanges);
     onClick(
-        ".readline",
+        ".readline:not(.toggleReadline)",
         readlineHandler,
         false,
         (e) => e.classList.contains("read-modified") && isIOS()
@@ -274,10 +270,6 @@ export async function initReadings(item: IItem) {
     onClick(
         ".readline.toggleReadline",
         async function toggleReadlineHandler($elem, e) {
-            console.log("toggleReadlineHandler");
-            if ((e.target as HTMLElement).tagName === "BUTTON") {
-                return;
-            }
             const par = createParContextOrHelp(findParentPar($elem));
             if (par.isHelp) {
                 return;
@@ -287,18 +279,10 @@ export async function initReadings(item: IItem) {
             if (!readline) {
                 return;
             }
-            console.log(
-                "Check for readline: ",
-                checkReadForToggle(readline, "click")
-            );
 
             if (
                 checkReadForToggle(readline, readClasses[ReadingType.ClickRed])
             ) {
-                console.log(
-                    "The paragraph is already read. Unreading paragraph."
-                );
-                // await markParRead(par.readLineCtx, ReadingType.ClickRed);
                 const result = await to(
                     $http.put<IOkResponse & {latest?: unknown}>(
                         `/unread/${par.par.docId}/${par.par.id}`,
@@ -306,15 +290,14 @@ export async function initReadings(item: IItem) {
                     )
                 );
                 if (!result.ok) {
-                    console.log("Error unreading readline");
                     return;
                 }
                 readline.classList.remove("read", "read-modified");
                 if (result.result.data.latest) {
                     readline.classList.add("read-modified");
                 }
+                getActiveDocument().refreshSectionReadMarks();
             } else {
-                console.log("Paragraph not read. Marking as read");
                 await markParRead(par.readLineCtx, ReadingType.ClickRed);
             }
         },
