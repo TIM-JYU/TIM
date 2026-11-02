@@ -210,20 +210,47 @@ async function handleSeeChanges(elem: JQuery, e: OnClickArg) {
 }
 
 async function readlineHandler(elem: JQuery, e: OnClickArg) {
-    if ((e.target as HTMLElement).tagName === "BUTTON") {
+    const target = e.target as HTMLElement;
+    if (target.tagName === "BUTTON") {
         return;
     }
     const par = createParContextOrHelp(findParentPar(elem));
     if (par.isHelp) {
         return;
     }
-    await markParRead(par.readLineCtx, ReadingType.ClickRed);
+
+    if (target.classList.contains("toggleReadline")) {
+        const readline = par.getReadline();
+        if (!readline) {
+            return;
+        }
+        if (checkReadForToggle(readline, readClasses[ReadingType.ClickRed])) {
+            const result = await to(
+                $http.put<IOkResponse & {latest?: unknown}>(
+                    `/unread/${par.par.docId}/${par.par.id}`,
+                    {}
+                )
+            );
+            if (!result.ok) {
+                return;
+            }
+            readline.classList.remove("read", "read-modified");
+            if (result.result.data.latest) {
+                readline.classList.add("read-modified");
+            }
+            getActiveDocument().refreshSectionReadMarks();
+        } else {
+            await markParRead(par.readLineCtx, ReadingType.ClickRed);
+        }
+    } else {
+        await markParRead(par.readLineCtx, ReadingType.ClickRed);
+    }
 }
 
 export async function initReadings(item: IItem) {
     onClick(".readline > button", handleSeeChanges);
     onClick(
-        ".readline:not(.toggleReadline)",
+        ".readline",
         readlineHandler,
         false,
         (e) => e.classList.contains("read-modified") && isIOS()
@@ -266,44 +293,6 @@ export async function initReadings(item: IItem) {
         // Go through pars since areas can get their own section markers
         pars.forEach((p) => p.getReadSectionMark()?.remove());
     });
-
-    onClick(
-        ".readline.toggleReadline",
-        async function toggleReadlineHandler($elem, e) {
-            const par = createParContextOrHelp(findParentPar($elem));
-            if (par.isHelp) {
-                return;
-            }
-
-            const readline = par.getReadline();
-            if (!readline) {
-                return;
-            }
-
-            if (
-                checkReadForToggle(readline, readClasses[ReadingType.ClickRed])
-            ) {
-                const result = await to(
-                    $http.put<IOkResponse & {latest?: unknown}>(
-                        `/unread/${par.par.docId}/${par.par.id}`,
-                        {}
-                    )
-                );
-                if (!result.ok) {
-                    return;
-                }
-                readline.classList.remove("read", "read-modified");
-                if (result.result.data.latest) {
-                    readline.classList.add("read-modified");
-                }
-                getActiveDocument().refreshSectionReadMarks();
-            } else {
-                await markParRead(par.readLineCtx, ReadingType.ClickRed);
-            }
-        },
-        false,
-        (e) => e.classList.contains("read-modified") && isIOS()
-    );
 
     onMouseOverOut(
         "#pars .par:not('.preamble')",
