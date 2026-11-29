@@ -489,6 +489,97 @@ def timezone_filter(s: object, timezone: object | None = None) -> Any:
 # ------------------------ Jinja filters end ---------------------------------------------------------------
 
 
+def _has_macro_tokens(text: str, env: TimSandboxedEnvironment) -> bool:
+    """Checks if a string contains complete macro variable delimiters, block tags, or comments.
+
+    :param text: The string to inspect.
+    :param env: The Jinja2 environment providing delimiter strings.
+    :return: True if the string appears to contain macro syntax, False otherwise.
+    """
+    var_start = env.variable_start_string
+    var_end = env.variable_end_string
+    if var_start == var_end:
+        has_var = text.count(var_start) >= 2
+    else:
+        start_idx = text.find(var_start)
+        has_var = start_idx >= 0 and text.find(var_end, start_idx + len(var_start)) >= 0
+
+    return has_var or env.block_start_string in text or env.comment_start_string in text
+
+
+def has_unresolved_macros(value: object, env: TimSandboxedEnvironment) -> bool:
+    """Recursively checks if a macro value (str, dict, or list) still contains unresolved macros.
+
+    :param value: The macro value to inspect.
+    :param env: The Jinja2 environment providing delimiter strings.
+    :return: True if any nested string contains macro syntax, False otherwise.
+    """
+    if isinstance(value, str):
+        return _has_macro_tokens(value, env)
+    if isinstance(value, dict):
+        return any(has_unresolved_macros(v, env) for v in value.values())
+    if isinstance(value, list):
+        return any(has_unresolved_macros(item, env) for item in value)
+    return False
+
+
+def _resolve_value(
+    value: object,
+    macros: dict[str, object],
+    env: TimSandboxedEnvironment,
+) -> object:
+    """Recursively expands macro placeholders inside strings, dicts, and lists.
+
+    :param value: The macro value to expand.
+    :param macros: The complete macro dictionary for the current context.
+    :param env: The Jinja2 environment used for expansion.
+    :return: The expanded value.
+    """
+    if isinstance(value, str):
+        if _has_macro_tokens(value, env):
+            # noinspection PyBroadException
+            try:
+                return env.from_string(value).render(macros)
+            except Exception:
+                return value
+        return value
+    if isinstance(value, dict):
+        return {k: _resolve_value(v, macros, env) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_resolve_value(item, macros, env) for item in value]
+    return value
+
+
+def resolve_nested_macros(
+    macros: dict[str, object],
+    env: TimSandboxedEnvironment,
+    settings: DocSettings | None = None,
+) -> dict[str, object]:
+    """Resolves nested macro placeholders inside macro definitions using the full
+    runtime macro dictionary (including urlmacros, fieldmacros, and LOCAL macros).
+
+    :param macros: The complete macro dictionary for the current context.
+    :param env: The Jinja2 environment used for expansion.
+    :param settings: Optional document settings used to exclude fieldmacros from re-evaluation.
+    :return: Updated macro dictionary with nested placeholders resolved.
+    """
+    excluded_keys = set(settings.fieldmacros()) if settings else set()
+    resolved = dict(macros)
+    for _ in range(3):
+        changed = False
+        for k, v in list(resolved.items()):
+            if k in excluded_keys:
+                continue
+            if has_unresolved_macros(v, env):
+                new_val = _resolve_value(v, resolved, env)
+                if new_val != v:
+                    resolved[k] = new_val
+                    changed = True
+        if not changed:
+            break
+    return resolved
+
+
 def get_addforevery_exports(
     settings: DocSettings | None,
     env: TimSandboxedEnvironment,
@@ -585,14 +676,8 @@ def expand_macros(
                     settings, env, caddforevery, base_macros
                 )
                 macros = {**base_macros, **exports}
-        old_block_start_string = "{%"
-        old_block_end_string = "%}"
-        if do_not_expand_global_macros:
-            old_block_start_string = env.block_start_string
-            old_block_end_string = env.block_end_string
-            env.block_start_string = env.block_start_string + "NOEXPAND"
-            env.block_end_string = "NOEXPAND" + env.block_end_string
 
+        needs_nested_resolve = bool(settings and settings.has_unresolved_macros)
         startstr = env.comment_start_string + "LOCAL"
         beg = text.find(startstr)
         if beg >= 0:
@@ -603,12 +688,12 @@ def expand_macros(
                 local_macros = YamlBlock.from_markdown(local_macros_yaml).values
                 macros = {**macros, **local_macros}
         # TODO: should local macros be used in counters???
+        if needs_nested_resolve:
+            macros = resolve_nested_macros(macros, env, settings)
+
         if env.counters:
             env.counters.start_of_block()
         conv = env.from_string(text).render(macros)
-        if do_not_expand_global_macros:
-            env.block_start_string = old_block_start_string
-            env.block_end_string = old_block_end_string
         if env.counters and env.counters.need_update_labels:
             conv = env.counters.update_labels(conv)
         if env.counters:

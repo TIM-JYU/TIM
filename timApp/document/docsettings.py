@@ -17,6 +17,7 @@ import yaml
 from marshmallow import ValidationError, EXCLUDE
 from marshmallow.fields import Field
 
+from markdown.markdownconverter import has_unresolved_macros
 from timApp.markdown.autocounters import TimRecursiveSettingsEnvironment
 from timApp.markdown.markdownconverter import expand_macros
 from timApp.answer.pointsumrule import PointSumRule
@@ -214,6 +215,11 @@ class DocSettings:
     answer_grace_period_key = "answer_grace_period"
     edit_buttons_key = "edit_buttons"
 
+    @property
+    def has_unresolved_macros(self) -> bool:
+        """Returns True if any macro in the settings still contains unresolved placeholders."""
+        return self.__yaml_block.has_unresolved_macros
+
     @classmethod
     def from_paragraph(cls, par: DocParagraph) -> "DocSettings":
         """Constructs DocSettings from the given DocParagraph.
@@ -303,11 +309,12 @@ class DocSettings:
             current_settings = iter_settings
             self.__yaml_block = current_settings
 
-        self.__yaml_block = current_settings
-        if all_errors:
-            raise TimDbException(f"Recursive calculation error: {' '.join(all_errors)}")
+        final_macros = self.__yaml_block.get("macros")
+        if isinstance(final_macros, dict):
+            self.__yaml_block.has_unresolved_macros = has_unresolved_macros(
+                final_macros, env
+            )
 
-        self.__yaml_block = current_settings
         if all_errors:
             raise TimDbException(f"Recursive calculation error: {' '.join(all_errors)}")
 

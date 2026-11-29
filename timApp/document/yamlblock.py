@@ -50,6 +50,7 @@ class YamlBlock:
         self.merge_hints = merge_hints
         self.settings_hash = ""
         self._recursive_settings = None
+        self.has_unresolved_macros = False
 
     def __eq__(self, o: object) -> bool:
         if isinstance(o, self.__class__):
@@ -87,6 +88,9 @@ class YamlBlock:
         merge(new_vals, other.values, other.merge_hints)
         result = YamlBlock(values=new_vals, merge_hints=other.merge_hints)
         result.settings_hash = hashfunc(f"{self.settings_hash}:{other.settings_hash}")
+        result.has_unresolved_macros = (
+            self.has_unresolved_macros or other.has_unresolved_macros
+        )
         return result
 
     def to_markdown(self):
