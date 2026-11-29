@@ -435,14 +435,25 @@ def parse_yaml(text: str) -> tuple[dict, YamlMergeInfo]:
         context_line = cm.line if cm else None
         # context_col = cm.column if cm else None
         problem_line = pm.line if pm else None
-        # problem_col = pm.column if pm else None
+        problem_col = pm.column if pm else None
         rows = text.split("\n")
         row = ""
         if context_line is not None and context_line < len(rows):
             row += f"<br>\n{context_line + 1}: {rows[context_line]}"
 
         if problem_line is not None and problem_line < len(rows):
-            row += f"<br>\n{problem_line + 1}: {rows[problem_line]}"
+            problem_text = rows[problem_line]
+            if problem_line != context_line and problem_line is not None:
+                row += f"<br>\n{problem_line + 1}: {problem_text}"
+            if (
+                problem_col is not None
+                and problem_col < len(problem_text)
+                and problem_text[problem_col] == "%"
+            ):
+                row += (
+                    "<br>\nHint: Values starting with '%' (like %%macro%%) "
+                    "must be enclosed in quotes, e.g. key: '%%macro%%'."
+                )
         raise YAMLError("Invalid YAML: " + str(e) + str(row)) from e
 
     if isinstance(values, str):

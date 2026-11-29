@@ -554,6 +554,7 @@ def expand_macros(
     settings: DocSettings | None,
     env: TimSandboxedEnvironment,
     ignore_errors: bool = False,
+    do_not_expand_global_macros: bool = False,
 ):
     # return text  # comment out when want to take time if this slows things
     charmacros = settings.get_charmacros() if settings else None
@@ -567,7 +568,7 @@ def expand_macros(
     orig_text = text
     try:
         globalmacros = settings.get_globalmacros() if settings else None
-        if globalmacros:
+        if globalmacros and not do_not_expand_global_macros:
             for gmacro in globalmacros:
                 macrotext = "%%" + gmacro + "%%"
                 pos = text.find(macrotext)
@@ -584,6 +585,13 @@ def expand_macros(
                     settings, env, caddforevery, base_macros
                 )
                 macros = {**base_macros, **exports}
+        old_block_start_string = "{%"
+        old_block_end_string = "%}"
+        if do_not_expand_global_macros:
+            old_block_start_string = env.block_start_string
+            old_block_end_string = env.block_end_string
+            env.block_start_string = env.block_start_string + "NOEXPAND"
+            env.block_end_string = "NOEXPAND" + env.block_end_string
 
         startstr = env.comment_start_string + "LOCAL"
         beg = text.find(startstr)
@@ -598,6 +606,9 @@ def expand_macros(
         if env.counters:
             env.counters.start_of_block()
         conv = env.from_string(text).render(macros)
+        if do_not_expand_global_macros:
+            env.block_start_string = old_block_start_string
+            env.block_end_string = old_block_end_string
         if env.counters and env.counters.need_update_labels:
             conv = env.counters.update_labels(conv)
         if env.counters:
