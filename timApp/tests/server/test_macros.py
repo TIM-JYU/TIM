@@ -366,3 +366,84 @@ css: |!!
             },
             settings.get_yaml_block(),
         )
+
+    def test_recursive_macros_with_dynamic_values(self):
+        """Tests chained recursive macros combined with urlmacros, fieldmacros, and LOCAL overrides."""
+        self.login_test1()
+        d = self.try_create_doc(
+            initial_par="""
+``` {settings=""}
+urlmacros:
+  vuosi: 2029
+fieldmacros:
+  - kentta
+macros:
+  b: "a"
+  c: 1
+  a1: "A Yksi"
+```
+
+``` {settings="rec"}
+macros:
+  hakemisto: "alku/%%vuosi%%/loppu"
+  kenttapath: "polku/%%kentta%%/loppu"
+  generoitu: "%% '%%' ~ b ~ c ~ '%%' %%"
+  sisakkainen:
+    arvo: "sub/%%vuosi%%"
+```
+
+#- {defaultplugin="textfield"}
+{#kentta #}
+"""
+        )
+        pars = d.document.add_text(
+            """
+#-
+Default: %%hakemisto%% | %%kenttapath%% | %%generoitu%% | %%sisakkainen.arvo%%
+
+#-
+{!!!LOCAL
+vuosi: 2028
+!!!}
+Local: %%hakemisto%% | %%sisakkainen.arvo%%
+"""
+        )
+        # Ensure user input containing macro syntax is not evaluated as a macro
+        self.add_answer(d, "kentta", "oma_%%vuosi%%", user=self.test_user_1)
+        db.session.commit()
+
+        tree = self.get(f"{d.url}?vuosi=2030", as_tree=True)
+        self.assertEqual(
+            "Default: alku/2030/loppu | polku/oma_/loppu | A Yksi | sub/2030",
+            tree.cssselect(f"#{pars[0].id} .parContent")[0].text_content().strip(),
+        )
+        self.assertEqual(
+            "Local: alku/2028/loppu | sub/2028",
+            tree.cssselect(f"#{pars[1].id} .parContent")[0].text_content().strip(),
+        )
+
+    def test_recursive_settings_preview_error(self):
+        """Tests that unquoted '%' values in recursive settings produce a clear preview error."""
+        self.login_test1()
+        d = self.try_create_doc(
+            initial_par="""
+``` {settings="rec"}
+macros:
+  a: "%%b%%"
+  c: d
+  b: "%%c%%"
+```
+"""
+        )
+        par_id = d.document.get_paragraphs()[0].id
+        res = self.json_post(
+            f"/preview/{d.id}",
+            {
+                "text": '``` {settings="rec"}\nmacros:\n  a: %%b%%\n  c: d\n  b: "%%c%%"\n```\n',
+                "par": par_id,
+                "preview": True,
+            },
+        )
+        texts = res.get("texts", "")
+        self.assertIn("Recursive calculation error", texts)
+        self.assertIn("Hint: Values starting with '%'", texts)
