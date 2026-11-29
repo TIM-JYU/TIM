@@ -560,11 +560,51 @@ def resolve_nested_macros(
 
     :param macros: The complete macro dictionary for the current context.
     :param env: The Jinja2 environment used for expansion.
-    :param settings: Optional document settings used to exclude fieldmacros from re-evaluation.
+    :param settings: Optional document settings used to exclude untrusted user macros
+                     (fieldmacros and urlmacros) from Jinja template evaluation.
     :return: Updated macro dictionary with nested placeholders resolved.
     """
-    excluded_keys = set(settings.fieldmacros()) if settings else set()
+    excluded_keys: set[str] = set()
+    if settings:
+        excluded_keys.update(settings.fieldmacros())
+        excluded_keys.update(settings.urlmacros().keys())
+
     resolved = dict(macros)
+
+    # Neutralize macro delimiters inside untrusted user-provided values (fieldmacros, urlmacros)
+    # so they cannot trigger SSTI / Jinja evaluation when embedded into other macros.
+    placeholders = {
+        env.variable_start_string: "\0TIM_VAR_START\0",
+        env.block_start_string: "\0TIM_BLK_START\0",
+        env.comment_start_string: "\0TIM_CMT_START\0",
+    }
+
+    def _sanitize_untrusted_val(val: object) -> object:
+        if isinstance(val, str):
+            for orig, ph in placeholders.items():
+                val = val.replace(orig, ph)
+            return val
+        if isinstance(val, dict):
+            return {k: _sanitize_untrusted_val(v) for k, v in val.items()}
+        if isinstance(val, list):
+            return [_sanitize_untrusted_val(item) for item in val]
+        return val
+
+    def _restore_untrusted_val(val: object) -> object:
+        if isinstance(val, str):
+            for orig, ph in placeholders.items():
+                val = val.replace(ph, orig)
+            return val
+        if isinstance(val, dict):
+            return {k: _restore_untrusted_val(v) for k, v in val.items()}
+        if isinstance(val, list):
+            return [_restore_untrusted_val(item) for item in val]
+        return val
+
+    for k in excluded_keys:
+        if k in resolved:
+            resolved[k] = _sanitize_untrusted_val(resolved[k])
+
     for _ in range(3):
         changed = False
         for k, v in list(resolved.items()):
@@ -577,6 +617,10 @@ def resolve_nested_macros(
                     changed = True
         if not changed:
             break
+
+    for k, v in list(resolved.items()):
+        resolved[k] = _restore_untrusted_val(v)
+
     return resolved
 
 
