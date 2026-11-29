@@ -92,6 +92,7 @@ from timApp.util.utils import (
     strip_not_allowed,
     get_g_errors,
     clear_g_errors,
+    add_g_error,
 )
 from timApp.util.utils import temp_folder_path
 from tim_common.marshmallow_dataclass import dataclass
@@ -639,15 +640,26 @@ def preview_paragraphs(doc_id):
         edit_result = DocumentEditResult(just_preview=True)
         if doc.vr:
             edit_result.warnings = doc.vr.get_as_html()
-        return par_response(
-            blocks,
-            docinfo,
-            proofread,
-            edit_request=edit_request,
-            edit_result=edit_result,
-            extra_doc_settings=extra_doc_settings,
-            show_errors=True,
-        )
+        try:
+            return par_response(
+                blocks,
+                docinfo,
+                proofread,
+                edit_request=edit_request,
+                edit_result=edit_result,
+                extra_doc_settings=extra_doc_settings,
+                show_errors=True,
+            )
+        except Exception as e:
+            err_blocks = [DocParagraph.create(doc=doc, md="", html=get_error_html(e))]
+            return par_response(
+                err_blocks,
+                docinfo,
+                edit_request=None,
+                edit_result=DocumentEditResult(just_preview=True),
+                extra_doc_settings=None,
+                show_errors=True,
+            )
     else:
         comment_html = md_to_html(text)
         if proofread:
@@ -708,10 +720,22 @@ def par_response(
     user_ctx = user_context_with_logged_in(None)
     doc = docu.document
     new_doc_version = doc.get_version()
+    temp_inserted = False
 
-    # try:
-    settings = doc.get_settings(show_errors=show_errors)
-    # except Exception as e:
+    # Jos kyseessä on esikatselu, päivitetään muokatut kappaleet dokumenttiin ENNEN asetusten lukemista,
+    # jotta muokatun asetuslohkon korjaukset tulevat heti voimaan.
+    if edit_request and edit_request.preview and not update_cache:
+        temp_pars = edit_request.get_pars()
+        if edit_request.par and len(temp_pars) == 1:
+            temp_pars[0].id = edit_request.par
+        doc.replace_temporary_pars(temp_pars, edit_request.context_par)
+        temp_inserted = True
+
+    try:
+        settings = doc.get_settings(show_errors=show_errors)
+    except Exception as e:
+        add_g_error(str(e))
+        settings = doc.get_settings(show_errors=False)
     #    pass  # TODO: How to get the error visible?
     #    return json_response(
     #        {"message": f"Failed to get document settings: {e}"}, status_code=400
@@ -759,7 +783,8 @@ def par_response(
                 for p in pars:
                     assert p.doc is doc
                 doc.version = edit_request.old_doc_version
-            doc.insert_temporary_pars(edit_request.get_pars(), ctx)
+            if not temp_inserted:
+                doc.insert_temporary_pars(edit_request.get_pars(), ctx)
 
         DocParagraph.preload_htmls(
             pars, settings, view_ctx, context_par=ctx, persist=update_cache

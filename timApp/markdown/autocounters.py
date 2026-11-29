@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from typing import Union, TYPE_CHECKING, Any
 
 import attr
+from jinja2 import Undefined, StrictUndefined
 from jinja2.sandbox import SandboxedEnvironment
 
 if TYPE_CHECKING:
@@ -952,6 +953,7 @@ class TimSandboxedEnvironment(SandboxedEnvironment):
         autoescape: bool = False,
         lstrip_blocks: bool = True,
         trim_blocks: bool = True,
+        undefined: type[Undefined] = Undefined,
     ) -> None:
         super().__init__(
             variable_start_string=macro_delimiter,
@@ -963,6 +965,7 @@ class TimSandboxedEnvironment(SandboxedEnvironment):
             lstrip_blocks=lstrip_blocks,
             trim_blocks=trim_blocks,
             autoescape=autoescape,
+            undefined=undefined,
         )
         self.counters: AutoCounters | None = None
 
@@ -972,6 +975,56 @@ class TimSandboxedEnvironment(SandboxedEnvironment):
 
     def get_counters(self) -> AutoCounters | None:
         return self.counters
+
+
+def _make_preserve_undefined(delim: str) -> type[Undefined]:
+    """Creates an Undefined subclass that preserves undefined macro placeholders as-is.
+
+    :param delim: The macro delimiter string (e.g., "%%").
+    :return: A custom Undefined class that renders back to its original delimited form.
+    """
+
+    class PreserveMacroUndefined(Undefined):
+        def __str__(self) -> str:
+            return f"{delim}{self._undefined_name}{delim}"
+
+        def __bool__(self) -> bool:
+            return False
+
+    return PreserveMacroUndefined
+
+
+class TimRecursiveSettingsEnvironment(TimSandboxedEnvironment):
+    """Jinja2 environment for recursive document settings (settings="rec").
+
+    Preserves undefined macros (e.g., %%var%%) and skips {% ... %} block tags
+    so that dynamic macros and control blocks remain intact for the final rendering phase.
+    """
+
+    def __init__(
+        self,
+        macro_delimiter: str = "%%",
+        autoescape: bool = False,
+        lstrip_blocks: bool = True,
+        trim_blocks: bool = True,
+    ) -> None:
+        """Initializes the recursive settings environment.
+
+        :param macro_delimiter: Delimiter used for macro variables.
+        :param autoescape: Whether to autoescape HTML characters.
+        :param lstrip_blocks: Whether to strip leading spaces and tabs from the start of a line to a block.
+        :param trim_blocks: Whether to remove the first newline after a block.
+        """
+        super().__init__(
+            macro_delimiter=macro_delimiter,
+            autoescape=autoescape,
+            lstrip_blocks=lstrip_blocks,
+            trim_blocks=trim_blocks,
+            undefined=_make_preserve_undefined(macro_delimiter),
+        )
+        # Prevent {% ... %} blocks from being evaluated during recursive settings expansion
+        self.block_start_string = "\0TIM_NO_BLOCK_START\0"
+        self.block_end_string = "\0TIM_NO_BLOCK_END\0"
 
 
 HEADING_TAGS = ["h1", "h2", "h3", "h4", "h5", "h6"]

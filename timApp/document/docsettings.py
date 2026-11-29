@@ -17,7 +17,7 @@ import yaml
 from marshmallow import ValidationError, EXCLUDE
 from marshmallow.fields import Field
 
-from timApp.markdown.autocounters import TimSandboxedEnvironment
+from timApp.markdown.autocounters import TimRecursiveSettingsEnvironment
 from timApp.markdown.markdownconverter import expand_macros
 from timApp.answer.pointsumrule import PointSumRule
 from timApp.document.docparagraph import DocParagraph
@@ -228,6 +228,8 @@ class DocSettings:
             yaml_vals = DocSettings.parse_values(par)
         except yaml.YAMLError as e:
             raise TimDbException(f"Invalid YAML: {e}")
+        except Exception as e:
+            raise TimDbException(f"Invalid YAML: {e}")
         else:
             return DocSettings(par.doc, settings_dict=yaml_vals)
 
@@ -242,56 +244,72 @@ class DocSettings:
             settings.do_recursive_settings([[rec]])
 
     def do_recursive_settings(self, rec_settings: list[list[dict[str, str]]]):
-        # Change to code below if you want fieldmacros and urlmacros to be
-        # resolved in recursive settings, but it might lead to some
-        # security issues
-        #
-        # macroinfo = self.get_macroinfo(default_view_ctx)
-        # if not macroinfo.macro_map:
-        #    return
-        env = TimSandboxedEnvironment()
+        delim = self.get_macro_delimiter()
+        env = TimRecursiveSettingsEnvironment(macro_delimiter=delim)
         doc_macros = MacroInfo.get_doc_related_macros(self.doc)
-        user_preserving_macros = MacroInfo.get_user_preserving_macros_def()
+
+        base_settings = self.__yaml_block
+        current_settings = base_settings
+        known_charmacros: dict[str, str] = dict(base_settings.get("charmacros") or {})
         changes = True
         loops = 0
-        errors = ""
+        all_errors: list[str] = []
+
         while changes and loops < 10:
             changes = False
             loops += 1
-            errors = ""
+            iter_settings = base_settings
+            macros = current_settings.get("macros")
+            if not isinstance(macros, dict):
+                macros = {}
+
             for rec_sets in rec_settings:
                 for rec_set in rec_sets:
-                    # macroinfo = self.get_macroinfo(default_view_ctx)
-                    # macros = macroinfo.macro_map
-                    final_settings = self.__yaml_block
-                    macros = final_settings.get("macros", {})
                     try:
-                        yml = rec_set.get("yaml", None)
+                        yml = rec_set.get("yaml")
                         if not yml:
                             continue
                         yml = expand_macros(
-                            yml, doc_macros | macros | user_preserving_macros, self, env
+                            yml,
+                            doc_macros | macros,
+                            self,
+                            env,
                         )
                         if yml != rec_set.get("prevyaml", ""):
                             changes = True
                             rec_set["prevyaml"] = yml
                     except Exception as e:
-                        errors += " " + str(e)
+                        err = str(e)
+                        if err not in all_errors:
+                            all_errors.append(err)
                         continue
+
                     try:
                         new_settings = YamlBlock.from_markdown(yml)
-
                         charmacros = new_settings.get("charmacros", None)
-                        if charmacros:  # remove possible 't': 't' situation
+                        if charmacros:
                             charmacros = {k: v for k, v in charmacros.items() if k != v}
+                            known_charmacros.update(charmacros)
                             new_settings["charmacros"] = charmacros
 
-                        final_settings = final_settings.merge_with(new_settings)
-                        self.__yaml_block = final_settings
+                        iter_settings = iter_settings.merge_with(new_settings)
                     except Exception as e:
-                        errors += " " + str(e)
-        if errors:
-            raise TimDbException(f"Recursive calculation error : {errors}")
+                        err = str(e)
+                        if err not in all_errors:
+                            all_errors.append(err)
+
+            if known_charmacros:
+                iter_settings["charmacros"] = dict(known_charmacros)
+            current_settings = iter_settings
+            self.__yaml_block = current_settings
+
+        self.__yaml_block = current_settings
+        if all_errors:
+            raise TimDbException(f"Recursive calculation error: {' '.join(all_errors)}")
+
+        self.__yaml_block = current_settings
+        if all_errors:
+            raise TimDbException(f"Recursive calculation error: {' '.join(all_errors)}")
 
     @staticmethod
     def parse_values(par: DocParagraph) -> YamlBlock:
