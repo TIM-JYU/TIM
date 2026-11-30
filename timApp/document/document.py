@@ -16,7 +16,7 @@ from filelock import FileLock, BaseFileLock
 from flask import has_request_context, request
 from lxml import etree, html
 
-from timApp.document.docsettings import RECURSIVE_SETTINGS_KEY
+from timApp.document.docsettings import DocSettings
 from timApp.document.changelog import Changelog
 from timApp.document.changelogentry import ChangelogEntry
 from timApp.document.docparagraph import DocParagraph
@@ -275,7 +275,7 @@ class Document:
         if not pars:
             current_settings = {}
         else:
-            current_settings = DocSettings.from_paragraph(pars[-1]).get_dict()
+            current_settings = DocSettings.from_paragraph(pars[-1]).get_yaml_block()
         current_settings[key] = value
         self.set_settings(current_settings)
 
@@ -334,13 +334,13 @@ class Document:
         if cached:
             return cached
         settings_block = self.get_own_settings()
-        own_rec_settings = settings_block.pop(RECURSIVE_SETTINGS_KEY, None)
+        own_rec_settings = settings_block.pop_recursive_settings()
         rec_settings = []
         final_settings = YamlBlock()
         preambles = self.get_docinfo().get_preamble_docs()
         for p in preambles:
             pre_settings = resolve_settings_for_pars(p.document.get_settings_pars())
-            rec = pre_settings.pop(RECURSIVE_SETTINGS_KEY, None)
+            rec = pre_settings.pop_recursive_settings()
             if rec:
                 rec_settings.append(rec)
             final_settings = final_settings.merge_with(pre_settings)
@@ -348,15 +348,15 @@ class Document:
         if own_rec_settings:
             rec_settings.append(own_rec_settings)
         settings = DocSettings(self, settings_dict=final_settings)
-        self.settings_cache = settings
         if rec_settings:
             try:
                 settings.do_recursive_settings(rec_settings)
             except TimDbException as e:
                 if show_errors:
                     raise TimDbException(e)
-                pass
+                return settings
 
+        self.settings_cache = settings
         return settings
 
     def create(self, ignore_exists: bool = False):
@@ -1564,6 +1564,47 @@ class Document:
             else:
                 self.par_cache = [context_par] + pars
             self.is_incomplete_cache = True
+        self.__update_par_map()
+
+    def replace_temporary_pars(
+        self, pars: list[DocParagraph], context_par: DocParagraph | None
+    ) -> None:
+        """Replaces existing paragraphs with matching IDs in par_cache for previewing,
+        and inserts any new paragraphs after context_par.
+
+        :param pars: List of temporary paragraphs to apply.
+        :param context_par: The paragraph after which new paragraphs should be inserted.
+        """
+        self.settings_cache = None
+        self.own_settings = None
+        self.ensure_pars_loaded()
+        temp_map = {p.get_id(): p for p in pars if p.get_id()}
+        new_cache = []
+        seen_ids = set()
+        for par in self.par_cache or []:
+            pid = par.get_id()
+            if pid in temp_map:
+                new_cache.append(temp_map[pid])
+                seen_ids.add(pid)
+            else:
+                new_cache.append(par)
+
+        remaining = [p for p in pars if p.get_id() not in seen_ids]
+        if remaining:
+            if context_par is None:
+                new_cache = remaining + new_cache
+            else:
+                idx = next(
+                    (
+                        i
+                        for i, p in enumerate(new_cache)
+                        if p.get_id() == context_par.get_id()
+                    ),
+                    -1,
+                )
+                new_cache = new_cache[: idx + 1] + remaining + new_cache[idx + 1 :]
+
+        self.par_cache = new_cache
         self.__update_par_map()
 
     def clear_mem_cache(self) -> None:

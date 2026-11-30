@@ -499,7 +499,7 @@ class Plugin:
             if isinstance(options.do_lazy, bool)
             else options.do_lazy,
             "userPrint": options.user_print,
-            # added preview here so that whether or not the window is in preview can be
+            # added preview here so that whether the window is in preview can be
             # checked in python so that decisions on what data is sent can be made.
             "preview": options.preview,
             "viewmode": options.viewmode,
@@ -600,7 +600,7 @@ class Plugin:
             return None
         if self.par.is_question():
             return None
-        # Some plugins don't have answers but they may still need to be loaded lazily.
+        # Some plugins don't have answers, but they may still need to be loaded lazily.
         # We sometimes want answerbrowser for graphviz too, so we don't exclude it here.
         if self.type.startswith("show") or self.type in NO_ANSWERBROWSER_PLUGINS:
             return "lazyonly" if self.is_lazy() else None
@@ -799,7 +799,7 @@ def expand_macros_for_plugin(
     rnd_macros = par.get_rands()
     if rnd_macros:
         macros = {**macros, **rnd_macros}
-    yaml_str = strip_code_block(par_md)
+    yaml_str = strip_code_block(par_md, preserve_lines=True)
     if not par.get_nomacros():
         env.counters.task_id = par.attrs.get("taskId", None)
         env.counters.is_plugin = True
@@ -857,8 +857,8 @@ def load_markup_from_yaml(
 ):
     try:
         values = YamlBlock.from_markdown(yaml_str).values
-    except Exception:
-        raise PluginException("YAML is malformed: " + yaml_str)
+    except Exception as e:
+        raise PluginException(f"YAML is malformed: {e}") from e
     if global_attrs:
         if isinstance(global_attrs, str):
             raise PluginException("global_plugin_attrs should be a dict, not str")
