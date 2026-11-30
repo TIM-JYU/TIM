@@ -17,7 +17,7 @@ import yaml
 from marshmallow import ValidationError, EXCLUDE
 from marshmallow.fields import Field
 
-from markdown.markdownconverter import has_unresolved_macros
+from timApp.markdown.markdownconverter import has_unresolved_macros
 from timApp.markdown.autocounters import TimRecursiveSettingsEnvironment
 from timApp.markdown.markdownconverter import expand_macros
 from timApp.answer.pointsumrule import PointSumRule
