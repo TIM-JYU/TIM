@@ -579,31 +579,30 @@ def resolve_nested_macros(
         env.comment_start_string: "\0TIM_CMT_START\0",
     }
 
-    def _sanitize_untrusted_val(val: object) -> object:
-        if isinstance(val, str):
-            for orig, ph in placeholders.items():
-                val = val.replace(orig, ph)
-            return val
-        if isinstance(val, dict):
-            return {k: _sanitize_untrusted_val(v) for k, v in val.items()}
-        if isinstance(val, list):
-            return [_sanitize_untrusted_val(item) for item in val]
-        return val
+    def _transform_untrusted_val(val: object, restore: bool = False) -> object:
+        """Recursively neutralizes or restores macro delimiters inside untrusted values.
 
-    def _restore_untrusted_val(val: object) -> object:
+        :param val: The value to sanitize or restore (str, dict, list, or primitive).
+        :param restore: If True, restores original delimiters from placeholders; otherwise replaces them.
+        :return: The transformed value with delimiters neutralized or restored.
+        """
         if isinstance(val, str):
+            s = val
             for orig, ph in placeholders.items():
-                val = val.replace(ph, orig)
-            return val
+                s = s.replace(ph, orig) if restore else s.replace(orig, ph)
+            return s
         if isinstance(val, dict):
-            return {k: _restore_untrusted_val(v) for k, v in val.items()}
+            return {
+                sub_k: _transform_untrusted_val(sub_v, restore)
+                for sub_k, sub_v in val.items()
+            }
         if isinstance(val, list):
-            return [_restore_untrusted_val(item) for item in val]
+            return [_transform_untrusted_val(item, restore) for item in val]
         return val
 
     for k in excluded_keys:
         if k in resolved:
-            resolved[k] = _sanitize_untrusted_val(resolved[k])
+            resolved[k] = _transform_untrusted_val(resolved[k], restore=False)
 
     for _ in range(3):
         changed = False
@@ -619,7 +618,7 @@ def resolve_nested_macros(
             break
 
     for k, v in list(resolved.items()):
-        resolved[k] = _restore_untrusted_val(v)
+        resolved[k] = _transform_untrusted_val(v, restore=True)
 
     return resolved
 
@@ -689,7 +688,6 @@ def expand_macros(
     settings: DocSettings | None,
     env: TimSandboxedEnvironment,
     ignore_errors: bool = False,
-    do_not_expand_global_macros: bool = False,
 ):
     # return text  # comment out when want to take time if this slows things
     charmacros = settings.get_charmacros() if settings else None
@@ -703,7 +701,7 @@ def expand_macros(
     orig_text = text
     try:
         globalmacros = settings.get_globalmacros() if settings else None
-        if globalmacros and not do_not_expand_global_macros:
+        if globalmacros:
             for gmacro in globalmacros:
                 macrotext = "%%" + gmacro + "%%"
                 pos = text.find(macrotext)

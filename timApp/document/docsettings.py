@@ -269,6 +269,16 @@ class DocSettings:
             if not isinstance(macros, dict):
                 macros = {}
 
+            # Strip globalmacros so ADDFOREVERY is not prepended during recursive settings evaluation
+            eval_yaml = YamlBlock(
+                {
+                    k: v
+                    for k, v in current_settings.values.items()
+                    if k != "globalmacros"
+                }
+            )
+            eval_settings = DocSettings(self.doc, eval_yaml)
+
             for rec_sets in rec_settings:
                 for rec_set in rec_sets:
                     try:
@@ -278,7 +288,7 @@ class DocSettings:
                         yml = expand_macros(
                             yml,
                             doc_macros | macros,
-                            self,
+                            eval_settings,
                             env,
                         )
                         if yml != rec_set.get("prevyaml", ""):
@@ -310,7 +320,7 @@ class DocSettings:
             self.__yaml_block = current_settings
 
         final_macros = self.__yaml_block.get("macros")
-        if isinstance(final_macros, dict):
+        if final_macros is not None:
             self.__yaml_block.has_unresolved_macros = has_unresolved_macros(
                 final_macros, env
             )
