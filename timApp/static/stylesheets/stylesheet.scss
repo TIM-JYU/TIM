@@ -473,6 +473,16 @@ div.error {
     }
 }
 
+.previewErrorSummary {
+    padding: 6px 12px;
+    margin-bottom: 8px;
+    border-radius: 4px;
+    font-size: 0.95em;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
 .note {
     font-size: 0.7em;
     background: $note-bg;

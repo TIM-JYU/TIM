@@ -724,8 +724,8 @@ def par_response(
     temp_pars = []
     preview = False
 
-    # Jos kyseessä on esikatselu, päivitetään muokatut kappaleet dokumenttiin ENNEN asetusten lukemista,
-    # jotta muokatun asetuslohkon korjaukset tulevat heti voimaan.
+    # When previewing, update modified paragraphs in the document BEFORE reading settings,
+    # so edits to a settings block take effect immediately.
     if edit_request and edit_request.preview and not update_cache:
         preview = True
         temp_pars = edit_request.get_pars()
@@ -734,38 +734,17 @@ def par_response(
         doc.replace_temporary_pars(temp_pars, edit_request.context_par)
         temp_inserted = True
 
-    preview_errors: list[str] = []
+    broken_blocks: list[int] = []
+    rec_error: Exception | None = None
+
     try:
         settings = doc.get_settings(show_errors=show_errors)
     except Exception as e:
         if preview:
-            preview_errors.append(str(e))
+            rec_error = e
         else:
             add_g_error(str(e))
         settings = doc.get_settings(show_errors=False)
-    #    pass  # TODO: How to get the error visible?
-    #    return json_response(
-    #        {"message": f"Failed to get document settings: {e}"}, status_code=400
-    #    )
-
-    # Also validate individual non-recursive setting blocks (settings="") in preview
-    # so YAML syntax errors are immediately visible at the top of the preview area
-    if preview and edit_request:
-        for p in temp_pars:
-            if p.is_setting() and p.get_attr("settings") != "rec":
-                try:
-                    DocSettings.from_paragraph(p)
-                except Exception as e:
-                    err_msg = str(e)
-                    if err_msg not in preview_errors:
-                        preview_errors.append(err_msg)
-
-    if preview_errors:
-        err_pars = [
-            DocParagraph.create(doc=doc, md="", html=get_error_html(err))
-            for err in preview_errors
-        ]
-        pars = err_pars + list(pars)
 
     if extra_doc_settings:
         settings = DocSettings(
@@ -790,6 +769,52 @@ def par_response(
             hide_names_requested=is_hide_names(),
             partial=partial_doc_pars,
         )
+
+    # Check which blocks contain errors when editing multiple blocks so a compact summary
+    # can be shown at the top of the preview area.
+    if preview and edit_request and len(temp_pars) > 1:
+        for idx, p in enumerate(temp_pars, start=1):
+            if p.is_setting():
+                if p.get_attr("settings") == "rec":
+                    # noinspection PyBroadException
+                    try:
+                        ds = DocSettings.from_paragraph(p)
+                        ds.check_recursive_settings()
+                    except Exception:
+                        broken_blocks.append(idx)
+                else:
+                    # noinspection PyBroadException
+                    try:
+                        DocSettings.from_paragraph(p)
+                    except Exception:
+                        broken_blocks.append(idx)
+            elif p.is_plugin():
+                # noinspection PyBroadException
+                try:
+                    Plugin.from_paragraph(p, view_ctx, user=user_ctx)
+                except Exception:
+                    broken_blocks.append(idx)
+
+    if broken_blocks:
+        if len(broken_blocks) == 1:
+            summary_msg = f"Error in block {broken_blocks}"
+        else:
+            blocks_str = ", ".join(str(b) for b in broken_blocks)
+            summary_msg = f"Errors in blocks: {blocks_str}"
+        err_par = DocParagraph.create(
+            doc=doc,
+            md="",
+            html=f'<div class="error previewErrorSummary" ng-non-bindable=""><strong>{summary_msg}</strong></div>',
+        )
+        pars = [err_par] + list(pars)
+    elif rec_error and preview and len(temp_pars) == 0:
+        err_par = DocParagraph.create(
+            doc=doc,
+            md="",
+            html=get_error_html(str(rec_error)),
+        )
+        pars = [err_par] + list(pars)
+
     if update_cache:
         changed_pars = DocParagraph.preload_htmls(
             doc.get_paragraphs(include_preamble=True),
@@ -875,6 +900,45 @@ def par_response(
             p.output = r.new_html
 
     final_texts = post_process_result.texts
+    if preview and edit_request and len(temp_pars) > 1:
+        block_num_by_id = {
+            tp.id: idx for idx, tp in enumerate(temp_pars, start=1) if tp.id
+        }
+        block_num_by_md = {
+            tp.get_markdown(): idx for idx, tp in enumerate(temp_pars, start=1)
+        }
+        for final_p in final_texts:
+            b_num = block_num_by_id.get(final_p.id) or block_num_by_md.get(
+                final_p.md or ""
+            )
+            if not b_num:
+                continue
+            for attr in ("output", "html"):
+                val = getattr(final_p, attr, None)
+                if not isinstance(val, str):
+                    continue
+                err_pos = val.find('class="error"')
+                if err_pos == -1:
+                    err_pos = val.find("class='error'")
+                if err_pos != -1:
+                    gt_pos = val.find(">", err_pos)
+                    if gt_pos != -1:
+                        setattr(
+                            final_p,
+                            attr,
+                            val[: gt_pos + 1] + f"Block {b_num}: " + val[gt_pos + 1 :],
+                        )
+                        break
+                elif "Invalid settings:" in val:
+                    setattr(
+                        final_p,
+                        attr,
+                        val.replace(
+                            "Invalid settings:", f"Block {b_num}: Invalid settings:", 1
+                        ),
+                    )
+                    break
+
     errors = get_g_errors()
     warnings = ""
     if edit_result and edit_result.warnings:

@@ -1,4 +1,3 @@
-import os
 import re
 import time
 import traceback
@@ -480,11 +479,6 @@ def init_app():
 
 def start_app() -> None:
     init_app()
-    use_reloader = os.environ.get("TIM_RELOAD", "0") == "1"
     app.run(
-        host="0.0.0.0",
-        port=5000,
-        use_evalex=False,
-        use_reloader=use_reloader,
-        threaded=True,
+        host="0.0.0.0", port=5000, use_evalex=False, use_reloader=False, threaded=True
     )

@@ -2,7 +2,7 @@ from unittest import TestCase
 from timApp.document.yamlblock import correct_yaml, compare_same
 
 
-class TestCorrect_yaml(TestCase):
+class TestCorrectYaml(TestCase):
     def test_comparesame(self):
         self.assertEqual(True, compare_same("cat", "cat", 0), "t0")
         self.assertEqual(True, compare_same("  cat", "cat", 2), "t1")
@@ -32,9 +32,10 @@ third: |+1
  one
    two
 """
-        a1, h = correct_yaml(s1)
+        a1, h, line_map = correct_yaml(s1)
         self.assertEqual(e1, a1, "Not same in normal case")
         self.assertEqual(h["second"].value, "a", "Hint wrong")
+        self.assertEqual([1, 2, 3, 4, 5, 7, 8, 9, 11], line_map, "Line map wrong")
 
     ##############################################################
 
@@ -58,7 +59,7 @@ one:
       t1
      t2
 """
-        a1, h = correct_yaml(s1)
+        a1, h, _ = correct_yaml(s1)
         self.assertEqual(e1, a1, "Not same in multiple object case")
 
         ##############################################################
@@ -84,7 +85,7 @@ second: |
      one
      two
 """
-        a1, h = correct_yaml(s1)
+        a1, h, _ = correct_yaml(s1)
         self.assertEqual(e1, a1, "Not same in normal case")
 
     ##############################################################
@@ -116,7 +117,7 @@ third: |
     one
     two
 """
-        a1, h = correct_yaml(s1)
+        a1, h, _ = correct_yaml(s1)
         self.assertEqual(e1, a1, "Not same in object case")
 
     ##############################################################
@@ -148,7 +149,7 @@ third: |
     one
     two
 """
-        a1, h = correct_yaml(s1)
+        a1, h, _ = correct_yaml(s1)
         self.assertEqual(e1, a1, "Not same in object case 5")
 
     ##############################################################
@@ -168,7 +169,7 @@ a1: |
  a:1
  !
 """
-        a1, h = correct_yaml(s1)
+        a1, h, _ = correct_yaml(s1)
         self.assertEqual(e1, a1, "Not same in object inside string")
 
     ##############################################################
@@ -188,7 +189,7 @@ a1: |
  a:1
  !
 """
-        a1, h = correct_yaml(s1)
+        a1, h, _ = correct_yaml(s1)
         self.assertEqual(e1, a1, "Not same in object inside string, string named")
 
     ##############################################################
@@ -209,7 +210,7 @@ olio:
     ali:
       name: Kalle
 """
-        a1, h = correct_yaml(s1)
+        a1, h, _ = correct_yaml(s1)
         self.assertEqual(e1, a1, "Not same in string before object, string named")
 
     ##############################################################
@@ -237,7 +238,7 @@ four:
     b:2
  end
 """
-        a1, h = correct_yaml(s1)
+        a1, h, _ = correct_yaml(s1)
         self.assertEqual(e1, a1, "Not same in normal multiline")
 
     ##############################################################
@@ -258,5 +259,5 @@ http://koti'
 avain: joopa
   https://koti
 """
-        a1, h = correct_yaml(s1)
+        a1, h, _ = correct_yaml(s1)
         self.assertEqual(e1, a1, "Not same in prevent http:")

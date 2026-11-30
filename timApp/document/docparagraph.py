@@ -747,6 +747,7 @@ class DocParagraph:
 
     def __get_setting_html(self) -> str:
         """Returns the HTML for the settings paragraph."""
+        from markupsafe import escape
         from timApp.document.docsettings import DocSettings
 
         try:
@@ -754,7 +755,8 @@ class DocParagraph:
             if settings is not None:
                 settings.check_recursive_settings()
         except TimDbException as e:
-            return f'<div class="pluginError">Invalid settings: {e}</div>'
+            err_msg = str(e).replace("<br>\n", "\n")
+            return f'<div class="error" ng-non-bindable=""><strong>Invalid settings:</strong><pre>{escape(err_msg)}</pre></div>'
         return se.from_string("<pre>{{yml}}</pre>").render(yml=self.md)
 
     def get_html(self, view_ctx: ViewContext, no_persist: bool = True) -> str:
