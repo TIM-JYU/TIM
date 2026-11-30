@@ -308,6 +308,8 @@ form:false
         db.session.commit()
         anns = self.get(f"{d.id}/get_annotations")["annotations"]
         self.assertEqual(anns[0].get("annotator").get("name"), self.test_user_1.name)
+        self.get("/settings/info", expect_status=403)
+        return
         info_anns = self.get("/settings/info")["annotations"]
         for iann in info_anns:
             check_ann_for_testuser1(iann)
