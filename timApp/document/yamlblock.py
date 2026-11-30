@@ -6,6 +6,7 @@ from typing import Generator
 
 import yaml
 from yaml import YAMLError, CSafeLoader, Event, AliasEvent, NodeEvent
+from yaml.parser import ParserError
 from yaml.scanner import ScannerError
 
 from timApp.document.randutils import hashfunc
@@ -77,8 +78,8 @@ class YamlBlock:
     @staticmethod
     def from_markdown(md: str):
         source_hash = hashfunc(md)
-        md = strip_code_block(md)
-        values, hints = parse_yaml(md)
+        stripped = strip_code_block(md, preserve_lines=True)
+        values, hints = parse_yaml(stripped)
         result = YamlBlock(values=values, merge_hints=hints)
         result.settings_hash = source_hash
         return result
@@ -119,13 +120,34 @@ multiline_unindented_obj_string = re.compile(
 )  # object: @|| or  object: @!!!
 
 
-def strip_code_block(md: str) -> str:
+def strip_code_block(md: str, preserve_lines: bool = False) -> str:
+    """Strips surrounding code block fences (e.g. ```) from a Markdown block.
+
+    :param md: The Markdown text potentially wrapped in code block markers.
+    :param preserve_lines: If True, replaces stripped leading blank lines and the opening
+        fence with newlines so that line numbers match the original Markdown block.
+    :return: The inner content of the code block, or the original string if no code block is found.
+    """
     code_block_marker = get_code_block_str(md)
     if len(code_block_marker) < 3:
         return md
-    # Strip only after verifying we have a code block, otherwise we might break YAML spacing
-    md = md.strip()
-    return md.split("\n", 1)[1].rstrip(f"\n{code_block_marker}")
+    if not preserve_lines:
+        # Strip only after verifying we have a code block, otherwise we might break YAML spacing
+        md = md.strip()
+        return md.split("\n", 1)[1].rstrip(f"\n{code_block_marker}")
+
+    # Preserve exact line numbers by replacing stripped leading lines and opening fence with newlines
+    lines = md.splitlines()
+    start_idx = 0
+    while start_idx < len(lines) and not lines[start_idx].strip():
+        start_idx += 1
+    end_idx = len(lines) - 1
+    while end_idx > start_idx and not lines[end_idx].strip():
+        end_idx -= 1
+    if end_idx > start_idx and lines[end_idx].strip() == code_block_marker:
+        end_idx -= 1
+    leading_newlines = "\n" * (start_idx + 1)
+    return leading_newlines + "\n".join(lines[start_idx + 1 : end_idx + 1])
 
 
 def get_code_block_str(md: str) -> str:
@@ -286,22 +308,20 @@ def correct_obj(text: str) -> str:
     # until n = 0
 
 
-def correct_yaml(text: str) -> tuple[str, YamlMergeInfo]:
-    """Inserts missing spaces after `:` Like  `width:20` => `width: 20`
+def correct_yaml(text: str) -> tuple[str, YamlMergeInfo, list[int]]:
+    """Inserts missing spaces after `:` Like `width:20` => `width: 20`
     Also gives another way to write multiline attributes, by starting
-    the multiline like: `program: |!!`  (`!!` could any combinations of chars except space)
+    the multiline like: `program: |!!` (`!!` could any combinations of chars except space)
     and ending it by `!!` in first column.
 
     :param text: Text to convert to proper YAML.
-    :return: Text that is proper YAML.
+    :return: Tuple of (proper YAML text, merge hints, 1-based original line numbers).
     """
-    # don't use splitlines here - it loses the possible last trailing newline character, and we don't want that.
-    if (
-        text.find(":@") >= 0
-    ):  # we suppose that using this is so rare that it is cheaper to avoid
-        text = correct_obj(text)  # this call as much as possible
+    if text.find(":@") >= 0:
+        text = correct_obj(text)
     lines = text.split("\n")
-    s = ""
+    out_lines: list[str] = []
+    line_map: list[int] = []
     multiline = False
     end_str = ""
     indent: str = ""
@@ -310,14 +330,14 @@ def correct_yaml(text: str) -> tuple[str, YamlMergeInfo]:
     multiline_first_indent = None
     original_indent_len = 0
     max_allowed_spaces = 0
-    lf = ""
     end_match = None
-    for line in lines:
+
+    for orig_line_num, line in enumerate(lines, start=1):
         line = line.rstrip()
         if end_match:  # to protect : space insertion while in normal | or >
             if not end_match.match(line):
-                s = s + lf + line
-                lf = "\n"
+                out_lines.append(line)
+                line_map.append(orig_line_num)
                 continue
             end_match = None
         if missing_space_after_colon.match(line) and not multiline:
@@ -331,8 +351,8 @@ def correct_yaml(text: str) -> tuple[str, YamlMergeInfo]:
                 spacereg = " {0," + str(spaces) + "}"
             em = "^" + spacereg + "[^ ]+.*$"
             end_match = re.compile(em)
-            s = s + lf + line
-            lf = "\n"
+            out_lines.append(line)
+            line_map.append(orig_line_num)
             continue
         r = multiline_unindented_string.match(line)
         if r and not multiline:
@@ -355,8 +375,8 @@ def correct_yaml(text: str) -> tuple[str, YamlMergeInfo]:
                 if key in encountered_keys:
                     raise DuplicateKeyMergeHintError(key)
                 merge_hints[key] = MergeStyle(hint)
-            s = s + lf + line + r.group(3) + r.group(4)
-            lf = "\n"
+            out_lines.append(line + r.group(3) + r.group(4))
+            line_map.append(orig_line_num)
             encountered_keys.add(key)
             continue
         if multiline:
@@ -382,11 +402,12 @@ def correct_yaml(text: str) -> tuple[str, YamlMergeInfo]:
                 if key in encountered_keys and key in merge_hints:
                     raise DuplicateKeyMergeHintError(key)
                 encountered_keys.add(key)
-        s = s + lf + line
-        lf = "\n"
+        out_lines.append(line)
+        line_map.append(orig_line_num)
+
     if multiline:
         raise BlockEndMissingError(end_str)
-    return s, merge_hints
+    return "\n".join(out_lines), merge_hints, line_map
 
 
 def verify_anchor_depth(text: str, max_depth=3) -> None:
@@ -425,40 +446,59 @@ def parse_yaml(text: str) -> tuple[dict, YamlMergeInfo]:
     :return: The parsed YAML as a dict.
     """
 
-    text, hints = correct_yaml(text)
+    orig_rows = text.split("\n")
+    text, hints, line_map = correct_yaml(text)
 
     try:
         verify_anchor_depth(text)
         values = yaml.load(text, yaml_loader)
     except ValueError as e:
         raise YAMLError(str(e)) from e
-    except ScannerError as e:
+    except (ScannerError, ParserError) as e:
         cm = e.context_mark
         pm = e.problem_mark
 
-        context_line = cm.line if cm else None
-        # context_col = cm.column if cm else None
-        problem_line = pm.line if pm else None
-        problem_col = pm.column if pm else None
-        rows = text.split("\n")
-        row = ""
-        if context_line is not None and context_line < len(rows):
-            row += f"<br>\n{context_line + 1}: {rows[context_line]}"
+        context_line: int = (
+            cm.line if cm is not None and isinstance(cm.line, int) else -1
+        )
+        problem_line: int = (
+            pm.line if pm is not None and isinstance(pm.line, int) else -1
+        )
+        problem_col: int = (
+            pm.column if pm is not None and isinstance(pm.column, int) else -1
+        )
 
-        if problem_line is not None and problem_line < len(rows):
-            problem_text = rows[problem_line]
-            if problem_line != context_line and problem_line is not None:
-                row += f"<br>\n{problem_line + 1}: {problem_text}"
+        orig_ctx_line = (
+            line_map[context_line] if 0 <= context_line < len(line_map) else -1
+        )
+        orig_prob_line = (
+            line_map[problem_line] if 0 <= problem_line < len(line_map) else -1
+        )
+
+        loc = ""
+        if orig_prob_line > 0 and problem_col >= 0:
+            loc = f" (line {orig_prob_line}, column {problem_col + 1})"
+        elif orig_prob_line > 0:
+            loc = f" (line {orig_prob_line})"
+
+        problem = e.problem or str(e)
+        msg = f"{problem}{loc}"
+
+        if 0 < orig_ctx_line <= len(orig_rows) and orig_ctx_line != orig_prob_line:
+            msg += f"<br>\n{orig_ctx_line}: {orig_rows[orig_ctx_line - 1]}"
+
+        if 0 < orig_prob_line <= len(orig_rows):
+            problem_text = orig_rows[orig_prob_line - 1]
+            msg += f"<br>\n{orig_prob_line}: {problem_text}"
             if (
-                problem_col is not None
-                and problem_col < len(problem_text)
+                0 <= problem_col < len(problem_text)
                 and problem_text[problem_col] == "%"
             ):
-                row += (
+                msg += (
                     "<br>\nHint: Values starting with '%' (like %%macro%%) "
                     "must be enclosed in quotes, e.g. key: '%%macro%%'."
                 )
-        raise YAMLError(str(e) + str(row)) from e
+        raise YAMLError(msg) from e
 
     if isinstance(values, str):
         raise YAMLError("Markup must not be a mere string.")
