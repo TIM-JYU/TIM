@@ -36,6 +36,29 @@ def send_email(
     return t
 
 
+def connect_smtp(flask_app: Flask) -> smtplib.SMTP:
+    """Connects to the mail host.
+
+    Uses SMTP over SSL if MAIL_PORT is defined, otherwise plain SMTP with the default port.
+    """
+    mail_host = flask_app.config["MAIL_HOST"]
+    mail_port = flask_app.config.get("MAIL_PORT")
+    s: smtplib.SMTP
+    if mail_port:
+        s = smtplib.SMTP_SSL(mail_host, mail_port)
+    else:
+        s = smtplib.SMTP(mail_host)
+    s.set_debuglevel(1)
+    return s
+
+
+def smtp_login(flask_app: Flask, s: smtplib.SMTP, mail_from: str) -> None:
+    """Logs in to the mail server only if MAIL_PASSWORD is defined."""
+    mail_password = flask_app.config.get("MAIL_PASSWORD")
+    if mail_password:
+        s.login(mail_from, mail_password)
+
+
 def send_email_impl(
     flask_app: Flask,
     rcpt: str,
@@ -57,12 +80,9 @@ def send_email_impl(
         if reply_to:
             mime_msg.add_header("Reply-To", reply_to)
 
-        s = smtplib.SMTP_SSL(
-            flask_app.config["MAIL_HOST"], flask_app.config["MAIL_PORT"]
-        )
-        s.set_debuglevel(1)
+        s = connect_smtp(flask_app)
         try:
-            s.login(mail_from, app.config["MAIL_PASSWORD"])
+            smtp_login(flask_app, s, mail_from)
             s.sendmail(mail_from, [rcpt], mime_msg.as_string())
         except (
             smtplib.SMTPSenderRefused,
@@ -125,15 +145,7 @@ def multi_send_email_impl(
     mail_from = app.config["MAIL_FROM"]
 
     with flask_app.app_context():
-        s = (
-            smtplib.SMTP_SSL(
-                flask_app.config["MAIL_HOST"], flask_app.config["MAIL_PORT"]
-            )
-            if not is_localhost()
-            else None
-        )
-        if s:
-            s.set_debuglevel(1)
+        s = connect_smtp(flask_app) if not is_localhost() else None
         rcpts = rcpt.split(";")
         mail_targets: list[str | list[str]] = list(rcpts) if not reply_all else [rcpts]
         bccmail = bcc
@@ -145,7 +157,7 @@ def multi_send_email_impl(
                 extra = "\n\n" + "\n".join(rcpts)
         try:
             if s:
-                s.login(mail_from, app.config["MAIL_PASSWORD"])
+                smtp_login(flask_app, s, mail_from)
             for rcp in mail_targets:
                 try:
                     # TODO: Mailmerge here possible templates.
