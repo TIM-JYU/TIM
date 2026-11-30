@@ -756,7 +756,7 @@ class DocParagraph:
                 settings.check_recursive_settings()
         except TimDbException as e:
             err_msg = str(e).replace("<br>\n", "\n")
-            return f'<div class="error" ng-non-bindable=""><strong>Invalid settings:</strong><pre>{escape(err_msg)}</pre></div>'
+            return f'<div class="error" ng-non-bindable=""><strong>Invalid settings:</strong> <pre>{escape(err_msg)}</pre></div>'
         return se.from_string("<pre>{{yml}}</pre>").render(yml=self.md)
 
     def get_html(self, view_ctx: ViewContext, no_persist: bool = True) -> str:

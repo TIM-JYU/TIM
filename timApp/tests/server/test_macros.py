@@ -1,4 +1,6 @@
 """Server tests for macros."""
+import html
+
 from timApp.auth.accesstype import AccessType
 from timApp.document.specialnames import (
     TEMPLATE_FOLDER_NAME,
@@ -446,4 +448,4 @@ macros:
         )
         texts = res.get("texts", "")
         self.assertIn("Recursive calculation error", texts)
-        self.assertIn("Hint: Values starting with '%'", texts)
+        self.assertIn("Hint: Values starting with '%'", html.unescape(texts))
