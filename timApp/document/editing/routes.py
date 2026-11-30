@@ -721,25 +721,51 @@ def par_response(
     doc = docu.document
     new_doc_version = doc.get_version()
     temp_inserted = False
+    temp_pars = []
+    preview = False
 
     # Jos kyseessä on esikatselu, päivitetään muokatut kappaleet dokumenttiin ENNEN asetusten lukemista,
     # jotta muokatun asetuslohkon korjaukset tulevat heti voimaan.
     if edit_request and edit_request.preview and not update_cache:
+        preview = True
         temp_pars = edit_request.get_pars()
         if edit_request.par and len(temp_pars) == 1:
             temp_pars[0].id = edit_request.par
         doc.replace_temporary_pars(temp_pars, edit_request.context_par)
         temp_inserted = True
 
+    preview_errors: list[str] = []
     try:
         settings = doc.get_settings(show_errors=show_errors)
     except Exception as e:
-        add_g_error(str(e))
+        if preview:
+            preview_errors.append(str(e))
+        else:
+            add_g_error(str(e))
         settings = doc.get_settings(show_errors=False)
     #    pass  # TODO: How to get the error visible?
     #    return json_response(
     #        {"message": f"Failed to get document settings: {e}"}, status_code=400
     #    )
+
+    # Also validate individual non-recursive setting blocks (settings="") in preview
+    # so YAML syntax errors are immediately visible at the top of the preview area
+    if preview and edit_request:
+        for p in temp_pars:
+            if p.is_setting() and p.get_attr("settings") != "rec":
+                try:
+                    DocSettings.from_paragraph(p)
+                except Exception as e:
+                    err_msg = str(e)
+                    if err_msg not in preview_errors:
+                        preview_errors.append(err_msg)
+
+    if preview_errors:
+        err_pars = [
+            DocParagraph.create(doc=doc, md="", html=get_error_html(err))
+            for err in preview_errors
+        ]
+        pars = err_pars + list(pars)
 
     if extra_doc_settings:
         settings = DocSettings(

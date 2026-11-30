@@ -431,7 +431,7 @@ def parse_yaml(text: str) -> tuple[dict, YamlMergeInfo]:
         verify_anchor_depth(text)
         values = yaml.load(text, yaml_loader)
     except ValueError as e:
-        raise YAMLError("Invalid YAML: " + str(e)) from e
+        raise YAMLError(str(e)) from e
     except ScannerError as e:
         cm = e.context_mark
         pm = e.problem_mark
@@ -458,7 +458,7 @@ def parse_yaml(text: str) -> tuple[dict, YamlMergeInfo]:
                     "<br>\nHint: Values starting with '%' (like %%macro%%) "
                     "must be enclosed in quotes, e.g. key: '%%macro%%'."
                 )
-        raise YAMLError("Invalid YAML: " + str(e) + str(row)) from e
+        raise YAMLError(str(e) + str(row)) from e
 
     if isinstance(values, str):
         raise YAMLError("Markup must not be a mere string.")

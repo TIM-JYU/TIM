@@ -1017,9 +1017,9 @@ class TimRecursiveSettingsEnvironment(TimSandboxedEnvironment):
         """
         super().__init__(
             macro_delimiter=macro_delimiter,
-            autoescape=autoescape,
-            lstrip_blocks=lstrip_blocks,
-            trim_blocks=trim_blocks,
+            autoescape=False,
+            lstrip_blocks=False,
+            trim_blocks=False,
             undefined=_make_preserve_undefined(macro_delimiter),
         )
         # Prevent {% ... %} blocks from being evaluated during recursive settings expansion
