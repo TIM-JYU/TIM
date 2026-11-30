@@ -473,6 +473,13 @@ div.error {
     }
 }
 
+.par:has(.previewErrorSummary) {
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    margin-bottom: 6px;
+}
+
 .previewErrorSummary {
     padding: 6px 12px;
     margin-bottom: 8px;

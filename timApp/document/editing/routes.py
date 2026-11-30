@@ -796,17 +796,21 @@ def par_response(
                     broken_blocks.append(idx)
 
     if broken_blocks:
-        if len(broken_blocks) == 1:
-            summary_msg = f"Error in block {broken_blocks}"
+        links = [
+            f'<a href="#preview-error-block-{b}" style="color: inherit; text-decoration: underline;">{b}</a>'
+            for b in broken_blocks
+        ]
+        if len(links) == 1:
+            summary_msg = f"Error in block {links[0]}"
         else:
-            blocks_str = ", ".join(str(b) for b in broken_blocks)
-            summary_msg = f"Errors in blocks: {blocks_str}"
+            summary_msg = f"Errors in blocks: {', '.join(links)}"
         err_par = DocParagraph.create(
             doc=doc,
             md="",
             html=f'<div class="error previewErrorSummary" ng-non-bindable=""><strong>{summary_msg}</strong></div>',
         )
         pars = [err_par] + list(pars)
+
     elif rec_error and preview and len(temp_pars) == 0:
         err_par = DocParagraph.create(
             doc=doc,
@@ -923,21 +927,15 @@ def par_response(
                 if err_pos != -1:
                     gt_pos = val.find(">", err_pos)
                     if gt_pos != -1:
+                        anchor = f'<span id="preview-error-block-{b_num}" style="scroll-margin-top: 44px;"></span>'
                         setattr(
                             final_p,
                             attr,
-                            val[: gt_pos + 1] + f"Block {b_num}: " + val[gt_pos + 1 :],
+                            val[: gt_pos + 1]
+                            + f"{anchor}Block {b_num}: "
+                            + val[gt_pos + 1 :],
                         )
                         break
-                elif "Invalid settings:" in val:
-                    setattr(
-                        final_p,
-                        attr,
-                        val.replace(
-                            "Invalid settings:", f"Block {b_num}: Invalid settings:", 1
-                        ),
-                    )
-                    break
 
     errors = get_g_errors()
     warnings = ""
