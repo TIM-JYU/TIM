@@ -7,7 +7,7 @@ from timApp.readmark.readparagraph import ReadParagraph
 class ReadMarkCollection:
     marks: list[ReadParagraph] = field(default_factory=list)
     toggle: bool = False
-    """Whether the readline works as a toggle (document setting useToggleReadlines)."""
+    """Whether the readline works as a toggle (document setting toggle_readlines)."""
 
     def add(self, r: ReadParagraph, modified=False):
         self.marks.append(r)

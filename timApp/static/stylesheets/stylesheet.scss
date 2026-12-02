@@ -273,7 +273,6 @@ a .glyphicon {
     .border      { border: 1.00pt solid #000000; }
     .radius      { border-radius: 0.3em; }
     .bgreadline  { background: #ff6600c0; }
-    .bgtoggleReadline { background: #5cb85c; }
     .bgreadmodified  { background: #ffff00c0; }
     .obs         { border: 1.00pt solid #000000; padding: 0.1em; background: #e6e6e6;}
     /* .note .answer TODO: do we dare to use pure .answer?  Otherwise it is not visible in preview */
@@ -583,7 +582,7 @@ div.error {
     border-radius: 5px;
     background: inherit;
 
-    .editline, .readline, .toggleReadline {
+    .editline, .readline {
         display: none;
     }
 
@@ -858,7 +857,7 @@ a.timButton {
             display: none;
         }
 
-        /* Document setting useToggleReadlines: unread lines are invisible, read lines are green.
+        /* Document setting toggle_readlines: unread lines are invisible, read lines are green.
            Must stay before .read-modified so that modified lines remain yellow. */
         &.toggleReadline {
             border-color: transparent;
@@ -1095,7 +1094,7 @@ input[type="number"].no-step {
         width: 100%;
     }
 
-    .readline, .toggleReadline {
+    .readline {
         display: none;
     }
 

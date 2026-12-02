@@ -224,7 +224,7 @@ testuser2,3,0,0,0,0
         for r in self.get_readings(d):
             self.assertNotIn("toggleReadline", r.attrib["class"].split(" "))
 
-        d.document.set_settings({"useToggleReadlines": True})
+        d.document.set_settings({"toggle_readlines": True})
         par_id = d.document.get_paragraphs()[1].get_id()
         self.mark_as_read(d, par_id)
         readlines = self.get_readings(d)
@@ -238,7 +238,7 @@ testuser2,3,0,0,0,0
         self.set_auto_mark_all_read(True)
         try:
             d = self.create_doc(
-                settings={"useToggleReadlines": True}, initial_par=["1", "2"]
+                settings={"toggle_readlines": True}, initial_par=["1", "2"]
             )
             stmt = select(func.count(ReadParagraph.id)).filter_by(doc_id=d.id)
             readlines = self.get_readings(d)
@@ -260,7 +260,7 @@ testuser2,3,0,0,0,0
     def test_toggle_readlines_not_in_exam_mode(self):
         self.login_test1()
         d = self.create_doc(
-            settings={"useToggleReadlines": True, "exam_mode": "view"},
+            settings={"toggle_readlines": True, "exam_mode": "view"},
             initial_par=["1", "2"],
         )
         for r in self.get_readings(d):

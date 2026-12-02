@@ -213,7 +213,7 @@ async function readlineHandler(elem: JQuery, e: OnClickArg) {
         return;
     }
     const ctx = par.readLineCtx;
-    // With the useToggleReadlines document setting, clicking a read readline marks it unread again.
+    // With the toggle_readlines document setting, clicking a read readline marks it unread again.
     const readline = elem[0];
     if (
         readline.classList.contains("toggleReadline") &&
