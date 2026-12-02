@@ -170,7 +170,7 @@ def post_process_pars(
                     d = p.prepare(view_ctx)
                     d.output = " "
 
-    use_toggle_readlines = settings.get_use_toggle_readlines()
+    use_toggle_readlines = settings.toggle_readlines()
     for p in final_pars:
         d = p.prepare(view_ctx)
         if p.original and not p.original.is_translation():
@@ -518,7 +518,7 @@ def should_auto_read(
     # With toggle readlines, read marks are set deliberately by the user, so the
     # auto_mark_all_read preference is ignored.
     auto_read_pref = (
-        user.get_prefs().auto_mark_all_read and not settings.get_use_toggle_readlines()
+        user.get_prefs().auto_mark_all_read and not settings.toggle_readlines()
     )
     return auto_read_pref or (
         has_no_higher_right(

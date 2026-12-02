@@ -148,7 +148,7 @@ class DocSettingTypes:
     edit_buttons: list[dict[str, str]]
     __static_macros: dict[str, Any]
     __static_macros_hash: str
-    useToggleReadlines: bool
+    toggle_readlines: bool
 
 
 doc_setting_type_hints = get_type_hints(DocSettingTypes)
@@ -946,10 +946,10 @@ class DocSettings:
     def get_edit_buttons(self, default=None) -> list[dict[str, str]] | None:
         return self.get_setting_or_default("edit_buttons", [])
 
-    def get_use_toggle_readlines(self) -> bool:
+    def toggle_readlines(self) -> bool:
         """Whether readlines work as toggles. Never in exam mode, where readlines keep their normal behavior."""
         return (
-            bool(self.get_setting_or_default("useToggleReadlines", False))
+            bool(self.get_setting_or_default("toggle_readlines", False))
             and not self.exam_mode()
         )
 
