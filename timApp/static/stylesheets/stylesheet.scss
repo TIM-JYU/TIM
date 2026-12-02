@@ -858,24 +858,19 @@ a.timButton {
             display: none;
         }
 
+        /* Document setting useToggleReadlines: unread lines are invisible, read lines are green.
+           Must stay before .read-modified so that modified lines remain yellow. */
         &.toggleReadline {
             border-color: transparent;
 
             &:hover {
-                background: rgba(92, 184, 92, 0.5);
+                background: rgba($toggleReadline-color, 0.5);
                 border-color: transparent;
             }
 
             &.read {
-                border-color: rgb(92, 184, 92);
+                border-color: $toggleReadline-color;
                 display: block;
-            }
-
-            &.click-modified {
-
-                & > button {
-                    display: none;
-                }
             }
         }
 
@@ -897,7 +892,6 @@ a.timButton {
             }
         }
     }
-
     &.noscroll pre {
         overflow: visible;
     }

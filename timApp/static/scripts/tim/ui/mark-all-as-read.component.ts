@@ -49,10 +49,9 @@ export class MarkAllAsReadComponent {
                 );
                 return;
             }
-            document
-                .querySelectorAll(".readline")
-                .forEach((e) => e.setAttribute("class", "readline read"));
-            getActiveDocument().refreshSectionReadMarks();
+            const doc = getActiveDocument();
+            doc.hideReadMarks();
+            doc.refreshSectionReadMarks();
         }
     }
 }
