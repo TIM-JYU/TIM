@@ -225,26 +225,28 @@ async function readlineHandler(elem: JQuery, e: OnClickArg) {
             return;
         }
         if (checkReadForToggle(readline, readClasses[ReadingType.ClickRed])) {
-            const result = await to(
-                $http.put<IOkResponse & {latest?: unknown}>(
-                    `/unread/${par.par.docId}/${par.par.id}`,
-                    {}
-                )
-            );
-            if (!result.ok) {
-                return;
-            }
-            readline.classList.remove("read", "read-modified");
-            if (result.result.data.latest) {
-                readline.classList.add("read-modified");
-            }
-            getActiveDocument().refreshSectionReadMarks();
-        } else {
-            await markParRead(par.readLineCtx, ReadingType.ClickRed);
+            await markParUnread(par, readline);
+            return;
         }
-    } else {
-        await markParRead(par.readLineCtx, ReadingType.ClickRed);
     }
+    await markParRead(par.readLineCtx, ReadingType.ClickRed);
+}
+
+export async function markParUnread(par: ParContext, readline: Element) {
+    const result = await to(
+        $http.put<IOkResponse & {latest?: unknown}>(
+            `/unread/${par.par.docId}/${par.par.id}`,
+            {}
+        )
+    );
+    if (!result.ok) {
+        return;
+    }
+    readline.classList.remove("read", "read-modified");
+    if (result.result.data.latest) {
+        readline.classList.add("read-modified");
+    }
+    getActiveDocument().refreshSectionReadMarks();
 }
 
 export async function initReadings(item: IItem) {
