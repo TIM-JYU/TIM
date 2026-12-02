@@ -63,10 +63,6 @@ function isAlreadyRead(par: ParContext, readingType: ReadingType) {
     return timeSinceLastRead < getActiveDocument().readExpiry();
 }
 
-function checkReadForToggle(readline: Element, readClassName: string) {
-    return readline.classList.contains(readClassName);
-}
-
 export async function markParRead(par: ParContext, readingType: ReadingType) {
     const readClassName = readClasses[readingType];
     if (isAlreadyRead(par, readingType)) {
@@ -87,7 +83,6 @@ export async function markParRead(par: ParContext, readingType: ReadingType) {
     if (!readline) {
         return;
     }
-
     readline.classList.add(readClassName);
     readline.setAttribute(`time-${readClassName}`, moment().toISOString());
     if (!Users.isLoggedIn() || !docId) {
@@ -210,29 +205,27 @@ async function handleSeeChanges(elem: JQuery, e: OnClickArg) {
 }
 
 async function readlineHandler(elem: JQuery, e: OnClickArg) {
-    const target = e.target as HTMLElement;
-    if (target.tagName === "BUTTON") {
+    if ((e.target as HTMLElement).tagName === "BUTTON") {
         return;
     }
     const par = createParContextOrHelp(findParentPar(elem));
     if (par.isHelp) {
         return;
     }
-
-    if (target.classList.contains("toggleReadline")) {
-        const readline = par.getReadline();
-        if (!readline) {
-            return;
-        }
-        if (checkReadForToggle(readline, readClasses[ReadingType.ClickRed])) {
-            await markParUnread(par, readline);
-            return;
-        }
+    const ctx = par.readLineCtx;
+    // With the useToggleReadlines document setting, clicking a read readline marks it unread again.
+    const readline = elem[0];
+    if (
+        readline.classList.contains("toggleReadline") &&
+        readline.classList.contains(readClasses[ReadingType.ClickRed])
+    ) {
+        await markParUnread(ctx);
+        return;
     }
-    await markParRead(par.readLineCtx, ReadingType.ClickRed);
+    await markParRead(ctx, ReadingType.ClickRed);
 }
 
-export async function markParUnread(par: ParContext, readline: Element) {
+async function markParUnread(par: ParContext) {
     const result = await to(
         $http.put<IOkResponse & {latest?: unknown}>(
             `/unread/${par.par.docId}/${par.par.id}`,
@@ -242,9 +235,13 @@ export async function markParUnread(par: ParContext, readline: Element) {
     if (!result.ok) {
         return;
     }
-    readline.classList.remove("read", "read-modified");
+    const rline = par.getReadline();
+    if (!rline) {
+        return;
+    }
+    rline.classList.remove("read", "read-modified");
     if (result.result.data.latest) {
-        readline.classList.add("read-modified");
+        rline.classList.add("read-modified");
     }
     getActiveDocument().refreshSectionReadMarks();
 }
@@ -325,23 +322,5 @@ export async function handleUnread(pos: EditPosition) {
         return;
     }
     const first = pos.type === EditType.Edit ? pos.pars.start : pos.par;
-    const [docid, parid] = [first.par.docId, first.par.id];
-    const result = await to(
-        $http.put<IOkResponse & {latest?: unknown}>(
-            `/unread/${docid}/${parid}`,
-            {}
-        )
-    );
-    if (!result.ok) {
-        return;
-    }
-    const rline = first.getReadline();
-    if (!rline) {
-        return;
-    }
-    rline.classList.remove("read", "read-modified");
-    if (result.result.data.latest) {
-        rline.classList.add("read-modified");
-    }
-    getActiveDocument().refreshSectionReadMarks();
+    await markParUnread(first);
 }

@@ -947,7 +947,11 @@ class DocSettings:
         return self.get_setting_or_default("edit_buttons", [])
 
     def get_use_toggle_readlines(self) -> bool:
-        return self.get_setting_or_default("useToggleReadlines", False)
+        """Whether readlines work as toggles. Never in exam mode, where readlines keep their normal behavior."""
+        return (
+            bool(self.get_setting_or_default("useToggleReadlines", False))
+            and not self.exam_mode()
+        )
 
 
 def resolve_settings_for_pars(pars: Iterable[DocParagraph]) -> YamlBlock:

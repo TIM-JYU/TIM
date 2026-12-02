@@ -170,6 +170,7 @@ def post_process_pars(
                     d = p.prepare(view_ctx)
                     d.output = " "
 
+    use_toggle_readlines = settings.get_use_toggle_readlines()
     for p in final_pars:
         d = p.prepare(view_ctx)
         if p.original and not p.original.is_translation():
@@ -179,7 +180,7 @@ def post_process_pars(
 
         key = d.data.id, d.data.doc_id
         pars_dict[key].append(d)
-        d.status = ReadMarkCollection()
+        d.status = ReadMarkCollection(toggle=use_toggle_readlines)
         d.notes = []
     # taketime("pars done")
 
@@ -513,9 +514,15 @@ def process_areas(
 def should_auto_read(
     doc: Document, usergroup_ids: list[int], user: User, for_cache: bool = False
 ) -> bool:
-    return user.get_prefs().auto_mark_all_read or (
+    settings = doc.get_settings()
+    # With toggle readlines, read marks are set deliberately by the user, so the
+    # auto_mark_all_read preference is ignored.
+    auto_read_pref = (
+        user.get_prefs().auto_mark_all_read and not settings.get_use_toggle_readlines()
+    )
+    return auto_read_pref or (
         has_no_higher_right(
-            doc.get_settings().exam_mode(),
+            settings.exam_mode(),
             get_user_rights_for_item(doc.docinfo, user, allow_duration=for_cache),
         )
         and not has_anything_read(usergroup_ids, doc)

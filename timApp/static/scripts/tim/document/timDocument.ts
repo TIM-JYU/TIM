@@ -65,10 +65,14 @@ export class TimDocument {
     }
 
     /**
-     * Hides any visible .readline marks
+     * Marks all .readline elements as read, keeping the toggle mode class if present.
      */
     public hideReadMarks() {
-        $(this.root).find(".readline").attr("class", "readline read");
+        for (const e of this.root.querySelectorAll(".readline")) {
+            e.className = e.classList.contains("toggleReadline")
+                ? "readline toggleReadline read"
+                : "readline read";
+        }
     }
 
     public print() {
@@ -89,7 +93,7 @@ export class TimDocument {
                 sectionPars
                     .map((p) => p.getReadline())
                     .filter((r): r is Element => r != null)
-            );
+            ).not(".toggleReadline"); // In toggle mode, unread is the default state.
             const modifiedCount = readlines
                 .filter(".read-modified")
                 .not(".read").length;

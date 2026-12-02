@@ -218,6 +218,54 @@ testuser2,3,0,0,0,0
         )
         self.assertEqual(len(rs), 2)
 
+    def test_toggle_readlines(self):
+        self.login_test1()
+        d = self.create_doc(initial_par=["1", "2"])
+        for r in self.get_readings(d):
+            self.assertNotIn("toggleReadline", r.attrib["class"].split(" "))
+
+        d.document.set_settings({"useToggleReadlines": True})
+        par_id = d.document.get_paragraphs()[1].get_id()
+        self.mark_as_read(d, par_id)
+        readlines = self.get_readings(d)
+        for r in readlines:
+            self.assertIn("toggleReadline", r.attrib["class"].split(" "))
+        read_par = next(r for r in readlines if r.getparent().attrib["id"] == par_id)
+        self.assertIn(READ, read_par.attrib["class"].split(" "))
+
+    def test_toggle_readlines_ignores_auto_mark_all_read(self):
+        self.login_test1()
+        self.set_auto_mark_all_read(True)
+        try:
+            d = self.create_doc(
+                settings={"useToggleReadlines": True}, initial_par=["1", "2"]
+            )
+            stmt = select(func.count(ReadParagraph.id)).filter_by(doc_id=d.id)
+            readlines = self.get_readings(d)
+            self.assertTrue(readlines)
+            for r in readlines:
+                classes = r.attrib["class"].split(" ")
+                self.assertIn("toggleReadline", classes)
+                self.assertNotIn(READ, classes)
+            self.assertEqual(db.session.scalar(stmt), 0)
+        finally:
+            self.set_auto_mark_all_read(False)
+
+    def set_auto_mark_all_read(self, value: bool):
+        prefs = self.current_user.get_prefs()
+        prefs.auto_mark_all_read = value
+        self.current_user.set_prefs(prefs)
+        self.commit_db()
+
+    def test_toggle_readlines_not_in_exam_mode(self):
+        self.login_test1()
+        d = self.create_doc(
+            settings={"useToggleReadlines": True, "exam_mode": "view"},
+            initial_par=["1", "2"],
+        )
+        for r in self.get_readings(d):
+            self.assertNotIn("toggleReadline", r.attrib["class"].split(" "))
+
     def test_expiry_invalid(self):
         self.login_test1()
         d = self.create_doc()
