@@ -3,6 +3,7 @@ import {Component, Input} from "@angular/core";
 import {showMessageDialog} from "tim/ui/showMessageDialog";
 import {HttpClient} from "@angular/common/http";
 import type {IFolder} from "tim/item/IItem";
+import type {AngularError, Result} from "tim/util/utils";
 import {toPromise} from "tim/util/utils";
 import {itemglobals} from "tim/util/globals";
 
@@ -20,19 +21,27 @@ const DEFAULT_COPY_OPTIONS: CopyOptions = {
     stop_on_errors: true,
 };
 
+interface ZipOptions {
+    download_only: boolean;
+}
+
+const DEFAULT_ZIP_OPTIONS: ZipOptions = {
+    download_only: true,
+};
+
 const COPY_HELP_ADDRESS: string = "/view/tim/TIM-ohjeet#hakemistonkopionti";
 
 @Component({
     selector: "tim-copy-folder",
     template: `
         <form>
-            <div *ngIf="copyFrom && sourcePath; else sourceNotGiven">
+            <div  id="copy-top" *ngIf="copyFrom && sourcePath; else sourceNotGiven">
                 <p i18n>You can copy all documents and folders from folder </p>
                 <pre>{{ sourcePath }}</pre>
                 <p i18n>to another folder.</p>
             </div>
             <ng-template #sourceNotGiven>
-                <p i18n>You can copy all documents and folders in this folder to another folder.</p>
+                <p id="copy-top" i18n>You can copy all documents and folders in this folder to another folder.</p>
             </ng-template>
             <p i18n>Copy options</p>
             <div class="cb-group">
@@ -52,7 +61,7 @@ const COPY_HELP_ADDRESS: string = "/view/tim/TIM-ohjeet#hakemistonkopionti";
             <div class="form-group" timErrorState>
                 <label for="destination" class="control-label" i18n>Destination:</label>
                 <input name="copyPath" class="form-control" timLocation id="destination" type="text" autocomplete="off"
-                       [(ngModel)]="copyFolderPath" (ngModelChange)="copyParamChanged()" #copyPath="ngModel">
+                       [(ngModel)]="copyFolderPath" (ngModelChange)="onDestinationChanged()" #copyPath="ngModel">
                 <tim-error-message></tim-error-message>
             </div>
             <p i18n>You can optionally enter a regular expression to exclude specific documents or folders from being copied.</p> 
@@ -60,15 +69,35 @@ const COPY_HELP_ADDRESS: string = "/view/tim/TIM-ohjeet#hakemistonkopionti";
             <div class="form-group" timErrorState>
                 <label for="exclude" class="control-label" i18n>Exclude documents/folders that match:</label>
                 <input name="exclude" class="form-control" id="exclude" type="text" autocomplete="off"
-                       [(ngModel)]="copyFolderExclude" (ngModelChange)="copyParamChanged()">
+                       [(ngModel)]="copyFolderExclude" (ngModelChange)="onExcludeChanged()">
                 <tim-error-message></tim-error-message>
             </div>
             <div class="form-group">
-                <button (click)="copyFolderPreview(copyFolderPath, copyFolderExclude)" class="timButton"
-                        [disabled]="copyFolderPath == currentItem.path || copyPath.invalid"
-                        *ngIf="copyingFolder == 'notcopying'" i18n>Copy preview...
+                <button (click)="zipFolderPreview(copyFolderPath, copyFolderExclude)" class="timButton"
+                        [disabled]="copyPath.invalid"
+                        *ngIf="copyFolderPath == currentItem.path && copyingFolder == 'notcopying'" i18n>
+                    Zip preview...
                 </button>
-            </div>
+                <button (click)="copyFolderPreview(copyFolderPath, copyFolderExclude)" class="timButton"
+                        [disabled]="copyPath.invalid"
+                        *ngIf="copyFolderPath != currentItem.path && copyingFolder == 'notcopying'" i18n>
+                    Copy preview...
+                </button>&nbsp;
+                <button (click)="zipFolder(copyFolderPath, copyFolderExclude)" class="timButton"
+                        *ngIf="copyingFolder == 'notcopying'" i18n>Zip folder
+                </button>
+                <label style="margin-left: 1em;"  i18n-title
+                    title="When enabled, the generated URL includes autozip=1 and starts ZIP download automatically when the page opens."
+                >
+                <input  style="margin-right: 0.5em;"
+                    type="checkbox"
+                    name="autozip"
+                    [(ngModel)]="autoZip"
+                    (ngModelChange)="updateUrlFromState()"
+                >
+                <span i18n>Autozip link</span>
+                </label>
+            </div> 
             <div class="panel panel-default" *ngIf="previewLength > 0">
                 <div class="panel-heading" i18n>Exclude folder or document items</div>
                     <div class="panel-body">
@@ -134,10 +163,12 @@ export class CopyFolderComponent implements OnInit {
     copyFolderExclude: string;
     newFolder?: IFolder;
     copyOptions: CopyOptions = {...DEFAULT_COPY_OPTIONS};
+    zipOptions: ZipOptions = {...DEFAULT_ZIP_OPTIONS};
     copyErrors?: string[];
     sourcePath?: string;
     excludedItems: Set<string>;
     copyHelp: string = COPY_HELP_ADDRESS;
+    autoZip = false;
 
     constructor(private http: HttpClient) {
         this.copyingFolder = "notcopying";
@@ -157,33 +188,197 @@ export class CopyFolderComponent implements OnInit {
             this.copyFolderPath = this.currentItem.path;
         }
         if (this.copyFrom) {
+            // NOTE: fetchItemBasicInfo is not awaited here to avoid TS1308
+            // The data will be available after the promise resolves
             this.fetchItemBasicInfo(this.copyFrom);
+        }
+        this.applyStateFromUrl();
+    }
+
+    onDestinationChanged() {
+        this.copyPreviewList = undefined;
+        this.destExists = undefined;
+        this.copyErrors = undefined;
+        this.updateUrlFromState();
+    }
+
+    private previewDebounce?: number;
+
+    onExcludeChanged() {
+        this.copyErrors = undefined;
+        this.updateUrlFromState();
+
+        if (this.copyingFolder !== "notcopying") {
+            return;
+        }
+
+        if (this.previewDebounce) {
+            window.clearTimeout(this.previewDebounce);
+        }
+
+        this.previewDebounce = window.setTimeout(() => {
+            void this.previewFolder(
+                this.copyFolderPath,
+                this.copyFolderExclude
+            );
+        }, 250);
+    }
+
+    private scrollToPreviewPanel() {
+        setTimeout(() => {
+            document
+                .getElementById("copy-top")
+                ?.scrollIntoView({behavior: "smooth", block: "start"});
+        }, 0);
+    }
+
+    private applyStateFromUrl() {
+        const p = new URLSearchParams(window.location.search);
+        const destination = p.get("destination");
+        const excludeRe = p.get("excludeRe");
+        const autozip = p.get("autozip") === "1";
+
+        if (destination) {
+            this.copyFolderPath = destination;
+        }
+        if (excludeRe !== null) {
+            this.copyFolderExclude = excludeRe;
+        }
+
+        const base = `${this.currentItem.path}/`;
+        const raw = p.get("excludeItems") ?? "";
+        const items = raw ? raw.split(";") : [];
+
+        this.excludedItems = new Set(
+            items.map((x) =>
+                x.startsWith(this.currentItem.path) ? x : `${base}${x}`
+            )
+        );
+
+        this.autoZip = autozip;
+
+        if (this.autoZip) {
+            void this.zipFolder(this.copyFolderPath, this.copyFolderExclude);
+        }
+
+        const shouldOpenPreview =
+            p.get("preview") === "1" ||
+            excludeRe !== null ||
+            items.length > 0 ||
+            !!destination;
+
+        if (shouldOpenPreview) {
+            if (this.copyFolderPath === this.currentItem.path) {
+                void this.zipFolderPreview(
+                    this.copyFolderPath,
+                    this.copyFolderExclude
+                ).then(() => {
+                    this.scrollToPreviewPanel();
+                });
+            } else {
+                void this.copyFolderPreview(
+                    this.copyFolderPath,
+                    this.copyFolderExclude
+                ).then(() => {
+                    this.scrollToPreviewPanel();
+                });
+            }
         }
     }
 
-    private async fetchItemBasicInfo(itemPath: string) {
-        const r = await toPromise(
+    updateUrlFromState() {
+        const p = new URLSearchParams(window.location.search);
+
+        if (
+            this.copyFolderPath &&
+            this.copyFolderPath !== this.currentItem.path
+        ) {
+            p.set("destination", this.copyFolderPath);
+        } else {
+            p.delete("destination");
+        }
+
+        if (this.copyFolderExclude.trim().length > 0) {
+            p.set("excludeRe", this.copyFolderExclude);
+        } else {
+            p.delete("excludeRe");
+        }
+
+        // Encode item safely, but keep "/" readable.
+        p.delete("excludeItems");
+
+        const qsBase = p.toString();
+        const base = `${this.currentItem.path}/`;
+        const prettyItems = [...this.excludedItems]
+            .sort()
+            .map((item) =>
+                item.startsWith(base) ? item.substring(base.length) : item
+            )
+            .map((s) => encodeURIComponent(s).replace(/%2F/g, "/"))
+            .join(";");
+
+        const qs = [qsBase, prettyItems ? `excludeItems=${prettyItems}` : ""]
+            .filter((x) => x.length > 0)
+            .join("&");
+
+        history.replaceState(
+            null,
+            "",
+            qs ? `${window.location.pathname}?${qs}` : window.location.pathname
+        );
+    }
+
+    async previewFolder(path: string, exclude: string) {
+        if (path === this.currentItem.path) {
+            await this.zipFolderPreview(path, exclude);
+        } else {
+            await this.copyFolderPreview(path, exclude);
+        }
+    }
+
+    // fetchItemBasicInfo called from ngOnInit without await (avoids TS1308)
+    // Returns void intentionally - caller must handle async result
+    fetchItemBasicInfo(itemPath: string) {
+        toPromise<
+            {id: number; location: string; short_name: string},
+            AngularError
+        >(
             this.http.get<{id: number; location: string; short_name: string}>(
                 `/itemInfo/${itemPath}`
             )
-        );
-        if (!r.ok) {
-            return;
-        } else {
-            this.currentItem = {
-                id: r.result.id,
-                name: r.result.short_name,
-                path: r.result.location,
-            };
-            this.sourcePath =
-                this.currentItem?.path + "/" + this.currentItem?.name;
-        }
+        )
+            .then(
+                (
+                    result: Result<
+                        {id: number; location: string; short_name: string},
+                        AngularError
+                    >
+                ) => {
+                    if (!result.ok) {
+                        return;
+                    }
+                    this.currentItem = {
+                        id: result.result.id,
+                        name: result.result.short_name,
+                        path: result.result.location,
+                    };
+                    this.sourcePath =
+                        this.currentItem?.path + "/" + this.currentItem?.name;
+                }
+            )
+            .catch((err) => {
+                console.error("Failed to fetch item basic info:", err);
+            });
     }
 
+    // These async methods use await properly within async functions
     async copyFolderPreview(path: string, exclude: string) {
         this.copyingFolder = "notcopying";
 
-        const r = await toPromise(
+        const result = await toPromise<
+            {preview: PreviewList; dest_exists: boolean},
+            AngularError
+        >(
             this.http.post<{preview: PreviewList; dest_exists: boolean}>(
                 `/copy/${this.currentItem.id}/preview`,
                 {
@@ -192,12 +387,14 @@ export class CopyFolderComponent implements OnInit {
                 }
             )
         );
-        if (r.ok) {
-            this.copyPreviewList = r.result.preview;
-            this.destExists = r.result.dest_exists;
-        } else {
-            await showMessageDialog(r.result.error.error);
+
+        if (!result.ok) {
+            await showMessageDialog(result.result.error.error);
+            return;
         }
+
+        this.copyPreviewList = result.result.preview;
+        this.destExists = result.result.dest_exists;
     }
 
     async copyFolder(path: string, exclude: string) {
@@ -206,7 +403,11 @@ export class CopyFolderComponent implements OnInit {
             this.excludedItems,
             exclude
         );
-        const r = await toPromise(
+
+        const result = await toPromise<
+            {new_folder?: IFolder; errors: string[]},
+            AngularError
+        >(
             this.http.post<{new_folder?: IFolder; errors: string[]}>(
                 `/copy/${this.currentItem.id}`,
                 {
@@ -216,30 +417,90 @@ export class CopyFolderComponent implements OnInit {
                 }
             )
         );
-        if (r.ok && r.result.errors.length == 0) {
+
+        if (result.ok && result.result.errors.length == 0) {
             this.copyingFolder = "finished";
             this.copyPreviewList = undefined;
             this.destExists = undefined;
-            this.newFolder = r.result.new_folder;
+            this.newFolder = result.result.new_folder;
         } else {
             this.copyingFolder = "notcopying";
-            if (!r.ok) {
-                await showMessageDialog(r.result.error.error);
+            if (!result.ok) {
+                await showMessageDialog(result.result.error.error);
             } else {
                 if (!this.copyOptions.stop_on_errors) {
                     this.copyingFolder = "finished";
-                    this.newFolder = r.result.new_folder;
+                    this.newFolder = result.result.new_folder;
                 }
-                this.copyErrors = r.result.errors;
+                this.copyErrors = result.result.errors;
             }
         }
     }
 
-    copyParamChanged() {
-        this.copyPreviewList = undefined;
-        this.destExists = undefined;
-        this.copyErrors = undefined;
-        this.excludedItems.clear();
+    async zipFolderPreview(path: string, exclude: string) {
+        this.copyingFolder = "notcopying";
+
+        const result = await toPromise<
+            {preview: PreviewList; dest_exists: boolean},
+            AngularError
+        >(
+            this.http.post<{preview: PreviewList; dest_exists: boolean}>(
+                `/zip/${this.currentItem.id}/preview`,
+                {
+                    destination: path,
+                    exclude: exclude,
+                }
+            )
+        );
+
+        if (!result.ok) {
+            await showMessageDialog(result.result.error.error);
+            return;
+        }
+
+        this.copyPreviewList = result.result.preview;
+        this.destExists = result.result.dest_exists;
+    }
+
+    async zipFolder(path: string, exclude: string) {
+        this.copyingFolder = "copying";
+
+        const excludingRe = this.makeRegularExpressionFromSet(
+            this.excludedItems,
+            exclude
+        );
+
+        const r = await toPromise<Blob, AngularError>(
+            this.http.post(
+                `/zip/${this.currentItem.id}`,
+                {
+                    destination: path,
+                    exclude: excludingRe,
+                },
+                {responseType: "blob"}
+            )
+        );
+
+        this.copyingFolder = "notcopying";
+
+        if (r.ok && r.result.size > 0) {
+            const url = window.URL.createObjectURL(r.result);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = `${this.currentItem.name}.zip`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            window.URL.revokeObjectURL(url);
+        } else if (r.ok) {
+            await showMessageDialog(
+                "Folder zipped successfully, but no file content was returned."
+            );
+        } else {
+            await showMessageDialog(
+                "Failed to zip folder: " + r.result.error.error
+            );
+        }
     }
 
     private getSubFolders(path: string) {
@@ -266,12 +527,17 @@ export class CopyFolderComponent implements OnInit {
         } else {
             this.excludedItems.add(path);
             // Any items that are children of this item are also excluded
+            const childPrefix = `${path}/`;
             this.copyPreviewList?.forEach((previewItem) => {
-                if (previewItem.from.startsWith(path)) {
+                if (
+                    previewItem.from === path ||
+                    previewItem.from.startsWith(childPrefix)
+                ) {
                     this.excludedItems.add(previewItem.from);
                 }
             });
         }
+        this.updateUrlFromState();
     }
 
     isSelected(item: {from: string; to: string}) {
@@ -291,6 +557,7 @@ export class CopyFolderComponent implements OnInit {
         } else {
             this.excludedItems.clear();
         }
+        this.updateUrlFromState();
     }
 
     makeRegularExpressionFromSet(names: Set<string>, expression: string) {

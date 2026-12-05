@@ -2,15 +2,18 @@
 
 import random
 import re
+import zipfile
+import os
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
 from re import Pattern
 from typing import Generator
+from io import BytesIO
 from urllib.parse import urlparse, parse_qsl, urlencode, urlunparse
 
 from flask import redirect
-from flask import render_template, Response
+from flask import render_template, Response, send_file
 from flask import request
 from isodate import Duration
 from sqlalchemy import inspect, select
@@ -1174,6 +1177,146 @@ def copy_folder_preview(
             "dest_exists": Folder.find_by_path(dest) is not None,
         }
     )
+
+
+@manage_page.post("/zip/<int:folder_id>/preview")
+def zip_folder_preview(
+    folder_id: int, destination: str = "", exclude: str | None = None
+) -> Response:
+    """Build preview rows for ZIP export using destination and exclude filters.
+
+    :param folder_id: Source folder id.
+    :param destination: Optional destination path for copy-style preview.
+    :param exclude: Exclude regex pattern.
+    :return: JSON response with preview rows.
+    """
+    f = get_folder_or_abort(folder_id)
+    verify_manage_access(f, message=f"Missing manage access to folder {f.path}")
+    compiled = get_pattern(exclude)
+
+    preview_list = []
+    for i in enum_items(f, compiled):
+        rel = i.get_relative_path(f.path)
+        if destination and destination != f.path:
+            to_path = join_location(destination, rel)
+        else:
+            to_path = f"zip: {f.short_name}/{rel}"
+        preview_list.append({"from": i.path, "to": to_path})
+
+    return json_response({"preview": preview_list, "dest_exists": False})
+
+
+@manage_page.post("/zip/<int:folder_id>")
+def zip_folder(
+    folder_id: int, destination: str = "", exclude: str | None = None
+) -> Response:
+    """Create a ZIP archive from a folder using exclude filtering.
+
+    :param folder_id: Source folder id.
+    :param destination: Optional destination path (reserved for parity with preview).
+    :param exclude: Exclude regex pattern.
+    :return: ZIP file response as attachment.
+    """
+    f = get_folder_or_abort(folder_id)
+    verify_manage_access(f, message=f"Missing manage access to folder {f.path}")
+    compiled = get_pattern(exclude)
+
+    memory_file = BytesIO()
+    with zipfile.ZipFile(memory_file, "w", zipfile.ZIP_DEFLATED) as zf:
+        add_folder_to_zip(zf, f, compiled)
+
+    memory_file.seek(0)
+    return send_file(
+        memory_file,
+        mimetype="application/zip",
+        as_attachment=True,
+        download_name=f"{f.short_name}.zip",
+    )
+
+
+def get_doc_content_text(doc: DocInfo) -> str:
+    """Return document content in the same format as manage editor fulltext.
+
+    :param doc: Document entry to export.
+    :return: Markdown content with paragraph metadata/ids.
+    """
+    return doc.document.export_markdown()
+
+
+def add_folder_to_zip(
+    zf: zipfile.ZipFile,
+    folder: Folder,
+    exclude_re: Pattern[str],
+    base_path: str = "",
+) -> None:
+    """Add folder contents recursively to ZIP while preserving folder structure.
+
+    :param zf: Open ZIP file handle.
+    :param folder: Folder to export.
+    :param exclude_re: Compiled regex for excluded item paths.
+    :param base_path: Parent path inside ZIP for current recursion level.
+    :return: None
+    """
+    import posixpath
+
+    current_path = (
+        posixpath.join(base_path, folder.short_name) if base_path else folder.short_name
+    )
+    zf.writestr(f"{current_path}/", b"")
+
+    for doc in folder.get_all_documents(include_subdirs=False):
+        if exclude_re.search(doc.path):
+            continue
+        zip_path = posixpath.join(current_path, doc.short_name)
+        try:
+            content_text = get_doc_content_text(doc)
+            data = content_text.encode("utf-8") if content_text else b""
+            zf.writestr(zip_path, data)
+        except Exception as e:
+            log_info(f"ZIP: failed to add document {doc.path}: {e}")
+
+    for subfolder in folder.get_all_folders():
+        if exclude_re.search(subfolder.path):
+            continue
+        add_folder_to_zip(zf, subfolder, exclude_re, current_path)
+
+
+@manage_page.post("/unzip")
+def unzip_folder() -> Response:
+    """Extract a zip file to a destination folder.
+
+    Expected form data:
+    - zip_file: The zip file to extract
+    - destination: The destination folder path
+
+    When extracted in another TIM instance, the folder structure and documents
+    can be recreated using the manage import functionality.
+    """
+    if "zip_file" not in request.files:
+        return json_response({"error": "No zip file provided"}, status=400)
+
+    zip_file = request.files["zip_file"]
+    destination = request.form.get("destination", "")
+
+    if not zip_file or zip_file.filename == "":
+        return json_response({"error": "No zip file provided"}, status=400)
+
+    # Read the zip file contents
+    zip_data = zip_file.read()
+
+    # Extract to destination
+    import io as io_module
+
+    # Create destination folder if it doesn't exist
+    dest_path = destination.strip("/")
+    if dest_path:
+        os.makedirs(dest_path, exist_ok=True)
+
+    # Extract zip - this will create the folder structure and files
+    with zipfile.ZipFile(io_module.BytesIO(zip_data), "r") as zf:
+        zf.extractall(path=dest_path if dest_path else ".")
+
+    return ok_response()
 
 
 def enum_items(folder: Folder, exclude_re: Pattern) -> Generator[Item, None, None]:
