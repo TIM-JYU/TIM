@@ -1,6 +1,5 @@
 """Routes for manage view."""
 
-import random
 import re
 import zipfile
 import os
@@ -1164,7 +1163,8 @@ def copy_folder_preview(
 ) -> Response:
     f, dest, compiled = get_copy_folder_params(folder_id, destination, exclude)
     preview_list = []
-    for i in enum_items(f, compiled):
+    u = get_current_user_object()
+    for i in collect_visible_copyable_items(f, compiled, u):
         preview_list.append(
             {
                 "to": join_location(dest, i.get_relative_path(f.path)),
@@ -1195,12 +1195,13 @@ def zip_folder_preview(
     compiled = get_pattern(exclude)
 
     preview_list = []
-    for i in enum_items(f, compiled):
+    u = get_current_user_object()
+    for i in collect_visible_copyable_items(f, compiled, u):
         rel = i.get_relative_path(f.path)
         if destination and destination != f.path:
             to_path = join_location(destination, rel)
         else:
-            to_path = f"zip: {f.short_name}/{rel}"
+            to_path = f"zip: {rel}"
         preview_list.append({"from": i.path, "to": to_path})
 
     return json_response({"preview": preview_list, "dest_exists": False})
@@ -1223,7 +1224,7 @@ def zip_folder(
 
     memory_file = BytesIO()
     with zipfile.ZipFile(memory_file, "w", zipfile.ZIP_DEFLATED) as zf:
-        add_folder_to_zip(zf, f, compiled)
+        add_folder_to_zip(zf, f, compiled, get_current_user_object())
 
     memory_file.seek(0)
     return send_file(
@@ -1247,6 +1248,7 @@ def add_folder_to_zip(
     zf: zipfile.ZipFile,
     folder: Folder,
     exclude_re: Pattern[str],
+    user: User,
     base_path: str = "",
 ) -> None:
     """Add folder contents recursively to ZIP while preserving folder structure.
@@ -1254,20 +1256,23 @@ def add_folder_to_zip(
     :param zf: Open ZIP file handle.
     :param folder: Folder to export.
     :param exclude_re: Compiled regex for excluded item paths.
+    :param user: User performing the export (for access checks).
     :param base_path: Parent path inside ZIP for current recursion level.
     :return: None
     """
     import posixpath
 
-    current_path = (
-        posixpath.join(base_path, folder.short_name) if base_path else folder.short_name
-    )
-    zf.writestr(f"{current_path}/", b"")
+    if base_path:
+        zf.writestr(f"{base_path}/", b"")
 
     for doc in folder.get_all_documents(include_subdirs=False):
         if exclude_re.search(doc.path):
             continue
-        zip_path = posixpath.join(current_path, doc.short_name)
+        if not user.has_copy_access(doc):
+            continue
+        zip_path = (
+            posixpath.join(base_path, doc.short_name) if base_path else doc.short_name
+        )
         try:
             content_text = get_doc_content_text(doc)
             data = content_text.encode("utf-8") if content_text else b""
@@ -1278,7 +1283,14 @@ def add_folder_to_zip(
     for subfolder in folder.get_all_folders():
         if exclude_re.search(subfolder.path):
             continue
-        add_folder_to_zip(zf, subfolder, exclude_re, current_path)
+        if not user.has_view_access(subfolder):
+            continue
+        sub_path = (
+            posixpath.join(base_path, subfolder.short_name)
+            if base_path
+            else subfolder.short_name
+        )
+        add_folder_to_zip(zf, subfolder, exclude_re, user, sub_path)
 
 
 @manage_page.post("/unzip")
@@ -1319,14 +1331,46 @@ def unzip_folder() -> Response:
     return ok_response()
 
 
-def enum_items(folder: Folder, exclude_re: Pattern) -> Generator[Item, None, None]:
+def enum_items(
+    folder: Folder, exclude_re: Pattern[str], user: User
+) -> Generator[Item, None, None]:
     for d in folder.get_all_documents(include_subdirs=False):
-        if not exclude_re.search(d.path):
-            yield d
+        if exclude_re.search(d.path):
+            continue
+        if not user.has_copy_access(d):
+            continue
+        yield d
+
     for f in folder.get_all_folders():
-        if not exclude_re.search(f.path):
-            yield f
-            yield from enum_items(f, exclude_re)
+        if exclude_re.search(f.path):
+            continue
+        if not user.has_view_access(f):
+            continue
+        yield f
+        yield from enum_items(f, exclude_re, user)
+
+
+def collect_visible_copyable_items(
+    folder: Folder, exclude_re: Pattern[str], user: User
+) -> list[Item]:
+    items: list[Item] = []
+
+    for d in folder.get_all_documents(include_subdirs=False):
+        if exclude_re.search(d.path):
+            continue
+        if not user.has_copy_access(d):
+            continue
+        items.append(d)
+
+    for f in folder.get_all_folders():
+        if exclude_re.search(f.path):
+            continue
+        if not user.has_view_access(f):
+            continue
+        items.append(f)
+        items.extend(collect_visible_copyable_items(f, exclude_re, user))
+
+    return items
 
 
 def copy_folder(
@@ -1349,7 +1393,8 @@ def copy_folder(
         if exclude_re.search(doc.path):
             return False
         if not user_who_copies.has_copy_access(doc):
-            raise AccessDenied(f"Missing copy access to document {doc.path}")
+            # raise AccessDenied(f"Missing copy access to document {doc.path}")
+            return False
         nd_path = join_location(folder_to.path, doc.short_name)
         if DocEntry.find_by_path(nd_path):
             raise AccessDenied(f"Document already exists at path {nd_path}")
@@ -1398,8 +1443,11 @@ def copy_folder(
         db.session.flush()
         if not user_who_copies.can_write_to_folder(f_to):
             raise AccessDenied(f"Missing edit access to folder {f_to.path}")
-        if not user_who_copies.has_copy_access(f_from):
-            raise AccessDenied(f"Missing copy access to folder {f_from.path}")
+        if not user_who_copies.has_view_access(f_from):
+            # This used to be “copy,” but is now “view,” because users can
+            # manually copy a document from a view-only folder if the document
+            # itself allows copying.
+            raise AccessDenied(f"Missing view access to folder {f_from.path}")
 
         for d in f_from.get_all_documents(include_subdirs=False):
             if is_some_default_right_document(d):
@@ -1414,6 +1462,8 @@ def copy_folder(
 
         for f in f_from.get_all_folders():
             if exclude_re.search(f.path):
+                continue
+            if not user_who_copies.has_view_access(f):
                 continue
             nf_path = join_location(f_to.path, f.short_name)
             nf = Folder.find_by_path(nf_path)
