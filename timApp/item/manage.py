@@ -1,22 +1,23 @@
 """Routes for manage view."""
 
+import json
 import re
+import struct
 import zipfile
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from re import Pattern
-from typing import Generator
 from io import BytesIO
-from urllib.parse import urlparse, parse_qsl, urlencode, urlunparse
+from urllib.parse import urlparse, parse_qsl, urlencode
 
 from flask import redirect
 from flask import render_template, Response, send_file
 from flask import request
 from isodate import Duration
-from sqlalchemy import inspect, select
-from sqlalchemy.orm.state import InstanceState
+from sqlalchemy import select
 
 from timApp.auth.accesshelper import (
     verify_manage_access,
@@ -27,7 +28,6 @@ from timApp.auth.accesshelper import (
     get_doc_or_abort,
     get_item_or_abort,
     get_folder_or_abort,
-    verify_copy_access,
     AccessDenied,
     get_single_view_access,
     has_edit_access,
@@ -93,6 +93,7 @@ from timApp.util.utils import (
     get_current_time,
     cached_property,
     seq_to_str,
+    local_timezone,
 )
 from timApp.velp.velp import delete_velp_group, DEFAULT_PERSONAL_VELP_GROUP_NAME
 from timApp.velp.velp_models import VelpGroup
@@ -103,6 +104,8 @@ from timApp.velp.velpgroups import (
 manage_page = TypedBlueprint(
     "manage_page", __name__, url_prefix=""
 )  # TODO: Better URL prefix.
+
+ZIP_METADATA_NAME = ".tim-metadata.json"
 
 
 @manage_page.get("/manage/<path:path>")
@@ -120,17 +123,21 @@ def manage(path: str) -> Response | str:
 
     verify_view_access(item)
 
-    is_folder = isinstance(item, Folder)
-    if not is_folder and has_edit_access(item):
-        item.serialize_content = True
-        item.changelog_length = get_option(request, "history", 100)
+    if isinstance(item, Folder):
+        translations = None
+    else:
+        if has_edit_access(item):
+            item.serialize_content = True
+            item.changelog_length = get_option(request, "history", 100)
+        item.serialization_route = "manage"
+        translations = item.translations
 
-    item.metadata.info["route"] = "manage"
     # For the result going to browser, see DocInfo toJson()
+    # noinspection unresolved-references
     return render_template(
         "manage.jinja2",
         route="manage",
-        translations=item.translations if not is_folder else None,
+        translations=translations,
         item=item,
         js=["angular-ui-grid"],
         jsMods=get_grid_modules(),
@@ -336,9 +343,9 @@ def parse_hours_minutes(value: str | int | float) -> tuple[int, int]:
 
 @manage_page.get("/permissions/add/<int:doc_id>/<username>")
 def add_permission_basic(
-    doc_id: int, username: str, type: str, duration: str
+    doc_id: int, username: str, vtype: str, duration: str
 ) -> Response:
-    if type != "view":
+    if vtype != "view":
         raise RouteException("Only 'view' is allowed to prevent misuse")
 
     i = get_item_or_abort(doc_id)
@@ -373,14 +380,10 @@ def add_permission_basic(
     res_message = ""
     if accs:
         a = accs[0]
-        states: list[InstanceState] = [inspect(a) for a in accs]
-        transient, pending, modified = (
-            any(s.transient for s in states),
-            any(s.pending for s in states),
-            any(s.modified for s in states),
-        )
+        is_new = any(access in db.session.new for access in accs)
+        modified = any(db.session.is_modified(access) for access in accs)
 
-        if transient or pending:
+        if is_new:
             log_right(f"added {a.info_str} for {username} in {i.path}")
             res_message = "Added right"
         elif modified:
@@ -417,7 +420,7 @@ def add_permission(m: PermissionSingleEditModel):
     return permission_response(m)
 
 
-def permission_response(m: PermissionEditModel):
+def permission_response(m: PermissionEditModelBase):
     return json_response({"not_exist": m.nonexistent_groups})
 
 
@@ -443,11 +446,10 @@ def get_group_and_doc(doc_id: int, username: str) -> tuple[UserGroup, DocInfo]:
 def raise_or_redirect(message: str, redir: str | None = None) -> Response:
     if not redir:
         raise RouteException(message)
-    url = list(urlparse(redir))
-    query = dict(parse_qsl(url[4]))
-    query |= {"error": message}
-    url[4] = urlencode(query)
-    return safe_redirect(urlunparse(url))
+    url = urlparse(redir)
+    query = dict(parse_qsl(url.query))
+    query["error"] = message
+    return safe_redirect(url._replace(query=urlencode(query)).geturl())
 
 
 def is_velp_group_in_document(vg: VelpGroup, d: DocInfo) -> bool:
@@ -611,7 +613,7 @@ def edit_permissions(m: PermissionMassEditModel) -> Response:
     nonexistent = set(m.groups) - {g.name for g in groups}
     if nonexistent:
         raise RouteException(f"Non-existent groups: {nonexistent}")
-    items: list[ItemOrBlock] = (
+    items: Sequence[ItemOrBlock] = (
         run_sql(
             select(Block)
             .filter(
@@ -662,7 +664,7 @@ def edit_permissions(m: PermissionMassEditModel) -> Response:
 
 
 def add_perm(
-    p: PermissionEditModel,
+    p: PermissionEditModel | PermissionSingleEditModel,
     item: ItemBase | Block,
     replace_active_duration: (
         bool | ReplaceAccessAction
@@ -675,24 +677,23 @@ def add_perm(
     accs = []
 
     doc = item.docentries[0] if isinstance(item, Block) and item.docentries else item
-    docs: list[DocInfo | Block] = []
+    docs: list[ItemOrBlock] = []
     if isinstance(doc, DocInfo) and p.edit_translation_perms:
         docs.extend(doc.translations)
     else:
         docs.append(doc)
 
-    if p.edit_velp_group_perms:
-        if isinstance(item, DocInfo):
-            vgs = get_groups_from_document_table(item.id, None)
-            for vg in vgs:
-                # Don't add permissions to users' personal velp groups,
-                # only add perms to document velp groups in the path:
-                # [doc_folder]/velp-groups/[doc-name]/[velp_group]
-                if (
-                    not vg.name == DEFAULT_PERSONAL_VELP_GROUP_NAME
-                    and is_velp_group_in_document(vg, doc)
-                ):
-                    docs.append(vg.block)
+    if p.edit_velp_group_perms and isinstance(doc, DocInfo):
+        vgs = get_groups_from_document_table(doc.id, None)
+        for vg in vgs:
+            # Don't add permissions to users' personal velp groups,
+            # only add perms to document velp groups in the path:
+            # [doc_folder]/velp-groups/[doc-name]/[velp_group]
+            if (
+                not vg.name == DEFAULT_PERSONAL_VELP_GROUP_NAME
+                and is_velp_group_in_document(vg, doc)
+            ):
+                docs.append(vg.block)
 
     for d in docs:
         for group in p.group_objects:
@@ -757,14 +758,14 @@ def clear_permissions(m: PermissionClearModel) -> Response:
         clear_doc_permissions(i, m.type)
 
         # Clear permissions from document's velp groups and translations
-        if m.edit_velp_group_perms and isinstance(i, DocInfo | DocEntry):
+        if m.edit_velp_group_perms and isinstance(i, DocInfo):
             vgs = get_groups_from_document_table(i.id, None)
             for vg in vgs:
                 # Only clear perms from velp groups attached to the document
                 if is_velp_group_in_document(vg, i):
                     clear_doc_permissions(vg, m.type)
 
-        if m.edit_translation_perms:
+        if m.edit_translation_perms and isinstance(i, DocInfo):
             for tr in i.translations:
                 clear_doc_permissions(tr, m.type)
 
@@ -772,10 +773,13 @@ def clear_permissions(m: PermissionClearModel) -> Response:
     return ok_response()
 
 
-def clear_doc_permissions(doc: DocInfo | DocEntry, a: AccessType) -> None:
-    doc.block.accesses = {
+def clear_doc_permissions(doc: DocInfo | Folder | VelpGroup, a: AccessType) -> None:
+    block = doc.block
+    if block is None:
+        raise RouteException(f"Cannot clear permissions for item without a block.")
+    block.accesses = {
         (ugid, permtype): v
-        for (ugid, permtype), v in doc.block.accesses.items()
+        for (ugid, permtype), v in block.accesses.items()
         if permtype != a.value
     }
 
@@ -822,7 +826,7 @@ def self_expire_permission(id: int, set_field: str | None = None) -> Response:
 
 def remove_perm(
     group: UserGroup,
-    b: Block,
+    b: ItemOrBlock,
     t: AccessType,
     process_translations: bool = True,
     process_velp_groups: bool = True,
@@ -839,18 +843,18 @@ def remove_perm(
     :return: List of removed permissions.
     """
 
-    item = b.docentries[0] if (isinstance(b, Block) and b.docentries) else b
-    items: list[Block] = (
-        item.translations
-        if (isinstance(item, DocInfo) and process_translations)
-        else [item]
-    )
+    item = b.docentries[0] if isinstance(b, Block) and b.docentries else b
+    items: list[ItemOrBlock] = []
+    if isinstance(item, DocInfo) and process_translations:
+        items.extend(item.translations)
+    else:
+        items.append(item)
 
-    if process_velp_groups and b.docentries:
-        vgs = get_groups_from_document_table(b.docentries[0].id, None)
+    if process_velp_groups and isinstance(item, DocInfo):
+        vgs = get_groups_from_document_table(item.id, None)
         for vg in vgs:
             # Remove perms only from velp groups attached to the document
-            if isinstance(b, DocInfo) and is_velp_group_in_document(vg, b):
+            if is_velp_group_in_document(vg, item):
                 items.append(vg.block)
 
     removed_perms = []
@@ -905,6 +909,8 @@ def change_alias(alias: str, new_name: str, public: bool = True) -> Response:
 
     if alias != new_alias:
         dst_f = Folder.find_first_existing(new_alias)
+        if dst_f is None:
+            raise NotExist("The destination folder does not exist.")
         if not get_current_user_object().can_write_to_folder(dst_f):
             raise AccessDenied(
                 "You don't have permission to write to the destination folder."
@@ -913,6 +919,8 @@ def change_alias(alias: str, new_name: str, public: bool = True) -> Response:
             new_alias, BlockType.Document, get_current_user_group_object()
         )
 
+    if not isinstance(doc, DocEntry):
+        raise NotExist("The document alias does not exist.")
     doc.name = new_alias
     doc.public = public
     if all(not a.public for a in doc.aliases):
@@ -937,6 +945,8 @@ def remove_alias(alias: str) -> Response:
         raise AccessDenied("You can't delete the only name the document has.")
 
     f = Folder.find_first_existing(alias)
+    if f is None:
+        raise NotExist("The destination folder does not exist.")
     if not get_current_user_object().can_write_to_folder(f):
         raise AccessDenied("You don't have permission to write to that folder.")
 
@@ -1058,7 +1068,7 @@ def del_document(doc_id: int) -> Response:
         if is_velp_group_in_document(vg, d):
             vg.block.accesses.clear()
             # delete velp group and db references
-            delete_velp_group(vg)
+            delete_velp_group(vg.id)
 
     db.session.commit()
     return ok_response()
@@ -1090,7 +1100,7 @@ def change_title(item_id: int, new_title: str) -> Response:
 
 def get_copy_folder_params(folder_id: int, dest: str, exclude: str | None):
     f = get_folder_or_abort(folder_id)
-    verify_copy_access(f, message=f"Missing copy access to folder {f.path}")
+    verify_view_access(f, message=f"Missing view access to folder {f.path}")
     compiled = get_pattern(exclude)
     if path_includes(dest, f.path):
         raise AccessDenied("Cannot copy folder inside of itself.")
@@ -1208,13 +1218,14 @@ def zip_folder_preview(
 
 
 @manage_page.post("/zip/<int:folder_id>")
-def zip_folder(
-    folder_id: int, destination: str = "", exclude: str | None = None
-) -> Response:
+def zip_folder(folder_id: int, exclude: str | None = None) -> Response:
     """Create a ZIP archive from a folder using exclude filtering.
 
+    The versioned metadata file describes the exported root as path "" and
+    other items by their relative paths. Rights are null when unavailable.
+    Durations are stored as integer microseconds; dates use ISO 8601.
+
     :param folder_id: Source folder id.
-    :param destination: Optional destination path (reserved for parity with preview).
     :param exclude: Exclude regex pattern.
     :return: ZIP file response as attachment.
     """
@@ -1224,7 +1235,13 @@ def zip_folder(
 
     memory_file = BytesIO()
     with zipfile.ZipFile(memory_file, "w", zipfile.ZIP_DEFLATED) as zf:
-        add_folder_to_zip(zf, f, compiled, get_current_user_object())
+        user = get_current_user_object()
+        metadata_items = [zip_item_rights(f, "", user)]
+        add_folder_to_zip(zf, f, compiled, user, metadata_items)
+        metadata = {"version": 1, "items": metadata_items}
+        zf.writestr(
+            ZIP_METADATA_NAME, json.dumps(metadata, ensure_ascii=False, indent=2)
+        )
 
     memory_file.seek(0)
     return send_file(
@@ -1244,11 +1261,95 @@ def get_doc_content_text(doc: DocInfo) -> str:
     return doc.document.export_markdown()
 
 
+def zip_item_info(item: Item, path: str) -> zipfile.ZipInfo:
+    """Create a ZIP entry with the item's modification time.
+
+    :param item: Document or folder to export.
+    :param path: Entry path inside the ZIP archive.
+    :return: ZIP entry metadata.
+    """
+    block = item.block
+    modified = block.modified or block.created
+    if modified.tzinfo is None:
+        modified = modified.replace(tzinfo=timezone.utc)
+    local_time = modified.astimezone(local_timezone)
+    if local_time.year < 1980:
+        date_time = (1980, 1, 1, 0, 0, 0)
+    elif local_time.year > 2107:
+        date_time = (2107, 12, 31, 23, 59, 58)
+    else:
+        date_time = (
+            local_time.year,
+            local_time.month,
+            local_time.day,
+            local_time.hour,
+            local_time.minute,
+            local_time.second,
+        )
+    info = zipfile.ZipInfo(path, date_time)
+    info.compress_type = zipfile.ZIP_DEFLATED
+    if path.endswith("/"):
+        info.external_attr = (0o40775 << 16) | 0x10
+    timestamp = int(modified.timestamp())
+    if 0 <= timestamp <= 0xFFFFFFFF:
+        info.extra = struct.pack("<HHBI", 0x5455, 5, 1, timestamp)
+    return info
+
+
+def zip_item_rights(item: Item, path: str, user: User) -> dict:
+    """Return exported rights for an item, or null if the user cannot manage it."""
+    rights = None
+    if user.has_manage_access(item):
+        rights = []
+        for access in item.block.accesses.values():
+            duration = access.duration
+            rights.append(
+                {
+                    "group": access.usergroup.name,
+                    "type": access.access_type.name,
+                    "accessible_from": (
+                        access.accessible_from.isoformat()
+                        if access.accessible_from is not None
+                        else None
+                    ),
+                    "accessible_to": (
+                        access.accessible_to.isoformat()
+                        if access.accessible_to is not None
+                        else None
+                    ),
+                    "duration_microseconds": (
+                        (duration.days * 86400 + duration.seconds) * 1000000
+                        + duration.microseconds
+                        if duration is not None
+                        else None
+                    ),
+                    "duration_from": (
+                        access.duration_from.isoformat()
+                        if access.duration_from is not None
+                        else None
+                    ),
+                    "duration_to": (
+                        access.duration_to.isoformat()
+                        if access.duration_to is not None
+                        else None
+                    ),
+                    "require_confirm": access.require_confirm,
+                }
+            )
+        rights.sort(key=lambda right: (right["group"], right["type"]))
+    return {
+        "path": path,
+        "type": "folder" if isinstance(item, Folder) else "document",
+        "rights": rights,
+    }
+
+
 def add_folder_to_zip(
     zf: zipfile.ZipFile,
     folder: Folder,
     exclude_re: Pattern[str],
     user: User,
+    metadata_items: list[dict],
     base_path: str = "",
 ) -> None:
     """Add folder contents recursively to ZIP while preserving folder structure.
@@ -1257,13 +1358,15 @@ def add_folder_to_zip(
     :param folder: Folder to export.
     :param exclude_re: Compiled regex for excluded item paths.
     :param user: User performing the export (for access checks).
+    :param metadata_items: Metadata entries for exported items.
     :param base_path: Parent path inside ZIP for current recursion level.
     :return: None
     """
     import posixpath
 
     if base_path:
-        zf.writestr(f"{base_path}/", b"")
+        zf.writestr(zip_item_info(folder, f"{base_path}/"), b"")
+        metadata_items.append(zip_item_rights(folder, base_path, user))
 
     for doc in folder.get_all_documents(include_subdirs=False):
         if exclude_re.search(doc.path):
@@ -1273,12 +1376,11 @@ def add_folder_to_zip(
         zip_path = (
             posixpath.join(base_path, doc.short_name) if base_path else doc.short_name
         )
-        try:
-            content_text = get_doc_content_text(doc)
-            data = content_text.encode("utf-8") if content_text else b""
-            zf.writestr(zip_path, data)
-        except Exception as e:
-            log_info(f"ZIP: failed to add document {doc.path}: {e}")
+        if zip_path == ZIP_METADATA_NAME:
+            raise RouteException(f"ZIP metadata name conflicts with {doc.path}")
+        content_text = get_doc_content_text(doc)
+        zf.writestr(zip_item_info(doc, zip_path), content_text.encode("utf-8"))
+        metadata_items.append(zip_item_rights(doc, zip_path, user))
 
     for subfolder in folder.get_all_folders():
         if exclude_re.search(subfolder.path):
@@ -1290,7 +1392,9 @@ def add_folder_to_zip(
             if base_path
             else subfolder.short_name
         )
-        add_folder_to_zip(zf, subfolder, exclude_re, user, sub_path)
+        if sub_path == ZIP_METADATA_NAME:
+            raise RouteException(f"ZIP metadata name conflicts with {subfolder.path}")
+        add_folder_to_zip(zf, subfolder, exclude_re, user, metadata_items, sub_path)
 
 
 @manage_page.post("/unzip")
@@ -1305,13 +1409,13 @@ def unzip_folder() -> Response:
     can be recreated using the manage import functionality.
     """
     if "zip_file" not in request.files:
-        return json_response({"error": "No zip file provided"}, status=400)
+        return json_response({"error": "No zip file provided"}, status_code=400)
 
     zip_file = request.files["zip_file"]
     destination = request.form.get("destination", "")
 
     if not zip_file or zip_file.filename == "":
-        return json_response({"error": "No zip file provided"}, status=400)
+        return json_response({"error": "No zip file provided"}, status_code=400)
 
     # Read the zip file contents
     zip_data = zip_file.read()
@@ -1329,25 +1433,6 @@ def unzip_folder() -> Response:
         zf.extractall(path=dest_path if dest_path else ".")
 
     return ok_response()
-
-
-def enum_items(
-    folder: Folder, exclude_re: Pattern[str], user: User
-) -> Generator[Item, None, None]:
-    for d in folder.get_all_documents(include_subdirs=False):
-        if exclude_re.search(d.path):
-            continue
-        if not user.has_copy_access(d):
-            continue
-        yield d
-
-    for f in folder.get_all_folders():
-        if exclude_re.search(f.path):
-            continue
-        if not user.has_view_access(f):
-            continue
-        yield f
-        yield from enum_items(f, exclude_re, user)
 
 
 def collect_visible_copyable_items(

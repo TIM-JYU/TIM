@@ -41,6 +41,10 @@ GROUP_PREAMBLE_PATTERN = re.compile(
 class DocInfo(Item):
     """A base class for DocEntry and Translation."""
 
+    serialize_content: bool
+    changelog_length: int
+    serialization_route: str | None
+
     @property
     def path(self) -> str:
         raise NotImplementedError
@@ -433,10 +437,10 @@ class DocInfo(Item):
 
     def to_json(self, **kwargs):
         serialize_content = getattr(self, "serialize_content", False)
-        metadata_info = getattr(getattr(self, "metadata", None), "info", None) or {}
-        if not isinstance(metadata_info, dict):
-            metadata_info = {}
-        add_errors = metadata_info.get("route") == "manage" and serialize_content
+        add_errors = (
+            getattr(self, "serialization_route", None) == "manage"
+            and serialize_content
+        )
 
         result = {**super().to_json(**kwargs), "isFolder": False}
 

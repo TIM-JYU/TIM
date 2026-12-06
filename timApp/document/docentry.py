@@ -107,6 +107,7 @@ class DocEntry(db.Model, DocInfo):
     def find_all_by_id(doc_id: int) -> list[DocEntry]:
         return run_sql(select(DocEntry).filter_by(id=doc_id)).scalars().all()  # type: ignore
 
+    # noinspection PyMethodOverriding
     @staticmethod
     def find_by_id(
         doc_id: int, docentry_load_opts: Sequence[Any] | None = None
@@ -232,6 +233,22 @@ class DocEntry(db.Model, DocInfo):
             except ValueError:
                 return None
         return d
+
+    @staticmethod
+    def try_find_by_path(
+        path: str,
+        fallback_to_id: bool = False,
+        try_translation: bool = True,
+        docentry_load_opts: Any = None,
+    ) -> DocInfo:
+        doc_entry = DocEntry.find_by_path(
+            path=path,
+            fallback_to_id=fallback_to_id,
+            try_translation=try_translation,
+            docentry_load_opts=docentry_load_opts,
+        )
+        assert doc_entry is not None
+        return doc_entry
 
     @staticmethod
     def get_dummy(title: str) -> DocEntry:
