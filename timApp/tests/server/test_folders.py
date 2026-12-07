@@ -237,6 +237,323 @@ class FolderTest(TimRouteTest):
 
 
 class FolderCopyTest(TimRouteTest):
+    def test_import_zip(self):
+        self.login_test1()
+        source_path = self.get_personal_item_path("import-source")
+        dest_path = self.get_personal_item_path("import-dest")
+        source = self.try_create_doc(f"{source_path}/sub/doc", initial_par="source")
+        source.title = "Long document title"
+        test_group = self.test_user_2.get_personal_group()
+        assert test_group is not None
+        grant_access(test_group, source, AccessType.view)
+        source_time = datetime(2021, 1, 2, 10, 11, 13, tzinfo=timezone.utc)
+        source.block.modified = source_time
+        db.session.commit()
+        source_folder = Folder.find_by_path(source_path)
+        assert source_folder is not None
+        archive = self.json_post(f"/zip/{source_folder.id}", {"exclude": ""})
+        assert isinstance(archive, bytes)
+        dest_info = self.create_folder(dest_path)
+        dest_id = dest_info["id"]
+
+        def upload(data: bytes):
+            return self.post(
+                f"/unzip/{dest_id}",
+                data={"file": (BytesIO(data), "test.zip")},
+            )
+
+        result = upload(archive)
+        self.assertEqual([], result["skipped"])
+        self.assertEqual({"sub/", "sub/doc"}, set(result["imported"]))
+        self.assertEqual(["sub"], result["created_folders"])
+        self.assertEqual(["sub/doc"], result["created_documents"])
+        self.assertEqual([], result["updated_documents"])
+        self.assertEqual([], result["unchanged_documents"])
+        self.assertTrue(result["source_owners"])
+        imported = DocEntry.try_find_by_path(f"{dest_path}/sub/doc")
+        self.assertEqual("Long document title", imported.title)
+        self.assertEqual(source_time, imported.block.modified)
+        self.assertIn("source", imported.document.export_markdown())
+        self.assertIsNone(DocEntry.find_by_path(f"{dest_path}/.tim-metadata.json"))
+        original_rights = {
+            (a.usergroup_id, a.type) for a in imported.block.accesses.values()
+        }
+        self.assertIn((test_group.id, AccessType.view.value), original_rights)
+
+        result = upload(archive)
+        self.assertEqual([], result["skipped"])
+        self.assertEqual(["sub/doc"], result["unchanged_documents"])
+        self.assertEqual([], result["created_folders"])
+        imported = DocEntry.try_find_by_path(f"{dest_path}/sub/doc")
+        self.assertEqual(source_time, imported.block.modified)
+
+        imported.document.add_paragraph("local change")
+        local_time = datetime(2022, 1, 2, tzinfo=timezone.utc)
+        imported.block.modified = local_time
+        db.session.commit()
+        result = upload(archive)
+        self.assertEqual([], result["skipped"])
+        self.assertEqual("sub/doc", result["partial"][0]["path"])
+        self.assertEqual(f"/view/{dest_path}/sub/doc", result["partial"][0]["url"])
+        imported = DocEntry.try_find_by_path(f"{dest_path}/sub/doc")
+        self.assertIn("local change", imported.document.export_markdown())
+        self.assertEqual(local_time, imported.block.modified)
+
+        source = DocEntry.try_find_by_path(f"{source_path}/sub/doc")
+        source_par = source.document.get_paragraphs()[0]
+        source.document.modify_paragraph(source_par.id, "older ZIP changed text")
+        source.document.add_paragraph("older ZIP addition")
+        source_folder = Folder.find_by_path(source_path)
+        assert source_folder is not None
+        older_archive = self.json_post(f"/zip/{source_folder.id}", {"exclude": ""})
+        assert isinstance(older_archive, bytes)
+        result = upload(older_archive)
+        self.assertEqual([], result["skipped"])
+        self.assertEqual("sub/doc", result["partial"][0]["path"])
+        imported = DocEntry.try_find_by_path(f"{dest_path}/sub/doc")
+        self.assertIn("older ZIP addition", imported.document.export_markdown())
+        self.assertIn("local change", imported.document.export_markdown())
+        self.assertIn("source", imported.document.export_markdown())
+        self.assertNotIn("older ZIP changed text", imported.document.export_markdown())
+        self.assertEqual(["sub/doc"], result["marked"])
+        self.assertEqual(["sub/doc"], result["updated_documents"])
+        self.assertEqual(local_time, imported.block.modified)
+        result = upload(older_archive)
+        imported = DocEntry.try_find_by_path(f"{dest_path}/sub/doc")
+        self.assertEqual(
+            1, imported.document.export_markdown().count("older ZIP addition")
+        )
+        self.assertEqual(
+            1, imported.document.export_markdown().count("TODO: This block is missing")
+        )
+
+        source = DocEntry.try_find_by_path(f"{source_path}/sub/doc")
+        source.document.add_paragraph("newer source")
+        newer = datetime(2023, 1, 2, tzinfo=timezone.utc)
+        source.block.modified = newer
+        source.title = "Updated title"
+        db.session.commit()
+        source_folder = Folder.find_by_path(source_path)
+        assert source_folder is not None
+        newer_archive = self.json_post(f"/zip/{source_folder.id}", {"exclude": ""})
+        assert isinstance(newer_archive, bytes)
+        result = upload(newer_archive)
+        self.assertEqual([], result["skipped"])
+        imported = DocEntry.try_find_by_path(f"{dest_path}/sub/doc")
+        self.assertIn("newer source", imported.document.export_markdown())
+        self.assertIn("local change", imported.document.export_markdown())
+        self.assertIn("TODO: This block is missing", imported.document.export_markdown())
+        self.assertEqual(["sub/doc"], result["marked"])
+        self.assertEqual("Updated title", imported.title)
+        self.assertEqual(newer, imported.block.modified)
+        self.assertEqual(
+            original_rights,
+            {(a.usergroup_id, a.type) for a in imported.block.accesses.values()},
+        )
+        dest_folder = Folder.find_by_path(dest_path)
+        assert dest_folder is not None
+        archive_with_todo = self.json_post(f"/zip/{dest_folder.id}", {"exclude": ""})
+        assert isinstance(archive_with_todo, bytes)
+        result = upload(archive_with_todo)
+        self.assertEqual([], result["skipped"])
+        self.assertEqual(["sub/doc"], result["marked"])
+        self.assertEqual(["sub/doc"], result["unchanged_documents"])
+
+        plain = BytesIO()
+        with zipfile.ZipFile(plain, "w") as zf:
+            info = zipfile.ZipInfo("plain.md", (2024, 7, 1, 12, 0, 0))
+            zf.writestr(info, "plain text")
+        result = upload(plain.getvalue())
+        self.assertEqual([], result["skipped"])
+        imported_plain = DocEntry.try_find_by_path(f"{dest_path}/plain.md")
+        self.assertEqual("plain.md", imported_plain.title)
+        self.assertIn("plain text", imported_plain.document.export_markdown())
+        self.assertEqual(
+            datetime(2024, 7, 1, 9, 0, tzinfo=timezone.utc),
+            imported_plain.block.modified,
+        )
+
+        invalid = BytesIO()
+        with zipfile.ZipFile(invalid, "w") as zf:
+            zf.writestr("../escape", "bad")
+        self.post(
+            f"/unzip/{dest_id}",
+            data={"file": (BytesIO(invalid.getvalue()), "test.zip")},
+            expect_status=400,
+        )
+        self.assertIsNone(DocEntry.find_by_path(f"{dest_path}/escape"))
+        invalid = BytesIO()
+        with zipfile.ZipFile(invalid, "w") as zf:
+            zf.writestr("safe", "valid")
+            zf.writestr("bad", b"\xff")
+        self.post(
+            f"/unzip/{dest_id}",
+            data={"file": (BytesIO(invalid.getvalue()), "test.zip")},
+            expect_status=400,
+        )
+        self.assertIsNone(DocEntry.find_by_path(f"{dest_path}/safe"))
+
+    def test_import_zip_missing_paragraphs(self):
+        self.login_test1()
+        root_path = self.get_personal_item_path("missing-paragraphs")
+        doc_path = f"{root_path}/doc"
+        doc = self.try_create_doc(doc_path)
+        document = doc.document
+        document.set_settings({"texplain": True})
+        settings = list(document.get_settings_pars())[0]
+        first = document.add_paragraph("first")
+        missing = document.add_paragraph("keep me", attrs={"classes": ["example"]})
+        plugin = document.add_paragraph(
+            "stem: Test", attrs={"plugin": "csPlugin", "taskId": "test"}
+        )
+        last = document.add_paragraph("last")
+        doc.block.modified = datetime(2020, 1, 1, tzinfo=timezone.utc)
+        db.session.commit()
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        root_id = root.id
+        ids = [settings.id, first.id, missing.id, plugin.id, last.id]
+
+        data = BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            info = zipfile.ZipInfo("doc", (2024, 7, 1, 12, 0, 0))
+            archive.writestr(
+                info,
+                f'#- {{id="{first.id}"}}\nfirst\n#- {{id="{last.id}"}}\nlast\n',
+            )
+
+        def upload(delete_missing: bool = False):
+            return self.post(
+                f"/unzip/{root_id}",
+                data={
+                    "file": (BytesIO(data.getvalue()), "test.zip"),
+                    "delete_missing": str(delete_missing).lower(),
+                },
+            )
+
+        result = upload()
+        self.assertEqual(["doc"], result["marked"])
+        doc = DocEntry.try_find_by_path(doc_path)
+        pars = doc.document.get_paragraphs()
+        self.assertEqual(
+            [ids[0], ids[1], ids[2], ids[3], ids[4]],
+            [p.id for p in pars if not p.get_attr("zip_missing_par")],
+        )
+        for par_id in (ids[2], ids[3]):
+            index = next(i for i, par in enumerate(pars) if par.id == par_id)
+            self.assertEqual(par_id, pars[index - 1].get_attr("zip_missing_par"))
+            self.assertIn("{.red}", pars[index - 1].get_markdown())
+        self.assertEqual(
+            ["example"], next(p for p in pars if p.id == ids[2]).get_attr("classes")
+        )
+        result = upload()
+        self.assertEqual(["doc"], result["marked"])
+        doc = DocEntry.try_find_by_path(doc_path)
+        pars = doc.document.get_paragraphs()
+        self.assertEqual(2, sum(bool(p.get_attr("zip_missing_par")) for p in pars))
+
+        result = upload(True)
+        self.assertEqual([], result["marked"])
+        doc = DocEntry.try_find_by_path(doc_path)
+        self.assertEqual(
+            [ids[0], ids[1], ids[4]], [p.id for p in doc.document.get_paragraphs()]
+        )
+
+    def test_import_zip_permissions(self):
+        self.login_test1()
+        root_path = self.get_personal_item_path("import-permissions")
+        allowed = self.try_create_doc(f"{root_path}/allowed", initial_par="before")
+        denied = self.try_create_doc(f"{root_path}/denied", initial_par="before")
+        self.try_create_doc(f"{root_path}/inaccessible/doc", initial_par="before")
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        group = self.test_user_2.get_personal_group()
+        assert group is not None
+        grant_access(group, root, AccessType.view)
+        grant_access(group, allowed, AccessType.edit)
+        grant_access(group, denied, AccessType.view)
+        old = datetime(2000, 1, 1, tzinfo=timezone.utc)
+        allowed.block.modified = old
+        db.session.commit()
+        root_id = root.id
+        self.login_test2()
+
+        data = BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            for name in ("allowed", "denied", "new", "inaccessible/doc"):
+                archive.writestr(name, "after")
+        result = self.post(
+            f"/unzip/{root_id}",
+            data={"file": (BytesIO(data.getvalue()), "test.zip")},
+        )
+        self.assertEqual(["allowed"], result["imported"])
+        self.assertEqual(
+            {"denied", "new", "inaccessible", "inaccessible/doc"},
+            {entry["path"] for entry in result["skipped"]},
+        )
+        allowed = DocEntry.try_find_by_path(f"{root_path}/allowed")
+        denied = DocEntry.try_find_by_path(f"{root_path}/denied")
+        self.assertIn("after", allowed.document.export_markdown())
+        self.assertIn("before", denied.document.export_markdown())
+        self.assertIsNone(DocEntry.find_by_path(f"{root_path}/new"))
+
+    def test_import_zip_restores_rights(self):
+        self.login_test1()
+        root_path = self.get_personal_item_path("import-rights")
+        root = self.create_folder(root_path)
+        group = self.test_user_2.get_personal_group()
+        assert group is not None
+        group_name = group.name
+        time = "2021-01-02T10:11:13+00:00"
+        rights = [
+            {"group": group_name, "type": "owner"},
+            {
+                "group": group_name,
+                "type": "view",
+                "accessible_from": time,
+                "accessible_to": time,
+                "duration_microseconds": 1234567,
+                "duration_from": time,
+                "duration_to": time,
+                "require_confirm": True,
+            },
+            {"group": "missing-zip-group", "type": "edit"},
+        ]
+        metadata = {
+            "version": 1,
+            "items": [
+                {"path": "sub", "type": "folder", "rights": rights},
+                {"path": "sub/doc", "type": "document", "rights": rights},
+            ],
+        }
+        data = BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr("sub/", "")
+            archive.writestr("sub/doc", "document")
+            archive.writestr(ZIP_METADATA_NAME, json.dumps(metadata))
+        result = self.post(
+            f'/unzip/{root["id"]}',
+            data={"file": (BytesIO(data.getvalue()), "test.zip")},
+        )
+        self.assertEqual(
+            {"sub", "sub/doc"}, {issue["path"] for issue in result["rights_issues"]}
+        )
+        group = self.test_user_2.get_personal_group()
+        importer = self.test_user_1.get_personal_group()
+        folder = Folder.find_by_path(f"{root_path}/sub")
+        doc = DocEntry.try_find_by_path(f"{root_path}/sub/doc")
+        assert group is not None and importer is not None and folder is not None
+        for item in (folder, doc):
+            block = item.block
+            assert block is not None
+            self.assertIn((importer.id, AccessType.owner.value), block.accesses)
+            self.assertIn((group.id, AccessType.owner.value), block.accesses)
+            right = block.accesses[(group.id, AccessType.view.value)]
+            self.assertEqual(datetime.fromisoformat(time), right.accessible_from)
+            self.assertEqual(datetime.fromisoformat(time), right.duration_to)
+            self.assertEqual(timedelta(microseconds=1234567), right.duration)
+            self.assertTrue(right.require_confirm)
+
     def test_zip_folder_timestamps(self):
         self.login_test1()
         doc_path = self.get_personal_item_path("zip-times/sub/doc")
@@ -342,6 +659,8 @@ class FolderCopyTest(TimRouteTest):
             )
             self.assertEqual("folder", items[""]["type"])
             self.assertEqual("document", items["sub/doc"]["type"])
+            self.assertEqual(doc.title, items["sub/doc"]["title"])
+            self.assertEqual(sub.title, items["sub"]["title"])
             edit = next(
                 r
                 for r in items["sub/doc"]["rights"]

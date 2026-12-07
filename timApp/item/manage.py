@@ -4,7 +4,6 @@ import json
 import re
 import struct
 import zipfile
-import os
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -52,6 +51,7 @@ from timApp.item.validation import (
     validate_item_and_create_intermediate_folders,
     has_special_chars,
 )
+from timApp.item.zip_import import ZIP_METADATA_NAME, import_zip
 from timApp.plugin.jsrunner.util import (
     save_fields,
     FieldSaveRequest,
@@ -104,8 +104,6 @@ from timApp.velp.velpgroups import (
 manage_page = TypedBlueprint(
     "manage_page", __name__, url_prefix=""
 )  # TODO: Better URL prefix.
-
-ZIP_METADATA_NAME = ".tim-metadata.json"
 
 
 @manage_page.get("/manage/<path:path>")
@@ -1340,6 +1338,7 @@ def zip_item_rights(item: Item, path: str, user: User) -> dict:
     return {
         "path": path,
         "type": "folder" if isinstance(item, Folder) else "document",
+        "title": item.title,
         "rights": rights,
     }
 
@@ -1397,42 +1396,10 @@ def add_folder_to_zip(
         add_folder_to_zip(zf, subfolder, exclude_re, user, metadata_items, sub_path)
 
 
-@manage_page.post("/unzip")
-def unzip_folder() -> Response:
-    """Extract a zip file to a destination folder.
-
-    Expected form data:
-    - zip_file: The zip file to extract
-    - destination: The destination folder path
-
-    When extracted in another TIM instance, the folder structure and documents
-    can be recreated using the manage import functionality.
-    """
-    if "zip_file" not in request.files:
-        return json_response({"error": "No zip file provided"}, status_code=400)
-
-    zip_file = request.files["zip_file"]
-    destination = request.form.get("destination", "")
-
-    if not zip_file or zip_file.filename == "":
-        return json_response({"error": "No zip file provided"}, status_code=400)
-
-    # Read the zip file contents
-    zip_data = zip_file.read()
-
-    # Extract to destination
-    import io as io_module
-
-    # Create destination folder if it doesn't exist
-    dest_path = destination.strip("/")
-    if dest_path:
-        os.makedirs(dest_path, exist_ok=True)
-
-    # Extract zip - this will create the folder structure and files
-    with zipfile.ZipFile(io_module.BytesIO(zip_data), "r") as zf:
-        zf.extractall(path=dest_path if dest_path else ".")
-
-    return ok_response()
+@manage_page.post("/unzip/<int:folder_id>")
+def unzip_folder(folder_id: int) -> Response:
+    """Import a ZIP archive into a TIM folder."""
+    return import_zip(folder_id)
 
 
 def collect_visible_copyable_items(

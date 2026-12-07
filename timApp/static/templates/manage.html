@@ -453,6 +453,9 @@
     <bootstrap-panel title="Copy contents" ng-if="$ctrl.item.rights.copy" show-heading-anchors="true" anchor-id="copy">
         <tim-copy-folder></tim-copy-folder>
     </bootstrap-panel>
+    <bootstrap-panel title="Import ZIP" ng-if="$ctrl.item.rights.editable" show-heading-anchors="true" anchor-id="import-zip">
+        <tim-import-folder></tim-import-folder>
+    </bootstrap-panel>
     <div ng-if="$ctrl.item.rights.manage" class="panel panel-default">
         <div class="panel-heading" id="misc">Other actions
             <span class="headerlink">
