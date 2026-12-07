@@ -438,8 +438,7 @@ class DocInfo(Item):
     def to_json(self, **kwargs):
         serialize_content = getattr(self, "serialize_content", False)
         add_errors = (
-            getattr(self, "serialization_route", None) == "manage"
-            and serialize_content
+            getattr(self, "serialization_route", None) == "manage" and serialize_content
         )
 
         result = {**super().to_json(**kwargs), "isFolder": False}

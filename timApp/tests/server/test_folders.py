@@ -342,7 +342,9 @@ class FolderCopyTest(TimRouteTest):
         imported = DocEntry.try_find_by_path(f"{dest_path}/sub/doc")
         self.assertIn("newer source", imported.document.export_markdown())
         self.assertIn("local change", imported.document.export_markdown())
-        self.assertIn("TODO: This block is missing", imported.document.export_markdown())
+        self.assertIn(
+            "TODO: This block is missing", imported.document.export_markdown()
+        )
         self.assertEqual(["sub/doc"], result["marked"])
         self.assertEqual("Updated title", imported.title)
         self.assertEqual(newer, imported.block.modified)
@@ -654,9 +656,7 @@ class FolderCopyTest(TimRouteTest):
             metadata = json.loads(archive.read(ZIP_METADATA_NAME))
             self.assertEqual(1, metadata["version"])
             items = {entry["path"]: entry for entry in metadata["items"]}
-            self.assertEqual(
-                {"", "sub", "sub/doc", "hidden", "hidden/doc"}, set(items)
-            )
+            self.assertEqual({"", "sub", "sub/doc", "hidden", "hidden/doc"}, set(items))
             self.assertEqual("folder", items[""]["type"])
             self.assertEqual("document", items["sub/doc"]["type"])
             self.assertEqual(doc.title, items["sub/doc"]["title"])
@@ -679,9 +679,7 @@ class FolderCopyTest(TimRouteTest):
                 },
                 edit,
             )
-            self.assertTrue(
-                any(r["type"] == "owner" for r in items[""]["rights"])
-            )
+            self.assertTrue(any(r["type"] == "owner" for r in items[""]["rights"]))
             self.assertNotIn("sub/excluded", archive.namelist())
 
         self.login_test2()
