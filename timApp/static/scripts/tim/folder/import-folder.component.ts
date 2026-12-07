@@ -17,6 +17,13 @@ interface ImportResult {
     source_owners: {path: string; owners: string[]}[];
 }
 
+interface RemoteConnection {
+    url: string;
+    folder: string;
+    username: string;
+    keyPrefix: string;
+}
+
 @Component({
     selector: "tim-import-folder",
     template: `
@@ -138,6 +145,74 @@ interface ImportResult {
                 </li></ul>
             </details>
         </div>
+        <hr>
+        <h4 i18n="@@zipTransferConnectionTitle">Remote TIM transfer</h4>
+        <p i18n="@@zipPushExistingFolder">The destination folder must already exist. Push uses ZIP import and can overwrite changes; check the result and keep a backup.</p>
+        <p i18n="@@zipPullWarning">Pull imports the remote folder into this folder. It can overwrite changes here; check the result and keep a backup.</p>
+        <p i18n="@@zipPushStorageHelp">Saving stores the address, folder, username, and API key in this browser for this user and source folder. The PIN is not saved. The key is accessible to scripts on this TIM site and to other users of this browser profile.</p>
+        <p i18n="@@remoteConnectionClearHelp">To remove the saved connection, empty all fields and save.</p>
+        <div>
+            <div class="form-group">
+                <label for="remote-tim-url" i18n>Remote TIM address</label>
+                <span id="remote-tim-url-help" i18n="@@zipPushAddressHelp"> — Server address including https://, without a document path; trailing slash optional.</span>
+                <input id="remote-tim-url" type="url" class="form-control"
+                       autocomplete="off" [(ngModel)]="remote.url"
+                       placeholder="https://example.tim.education"
+                       aria-describedby="remote-tim-url-help">
+            </div>
+            <p *ngIf="remote.url.trim().toLowerCase().startsWith('http://')" role="alert" i18n="@@zipPushHttpWarning">HTTP is unencrypted: the key, PIN and ZIP may be visible on the network.</p>
+            <div class="form-group">
+                <label for="remote-tim-folder" i18n>Remote folder path</label>
+                <span id="remote-tim-folder-help" i18n> — TIM folder path without
+                    /manage/ or /view/ and without leading or trailing slashes.</span>
+                <input id="remote-tim-folder" type="text" class="form-control"
+                       autocomplete="off" [(ngModel)]="remote.folder"
+                       placeholder="users/username/folder"
+                       aria-describedby="remote-tim-folder-help">
+            </div>
+            <div class="form-group">
+                <label for="remote-tim-user" i18n>Remote TIM username</label>
+                <input id="remote-tim-user" type="text" class="form-control"
+                       autocomplete="off" [(ngModel)]="remote.username">
+            </div>
+            <div class="form-group">
+                <label for="remote-tim-prefix" i18n="@@zipPushKey">API key</label>
+                <input id="remote-tim-prefix" type="text" class="form-control"
+                       autocomplete="off" [(ngModel)]="remote.keyPrefix">
+            </div>
+            <div class="form-group">
+                <label for="remote-tim-pin" i18n="@@zipPushPin">PIN (not saved)</label>
+                <input id="remote-tim-pin" type="password" class="form-control"
+                       autocomplete="new-password" [(ngModel)]="remotePin">
+            </div>
+            <button type="button" class="timButton" (click)="saveRemote()" i18n>Save connection</button>
+            <button type="button" class="timButton" (click)="transferRemote('push')"
+                    [disabled]="pushing || !remote.url.trim() || !remote.folder.trim() || !remote.username.trim() || !remote.keyPrefix.trim() || !remotePin"
+                    i18n="@@zipPushButton">Push to remote TIM</button>
+            <button type="button" class="timButton" (click)="transferRemote('pull')"
+                    [disabled]="pushing || !remote.url.trim() || !remote.folder.trim() || !remote.username.trim() || !remote.keyPrefix.trim() || !remotePin"
+                    i18n="@@zipPullButton">Pull from remote TIM</button>
+            <span *ngIf="pushing" i18n="@@zipTransferWorking">Transferring...</span>
+            <p *ngIf="remoteSaved" role="status" i18n>
+                Connection saved in this browser; the PIN was not saved.
+            </p>
+            <p *ngIf="remoteCleared" role="status" i18n>
+                Connection removed from this browser.
+            </p>
+            <p *ngIf="remoteStorageError" role="alert" i18n>
+                Could not access the saved connection in this browser.
+            </p>
+            <div *ngIf="pushResult as r">
+                <p i18n="@@zipPushResult">Documents created: {{r.created_documents.length}}; updated: {{r.updated_documents.length}}; unchanged: {{r.unchanged_documents.length}}. Folders created: {{r.created_folders.length}}.</p>
+                <p *ngIf="r.skipped.length || r.partial.length || r.marked.length || r.rights_issues.length" i18n="@@zipTransferIssues">Review these import warnings in the destination folder:</p>
+                <ul>
+                    <li *ngFor="let item of r.skipped">{{item.path}}: {{item.reason}}</li>
+                    <li *ngFor="let item of r.partial">{{item.path}}: {{item.reason}}</li>
+                    <li *ngFor="let path of r.marked">{{path}}: <span i18n="@@zipPushMissingBlocks">missing-block TODO</span></li>
+                    <li *ngFor="let item of r.rights_issues">{{item.path}}: {{item.reason}}</li>
+                </ul>
+            </div>
+        </div>
     `,
     styles: [
         `
@@ -166,8 +241,119 @@ export class ImportFolderComponent {
     importing = false;
     deleteMissing = false;
     result?: ImportResult;
+    remote: RemoteConnection = {
+        url: "",
+        folder: "",
+        username: "",
+        keyPrefix: "",
+    };
+    remotePin = "";
+    remoteSaved = false;
+    remoteCleared = false;
+    remoteStorageError = false;
+    pushing = false;
+    pushResult?: ImportResult;
 
-    constructor(private http: HttpClient) {}
+    private readonly remoteStorageKey = `tim.remote-connection.${
+        itemglobals().current_user.id
+    }.${itemglobals().curr_item.id}`;
+
+    constructor(private http: HttpClient) {
+        try {
+            const stored = localStorage.getItem(this.remoteStorageKey);
+            if (stored) {
+                const value: unknown = JSON.parse(stored);
+                if (typeof value !== "object" || value === null) {
+                    throw new Error("Invalid saved connection");
+                }
+                const fields = value as Record<string, unknown>;
+                if (
+                    typeof fields.url !== "string" ||
+                    typeof fields.folder !== "string" ||
+                    typeof fields.username !== "string" ||
+                    typeof fields.keyPrefix !== "string"
+                ) {
+                    throw new Error("Invalid saved connection");
+                }
+                this.remote = {
+                    url: fields.url,
+                    folder: fields.folder,
+                    username: fields.username,
+                    keyPrefix: fields.keyPrefix,
+                };
+            } else {
+                this.remote.username = itemglobals().current_user.name;
+            }
+        } catch {
+            this.remoteStorageError = true;
+        }
+    }
+
+    saveRemote() {
+        this.remoteSaved = false;
+        this.remoteCleared = false;
+        this.remoteStorageError = false;
+        try {
+            const {url, folder, username, keyPrefix} = this.remote;
+            if ([url, folder, username, keyPrefix].every((v) => !v.trim())) {
+                localStorage.removeItem(this.remoteStorageKey);
+                this.remotePin = "";
+                this.remoteCleared = true;
+            } else {
+                localStorage.setItem(
+                    this.remoteStorageKey,
+                    JSON.stringify(this.remote)
+                );
+                this.remoteSaved = true;
+            }
+        } catch {
+            this.remoteStorageError = true;
+        }
+    }
+
+    async transferRemote(direction: "push" | "pull") {
+        if (
+            this.pushing ||
+            !this.remote.url.trim() ||
+            !this.remote.folder.trim() ||
+            !this.remote.username.trim() ||
+            !this.remote.keyPrefix.trim() ||
+            !this.remotePin
+        ) {
+            return;
+        }
+        this.pushing = true;
+        this.pushResult = undefined;
+        const response = await toPromise<ImportResult, AngularError>(
+            this.http.post<ImportResult>(
+                `/manage/zip-push/${itemglobals().curr_item.id}${
+                    direction === "pull" ? "/pull" : ""
+                }`,
+                {
+                    url: this.remote.url.trim(),
+                    folder: this.remote.folder.trim(),
+                    username: this.remote.username.trim(),
+                    key: this.remote.keyPrefix.trim(),
+                    pin: this.remotePin,
+                }
+            )
+        );
+        this.pushing = false;
+        if (!response.ok) {
+            const error: unknown = response.result?.error;
+            const detail =
+                typeof error === "object" && error !== null && "error" in error
+                    ? (error as {error?: unknown}).error
+                    : undefined;
+            const message =
+                typeof detail === "string"
+                    ? detail
+                    : $localize`:@@zipTransferFailed:Transfer failed. Check the connection and try again.`;
+            await showMessageDialog(message);
+            return;
+        }
+        this.pushResult = response.result;
+    }
 
     selectFile(event: Event) {
         const input = event.target as HTMLInputElement;

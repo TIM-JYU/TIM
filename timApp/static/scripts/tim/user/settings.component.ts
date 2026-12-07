@@ -105,6 +105,19 @@ const HIDDEN_COLUMNS_OFFICIAL_USERS = [0];
 const HIDDEN_COLUMNS_OFFICIAL_ONLY = [0, 3];
 type SettingsWithStylePath = ISettings & {style_path?: string};
 
+interface PersonalApiKey {
+    id: number;
+    name: string;
+    created: string;
+}
+
+interface PersonalApiKeys {
+    keys: PersonalApiKey[];
+    minPinLength: number;
+    maxPinLength: number;
+    maxNameLength: number;
+}
+
 interface StyleDocumentInfo {
     docId: number;
     name?: string;
@@ -630,6 +643,63 @@ type StyleSelectionType =
                     <button class="timButton" (click)="openAPIKeyDialog()" i18n>Add new API key</button>
                 </settings-button-panel>
             </bootstrap-form-panel>
+            <bootstrap-form-panel title="Personal TIM API keys" i18n-title="@@personalApiKeysTitle"
+                                  anchorId="prefs_personalApiKeys" [showHeadingAnchors]="true">
+                <p i18n="@@personalApiKeysZipTransfer">These keys can be used for ZIP push and pull with the key owner's normal permissions. Keep the key and PIN secret.</p>
+                <button class="timButton" *ngIf="!personalKeys" [disabled]="personalKeyBusy"
+                        (click)="loadPersonalKeys()" i18n="@@personalApiKeysShow">Show API keys</button>
+                <ng-container *ngIf="personalKeys as keyInfo">
+                    <p *ngIf="keyInfo.keys.length === 0" i18n="@@personalApiKeysEmpty">You have no personal TIM API keys.</p>
+                    <p *ngIf="keyInfo.keys.length && !createdPersonalKey" i18n="@@personalApiKeysRenameHelp">Select a key to edit its name.</p>
+                    <div *ngFor="let key of keyInfo.keys">
+                        <button class="btn btn-link personal-key-name" type="button"
+                                [disabled]="personalKeyBusy || !!createdPersonalKey"
+                                (click)="editPersonalKey(key)">{{key.id}} - {{key.name}} ({{key.created | date:'short'}})</button>
+                        <button class="btn btn-danger btn-xs" type="button" [disabled]="personalKeyBusy"
+                                (click)="deletePersonalKey(key)" aria-label="Delete"
+                                i18n-aria-label="@@personalApiKeysDelete" title="Delete"
+                                i18n-title="@@personalApiKeysDelete"><i class="glyphicon glyphicon-trash"></i></button>
+                    </div>
+                    <div *ngIf="createdPersonalKey" class="alert alert-warning">
+                        <p i18n="@@personalApiKeysCopy">Copy this key now. It cannot be shown again. Keep your PIN separately.</p>
+                        <input class="form-control" readonly [value]="createdPersonalKey">
+                        <p *ngIf="personalKeyCopyError" i18n="@@personalApiKeysCopyError">Could not copy the key. Copy it manually before closing.</p>
+                        <button class="timButton" type="button" [disabled]="personalKeyBusy"
+                                (click)="copyPersonalKey()" i18n="@@personalApiKeysCopyButton">Copy and close</button>
+                        <button *ngIf="personalKeyCopyError" class="timButton" type="button"
+                                (click)="createdPersonalKey = undefined; personalKeyCopyError = false"
+                                i18n="@@personalApiKeysDone">Done</button>
+                    </div>
+                    <div *ngIf="!createdPersonalKey">
+                        <div class="form-group">
+                            <label for="personal-api-key-name" i18n="@@personalApiKeysName">Key name</label>
+                            <input id="personal-api-key-name" class="form-control" name="keyName"
+                                   [ngModel]="personalKeyName" (ngModelChange)="updatePersonalKeyName($event)"
+                                   (keydown.enter)="$event.preventDefault(); submitPersonalKey()"
+                                   [maxlength]="keyInfo.maxNameLength" required>
+                        </div>
+                        <ng-container *ngIf="editingPersonalKey">
+                            <button class="timButton" type="button" (click)="renamePersonalKey()"
+                                    [disabled]="personalKeyBusy || !personalKeyName.trim()"
+                                    i18n="@@personalApiKeysRename">Rename</button>
+                            <button class="timButton" type="button" (click)="cancelPersonalKeyEdit()"
+                                    [disabled]="personalKeyBusy" i18n="@@personalApiKeysCancel">Cancel</button>
+                        </ng-container>
+                        <div class="form-group" *ngIf="!editingPersonalKey">
+                            <label for="personal-api-key-pin" i18n="@@personalApiKeysPin">PIN</label>
+                            <input id="personal-api-key-pin" class="form-control" type="password" name="keyPin"
+                                   autocomplete="new-password" [ngModel]="personalKeyPin"
+                                   (ngModelChange)="updatePersonalKeyPin($event)"
+                                   (keydown.enter)="$event.preventDefault(); submitPersonalKey()"
+                                   [minlength]="keyInfo.minPinLength" [maxlength]="keyInfo.maxPinLength" required>
+                            <small i18n="@@personalApiKeysPinHelp">PIN must contain at least {{keyInfo.minPinLength}} characters; words are allowed.</small>
+                        </div>
+                        <button *ngIf="!editingPersonalKey" class="timButton" type="button" (click)="createPersonalKey()"
+                                [disabled]="personalKeyBusy || !personalKeyName.trim() || personalKeyPin.length < keyInfo.minPinLength"
+                                i18n="@@personalApiKeysCreate">Create key</button>
+                    </div>
+                </ng-container>
+            </bootstrap-form-panel>
             <bootstrap-form-panel [disabled]="saving" title="Delete your account" i18n-title anchorId="prefs_delAcc"
                                   [showHeadingAnchors]="true">
                 <button class="timButton btn-danger"
@@ -669,6 +739,14 @@ export class SettingsComponent implements DoCheck, AfterViewInit {
     contacts: IUserContact[];
     userContacts = new Map<Channel, IUserContact[]>();
     userAPIKeys: IUserApiKey[] = [];
+    personalKeys?: PersonalApiKeys;
+    personalKeyBusy = false;
+    personalKeyName = "";
+    personalKeyPin = "";
+    editingPersonalKey?: PersonalApiKey;
+    private personalKeyDraftName = "";
+    createdPersonalKey?: string;
+    personalKeyCopyError = false;
     userEmailContacts: IUserContact[] = [];
     canRemoveCustomContacts = true;
     primaryEmail!: IUserContact;
@@ -732,6 +810,151 @@ export class SettingsComponent implements DoCheck, AfterViewInit {
     }
 
     // region Styles tab
+
+    async loadPersonalKeys() {
+        this.personalKeyBusy = true;
+        const r = await toPromise(
+            this.http.get<PersonalApiKeys>("/settings/personalApiKeys")
+        );
+        this.personalKeyBusy = false;
+        if (r.ok) {
+            this.personalKeys = r.result;
+        } else {
+            await showMessageDialog(r.result.error.error);
+        }
+        this.cdr.detectChanges();
+    }
+
+    updatePersonalKeyName(name: string) {
+        this.personalKeyName = name;
+        this.cdr.detectChanges();
+    }
+
+    updatePersonalKeyPin(pin: string) {
+        this.personalKeyPin = pin;
+        this.cdr.detectChanges();
+    }
+
+    editPersonalKey(key: PersonalApiKey) {
+        if (this.personalKeyBusy || this.createdPersonalKey) {
+            return;
+        }
+        if (!this.editingPersonalKey) {
+            this.personalKeyDraftName = this.personalKeyName;
+        }
+        this.editingPersonalKey = key;
+        this.personalKeyName = key.name;
+        this.cdr.detectChanges();
+    }
+
+    cancelPersonalKeyEdit() {
+        this.editingPersonalKey = undefined;
+        this.personalKeyName = this.personalKeyDraftName;
+        this.personalKeyDraftName = "";
+        this.cdr.detectChanges();
+    }
+
+    submitPersonalKey() {
+        if (this.editingPersonalKey) {
+            void this.renamePersonalKey();
+        } else {
+            void this.createPersonalKey();
+        }
+    }
+
+    async renamePersonalKey() {
+        const key = this.editingPersonalKey;
+        if (!key || this.personalKeyBusy || !this.personalKeyName.trim()) {
+            return;
+        }
+        this.personalKeyBusy = true;
+        const r = await toPromise(
+            this.http.put<{name: string}>(
+                `/settings/personalApiKeys/${key.id}`,
+                {name: this.personalKeyName}
+            )
+        );
+        this.personalKeyBusy = false;
+        if (r.ok) {
+            key.name = r.result.name;
+            this.cancelPersonalKeyEdit();
+        } else {
+            await showMessageDialog(r.result.error.error);
+        }
+        this.cdr.detectChanges();
+    }
+
+    async copyPersonalKey() {
+        if (!this.createdPersonalKey || this.personalKeyBusy) {
+            return;
+        }
+        this.personalKeyBusy = true;
+        this.personalKeyCopyError = false;
+        try {
+            await navigator.clipboard.writeText(this.createdPersonalKey);
+            this.createdPersonalKey = undefined;
+        } catch {
+            this.personalKeyCopyError = true;
+        } finally {
+            this.personalKeyBusy = false;
+            this.cdr.detectChanges();
+        }
+    }
+
+    async createPersonalKey() {
+        if (
+            !this.personalKeys ||
+            this.personalKeyBusy ||
+            !this.personalKeyName.trim() ||
+            this.personalKeyPin.length < this.personalKeys.minPinLength
+        ) {
+            return;
+        }
+        this.personalKeyBusy = true;
+        const r = await toPromise(
+            this.http.post<PersonalApiKey & {key: string}>(
+                "/settings/personalApiKeys",
+                {name: this.personalKeyName, pin: this.personalKeyPin}
+            )
+        );
+        this.personalKeyBusy = false;
+        if (r.ok) {
+            const {key, ...info} = r.result;
+            this.personalKeys.keys.push(info);
+            this.createdPersonalKey = key;
+            this.personalKeyName = "";
+            this.personalKeyPin = "";
+        } else {
+            await showMessageDialog(r.result.error.error);
+        }
+        this.cdr.detectChanges();
+    }
+
+    async deletePersonalKey(key: PersonalApiKey) {
+        if (
+            !window.confirm(
+                $localize`:@@personalApiKeysConfirmDelete:Delete this API key?`
+            )
+        ) {
+            return;
+        }
+        this.personalKeyBusy = true;
+        const r = await toPromise(
+            this.http.delete(`/settings/personalApiKeys/${key.id}`)
+        );
+        this.personalKeyBusy = false;
+        if (r.ok && this.personalKeys) {
+            this.personalKeys.keys = this.personalKeys.keys.filter(
+                (k) => k.id !== key.id
+            );
+            if (this.editingPersonalKey?.id === key.id) {
+                this.cancelPersonalKeyEdit();
+            }
+        } else if (!r.ok) {
+            await showMessageDialog(r.result.error.error);
+        }
+        this.cdr.detectChanges();
+    }
 
     /**
      * Fetches the user's API keys from the server.

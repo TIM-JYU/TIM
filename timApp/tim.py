@@ -92,6 +92,7 @@ from timApp.upload.upload import upload
 from timApp.user.contacts import contacts
 from timApp.user.groups import groups
 from timApp.user.settings.settings import settings_page
+from timApp.item.zip_push import zip_push
 from timApp.user.settings.styles import styles
 from timApp.user.verification.routes import verify
 from timApp.user_profile.routes import profile_blueprint
@@ -148,6 +149,7 @@ blueprints = [
     securitytxt,
     search_routes,
     settings_page,
+    zip_push,
     sisu,
     steps_plugin,
     tags_blueprint,
@@ -383,7 +385,11 @@ def log_request(response):
     if should_log_request():
         status_code = response.status_code
         log_info(get_request_message(status_code))
-        if request.method in ("PUT", "POST", "DELETE"):
+        if request.method in ("PUT", "POST", "DELETE") and not (
+            request.path.startswith("/settings/personalApiKeys")
+            or request.path.startswith("/api/zip-transfer")
+            or request.path.startswith("/manage/zip-push")
+        ):
             log_debug(str(request.get_json(silent=True)))
     return response
 

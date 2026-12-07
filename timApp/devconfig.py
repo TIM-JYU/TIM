@@ -42,3 +42,6 @@ if os.environ.get("RUN_MAILMAN_DEV", "0") == "1":
             "grant_types": ["authorization_code"],
         }
     )
+
+ZIP_PUSH_ALLOW_HTTP = True
+ZIP_PUSH_ALLOWED_NETWORKS = ["127.0.0.1/32", "::1/128", "192.168.59.4/32"]

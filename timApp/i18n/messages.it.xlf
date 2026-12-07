@@ -11588,7 +11588,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="2758908399517907643" datatype="html">
         <source> Zip preview... </source>
-        <target state="new"> Zip preview... </target>
+        <target state="translated"> Anteprima ZIP... </target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
           <context context-type="linenumber">79</context>
@@ -11604,7 +11604,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="6366826113974033851" datatype="html">
         <source>Zip folder </source>
-        <target state="new">Zip folder </target>
+        <target state="translated">Comprimi la cartella in ZIP </target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
           <context context-type="linenumber">87,88</context>
@@ -11612,7 +11612,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="941338621670022643" datatype="html">
         <source>When enabled, the generated URL includes autozip=1 and starts ZIP download automatically when the page opens.</source>
-        <target state="new">When enabled, the generated URL includes autozip=1 and starts ZIP download automatically when the page opens.</target>
+        <target state="translated">Se attivato, l'URL generato include autozip=1 e il download dello ZIP inizia automaticamente all'apertura della pagina.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
           <context context-type="linenumber">90,91</context>
@@ -11620,7 +11620,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="2636737771472659231" datatype="html">
         <source>Autozip link</source>
-        <target state="new">Autozip link</target>
+        <target state="translated">Link per il download automatico dello ZIP</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
           <context context-type="linenumber">98,99</context>
@@ -11628,7 +11628,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="8824815842319224671" datatype="html">
         <source> ZIP import does not merge changes. Importing can overwrite changes to existing paragraphs without warning. Use this only for one-way transfers, not simultaneous editing. </source>
-        <target state="new"> ZIP import does not merge changes. Importing can overwrite changes to existing paragraphs without warning. Use this only for one-way transfers, not simultaneous editing. </target>
+        <target state="translated"> L'importazione ZIP non unisce le modifiche. Può sovrascrivere senza avviso le modifiche ai paragrafi esistenti. Usala solo per trasferimenti unidirezionali, non per modifiche simultanee. </target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">24,26</context>
@@ -11636,7 +11636,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="3246195011465705583" datatype="html">
         <source>Instructions and limitations</source>
-        <target state="new">Instructions and limitations</target>
+        <target state="translated">Istruzioni e limitazioni</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">29,30</context>
@@ -11644,7 +11644,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="4997285237098859785" datatype="html">
         <source>Choose one TIM instance as the source for editing. Before editing on another instance, import the latest ZIP there and stop editing on the previous source.</source>
-        <target state="new">Choose one TIM instance as the source for editing. Before editing on another instance, import the latest ZIP there and stop editing on the previous source.</target>
+        <target state="translated">Scegli un'istanza TIM come origine delle modifiche. Prima di modificare in un'altra istanza, importa lì lo ZIP più recente e interrompi le modifiche nell'origine precedente.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">31,33</context>
@@ -11652,7 +11652,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="637138431172201680" datatype="html">
         <source>Create a fresh ZIP after editing and import it into the destination folder. Do not edit the destination documents while newer versions may still be imported there.</source>
-        <target state="new">Create a fresh ZIP after editing and import it into the destination folder. Do not edit the destination documents while newer versions may still be imported there.</target>
+        <target state="translated">Crea un nuovo ZIP dopo le modifiche e importalo nella cartella di destinazione. Non modificare i documenti di destinazione se potrebbero esservi importate versioni più recenti.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">34,36</context>
@@ -11660,7 +11660,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="4484057383589457261" datatype="html">
         <source>Check the import result and resolve skipped items before treating the destination as up to date. Keep a backup before importing over existing documents.</source>
-        <target state="new">Check the import result and resolve skipped items before treating the destination as up to date. Keep a backup before importing over existing documents.</target>
+        <target state="translated">Controlla il risultato e risolvi gli elementi saltati prima di considerare aggiornata la destinazione. Conserva una copia di sicurezza prima di importare sopra documenti esistenti.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">37,39</context>
@@ -11668,7 +11668,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="5858121195481445249" datatype="html">
         <source>After every import, if you intend to edit and import the files again, first resolve any conflicts and missing-block TODOs in the destination TIM. Then export a fresh ZIP from that TIM and use its files as the new editing base instead of the old files. This is especially important when blocks were added or deleted: new blocks receive IDs during import, and missing blocks may have been retained.</source>
-        <target state="new">After every import, if you intend to edit and import the files again, first resolve any conflicts and missing-block TODOs in the destination TIM. Then export a fresh ZIP from that TIM and use its files as the new editing base instead of the old files. This is especially important when blocks were added or deleted: new blocks receive IDs during import, and missing blocks may have been retained.</target>
+        <target state="translated">Se dopo un'importazione intendi modificare e importare nuovamente i file, risolvi prima eventuali conflitti e TODO relativi ai blocchi mancanti nel TIM di destinazione. Esporta quindi un nuovo ZIP da quel TIM e usa i suoi file come nuova base di modifica al posto dei vecchi. È particolarmente importante quando sono stati aggiunti o eliminati blocchi: quelli nuovi ricevono un ID durante l'importazione e quelli mancanti potrebbero essere stati conservati.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">40,45</context>
@@ -11676,7 +11676,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="3272209707862269115" datatype="html">
         <source>For an older ZIP document, only new blocks with IDs are imported; existing blocks and settings are not changed. Timestamps alone cannot reliably detect conflicting edits.</source>
-        <target state="new">For an older ZIP document, only new blocks with IDs are imported; existing blocks and settings are not changed. Timestamps alone cannot reliably detect conflicting edits.</target>
+        <target state="translated">Da un documento ZIP più vecchio vengono importati solo i nuovi blocchi con ID; i blocchi e le impostazioni esistenti non vengono modificati. Le sole date non rilevano in modo affidabile le modifiche in conflitto.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">49,51</context>
@@ -11684,7 +11684,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="7420176038719849554" datatype="html">
         <source>Documents and folders missing from the ZIP are not deleted from the destination.</source>
-        <target state="new">Documents and folders missing from the ZIP are not deleted from the destination.</target>
+        <target state="translated">I documenti e le cartelle assenti dallo ZIP non vengono eliminati dalla destinazione.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">52,53</context>
@@ -11692,7 +11692,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="570348644266638705" datatype="html">
         <source>By default, paragraphs missing from the ZIP are retained and marked with a TODO. Selecting the delete option removes them instead, except for settings paragraphs, which are kept.</source>
-        <target state="new">By default, paragraphs missing from the ZIP are retained and marked with a TODO. Selecting the delete option removes them instead, except for settings paragraphs, which are kept.</target>
+        <target state="translated">Per impostazione predefinita i paragrafi assenti dallo ZIP vengono conservati e contrassegnati con un TODO. L'opzione di eliminazione li rimuove, tranne i paragrafi delle impostazioni, che vengono conservati.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">54,56</context>
@@ -11700,7 +11700,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="5072329875702643598" datatype="html">
         <source>Existing documents require edit access; creating a document or folder requires edit access to its parent folder. Other access checks may also prevent import.</source>
-        <target state="new">Existing documents require edit access; creating a document or folder requires edit access to its parent folder. Other access checks may also prevent import.</target>
+        <target state="translated">I documenti esistenti richiedono il permesso di modifica; per creare un documento o una cartella serve il permesso di modifica sulla cartella superiore. Anche altri controlli dei permessi possono impedire l'importazione.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">57,59</context>
@@ -11708,7 +11708,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="4382048232323788849" datatype="html">
         <source>Existing rights are preserved. For new items, rights are restored for groups found by name; the importer remains an owner. Check group names carefully when importing from another TIM.</source>
-        <target state="new">Existing rights are preserved. For new items, rights are restored for groups found by name; the importer remains an owner. Check group names carefully when importing from another TIM.</target>
+        <target state="translated">I permessi esistenti vengono conservati. Per i nuovi elementi vengono ripristinati i permessi dei gruppi trovati per nome; chi importa rimane proprietario. Controlla attentamente i nomi dei gruppi quando importi da un altro TIM.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">60,62</context>
@@ -11716,7 +11716,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="5925588991119398154" datatype="html">
         <source>Aliases and references to other documents are not remapped. Uploaded files and document history are not transferred.</source>
-        <target state="new">Aliases and references to other documents are not remapped. Uploaded files and document history are not transferred.</target>
+        <target state="translated">Gli alias e i riferimenti ad altri documenti non vengono rimappati. I file caricati e la cronologia dei documenti non vengono trasferiti.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">63,64</context>
@@ -11724,7 +11724,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="8559780714836031420" datatype="html">
         <source>Only UTF-8 text files can be imported as documents. Folder and document names must be valid TIM paths.</source>
-        <target state="new">Only UTF-8 text files can be imported as documents. Folder and document names must be valid TIM paths.</target>
+        <target state="translated">Solo i file di testo UTF-8 possono essere importati come documenti. I nomi di cartelle e documenti devono essere percorsi TIM validi.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">65,66</context>
@@ -11732,7 +11732,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="6928462440649682972" datatype="html">
         <source>Select or drop a ZIP file to import into this folder.</source>
-        <target state="new">Select or drop a ZIP file to import into this folder.</target>
+        <target state="translated">Seleziona o trascina un file ZIP da importare in questa cartella.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">69,70</context>
@@ -11740,7 +11740,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="6265975425669146168" datatype="html">
         <source>Items are imported individually; an error may leave earlier items imported.</source>
-        <target state="new">Items are imported individually; an error may leave earlier items imported.</target>
+        <target state="translated">Gli elementi vengono importati singolarmente; in caso di errore quelli precedenti potrebbero essere già stati importati.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">70,71</context>
@@ -11748,7 +11748,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="9183162641550458771" datatype="html">
         <source>Choose ZIP file</source>
-        <target state="new">Choose ZIP file</target>
+        <target state="translated">Scegli file ZIP</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">75,76</context>
@@ -11756,7 +11756,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="6919591057251471535" datatype="html">
         <source> No file selected</source>
-        <target state="new"> No file selected</target>
+        <target state="translated"> Nessun file selezionato</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">77</context>
@@ -11764,7 +11764,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="8422472007641667093" datatype="html">
         <source>Or drop a ZIP file here.</source>
-        <target state="new">Or drop a ZIP file here.</target>
+        <target state="translated">Oppure trascina qui un file ZIP.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">78,79</context>
@@ -11772,7 +11772,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="4189601472709385131" datatype="html">
         <source>Delete paragraphs missing from the ZIP</source>
-        <target state="new">Delete paragraphs missing from the ZIP</target>
+        <target state="translated">Elimina i paragrafi assenti dallo ZIP</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">83</context>
@@ -11780,7 +11780,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="2152122290338591012" datatype="html">
         <source>Import ZIP</source>
-        <target state="new">Import ZIP</target>
+        <target state="translated">Importa ZIP</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">86,87</context>
@@ -11788,7 +11788,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="5908128370284899614" datatype="html">
         <source>Importing...</source>
-        <target state="new">Importing...</target>
+        <target state="translated">Importazione in corso...</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">87,88</context>
@@ -11796,7 +11796,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="849213322223653546" datatype="html">
         <source>Documents created: <x id="INTERPOLATION" equiv-text="{{ result.created_documents.length }}"/>; updated: <x id="INTERPOLATION_1" equiv-text="{{ result.updated_documents.length }}"/>; unchanged: <x id="INTERPOLATION_2" equiv-text="{{ result.unchanged_documents.length }}"/>. Folders created: <x id="INTERPOLATION_3" equiv-text="{{ result.created_folders.length }}"/>.</source>
-        <target state="new">Documents created: <x id="INTERPOLATION" equiv-text="{{ result.created_documents.length }}"/>; updated: <x id="INTERPOLATION_1" equiv-text="{{ result.updated_documents.length }}"/>; unchanged: <x id="INTERPOLATION_2" equiv-text="{{ result.unchanged_documents.length }}"/>. Folders created: <x id="INTERPOLATION_3" equiv-text="{{ result.created_folders.length }}"/>.</target>
+        <target state="translated">Documenti creati: <x id="INTERPOLATION" equiv-text="{{ result.created_documents.length }}"/>; aggiornati: <x id="INTERPOLATION_1" equiv-text="{{ result.updated_documents.length }}"/>; invariati: <x id="INTERPOLATION_2" equiv-text="{{ result.unchanged_documents.length }}"/>. Cartelle create: <x id="INTERPOLATION_3" equiv-text="{{ result.created_folders.length }}"/>.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">89,93</context>
@@ -11804,7 +11804,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="6409787985403216658" datatype="html">
         <source>Processed items</source>
-        <target state="new">Processed items</target>
+        <target state="translated">Elementi elaborati</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">94,95</context>
@@ -11812,7 +11812,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="3318232191130460028" datatype="html">
         <source>Created documents:</source>
-        <target state="new">Created documents:</target>
+        <target state="translated">Documenti creati:</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">95,96</context>
@@ -11820,7 +11820,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="4712684838056796731" datatype="html">
         <source>Updated documents:</source>
-        <target state="new">Updated documents:</target>
+        <target state="translated">Documenti aggiornati:</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">99,100</context>
@@ -11828,7 +11828,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="6393073091996030920" datatype="html">
         <source>Unchanged documents:</source>
-        <target state="new">Unchanged documents:</target>
+        <target state="translated">Documenti invariati:</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">103,104</context>
@@ -11836,7 +11836,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="6854623501135457931" datatype="html">
         <source>Created folders:</source>
-        <target state="new">Created folders:</target>
+        <target state="translated">Cartelle create:</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">107,108</context>
@@ -11844,7 +11844,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="5121731704852589195" datatype="html">
         <source>Partially imported documents:</source>
-        <target state="new">Partially imported documents:</target>
+        <target state="translated">Documenti importati parzialmente:</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">111,112</context>
@@ -11852,7 +11852,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="185252570015706106" datatype="html">
         <source>Rights not restored:</source>
-        <target state="new">Rights not restored:</target>
+        <target state="translated">Permessi non ripristinati:</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">117,118</context>
@@ -11860,7 +11860,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="5840613231524626217" datatype="html">
         <source>Documents containing ZIP missing-block TODOs:</source>
-        <target state="new">Documents containing ZIP missing-block TODOs:</target>
+        <target state="translated">Documenti con TODO per blocchi assenti dallo ZIP:</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">121,122</context>
@@ -11868,7 +11868,7 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="3272490062814527908" datatype="html">
         <source>Skipped items:</source>
-        <target state="new">Skipped items:</target>
+        <target state="translated">Elementi saltati:</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">127,128</context>
@@ -11876,12 +11876,266 @@ Separate multiple addresses with commas or write each address on a new line.</so
       </trans-unit>
       <trans-unit id="8078578464897893937" datatype="html">
         <source>Owners in ZIP metadata</source>
-        <target state="new">Owners in ZIP metadata</target>
+        <target state="translated">Proprietari nei metadati dello ZIP</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">135,136</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="8142277012714197801" datatype="html">
+        <source>Remote TIM connection (experimental)</source>
+        <target state="translated">Connessione a un altro TIM (sperimentale)</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">142,143</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="252429958357558322" datatype="html">
+        <source>Remote TIM address</source>
+        <target state="translated">Indirizzo del TIM di destinazione</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">151,152</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="5454318352922075859" datatype="html">
+        <source>Remote folder path</source>
+        <target state="translated">Percorso della cartella di destinazione</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">156,157</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="3791436076573934328" datatype="html">
+        <source>This is a local experiment: it does not connect to another TIM, check the key, or transfer files. Use a dummy key and a dummy PIN, not real credentials.</source>
+        <target state="translated">Questo è un esperimento locale: non si connette a un altro TIM, non verifica la chiave e non trasferisce file. Usa una chiave e un PIN fittizi, non credenziali reali.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">150,152</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="remoteConnectionClearHelp" datatype="html">
+        <source>To remove the saved connection, empty all fields and save.</source>
+        <target state="translated">Per rimuovere la connessione salvata, svuota tutti i campi e salva.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="5081924383518400470" datatype="html">
+        <source>Saving stores the address, folder, username, and key prefix in this browser for this user and source folder. The PIN is not saved. The saved prefix is accessible to scripts on this TIM site and to other users of this browser profile.</source>
+        <target state="translated">Il salvataggio memorizza indirizzo, cartella, nome utente e prima parte della chiave in questo browser per questo utente e cartella di origine. Il PIN non viene salvato. La parte salvata è accessibile agli script di questo sito TIM e agli altri utenti del profilo del browser.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">153,156</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="7546350941366473286" datatype="html">
+        <source>Remote TIM username</source>
+        <target state="translated">Nome utente nel TIM di destinazione</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">169,170</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="4431720934044148879" datatype="html">
+        <source>Test key prefix</source>
+        <target state="translated">Prima parte della chiave di prova</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">174,175</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="2268283801687905511" datatype="html">
+        <source>Test PIN (not saved)</source>
+        <target state="translated">PIN di prova (non viene salvato)</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">179,180</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="6982116749280178955" datatype="html">
+        <source>Save connection</source>
+        <target state="translated">Salva connessione</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">183,184</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="5127528128176990666" datatype="html">
+        <source>Clear connection</source>
+        <target state="translated">Elimina connessione</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">184,185</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="6695751773578105996" datatype="html">
+        <source> Connection saved in this browser; the PIN was not saved. </source>
+        <target state="translated"> Connessione salvata in questo browser; il PIN non è stato salvato. </target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">186</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="3590173010016900581" datatype="html">
+        <source> Connection removed from this browser. </source>
+        <target state="translated"> Connessione rimossa da questo browser. </target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">189</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="3262160959059230146" datatype="html">
+        <source> Could not access the saved connection in this browser. </source>
+        <target state="translated"> Impossibile accedere alla connessione salvata in questo browser. </target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">192</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="6729683812864001366" datatype="html">
+        <source> — Server address including https://, without a document path; trailing slash optional.</source>
+        <target state="translated"> — Indirizzo del server con https://, senza percorso del documento; la barra finale è facoltativa.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">160,161</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="3409922060863244867" datatype="html">
+        <source> — TIM folder path without /manage/ or /view/ and without leading or trailing slashes.</source>
+        <target state="translated"> — Percorso della cartella TIM senza /manage/ o /view/ e senza barre iniziali o finali.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">169,170</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysTitle" datatype="html">
+        <source>Personal TIM API keys</source>
+        <target state="translated">Chiavi API personali di TIM</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysUnavailable" datatype="html">
+        <source>Keys can be created and removed here, but cannot yet be used for transfers.</source>
+        <target state="translated">Qui puoi creare ed eliminare chiavi, ma non puoi ancora usarle per i trasferimenti.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysShow" datatype="html">
+        <source>Show API keys</source>
+        <target state="translated">Mostra chiavi API</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysEmpty" datatype="html">
+        <source>You have no personal TIM API keys.</source>
+        <target state="translated">Non hai chiavi API personali di TIM.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysDelete" datatype="html">
+        <source>Delete</source>
+        <target state="translated">Elimina</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysCopy" datatype="html">
+        <source>Copy this key now. It cannot be shown again. Keep your PIN separately.</source>
+        <target state="translated">Copia ora questa chiave. Non potrà essere mostrata di nuovo. Conserva il PIN separatamente.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysDone" datatype="html">
+        <source>Done</source>
+        <target state="translated">Fatto</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysCopyButton" datatype="html">
+        <source>Copy and close</source>
+        <target state="translated">Copia e chiudi</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysRenameHelp" datatype="html">
+        <source>Select a key to edit its name.</source>
+        <target state="translated">Seleziona una chiave per modificarne il nome.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysRename" datatype="html">
+        <source>Rename</source>
+        <target state="translated">Rinomina</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysCancel" datatype="html">
+        <source>Cancel</source>
+        <target state="translated">Annulla</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysCopyError" datatype="html">
+        <source>Could not copy the key. Copy it manually before closing.</source>
+        <target state="translated">Impossibile copiare la chiave. Copiala manualmente prima di chiudere.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysName" datatype="html">
+        <source>Key name</source>
+        <target state="translated">Nome della chiave</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysPin" datatype="html">
+        <source>PIN</source>
+        <target state="translated">PIN</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysPinHelp" datatype="html">
+        <source>PIN must contain at least <x id="INTERPOLATION" equiv-text="{{keyInfo.minPinLength}}"/> characters; words are allowed.</source>
+        <target state="translated">Il PIN deve contenere almeno <x id="INTERPOLATION" equiv-text="{{keyInfo.minPinLength}}"/> caratteri; sono consentite anche le parole.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysCreate" datatype="html">
+        <source>Create key</source>
+        <target state="translated">Crea chiave</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysConfirmDelete" datatype="html">
+        <source>Delete this API key?</source>
+        <target state="translated">Eliminare questa chiave API?</target>
+      </trans-unit>
+      <trans-unit id="zipPushConnectionTitle" datatype="html">
+        <source>Remote TIM push</source>
+        <target state="translated">Invio al TIM remoto</target>
+      </trans-unit>
+      <trans-unit id="zipPushExistingFolder" datatype="html">
+        <source>The destination folder must already exist. Push uses ZIP import and can overwrite changes; check the result and keep a backup.</source>
+        <target state="translated">La cartella di destinazione deve già esistere. Push usa l’importazione ZIP e può sovrascrivere modifiche; controlla il risultato e conserva una copia di sicurezza.</target>
+      </trans-unit>
+      <trans-unit id="zipPushAddressHelp" datatype="html">
+        <source> — Server address including https://, without a document path; trailing slash optional.</source>
+        <target state="translated"> — Indirizzo del server con https://, senza percorso del documento; la barra finale è facoltativa.</target>
+      </trans-unit>
+      <trans-unit id="zipPushHttpWarning" datatype="html">
+        <source>HTTP is unencrypted: the key, PIN and ZIP may be visible on the network.</source>
+        <target state="translated">HTTP non è cifrato: la chiave, il PIN e lo ZIP possono essere visibili sulla rete.</target>
+      </trans-unit>
+      <trans-unit id="zipPushKey" datatype="html">
+        <source>API key</source>
+        <target state="translated">Chiave API</target>
+      </trans-unit>
+      <trans-unit id="zipPushPin" datatype="html">
+        <source>PIN (not saved)</source>
+        <target state="translated">PIN (non salvato)</target>
+      </trans-unit>
+      <trans-unit id="zipPushButton" datatype="html">
+        <source>Push to remote TIM</source>
+        <target state="translated">Invia al TIM remoto</target>
+      </trans-unit>
+      <trans-unit id="zipPushWorking" datatype="html">
+        <source>Sending...</source>
+        <target state="translated">Invio...</target>
+      </trans-unit>
+      <trans-unit id="zipPushResult" datatype="html">
+        <source>Documents created: <x id="INTERPOLATION" equiv-text="{{r.created_documents.length}}"/>; updated: <x id="INTERPOLATION_1" equiv-text="{{r.updated_documents.length}}"/>; unchanged: <x id="INTERPOLATION_2" equiv-text="{{r.unchanged_documents.length}}"/>. Folders created: <x id="INTERPOLATION_3" equiv-text="{{r.created_folders.length}}"/>.</source>
+        <target state="translated">Documenti creati: <x id="INTERPOLATION" equiv-text="{{r.created_documents.length}}"/>; aggiornati: <x id="INTERPOLATION_1" equiv-text="{{r.updated_documents.length}}"/>; invariati: <x id="INTERPOLATION_2" equiv-text="{{r.unchanged_documents.length}}"/>. Cartelle create: <x id="INTERPOLATION_3" equiv-text="{{r.created_folders.length}}"/>.</target>
+      </trans-unit>
+      <trans-unit id="zipPushIssues" datatype="html">
+        <source>Review these import warnings on the destination TIM:</source>
+        <target state="translated">Controlla questi avvisi di importazione nel TIM di destinazione:</target>
+      </trans-unit>
+      <trans-unit id="zipPushMissingBlocks" datatype="html">
+        <source>missing-block TODO</source>
+        <target state="translated">TODO per paragrafo mancante</target>
+      </trans-unit>
+      <trans-unit id="zipPushStorageHelp" datatype="html">
+        <source>Saving stores the address, folder, username, and API key in this browser for this user and source folder. The PIN is not saved. The key is accessible to scripts on this TIM site and to other users of this browser profile.</source>
+        <target state="translated">Indirizzo, cartella, nome utente e chiave API sono salvati in questo browser per questo utente e cartella di origine. Il PIN non viene salvato. Gli script di questo sito TIM e altri utenti del profilo browser possono accedere alla chiave.</target>
+      </trans-unit>
+      <trans-unit id="zipPushFailed" datatype="html">
+        <source>Push failed. Check the connection and try again.</source>
+        <target state="translated">Invio non riuscito. Controlla la connessione e riprova.</target>
+      </trans-unit>
+      <trans-unit id="zipTransferConnectionTitle" datatype="html"><source>Remote TIM transfer</source><target state="translated">Trasferimento con TIM remoto</target></trans-unit>
+      <trans-unit id="zipPullWarning" datatype="html"><source>Pull imports the remote folder into this folder. It can overwrite changes here; check the result and keep a backup.</source><target state="translated">Pull importa la cartella remota in questa cartella. Può sovrascrivere modifiche locali; controlla il risultato e conserva una copia di sicurezza.</target></trans-unit>
+      <trans-unit id="zipPullButton" datatype="html"><source>Pull from remote TIM</source><target state="translated">Recupera dal TIM remoto</target></trans-unit>
+      <trans-unit id="zipTransferWorking" datatype="html"><source>Transferring...</source><target state="translated">Trasferimento...</target></trans-unit>
+      <trans-unit id="zipTransferIssues" datatype="html"><source>Review these import warnings in the destination folder:</source><target state="translated">Controlla questi avvisi di importazione nella cartella di destinazione:</target></trans-unit>
+      <trans-unit id="zipTransferFailed" datatype="html"><source>Transfer failed. Check the connection and try again.</source><target state="translated">Trasferimento non riuscito. Controlla la connessione e riprova.</target></trans-unit>
+      <trans-unit id="personalApiKeysZipTransfer" datatype="html"><source>These keys can be used for ZIP push and pull with the key owner's normal permissions. Keep the key and PIN secret.</source><target state="translated">Queste chiavi permettono trasferimenti ZIP in entrambe le direzioni con i normali permessi del proprietario. Mantieni segreti la chiave e il PIN.</target></trans-unit>
     </body>
   </file>
 </xliff>

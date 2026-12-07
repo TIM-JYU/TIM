@@ -11471,7 +11471,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="2758908399517907643" datatype="html">
         <source> Zip preview... </source>
-        <target state="new"> Zip preview... </target>
+        <target state="translated"> Förhandsgranska ZIP... </target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
           <context context-type="linenumber">79</context>
@@ -11487,7 +11487,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="6366826113974033851" datatype="html">
         <source>Zip folder </source>
-        <target state="new">Zip folder </target>
+        <target state="translated">Packa mappen som ZIP </target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
           <context context-type="linenumber">87,88</context>
@@ -11495,7 +11495,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="941338621670022643" datatype="html">
         <source>When enabled, the generated URL includes autozip=1 and starts ZIP download automatically when the page opens.</source>
-        <target state="new">When enabled, the generated URL includes autozip=1 and starts ZIP download automatically when the page opens.</target>
+        <target state="translated">När detta är aktiverat innehåller den skapade URL:en autozip=1 och ZIP-filen laddas ned automatiskt när sidan öppnas.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
           <context context-type="linenumber">90,91</context>
@@ -11503,7 +11503,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="2636737771472659231" datatype="html">
         <source>Autozip link</source>
-        <target state="new">Autozip link</target>
+        <target state="translated">Länk för automatisk ZIP-nedladdning</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
           <context context-type="linenumber">98,99</context>
@@ -11511,7 +11511,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="8824815842319224671" datatype="html">
         <source> ZIP import does not merge changes. Importing can overwrite changes to existing paragraphs without warning. Use this only for one-way transfers, not simultaneous editing. </source>
-        <target state="new"> ZIP import does not merge changes. Importing can overwrite changes to existing paragraphs without warning. Use this only for one-way transfers, not simultaneous editing. </target>
+        <target state="translated"> ZIP-importen sammanfogar inte ändringar. Importen kan skriva över ändringar i befintliga stycken utan varning. Använd detta endast för enkelriktade överföringar, inte för samtidig redigering. </target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">24,26</context>
@@ -11519,7 +11519,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="3246195011465705583" datatype="html">
         <source>Instructions and limitations</source>
-        <target state="new">Instructions and limitations</target>
+        <target state="translated">Anvisningar och begränsningar</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">29,30</context>
@@ -11527,7 +11527,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="4997285237098859785" datatype="html">
         <source>Choose one TIM instance as the source for editing. Before editing on another instance, import the latest ZIP there and stop editing on the previous source.</source>
-        <target state="new">Choose one TIM instance as the source for editing. Before editing on another instance, import the latest ZIP there and stop editing on the previous source.</target>
+        <target state="translated">Välj en TIM-instans som källa för redigeringen. Innan du redigerar i en annan instans, importera den senaste ZIP-filen dit och sluta redigera i den tidigare källan.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">31,33</context>
@@ -11535,7 +11535,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="637138431172201680" datatype="html">
         <source>Create a fresh ZIP after editing and import it into the destination folder. Do not edit the destination documents while newer versions may still be imported there.</source>
-        <target state="new">Create a fresh ZIP after editing and import it into the destination folder. Do not edit the destination documents while newer versions may still be imported there.</target>
+        <target state="translated">Skapa en ny ZIP-fil efter redigeringen och importera den till målmappen. Redigera inte målets dokument om nyare versioner fortfarande kan importeras dit.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">34,36</context>
@@ -11543,7 +11543,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="4484057383589457261" datatype="html">
         <source>Check the import result and resolve skipped items before treating the destination as up to date. Keep a backup before importing over existing documents.</source>
-        <target state="new">Check the import result and resolve skipped items before treating the destination as up to date. Keep a backup before importing over existing documents.</target>
+        <target state="translated">Kontrollera importresultatet och åtgärda överhoppade objekt innan du betraktar målet som uppdaterat. Behåll en säkerhetskopia innan du importerar över befintliga dokument.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">37,39</context>
@@ -11551,7 +11551,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="5858121195481445249" datatype="html">
         <source>After every import, if you intend to edit and import the files again, first resolve any conflicts and missing-block TODOs in the destination TIM. Then export a fresh ZIP from that TIM and use its files as the new editing base instead of the old files. This is especially important when blocks were added or deleted: new blocks receive IDs during import, and missing blocks may have been retained.</source>
-        <target state="new">After every import, if you intend to edit and import the files again, first resolve any conflicts and missing-block TODOs in the destination TIM. Then export a fresh ZIP from that TIM and use its files as the new editing base instead of the old files. This is especially important when blocks were added or deleted: new blocks receive IDs during import, and missing blocks may have been retained.</target>
+        <target state="translated">Om du efter en import tänker redigera och importera filerna igen, lös först eventuella konflikter och TODO-markeringar för saknade stycken i mål-TIM. Exportera sedan en ny ZIP-fil därifrån och använd dess filer som ny grund för redigeringen i stället för de gamla filerna. Detta är särskilt viktigt när stycken har lagts till eller tagits bort: nya stycken får ID vid importen och saknade stycken kan ha bevarats.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">40,45</context>
@@ -11559,7 +11559,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="3272209707862269115" datatype="html">
         <source>For an older ZIP document, only new blocks with IDs are imported; existing blocks and settings are not changed. Timestamps alone cannot reliably detect conflicting edits.</source>
-        <target state="new">For an older ZIP document, only new blocks with IDs are imported; existing blocks and settings are not changed. Timestamps alone cannot reliably detect conflicting edits.</target>
+        <target state="translated">Från ett äldre ZIP-dokument importeras endast nya stycken med ID; befintliga stycken och inställningar ändras inte. Tidsstämplar ensamma kan inte tillförlitligt upptäcka motstridiga ändringar.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">49,51</context>
@@ -11567,7 +11567,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="7420176038719849554" datatype="html">
         <source>Documents and folders missing from the ZIP are not deleted from the destination.</source>
-        <target state="new">Documents and folders missing from the ZIP are not deleted from the destination.</target>
+        <target state="translated">Dokument och mappar som saknas i ZIP-filen tas inte bort från målet.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">52,53</context>
@@ -11575,7 +11575,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="570348644266638705" datatype="html">
         <source>By default, paragraphs missing from the ZIP are retained and marked with a TODO. Selecting the delete option removes them instead, except for settings paragraphs, which are kept.</source>
-        <target state="new">By default, paragraphs missing from the ZIP are retained and marked with a TODO. Selecting the delete option removes them instead, except for settings paragraphs, which are kept.</target>
+        <target state="translated">Som standard bevaras stycken som saknas i ZIP-filen och märks med en TODO. Raderingsvalet tar bort dem, utom inställningsstycken som bevaras.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">54,56</context>
@@ -11583,7 +11583,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="5072329875702643598" datatype="html">
         <source>Existing documents require edit access; creating a document or folder requires edit access to its parent folder. Other access checks may also prevent import.</source>
-        <target state="new">Existing documents require edit access; creating a document or folder requires edit access to its parent folder. Other access checks may also prevent import.</target>
+        <target state="translated">Befintliga dokument kräver redigeringsrätt; för att skapa ett dokument eller en mapp krävs redigeringsrätt till överordnad mapp. Även andra rättighetskontroller kan hindra importen.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">57,59</context>
@@ -11591,7 +11591,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="4382048232323788849" datatype="html">
         <source>Existing rights are preserved. For new items, rights are restored for groups found by name; the importer remains an owner. Check group names carefully when importing from another TIM.</source>
-        <target state="new">Existing rights are preserved. For new items, rights are restored for groups found by name; the importer remains an owner. Check group names carefully when importing from another TIM.</target>
+        <target state="translated">Befintliga rättigheter bevaras. För nya objekt återställs rättigheter för grupper som hittas med namn; importören förblir ägare. Kontrollera gruppnamnen noggrant vid import från en annan TIM.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">60,62</context>
@@ -11599,7 +11599,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="5925588991119398154" datatype="html">
         <source>Aliases and references to other documents are not remapped. Uploaded files and document history are not transferred.</source>
-        <target state="new">Aliases and references to other documents are not remapped. Uploaded files and document history are not transferred.</target>
+        <target state="translated">Alias och hänvisningar till andra dokument mappas inte om. Uppladdade filer och dokumenthistorik överförs inte.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">63,64</context>
@@ -11607,7 +11607,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="8559780714836031420" datatype="html">
         <source>Only UTF-8 text files can be imported as documents. Folder and document names must be valid TIM paths.</source>
-        <target state="new">Only UTF-8 text files can be imported as documents. Folder and document names must be valid TIM paths.</target>
+        <target state="translated">Endast UTF-8-textfiler kan importeras som dokument. Mapp- och dokumentnamn måste vara giltiga TIM-sökvägar.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">65,66</context>
@@ -11615,7 +11615,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="6928462440649682972" datatype="html">
         <source>Select or drop a ZIP file to import into this folder.</source>
-        <target state="new">Select or drop a ZIP file to import into this folder.</target>
+        <target state="translated">Välj eller släpp en ZIP-fil för att importera den till den här mappen.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">69,70</context>
@@ -11623,7 +11623,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="6265975425669146168" datatype="html">
         <source>Items are imported individually; an error may leave earlier items imported.</source>
-        <target state="new">Items are imported individually; an error may leave earlier items imported.</target>
+        <target state="translated">Objekt importeras ett i taget; vid ett fel kan tidigare objekt redan ha importerats.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">70,71</context>
@@ -11631,7 +11631,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="9183162641550458771" datatype="html">
         <source>Choose ZIP file</source>
-        <target state="new">Choose ZIP file</target>
+        <target state="translated">Välj ZIP-fil</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">75,76</context>
@@ -11639,7 +11639,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="6919591057251471535" datatype="html">
         <source> No file selected</source>
-        <target state="new"> No file selected</target>
+        <target state="translated"> Ingen fil vald</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">77</context>
@@ -11647,7 +11647,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="8422472007641667093" datatype="html">
         <source>Or drop a ZIP file here.</source>
-        <target state="new">Or drop a ZIP file here.</target>
+        <target state="translated">Eller släpp en ZIP-fil här.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">78,79</context>
@@ -11655,7 +11655,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="4189601472709385131" datatype="html">
         <source>Delete paragraphs missing from the ZIP</source>
-        <target state="new">Delete paragraphs missing from the ZIP</target>
+        <target state="translated">Ta bort stycken som saknas i ZIP-filen</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">83</context>
@@ -11663,7 +11663,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="2152122290338591012" datatype="html">
         <source>Import ZIP</source>
-        <target state="new">Import ZIP</target>
+        <target state="translated">Importera ZIP</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">86,87</context>
@@ -11671,7 +11671,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="5908128370284899614" datatype="html">
         <source>Importing...</source>
-        <target state="new">Importing...</target>
+        <target state="translated">Importerar...</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">87,88</context>
@@ -11679,7 +11679,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="849213322223653546" datatype="html">
         <source>Documents created: <x id="INTERPOLATION" equiv-text="{{ result.created_documents.length }}"/>; updated: <x id="INTERPOLATION_1" equiv-text="{{ result.updated_documents.length }}"/>; unchanged: <x id="INTERPOLATION_2" equiv-text="{{ result.unchanged_documents.length }}"/>. Folders created: <x id="INTERPOLATION_3" equiv-text="{{ result.created_folders.length }}"/>.</source>
-        <target state="new">Documents created: <x id="INTERPOLATION" equiv-text="{{ result.created_documents.length }}"/>; updated: <x id="INTERPOLATION_1" equiv-text="{{ result.updated_documents.length }}"/>; unchanged: <x id="INTERPOLATION_2" equiv-text="{{ result.unchanged_documents.length }}"/>. Folders created: <x id="INTERPOLATION_3" equiv-text="{{ result.created_folders.length }}"/>.</target>
+        <target state="translated">Skapade dokument: <x id="INTERPOLATION" equiv-text="{{ result.created_documents.length }}"/>; uppdaterade: <x id="INTERPOLATION_1" equiv-text="{{ result.updated_documents.length }}"/>; oförändrade: <x id="INTERPOLATION_2" equiv-text="{{ result.unchanged_documents.length }}"/>. Skapade mappar: <x id="INTERPOLATION_3" equiv-text="{{ result.created_folders.length }}"/>.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">89,93</context>
@@ -11687,7 +11687,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="6409787985403216658" datatype="html">
         <source>Processed items</source>
-        <target state="new">Processed items</target>
+        <target state="translated">Behandlade objekt</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">94,95</context>
@@ -11695,7 +11695,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="3318232191130460028" datatype="html">
         <source>Created documents:</source>
-        <target state="new">Created documents:</target>
+        <target state="translated">Skapade dokument:</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">95,96</context>
@@ -11703,7 +11703,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="4712684838056796731" datatype="html">
         <source>Updated documents:</source>
-        <target state="new">Updated documents:</target>
+        <target state="translated">Uppdaterade dokument:</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">99,100</context>
@@ -11711,7 +11711,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="6393073091996030920" datatype="html">
         <source>Unchanged documents:</source>
-        <target state="new">Unchanged documents:</target>
+        <target state="translated">Oförändrade dokument:</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">103,104</context>
@@ -11719,7 +11719,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="6854623501135457931" datatype="html">
         <source>Created folders:</source>
-        <target state="new">Created folders:</target>
+        <target state="translated">Skapade mappar:</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">107,108</context>
@@ -11727,7 +11727,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="5121731704852589195" datatype="html">
         <source>Partially imported documents:</source>
-        <target state="new">Partially imported documents:</target>
+        <target state="translated">Delvis importerade dokument:</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">111,112</context>
@@ -11735,7 +11735,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="185252570015706106" datatype="html">
         <source>Rights not restored:</source>
-        <target state="new">Rights not restored:</target>
+        <target state="translated">Rättigheter som inte återställdes:</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">117,118</context>
@@ -11743,7 +11743,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="5840613231524626217" datatype="html">
         <source>Documents containing ZIP missing-block TODOs:</source>
-        <target state="new">Documents containing ZIP missing-block TODOs:</target>
+        <target state="translated">Dokument med TODO-markeringar för stycken som saknas i ZIP-filen:</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">121,122</context>
@@ -11751,7 +11751,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="3272490062814527908" datatype="html">
         <source>Skipped items:</source>
-        <target state="new">Skipped items:</target>
+        <target state="translated">Överhoppade objekt:</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">127,128</context>
@@ -11759,12 +11759,266 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="8078578464897893937" datatype="html">
         <source>Owners in ZIP metadata</source>
-        <target state="new">Owners in ZIP metadata</target>
+        <target state="translated">Ägare i ZIP-filens metadata</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">135,136</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="8142277012714197801" datatype="html">
+        <source>Remote TIM connection (experimental)</source>
+        <target state="translated">Anslutning till en annan TIM (experimentell)</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">142,143</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="252429958357558322" datatype="html">
+        <source>Remote TIM address</source>
+        <target state="translated">Adress till mål-TIM</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">151,152</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="5454318352922075859" datatype="html">
+        <source>Remote folder path</source>
+        <target state="translated">Sökväg till målmappen</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">156,157</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="3791436076573934328" datatype="html">
+        <source>This is a local experiment: it does not connect to another TIM, check the key, or transfer files. Use a dummy key and a dummy PIN, not real credentials.</source>
+        <target state="translated">Det här är ett lokalt experiment: det ansluter inte till en annan TIM, kontrollerar inte nyckeln och överför inga filer. Använd en påhittad nyckel och PIN-kod, inte riktiga inloggningsuppgifter.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">150,152</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="remoteConnectionClearHelp" datatype="html">
+        <source>To remove the saved connection, empty all fields and save.</source>
+        <target state="translated">För att ta bort den sparade anslutningen, töm alla fält och spara.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="5081924383518400470" datatype="html">
+        <source>Saving stores the address, folder, username, and key prefix in this browser for this user and source folder. The PIN is not saved. The saved prefix is accessible to scripts on this TIM site and to other users of this browser profile.</source>
+        <target state="translated">När du sparar lagras adress, mapp, användarnamn och nyckelns första del i den här webbläsaren för denna användare och källmapp. PIN-koden sparas inte. Den lagrade delen är tillgänglig för skript på denna TIM-webbplats och för andra användare av webbläsarprofilen.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">153,156</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="7546350941366473286" datatype="html">
+        <source>Remote TIM username</source>
+        <target state="translated">Användarnamn i mål-TIM</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">169,170</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="4431720934044148879" datatype="html">
+        <source>Test key prefix</source>
+        <target state="translated">Testnyckelns första del</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">174,175</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="2268283801687905511" datatype="html">
+        <source>Test PIN (not saved)</source>
+        <target state="translated">Test-PIN (sparas inte)</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">179,180</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="6982116749280178955" datatype="html">
+        <source>Save connection</source>
+        <target state="translated">Spara anslutning</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">183,184</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="5127528128176990666" datatype="html">
+        <source>Clear connection</source>
+        <target state="translated">Ta bort anslutning</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">184,185</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="6695751773578105996" datatype="html">
+        <source> Connection saved in this browser; the PIN was not saved. </source>
+        <target state="translated"> Anslutningen sparades i den här webbläsaren; PIN-koden sparades inte. </target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">186</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="3590173010016900581" datatype="html">
+        <source> Connection removed from this browser. </source>
+        <target state="translated"> Anslutningen togs bort från den här webbläsaren. </target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">189</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="3262160959059230146" datatype="html">
+        <source> Could not access the saved connection in this browser. </source>
+        <target state="translated"> Det gick inte att komma åt anslutningen som sparats i webbläsaren. </target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">192</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="6729683812864001366" datatype="html">
+        <source> — Server address including https://, without a document path; trailing slash optional.</source>
+        <target state="translated"> — Serveradress inklusive https:// utan dokumentsökväg; avslutande snedstreck är valfritt.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">160,161</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="3409922060863244867" datatype="html">
+        <source> — TIM folder path without /manage/ or /view/ and without leading or trailing slashes.</source>
+        <target state="translated"> — TIM-mappens sökväg utan /manage/ eller /view/ och utan inledande eller avslutande snedstreck.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">169,170</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysTitle" datatype="html">
+        <source>Personal TIM API keys</source>
+        <target state="translated">Personliga TIM API-nycklar</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysUnavailable" datatype="html">
+        <source>Keys can be created and removed here, but cannot yet be used for transfers.</source>
+        <target state="translated">Här kan du skapa och ta bort nycklar, men de kan ännu inte användas för överföringar.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysShow" datatype="html">
+        <source>Show API keys</source>
+        <target state="translated">Visa API-nycklar</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysEmpty" datatype="html">
+        <source>You have no personal TIM API keys.</source>
+        <target state="translated">Du har inga personliga TIM API-nycklar.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysDelete" datatype="html">
+        <source>Delete</source>
+        <target state="translated">Ta bort</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysCopy" datatype="html">
+        <source>Copy this key now. It cannot be shown again. Keep your PIN separately.</source>
+        <target state="translated">Kopiera nyckeln nu. Den kan inte visas igen. Förvara PIN-koden separat.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysDone" datatype="html">
+        <source>Done</source>
+        <target state="translated">Klar</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysCopyButton" datatype="html">
+        <source>Copy and close</source>
+        <target state="translated">Kopiera och stäng</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysRenameHelp" datatype="html">
+        <source>Select a key to edit its name.</source>
+        <target state="translated">Välj en nyckel för att redigera dess namn.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysRename" datatype="html">
+        <source>Rename</source>
+        <target state="translated">Byt namn</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysCancel" datatype="html">
+        <source>Cancel</source>
+        <target state="translated">Avbryt</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysCopyError" datatype="html">
+        <source>Could not copy the key. Copy it manually before closing.</source>
+        <target state="translated">Nyckeln kunde inte kopieras. Kopiera den manuellt innan du stänger.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysName" datatype="html">
+        <source>Key name</source>
+        <target state="translated">Nyckelns namn</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysPin" datatype="html">
+        <source>PIN</source>
+        <target state="translated">PIN-kod</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysPinHelp" datatype="html">
+        <source>PIN must contain at least <x id="INTERPOLATION" equiv-text="{{keyInfo.minPinLength}}"/> characters; words are allowed.</source>
+        <target state="translated">PIN-koden måste innehålla minst <x id="INTERPOLATION" equiv-text="{{keyInfo.minPinLength}}"/> tecken; även ord är tillåtna.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysCreate" datatype="html">
+        <source>Create key</source>
+        <target state="translated">Skapa nyckel</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysConfirmDelete" datatype="html">
+        <source>Delete this API key?</source>
+        <target state="translated">Ta bort denna API-nyckel?</target>
+      </trans-unit>
+      <trans-unit id="zipPushConnectionTitle" datatype="html">
+        <source>Remote TIM push</source>
+        <target state="translated">Överför till fjärr-TIM</target>
+      </trans-unit>
+      <trans-unit id="zipPushExistingFolder" datatype="html">
+        <source>The destination folder must already exist. Push uses ZIP import and can overwrite changes; check the result and keep a backup.</source>
+        <target state="translated">Målmappen måste redan finnas. Push använder ZIP-import och kan skriva över ändringar; kontrollera resultatet och behåll en säkerhetskopia.</target>
+      </trans-unit>
+      <trans-unit id="zipPushAddressHelp" datatype="html">
+        <source> — Server address including https://, without a document path; trailing slash optional.</source>
+        <target state="translated"> — Serveradress med https:// utan dokumentsökväg; avslutande snedstreck är valfritt.</target>
+      </trans-unit>
+      <trans-unit id="zipPushHttpWarning" datatype="html">
+        <source>HTTP is unencrypted: the key, PIN and ZIP may be visible on the network.</source>
+        <target state="translated">HTTP är okrypterat: nyckeln, PIN-koden och ZIP-filen kan synas i nätverket.</target>
+      </trans-unit>
+      <trans-unit id="zipPushKey" datatype="html">
+        <source>API key</source>
+        <target state="translated">API-nyckel</target>
+      </trans-unit>
+      <trans-unit id="zipPushPin" datatype="html">
+        <source>PIN (not saved)</source>
+        <target state="translated">PIN-kod (sparas inte)</target>
+      </trans-unit>
+      <trans-unit id="zipPushButton" datatype="html">
+        <source>Push to remote TIM</source>
+        <target state="translated">Överför till fjärr-TIM</target>
+      </trans-unit>
+      <trans-unit id="zipPushWorking" datatype="html">
+        <source>Sending...</source>
+        <target state="translated">Skickar...</target>
+      </trans-unit>
+      <trans-unit id="zipPushResult" datatype="html">
+        <source>Documents created: <x id="INTERPOLATION" equiv-text="{{r.created_documents.length}}"/>; updated: <x id="INTERPOLATION_1" equiv-text="{{r.updated_documents.length}}"/>; unchanged: <x id="INTERPOLATION_2" equiv-text="{{r.unchanged_documents.length}}"/>. Folders created: <x id="INTERPOLATION_3" equiv-text="{{r.created_folders.length}}"/>.</source>
+        <target state="translated">Skapade dokument: <x id="INTERPOLATION" equiv-text="{{r.created_documents.length}}"/>; uppdaterade: <x id="INTERPOLATION_1" equiv-text="{{r.updated_documents.length}}"/>; oförändrade: <x id="INTERPOLATION_2" equiv-text="{{r.unchanged_documents.length}}"/>. Skapade mappar: <x id="INTERPOLATION_3" equiv-text="{{r.created_folders.length}}"/>.</target>
+      </trans-unit>
+      <trans-unit id="zipPushIssues" datatype="html">
+        <source>Review these import warnings on the destination TIM:</source>
+        <target state="translated">Kontrollera dessa importvarningar i mål-TIM:</target>
+      </trans-unit>
+      <trans-unit id="zipPushMissingBlocks" datatype="html">
+        <source>missing-block TODO</source>
+        <target state="translated">TODO för saknat stycke</target>
+      </trans-unit>
+      <trans-unit id="zipPushStorageHelp" datatype="html">
+        <source>Saving stores the address, folder, username, and API key in this browser for this user and source folder. The PIN is not saved. The key is accessible to scripts on this TIM site and to other users of this browser profile.</source>
+        <target state="translated">Adressen, mappen, användarnamnet och API-nyckeln sparas i denna webbläsare för användaren och källmappen. PIN-koden sparas inte. Skript på denna TIM-webbplats och andra användare av webbläsarprofilen kan komma åt nyckeln.</target>
+      </trans-unit>
+      <trans-unit id="zipPushFailed" datatype="html">
+        <source>Push failed. Check the connection and try again.</source>
+        <target state="translated">Överföringen misslyckades. Kontrollera anslutningen och försök igen.</target>
+      </trans-unit>
+      <trans-unit id="zipTransferConnectionTitle" datatype="html"><source>Remote TIM transfer</source><target state="translated">Överföring till fjärr-TIM</target></trans-unit>
+      <trans-unit id="zipPullWarning" datatype="html"><source>Pull imports the remote folder into this folder. It can overwrite changes here; check the result and keep a backup.</source><target state="translated">Pull importerar fjärrmappen till denna mapp. Ändringar här kan skrivas över; kontrollera resultatet och behåll en säkerhetskopia.</target></trans-unit>
+      <trans-unit id="zipPullButton" datatype="html"><source>Pull from remote TIM</source><target state="translated">Hämta från fjärr-TIM</target></trans-unit>
+      <trans-unit id="zipTransferWorking" datatype="html"><source>Transferring...</source><target state="translated">Överför...</target></trans-unit>
+      <trans-unit id="zipTransferIssues" datatype="html"><source>Review these import warnings in the destination folder:</source><target state="translated">Kontrollera dessa importvarningar i målmappen:</target></trans-unit>
+      <trans-unit id="zipTransferFailed" datatype="html"><source>Transfer failed. Check the connection and try again.</source><target state="translated">Överföringen misslyckades. Kontrollera anslutningen och försök igen.</target></trans-unit>
+      <trans-unit id="personalApiKeysZipTransfer" datatype="html"><source>These keys can be used for ZIP push and pull with the key owner's normal permissions. Keep the key and PIN secret.</source><target state="translated">Nycklarna kan användas för ZIP-överföring i båda riktningarna med nyckelägarens vanliga rättigheter. Håll nyckeln och PIN-koden hemliga.</target></trans-unit>
     </body>
   </file>
 </xliff>

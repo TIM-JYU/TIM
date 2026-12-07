@@ -170,7 +170,13 @@ def get_request_message(
 """.replace(
         "\n", " "
     ).strip()
-    if not include_body or request.method not in ("POST", "PUT", "DELETE"):
+    if (
+        not include_body
+        or request.method not in ("POST", "PUT", "DELETE")
+        or request.path.startswith("/settings/personalApiKeys")
+        or request.path.startswith("/api/zip-transfer")
+        or request.path.startswith("/manage/zip-push")
+    ):
         return msg
     return f"{msg}\n\n{pprint.pformat(request.get_json(silent=True) or request.get_data(as_text=True))}"
 

@@ -17,6 +17,13 @@ from timApp.auth.accesshelper import (
     verify_view_access,
     get_doc_or_abort,
 )
+from timApp.auth.api_key import (
+    MAX_KEY_NAME_LENGTH,
+    MAX_PIN_LENGTH,
+    MIN_PIN_LENGTH,
+    PersonalApiKey,
+    create_api_key,
+)
 from timApp.auth.get_user_rights_for_item import get_user_rights_for_item
 from timApp.auth.sessioninfo import get_current_user_object, clear_session
 from timApp.document.docentry import DocEntry
@@ -68,6 +75,110 @@ def show() -> str:
 @settings_page.get("/get")
 def get_settings() -> Response:
     return json_response(get_current_user_object().get_prefs())
+
+
+@settings_page.get("/personalApiKeys")
+def list_personal_api_keys() -> Response:
+    """List the current user's key metadata and validation limits, without secrets."""
+    user = get_current_user_object()
+    keys = db.session.scalars(
+        select(PersonalApiKey).filter_by(user_id=user.id).order_by(PersonalApiKey.id)
+    ).all()
+    return json_response(
+        {
+            "keys": [
+                {"id": k.id, "name": k.name, "created": k.created.isoformat()}
+                for k in keys
+            ],
+            "minPinLength": MIN_PIN_LENGTH,
+            "maxPinLength": MAX_PIN_LENGTH,
+            "maxNameLength": MAX_KEY_NAME_LENGTH,
+        }
+    )
+
+
+@settings_page.post("/personalApiKeys")
+def add_personal_api_key(name: str, pin: str) -> Response:
+    """Create a personal key and return its secret once in a non-cacheable response.
+
+    :param name: Display name for the key.
+    :param pin: PIN used with the key.
+    :return: Key metadata and the full key.
+    :raises RouteException: If the name or PIN is invalid.
+    """
+    name = validate_personal_api_key_name(name)
+    if not MIN_PIN_LENGTH <= len(pin) <= MAX_PIN_LENGTH:
+        raise RouteException(
+            f"PIN must be between {MIN_PIN_LENGTH} and {MAX_PIN_LENGTH} characters"
+        )
+    key, secret = create_api_key(get_current_user_object().id, name, pin)
+    db.session.commit()
+    response = json_response(
+        {
+            "id": key.id,
+            "name": key.name,
+            "created": key.created.isoformat(),
+            "key": secret,
+        }
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def validate_personal_api_key_name(name: str) -> str:
+    """Strip and validate a personal API key's display name.
+
+    :param name: Proposed display name.
+    :return: The stripped name.
+    :raises RouteException: If the name is empty or too long.
+    """
+    name = name.strip()
+    if not name or len(name) > MAX_KEY_NAME_LENGTH:
+        raise RouteException("Invalid API key name")
+    return name
+
+
+@settings_page.put("/personalApiKeys/<int:key_id>")
+def rename_personal_api_key(key_id: int, name: str) -> Response:
+    """Rename a key owned by the current user.
+
+    :param key_id: Key ID.
+    :param name: New display name.
+    :return: The validated name.
+    :raises NotExist: If the user does not own the key or it does not exist.
+    :raises RouteException: If the name is invalid.
+    """
+    name = validate_personal_api_key_name(name)
+    key = db.session.scalar(
+        select(PersonalApiKey).filter_by(
+            id=key_id, user_id=get_current_user_object().id
+        )
+    )
+    if key is None:
+        raise NotExist()
+    key.name = name
+    db.session.commit()
+    return json_response({"name": key.name})
+
+
+@settings_page.delete("/personalApiKeys/<int:key_id>")
+def delete_personal_api_key(key_id: int) -> Response:
+    """Delete a key owned by the current user.
+
+    :param key_id: Key ID.
+    :return: Success response.
+    :raises NotExist: If the user does not own the key or it does not exist.
+    """
+    key = db.session.scalar(
+        select(PersonalApiKey).filter_by(
+            id=key_id, user_id=get_current_user_object().id
+        )
+    )
+    if key is None:
+        raise NotExist()
+    db.session.delete(key)
+    db.session.commit()
+    return ok_response()
 
 
 @settings_page.get("/quickThemes")

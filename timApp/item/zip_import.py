@@ -406,9 +406,27 @@ def import_zip(folder_id: int) -> Response:
     delete_missing_value = request.form.get("delete_missing", "false")
     if delete_missing_value not in ("true", "false"):
         raise RouteException("Invalid delete_missing option.")
-    delete_missing = delete_missing_value == "true"
+    return import_zip_stream(folder_id, file.stream, delete_missing_value == "true")
+
+
+def import_zip_stream(
+    folder_id: int, stream: IO[bytes], delete_missing: bool = False
+) -> Response:
+    """Import a seekable ZIP stream using the current user's permissions.
+
+    Existing items are checked individually and imports may be partial.
+
+    :param folder_id: Existing destination folder ID.
+    :param stream: Seekable binary ZIP stream.
+    :param delete_missing: Delete missing non-settings paragraphs instead of marking them.
+    :return: JSON response with import results and source owners.
+    :raises RouteException: If the archive is invalid.
+    :raises AccessDenied: If the user lacks required access to the root.
+    """
+    root = get_folder_or_abort(folder_id)
+    verify_view_access(root)
     try:
-        entries, metadata = read_zip(file.stream)
+        entries, metadata = read_zip(stream)
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError) as e:
         raise RouteException(f"Cannot read ZIP archive: {e}") from e
 

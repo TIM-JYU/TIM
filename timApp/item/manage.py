@@ -1229,6 +1229,26 @@ def zip_folder(folder_id: int, exclude: str | None = None) -> Response:
     """
     f = get_folder_or_abort(folder_id)
     verify_manage_access(f, message=f"Missing manage access to folder {f.path}")
+    memory_file = build_folder_zip(f, exclude)
+    return send_file(
+        memory_file,
+        mimetype="application/zip",
+        as_attachment=True,
+        download_name=f"{f.short_name}.zip",
+    )
+
+
+def build_folder_zip(f: Folder, exclude: str | None = None) -> BytesIO:
+    """Build a folder ZIP with item metadata and permitted content.
+
+    The caller must check manage access to the root folder. Nested items are
+    filtered by the current user's copy and view permissions.
+
+    :param f: Source folder.
+    :param exclude: Optional regular expression for excluded paths.
+    :return: Seekable ZIP stream positioned at the beginning.
+    :raises RouteException: If the exclusion pattern or an archive path is invalid.
+    """
     compiled = get_pattern(exclude)
 
     memory_file = BytesIO()
@@ -1242,12 +1262,7 @@ def zip_folder(folder_id: int, exclude: str | None = None) -> Response:
         )
 
     memory_file.seek(0)
-    return send_file(
-        memory_file,
-        mimetype="application/zip",
-        as_attachment=True,
-        download_name=f"{f.short_name}.zip",
-    )
+    return memory_file
 
 
 def get_doc_content_text(doc: DocInfo) -> str:

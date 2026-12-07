@@ -20,6 +20,7 @@ from flask_babel import Babel
 from timApp.answer.answer import Answer, AnswerSaver
 from timApp.answer.answer_models import AnswerTag, AnswerUpload, UserAnswer
 from timApp.auth.auth_models import AccessTypeModel, BlockAccess
+from timApp.auth.api_key import PersonalApiKey
 from timApp.auth.logincodes.model import UserLoginCode
 from timApp.auth.oauth2.models import OAuth2Token, OAuth2AuthorizationCode
 from timApp.auth.session.model import UserSession
