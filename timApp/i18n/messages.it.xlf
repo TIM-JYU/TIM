@@ -2233,14 +2233,6 @@
           <context context-type="linenumber">61,62</context>
         </context-group>
       </trans-unit>
-      <trans-unit id="7259476176756479954" datatype="html">
-        <source>Copy preview... </source>
-        <target state="translated">Anteprima di copia...</target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
-          <context context-type="linenumber">69,70</context>
-        </context-group>
-      </trans-unit>
       <trans-unit id="8982532068172415683" datatype="html">
         <source>Exclude folder or document items</source>
         <target state="translated">Escludere gli elementi della cartella o del documento</target>
@@ -11592,6 +11584,302 @@ Separate multiple addresses with commas or write each address on a new line.</so
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/plugin/quantumcircuit/quantum-error.component.ts</context>
           <context context-type="linenumber">124</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="2758908399517907643" datatype="html">
+        <source> Zip preview... </source>
+        <target state="new"> Zip preview... </target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
+          <context context-type="linenumber">79</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="5410716157377593793" datatype="html">
+        <source> Copy preview... </source>
+        <target state="translated"> Anteprima di copia... </target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
+          <context context-type="linenumber">84</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="6366826113974033851" datatype="html">
+        <source>Zip folder </source>
+        <target state="new">Zip folder </target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
+          <context context-type="linenumber">87,88</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="941338621670022643" datatype="html">
+        <source>When enabled, the generated URL includes autozip=1 and starts ZIP download automatically when the page opens.</source>
+        <target state="new">When enabled, the generated URL includes autozip=1 and starts ZIP download automatically when the page opens.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
+          <context context-type="linenumber">90,91</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="2636737771472659231" datatype="html">
+        <source>Autozip link</source>
+        <target state="new">Autozip link</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
+          <context context-type="linenumber">98,99</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="8824815842319224671" datatype="html">
+        <source> ZIP import does not merge changes. Importing can overwrite changes to existing paragraphs without warning. Use this only for one-way transfers, not simultaneous editing. </source>
+        <target state="new"> ZIP import does not merge changes. Importing can overwrite changes to existing paragraphs without warning. Use this only for one-way transfers, not simultaneous editing. </target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">24,26</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="3246195011465705583" datatype="html">
+        <source>Instructions and limitations</source>
+        <target state="new">Instructions and limitations</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">29,30</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="4997285237098859785" datatype="html">
+        <source>Choose one TIM instance as the source for editing. Before editing on another instance, import the latest ZIP there and stop editing on the previous source.</source>
+        <target state="new">Choose one TIM instance as the source for editing. Before editing on another instance, import the latest ZIP there and stop editing on the previous source.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">31,33</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="637138431172201680" datatype="html">
+        <source>Create a fresh ZIP after editing and import it into the destination folder. Do not edit the destination documents while newer versions may still be imported there.</source>
+        <target state="new">Create a fresh ZIP after editing and import it into the destination folder. Do not edit the destination documents while newer versions may still be imported there.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">34,36</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="4484057383589457261" datatype="html">
+        <source>Check the import result and resolve skipped items before treating the destination as up to date. Keep a backup before importing over existing documents.</source>
+        <target state="new">Check the import result and resolve skipped items before treating the destination as up to date. Keep a backup before importing over existing documents.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">37,39</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="5858121195481445249" datatype="html">
+        <source>After every import, if you intend to edit and import the files again, first resolve any conflicts and missing-block TODOs in the destination TIM. Then export a fresh ZIP from that TIM and use its files as the new editing base instead of the old files. This is especially important when blocks were added or deleted: new blocks receive IDs during import, and missing blocks may have been retained.</source>
+        <target state="new">After every import, if you intend to edit and import the files again, first resolve any conflicts and missing-block TODOs in the destination TIM. Then export a fresh ZIP from that TIM and use its files as the new editing base instead of the old files. This is especially important when blocks were added or deleted: new blocks receive IDs during import, and missing blocks may have been retained.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">40,45</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="3272209707862269115" datatype="html">
+        <source>For an older ZIP document, only new blocks with IDs are imported; existing blocks and settings are not changed. Timestamps alone cannot reliably detect conflicting edits.</source>
+        <target state="new">For an older ZIP document, only new blocks with IDs are imported; existing blocks and settings are not changed. Timestamps alone cannot reliably detect conflicting edits.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">49,51</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="7420176038719849554" datatype="html">
+        <source>Documents and folders missing from the ZIP are not deleted from the destination.</source>
+        <target state="new">Documents and folders missing from the ZIP are not deleted from the destination.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">52,53</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="570348644266638705" datatype="html">
+        <source>By default, paragraphs missing from the ZIP are retained and marked with a TODO. Selecting the delete option removes them instead, except for settings paragraphs, which are kept.</source>
+        <target state="new">By default, paragraphs missing from the ZIP are retained and marked with a TODO. Selecting the delete option removes them instead, except for settings paragraphs, which are kept.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">54,56</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="5072329875702643598" datatype="html">
+        <source>Existing documents require edit access; creating a document or folder requires edit access to its parent folder. Other access checks may also prevent import.</source>
+        <target state="new">Existing documents require edit access; creating a document or folder requires edit access to its parent folder. Other access checks may also prevent import.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">57,59</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="4382048232323788849" datatype="html">
+        <source>Existing rights are preserved. For new items, rights are restored for groups found by name; the importer remains an owner. Check group names carefully when importing from another TIM.</source>
+        <target state="new">Existing rights are preserved. For new items, rights are restored for groups found by name; the importer remains an owner. Check group names carefully when importing from another TIM.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">60,62</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="5925588991119398154" datatype="html">
+        <source>Aliases and references to other documents are not remapped. Uploaded files and document history are not transferred.</source>
+        <target state="new">Aliases and references to other documents are not remapped. Uploaded files and document history are not transferred.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">63,64</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="8559780714836031420" datatype="html">
+        <source>Only UTF-8 text files can be imported as documents. Folder and document names must be valid TIM paths.</source>
+        <target state="new">Only UTF-8 text files can be imported as documents. Folder and document names must be valid TIM paths.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">65,66</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="6928462440649682972" datatype="html">
+        <source>Select or drop a ZIP file to import into this folder.</source>
+        <target state="new">Select or drop a ZIP file to import into this folder.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">69,70</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="6265975425669146168" datatype="html">
+        <source>Items are imported individually; an error may leave earlier items imported.</source>
+        <target state="new">Items are imported individually; an error may leave earlier items imported.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">70,71</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="9183162641550458771" datatype="html">
+        <source>Choose ZIP file</source>
+        <target state="new">Choose ZIP file</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">75,76</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="6919591057251471535" datatype="html">
+        <source> No file selected</source>
+        <target state="new"> No file selected</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">77</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="8422472007641667093" datatype="html">
+        <source>Or drop a ZIP file here.</source>
+        <target state="new">Or drop a ZIP file here.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">78,79</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="4189601472709385131" datatype="html">
+        <source>Delete paragraphs missing from the ZIP</source>
+        <target state="new">Delete paragraphs missing from the ZIP</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">83</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="2152122290338591012" datatype="html">
+        <source>Import ZIP</source>
+        <target state="new">Import ZIP</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">86,87</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="5908128370284899614" datatype="html">
+        <source>Importing...</source>
+        <target state="new">Importing...</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">87,88</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="849213322223653546" datatype="html">
+        <source>Documents created: <x id="INTERPOLATION" equiv-text="{{ result.created_documents.length }}"/>; updated: <x id="INTERPOLATION_1" equiv-text="{{ result.updated_documents.length }}"/>; unchanged: <x id="INTERPOLATION_2" equiv-text="{{ result.unchanged_documents.length }}"/>. Folders created: <x id="INTERPOLATION_3" equiv-text="{{ result.created_folders.length }}"/>.</source>
+        <target state="new">Documents created: <x id="INTERPOLATION" equiv-text="{{ result.created_documents.length }}"/>; updated: <x id="INTERPOLATION_1" equiv-text="{{ result.updated_documents.length }}"/>; unchanged: <x id="INTERPOLATION_2" equiv-text="{{ result.unchanged_documents.length }}"/>. Folders created: <x id="INTERPOLATION_3" equiv-text="{{ result.created_folders.length }}"/>.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">89,93</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="6409787985403216658" datatype="html">
+        <source>Processed items</source>
+        <target state="new">Processed items</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">94,95</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="3318232191130460028" datatype="html">
+        <source>Created documents:</source>
+        <target state="new">Created documents:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">95,96</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="4712684838056796731" datatype="html">
+        <source>Updated documents:</source>
+        <target state="new">Updated documents:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">99,100</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="6393073091996030920" datatype="html">
+        <source>Unchanged documents:</source>
+        <target state="new">Unchanged documents:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">103,104</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="6854623501135457931" datatype="html">
+        <source>Created folders:</source>
+        <target state="new">Created folders:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">107,108</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="5121731704852589195" datatype="html">
+        <source>Partially imported documents:</source>
+        <target state="new">Partially imported documents:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">111,112</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="185252570015706106" datatype="html">
+        <source>Rights not restored:</source>
+        <target state="new">Rights not restored:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">117,118</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="5840613231524626217" datatype="html">
+        <source>Documents containing ZIP missing-block TODOs:</source>
+        <target state="new">Documents containing ZIP missing-block TODOs:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">121,122</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="3272490062814527908" datatype="html">
+        <source>Skipped items:</source>
+        <target state="new">Skipped items:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">127,128</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="8078578464897893937" datatype="html">
+        <source>Owners in ZIP metadata</source>
+        <target state="new">Owners in ZIP metadata</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">135,136</context>
         </context-group>
       </trans-unit>
     </body>
