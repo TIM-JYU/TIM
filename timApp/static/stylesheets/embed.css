@@ -95,3 +95,43 @@ tim-view-range-navigation,
 .addBottomContainer {
     display: none !important;
 }
+
+/* The field plugins show their errors (validinput, failed save) in a tooltip. A tooltip is
+   positioned absolutely next to its field, so it does not make the page any taller: the
+   frame, whose height follows the page, would clip it. Show the message in the normal flow
+   instead: beside the field when there is room, otherwise on the next line, so that the
+   frame grows with it.
+   The tooltip code keeps repositioning the element and changing its placement class
+   (top, right, ...), so the box must not depend on the inline position or on that class
+   (the tooltip component itself sets display: block).
+   vertical-align: top makes a tall message grow the line downwards: the field stays where
+   it is (the tooltip is shown while the mouse is over the field). */
+:is(
+    tim-textfield-runner,
+    tim-numericfield-runner,
+    tim-cbfield-runner,
+    tim-cbcountfield-runner,
+    tim-rbfield-runner,
+    tim-dropdown-runner,
+    drag-runner
+) bs-tooltip-container {
+    position: static !important;
+    transform: none !important;
+    display: inline-block !important;
+    vertical-align: top;
+    max-width: 100%;
+    margin: 2px 0 2px 4px !important;
+    padding: 0 !important;
+}
+
+:is(
+    tim-textfield-runner,
+    tim-numericfield-runner,
+    tim-cbfield-runner,
+    tim-cbcountfield-runner,
+    tim-rbfield-runner,
+    tim-dropdown-runner,
+    drag-runner
+) bs-tooltip-container .tooltip-arrow {
+    display: none;
+}
