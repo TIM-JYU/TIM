@@ -11859,14 +11859,6 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
           <context context-type="linenumber">135,136</context>
         </context-group>
       </trans-unit>
-      <trans-unit id="8142277012714197801" datatype="html">
-        <source>Remote TIM connection (experimental)</source>
-        <target state="translated">Yhteys toiseen TIMiin (kokeilu)</target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
-          <context context-type="linenumber">142,143</context>
-        </context-group>
-      </trans-unit>
       <trans-unit id="252429958357558322" datatype="html">
         <source>Remote TIM address</source>
         <target state="translated">Kohde-TIMin osoite</target>
@@ -11883,27 +11875,11 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
           <context context-type="linenumber">156,157</context>
         </context-group>
       </trans-unit>
-      <trans-unit id="3791436076573934328" datatype="html">
-        <source>This is a local experiment: it does not connect to another TIM, check the key, or transfer files. Use a dummy key and a dummy PIN, not real credentials.</source>
-        <target state="translated">Tämä on paikallinen kokeilu: se ei muodosta yhteyttä toiseen TIMiin, tarkista avainta eikä siirrä tiedostoja. Käytä kokeiluun keksittyä avainta ja PINiä, älä oikeita tunnuksia.</target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
-          <context context-type="linenumber">150,152</context>
-        </context-group>
-      </trans-unit>
       <trans-unit id="remoteConnectionClearHelp" datatype="html">
         <source>To remove the saved connection, empty all fields and save.</source>
         <target state="translated">Poista tallennetut yhteystiedot tyhjentämällä kaikki kentät ja tallentamalla.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
-        </context-group>
-      </trans-unit>
-      <trans-unit id="5081924383518400470" datatype="html">
-        <source>Saving stores the address, folder, username, and key prefix in this browser for this user and source folder. The PIN is not saved. The saved prefix is accessible to scripts on this TIM site and to other users of this browser profile.</source>
-        <target state="translated">Tallennus säilyttää osoitteen, hakemiston, käyttäjätunnuksen ja avaimen alkuosan tässä selaimessa tätä käyttäjää ja lähdehakemistoa varten. PINiä ei tallenneta. Tallennettu alkuosa on tämän TIM-sivuston skriptien ja muiden tämän selainprofiilin käyttäjien saatavilla.</target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
-          <context context-type="linenumber">153,156</context>
         </context-group>
       </trans-unit>
       <trans-unit id="7546350941366473286" datatype="html">
@@ -11914,36 +11890,12 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
           <context context-type="linenumber">169,170</context>
         </context-group>
       </trans-unit>
-      <trans-unit id="4431720934044148879" datatype="html">
-        <source>Test key prefix</source>
-        <target state="translated">Testiavaimen alkuosa</target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
-          <context context-type="linenumber">174,175</context>
-        </context-group>
-      </trans-unit>
-      <trans-unit id="2268283801687905511" datatype="html">
-        <source>Test PIN (not saved)</source>
-        <target state="translated">Testi-PIN (ei tallenneta)</target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
-          <context context-type="linenumber">179,180</context>
-        </context-group>
-      </trans-unit>
       <trans-unit id="6982116749280178955" datatype="html">
         <source>Save connection</source>
         <target state="translated">Tallenna yhteys</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">183,184</context>
-        </context-group>
-      </trans-unit>
-      <trans-unit id="5127528128176990666" datatype="html">
-        <source>Clear connection</source>
-        <target state="translated">Poista yhteys</target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
-          <context context-type="linenumber">184,185</context>
         </context-group>
       </trans-unit>
       <trans-unit id="6695751773578105996" datatype="html">
@@ -11970,14 +11922,6 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
           <context context-type="linenumber">192</context>
         </context-group>
       </trans-unit>
-      <trans-unit id="6729683812864001366" datatype="html">
-        <source> — Server address including https://, without a document path; trailing slash optional.</source>
-        <target state="translated"> — Palvelimen osoite https://-alkuineen ilman dokumenttipolkua; loppukauttaviiva on valinnainen.</target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
-          <context context-type="linenumber">160,161</context>
-        </context-group>
-      </trans-unit>
       <trans-unit id="3409922060863244867" datatype="html">
         <source> — TIM folder path without /manage/ or /view/ and without leading or trailing slashes.</source>
         <target state="translated"> — TIM-hakemiston polku ilman /manage/- tai /view/-osaa sekä alku- ja loppukauttaviivoja.</target>
@@ -11989,10 +11933,6 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
       <trans-unit id="personalApiKeysTitle" datatype="html">
         <source>Personal TIM API keys</source>
         <target state="translated">Henkilökohtaiset TIMin API-avaimet</target>
-      </trans-unit>
-      <trans-unit id="personalApiKeysUnavailable" datatype="html">
-        <source>Keys can be created and removed here, but cannot yet be used for transfers.</source>
-        <target state="translated">Täällä voi luoda ja poistaa avaimia, mutta niitä ei voi vielä käyttää siirtoihin.</target>
       </trans-unit>
       <trans-unit id="personalApiKeysShow" datatype="html">
         <source>Show API keys</source>
@@ -12054,10 +11994,6 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
         <source>Delete this API key?</source>
         <target state="translated">Poistetaanko tämä API-avain?</target>
       </trans-unit>
-      <trans-unit id="zipPushConnectionTitle" datatype="html">
-        <source>Remote TIM push</source>
-        <target state="translated">Etä-TIMiin siirtäminen</target>
-      </trans-unit>
       <trans-unit id="zipPushExistingFolder" datatype="html">
         <source>The destination folder must already exist. Push uses ZIP import and can overwrite changes; check the result and keep a backup.</source>
         <target state="translated">Kohdehakemiston on oltava olemassa. Push käyttää ZIP-tuontia ja voi korvata muutoksia; tarkista tulos ja säilytä varmuuskopio.</target>
@@ -12082,17 +12018,9 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
         <source>Push to remote TIM</source>
         <target state="translated">Siirrä etä-TIMiin</target>
       </trans-unit>
-      <trans-unit id="zipPushWorking" datatype="html">
-        <source>Sending...</source>
-        <target state="translated">Lähetetään...</target>
-      </trans-unit>
       <trans-unit id="zipPushResult" datatype="html">
         <source>Documents created: <x id="INTERPOLATION" equiv-text="{{r.created_documents.length}}"/>; updated: <x id="INTERPOLATION_1" equiv-text="{{r.updated_documents.length}}"/>; unchanged: <x id="INTERPOLATION_2" equiv-text="{{r.unchanged_documents.length}}"/>. Folders created: <x id="INTERPOLATION_3" equiv-text="{{r.created_folders.length}}"/>.</source>
         <target state="translated">Luodut dokumentit: <x id="INTERPOLATION" equiv-text="{{r.created_documents.length}}"/>; päivitetyt: <x id="INTERPOLATION_1" equiv-text="{{r.updated_documents.length}}"/>; muuttumattomat: <x id="INTERPOLATION_2" equiv-text="{{r.unchanged_documents.length}}"/>. Luodut hakemistot: <x id="INTERPOLATION_3" equiv-text="{{r.created_folders.length}}"/>.</target>
-      </trans-unit>
-      <trans-unit id="zipPushIssues" datatype="html">
-        <source>Review these import warnings on the destination TIM:</source>
-        <target state="translated">Tarkista nämä tuonnin varoitukset kohde-TIMissä:</target>
       </trans-unit>
       <trans-unit id="zipPushMissingBlocks" datatype="html">
         <source>missing-block TODO</source>
@@ -12102,17 +12030,50 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
         <source>Saving stores the address, folder, username, and API key in this browser for this user and source folder. The PIN is not saved. The key is accessible to scripts on this TIM site and to other users of this browser profile.</source>
         <target state="translated">Tallennus säilyttää osoitteen, hakemiston, käyttäjätunnuksen ja API-avaimen tässä selaimessa tätä käyttäjää ja lähdehakemistoa varten. PINiä ei tallenneta. Tämän TIM-sivuston skriptit ja muut selainprofiilin käyttäjät voivat päästä avaimeen.</target>
       </trans-unit>
-      <trans-unit id="zipPushFailed" datatype="html">
-        <source>Push failed. Check the connection and try again.</source>
+      <trans-unit id="zipTransferConnectionTitle" datatype="html">
+        <source>Remote TIM transfer</source>
+        <target state="translated">Siirto etä-TIMiin</target>
+      </trans-unit>
+      <trans-unit id="zipPullWarning" datatype="html">
+        <source>Pull imports the remote folder into this folder. It can overwrite changes here; check the result and keep a backup.</source>
+        <target state="translated">Pull tuo etähakemiston tähän hakemistoon. Se voi korvata täällä tehtyjä muutoksia; tarkista tulos ja säilytä varmuuskopio.</target>
+      </trans-unit>
+      <trans-unit id="zipPullButton" datatype="html">
+        <source>Pull from remote TIM</source>
+        <target state="translated">Hae etä-TIMistä</target>
+      </trans-unit>
+      <trans-unit id="zipTransferWorking" datatype="html">
+        <source>Transferring...</source>
+        <target state="translated">Siirretään...</target>
+      </trans-unit>
+      <trans-unit id="zipTransferIssues" datatype="html">
+        <source>Review these import warnings in the destination folder:</source>
+        <target state="translated">Tarkista nämä tuonnin varoitukset kohdehakemistossa:</target>
+      </trans-unit>
+      <trans-unit id="zipTransferFailed" datatype="html">
+        <source>Transfer failed. Check the connection and try again.</source>
         <target state="translated">Siirto epäonnistui. Tarkista yhteys ja yritä uudelleen.</target>
       </trans-unit>
-      <trans-unit id="zipTransferConnectionTitle" datatype="html"><source>Remote TIM transfer</source><target state="translated">Siirto etä-TIMiin</target></trans-unit>
-      <trans-unit id="zipPullWarning" datatype="html"><source>Pull imports the remote folder into this folder. It can overwrite changes here; check the result and keep a backup.</source><target state="translated">Pull tuo etähakemiston tähän hakemistoon. Se voi korvata täällä tehtyjä muutoksia; tarkista tulos ja säilytä varmuuskopio.</target></trans-unit>
-      <trans-unit id="zipPullButton" datatype="html"><source>Pull from remote TIM</source><target state="translated">Hae etä-TIMistä</target></trans-unit>
-      <trans-unit id="zipTransferWorking" datatype="html"><source>Transferring...</source><target state="translated">Siirretään...</target></trans-unit>
-      <trans-unit id="zipTransferIssues" datatype="html"><source>Review these import warnings in the destination folder:</source><target state="translated">Tarkista nämä tuonnin varoitukset kohdehakemistossa:</target></trans-unit>
-      <trans-unit id="zipTransferFailed" datatype="html"><source>Transfer failed. Check the connection and try again.</source><target state="translated">Siirto epäonnistui. Tarkista yhteys ja yritä uudelleen.</target></trans-unit>
-      <trans-unit id="personalApiKeysZipTransfer" datatype="html"><source>These keys can be used for ZIP push and pull with the key owner's normal permissions. Keep the key and PIN secret.</source><target state="translated">Näitä avaimia voi käyttää ZIP-siirtoihin molempiin suuntiin avaimen omistajan tavallisilla oikeuksilla. Pidä avain ja PIN salassa.</target></trans-unit>
+      <trans-unit id="personalApiKeysZipTransfer" datatype="html">
+        <source>These keys can be used for ZIP push and pull with the key owner's normal permissions. Keep the key and PIN secret.</source>
+        <target state="translated">Näitä avaimia voi käyttää ZIP-siirtoihin molempiin suuntiin avaimen omistajan tavallisilla oikeuksilla. Pidä avain ja PIN salassa.</target>
+      </trans-unit>
+      <trans-unit id="195622268222032897" datatype="html">
+        <source>Include a local Python sync script (tim_sync.py) in the downloaded ZIP archive.</source>
+        <target state="new">Pakkaa mukaan paikallinen Python-synkronointiscripti (tim_sync.py) ladattavaan ZIP-arkistoon.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
+          <context context-type="linenumber">90,91</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="7927609896647118881" datatype="html">
+        <source>Pack python script</source>
+        <target state="new">Pakkaa Python skripti</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
+          <context context-type="linenumber">97,98</context>
+        </context-group>
+      </trans-unit>
     </body>
   </file>
 </xliff>
