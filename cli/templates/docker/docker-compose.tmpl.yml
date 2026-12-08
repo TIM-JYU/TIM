@@ -1,7 +1,8 @@
-# postgres, caddy and keydb copies are kept up to date by TIM-JYU/docker-hub-image-mirrors;
+# postgres, Caddy and keydb copies are kept up to date by TIM-JYU/docker-hub-image-mirrors;
 services:
  tim:
   image: ${compose.images_repository}/tim:${tim.image_tag}
+  ${"healthcheck:\n   disable: true" if not tim.is_healthcheck_enabled else ""}
   build:
     dockerfile: ./timApp/Dockerfile
     context: ./
@@ -124,7 +125,7 @@ services:
    - /var/run/docker.sock:/var/run/docker.sock
    - ./timApp/modules/cs/static:/csstatic:ro
    - ./tim_common:/cs/tim_common:ro
-   - /tmp/${COMPOSE_PROJECT_NAME:?}_uhome:/tmp
+   - ${jsonify(csplugin.get("uhome_mount")) if csplugin.get("uhome_mount") else "/tmp/${COMPOSE_PROJECT_NAME:?}_uhome:/tmp"}
    - ${tim.log_dir}/cs:/logs
    - /root/.ssh/
    - csplugin_data:/cs_data
@@ -143,11 +144,13 @@ services:
    CASSANDRA_ENABLED: ${ "1" if csplugin.is_cassandra_enabled else "0" }
    MONGODB_ENABLED: ${ "1" if csplugin.is_mongodb_enabled else "0" }
    XDG_RUNTIME_DIR: /run/csplugin
+   ${"CS_UHOME_BASE: " + jsonify(csplugin.get("uhome_base")) if csplugin.get("uhome_base") else ""}
+  ${"security_opt:\n   - seccomp=unconfined" if csplugin.get("is_seccomp_unconfined", False) else ""}
   user: root  # We need access to Docker socket.
   restart: unless-stopped
   read_only: true
   tmpfs:
-   - /run/csplugin
+   - /run/csplugin  
 ${ partial("docker", "csplugin_cassandra.tmpl.yml") if csplugin.is_cassandra_enabled else "" }
 ${ partial("docker", "csplugin_mongodb.tmpl.yml") if csplugin.is_mongodb_enabled else "" }
  haskellplugins:

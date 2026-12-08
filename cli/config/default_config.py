@@ -7,7 +7,7 @@ Default configuration for TIM.
 from enum import Enum
 
 
-CURRENT_REVISION = 1
+CURRENT_REVISION = 2
 
 DEFAULT_CONFIG = {
     "__meta__": {
@@ -46,6 +46,12 @@ With this, you can self-host custom images if need-be.
         ),
     },
     "tim": {
+        "is_healthcheck_enabled": (
+            "yes",
+            """
+Enable the Docker healthcheck for the TIM container.
+""",
+        ),
         "host": (
             "http://localhost",
             """
@@ -152,6 +158,28 @@ Size for /dev/shm for PostgreSQL container in bytes.
         ),
     },
     "csplugin": {
+        "uhome_mount": (
+            "",
+            """
+Optional Docker bind mount for csplugin's /tmp, including mount options.
+When empty, use the project-specific directory under /tmp.
+""",
+        ),
+        "uhome_base": (
+            "",
+            """
+Optional Docker host path used for task container home directories.
+This must refer to the same directory as the source of uhome_mount.
+When empty, use the project-specific directory under /tmp.
+""",
+        ),
+        "is_seccomp_unconfined": (
+            "no",
+            """
+Disable the default seccomp profile for csplugin. This weakens container
+isolation and should only be enabled when necessary.
+""",
+        ),
         "is_cassandra_enabled": (
             "no",
             """

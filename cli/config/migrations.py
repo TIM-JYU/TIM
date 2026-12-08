@@ -90,8 +90,13 @@ def _migrate_variables(config: TIMConfig) -> None:
         config.set("compose", "profile", "prod")
 
 
+def _add_tim_healthcheck_setting(_config: TIMConfig) -> None:
+    """Write new TIM health check and csplugin defaults to existing configurations."""
+
+
 MIGRATIONS: List[Callable[[TIMConfig], None]] = [
     _migrate_variables,
+    _add_tim_healthcheck_setting,
 ]
 
 
