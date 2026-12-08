@@ -47,7 +47,6 @@ from timApp.util.utils import join_location, local_timezone
 
 ZIP_METADATA_NAME = ".tim-metadata.json"
 ZIP_SYNC_SCRIPT_NAME = "tim_sync.py"
-ZIP_SYNC_CONFIG_NAME = ".tim-sync.json"
 MAX_ENTRIES = 10000
 MAX_UNCOMPRESSED_SIZE = 100 * 1024 * 1024
 MISSING_PAR_ATTR = "zip_missing_par"
@@ -155,10 +154,7 @@ def read_zip(file: IO[bytes]) -> tuple[list[ZipEntry], dict[str, dict[str, Any]]
                 raise RouteException("Encrypted ZIP entries are not supported.")
             if stat.S_ISLNK(info.external_attr >> 16):
                 raise RouteException(f"ZIP symbolic links are not supported: {name}")
-            if (
-                name in (ZIP_SYNC_SCRIPT_NAME, ZIP_SYNC_CONFIG_NAME)
-                and not info.is_dir()
-            ):
+            if name == ZIP_SYNC_SCRIPT_NAME and not info.is_dir():
                 continue
             if name == ZIP_METADATA_NAME:
                 if name in paths or info.is_dir():

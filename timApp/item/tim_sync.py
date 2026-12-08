@@ -21,11 +21,9 @@ except ImportError:
     keyring = None  # type: ignore[assignment]
 
 METADATA_FILE = ".tim-metadata.json"
-CONFIG_FILE = ".tim-sync.json"
 SCRIPT_FILE = Path(__file__).name
 IGNORED_TOP_NAMES = {
     SCRIPT_FILE,
-    CONFIG_FILE,
     ".git",
     "__pycache__",
     ".venv",
@@ -44,32 +42,40 @@ def read_metadata(root: Path) -> dict[str, Any]:
         raise SystemExit(
             f"Missing {METADATA_FILE} in {root}. Run this script in an extracted TIM folder."
         )
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def load_config(root: Path) -> dict[str, str] | None:
-    """Load saved sync configuration if present.
-
-    :param root: Root directory of the extracted TIM folder.
-    :return: Saved config dictionary or None.
-    """
-    path = root / CONFIG_FILE
-    if not path.is_file():
-        return None
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
-        return None
-    return {str(k): str(v) for k, v in data.items() if isinstance(v, str)}
+        raise SystemExit(f"Invalid {METADATA_FILE} in {root}: expected JSON object.")
+    return data
 
 
-def save_config(root: Path, config: dict[str, str]) -> None:
-    """Save non-secret sync configuration to the local folder.
+def save_metadata(root: Path, metadata: dict[str, Any]) -> None:
+    """Save metadata back to .tim-metadata.json.
 
     :param root: Root directory of the extracted TIM folder.
-    :param config: Configuration dictionary to persist.
+    :param metadata: Metadata dictionary to persist.
     """
-    path = root / CONFIG_FILE
-    path.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
+    path = root / METADATA_FILE
+    path.write_text(
+        json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
+def get_source_config(metadata: dict[str, Any]) -> dict[str, str] | None:
+    """Extract sync connection settings from .tim-metadata.json.
+
+    :param metadata: Parsed .tim-metadata.json content.
+    :return: Dictionary with url, folder, username or None if incomplete.
+    """
+    source = metadata.get("source")
+    if not isinstance(source, dict):
+        return None
+    url = str(source.get("url") or "").strip().rstrip("/")
+    folder = str(source.get("folder") or "").strip("/")
+    username = str(source.get("user") or "").strip()
+    if not (url and folder and username):
+        return None
+    return {"url": url, "folder": folder, "username": username}
 
 
 def keyring_service(url: str) -> str:
@@ -137,7 +143,7 @@ def prompt_value(label: str, default: str = "") -> str:
 
 
 def prompt_credentials() -> tuple[str, str]:
-    """Prompt for API key and PIN without echoing them.
+    """Prompt for API key and PIN without echoing PIN.
 
     :return: Tuple of (api_key, pin).
     """
@@ -162,24 +168,28 @@ def setup_sync(root: Path, metadata: dict[str, Any]) -> tuple[dict[str, str], st
     source = metadata.get("source")
     if not isinstance(source, dict):
         source = {}
-    existing = load_config(root) or {}
+        metadata["source"] = source
 
-    default_url = existing.get("url") or str(source.get("url") or "")
-    default_folder = existing.get("folder") or str(source.get("folder") or "")
-    default_user = existing.get("username") or str(source.get("user") or "")
+    default_url = str(source.get("url") or "").strip().rstrip("/")
+    default_folder = str(source.get("folder") or "").strip("/")
+    default_user = str(source.get("user") or "").strip()
 
     url = prompt_value("TIM URL", default_url).rstrip("/")
     folder = prompt_value("Remote folder path", default_folder).strip("/")
     username = prompt_value("Username", default_user)
     key, pin = prompt_credentials()
 
+    source["url"] = url
+    source["folder"] = folder
+    source["user"] = username
+    save_metadata(root, metadata)
+
     config = {"url": url, "folder": folder, "username": username}
-    save_config(root, config)
     if save_credentials(url, username, key, pin):
-        print(f"Saved configuration to {CONFIG_FILE} and credentials to OS keyring.")
+        print(f"Updated {METADATA_FILE} and saved credentials to OS keyring.")
     else:
         print(
-            f"Saved configuration to {CONFIG_FILE}. "
+            f"Updated {METADATA_FILE}. "
             "Install 'keyring' (pip install keyring) to store API key and PIN in your OS keyring."
         )
     return config, key, pin
@@ -335,7 +345,7 @@ def extract_pull_zip(root: Path, zip_bytes: bytes) -> int:
     with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
         for info in zf.infolist():
             name = info.filename
-            if name in (SCRIPT_FILE, CONFIG_FILE):
+            if name == SCRIPT_FILE:
                 continue
             target = (root / name).resolve()
             if target != resolved_root and resolved_root not in target.parents:
@@ -447,25 +457,29 @@ def main() -> None:
 
     root = Path.cwd()
     metadata = read_metadata(root)
-    config = load_config(root)
+    config = get_source_config(metadata)
 
-    first_run = config is None
-    if first_run or args.setup:
+    if config is None or args.setup:
         config, key, pin = setup_sync(root, metadata)
-        if first_run and not args.push and not args.pull:
-            answer = (
-                input("Initial setup complete. Push and pull now? [y/N]: ")
-                .strip()
-                .lower()
-            )
+        if not args.push and not args.pull:
+            answer = input("Setup complete. Push and pull now? [y/N]: ").strip().lower()
             if answer != "y":
                 return
     else:
-        assert config is not None
         creds = load_credentials(config["url"], config["username"])
         if creds is None:
+            print(
+                f"Sync target: {config['url']} / {config['folder']} "
+                f"(user: {config['username']})"
+            )
             key, pin = prompt_credentials()
-            save_credentials(config["url"], config["username"], key, pin)
+            if save_credentials(config["url"], config["username"], key, pin):
+                print("Saved credentials to OS keyring.")
+            else:
+                print(
+                    "Install 'keyring' (pip install keyring) to store API key and PIN "
+                    "in your OS keyring."
+                )
         else:
             key, pin = creds
 

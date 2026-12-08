@@ -9,13 +9,13 @@ from timApp.item import tim_sync
 
 
 class TimSyncTest(unittest.TestCase):
-    def test_build_push_zip_excludes_script_and_local_config(self):
+    def test_build_push_zip_excludes_script_and_dotfiles(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / ".tim-metadata.json").write_text(
                 json.dumps({"version": 1, "items": []}), encoding="utf-8"
             )
-            (root / ".tim-sync.json").write_text("{}", encoding="utf-8")
+            (root / ".hidden").write_text("{}", encoding="utf-8")
             (root / "tim_sync.py").write_text("print('sync')", encoding="utf-8")
             (root / "doc.md").write_text("# Hello", encoding="utf-8")
             sub = root / "sub"
@@ -30,20 +30,18 @@ class TimSyncTest(unittest.TestCase):
                 self.assertIn("sub/", names)
                 self.assertIn("sub/nested.md", names)
                 self.assertNotIn("tim_sync.py", names)
-                self.assertNotIn(".tim-sync.json", names)
+                self.assertNotIn(".hidden", names)
 
-    def test_extract_pull_zip_preserves_script_and_config(self):
+    def test_extract_pull_zip_preserves_script(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "tim_sync.py").write_text("local-script", encoding="utf-8")
-            (root / ".tim-sync.json").write_text("local-cfg", encoding="utf-8")
             (root / "doc.md").write_text("old", encoding="utf-8")
 
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
                 zf.writestr("doc.md", "new-with-id")
                 zf.writestr("tim_sync.py", "overwrite-attempt")
-                zf.writestr(".tim-sync.json", "overwrite-attempt")
 
             count = tim_sync.extract_pull_zip(root, buf.getvalue())
             self.assertEqual(count, 1)
@@ -53,9 +51,28 @@ class TimSyncTest(unittest.TestCase):
             self.assertEqual(
                 (root / "tim_sync.py").read_text(encoding="utf-8"), "local-script"
             )
-            self.assertEqual(
-                (root / ".tim-sync.json").read_text(encoding="utf-8"), "local-cfg"
-            )
+
+    def test_get_source_config_reads_metadata(self):
+        cfg = tim_sync.get_source_config(
+            {
+                "version": 1,
+                "source": {
+                    "url": "https://tim.example/",
+                    "folder": "/kurssi/sivu/",
+                    "user": "vesal",
+                },
+                "items": [],
+            }
+        )
+        self.assertEqual(
+            cfg,
+            {
+                "url": "https://tim.example",
+                "folder": "kurssi/sivu",
+                "username": "vesal",
+            },
+        )
+        self.assertIsNone(tim_sync.get_source_config({"version": 1, "items": []}))
 
     def test_encode_multipart_includes_fields_and_file(self):
         ctype, body = tim_sync.encode_multipart(
