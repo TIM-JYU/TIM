@@ -8,11 +8,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from enum import Enum
+from pathlib import Path
 from re import Pattern
 from io import BytesIO
 from urllib.parse import urlparse, parse_qsl, urlencode
 
-from flask import redirect
+from flask import current_app, redirect
 from flask import render_template, Response, send_file
 from flask import request
 from isodate import Duration
@@ -1216,7 +1217,9 @@ def zip_folder_preview(
 
 
 @manage_page.post("/zip/<int:folder_id>")
-def zip_folder(folder_id: int, exclude: str | None = None) -> Response:
+def zip_folder(
+    folder_id: int, exclude: str | None = None, include_script: bool = False
+) -> Response:
     """Create a ZIP archive from a folder using exclude filtering.
 
     The versioned metadata file describes the exported root as path "" and
@@ -1225,11 +1228,12 @@ def zip_folder(folder_id: int, exclude: str | None = None) -> Response:
 
     :param folder_id: Source folder id.
     :param exclude: Exclude regex pattern.
+    :param include_script: Whether to include the local sync script in the archive.
     :return: ZIP file response as attachment.
     """
     f = get_folder_or_abort(folder_id)
     verify_manage_access(f, message=f"Missing manage access to folder {f.path}")
-    memory_file = build_folder_zip(f, exclude)
+    memory_file = build_folder_zip(f, exclude, include_script=include_script)
     return send_file(
         memory_file,
         mimetype="application/zip",
@@ -1238,7 +1242,9 @@ def zip_folder(folder_id: int, exclude: str | None = None) -> Response:
     )
 
 
-def build_folder_zip(f: Folder, exclude: str | None = None) -> BytesIO:
+def build_folder_zip(
+    f: Folder, exclude: str | None = None, include_script: bool = False
+) -> BytesIO:
     """Build a folder ZIP with item metadata and permitted content.
 
     The caller must check manage access to the root folder. Nested items are
@@ -1246,6 +1252,7 @@ def build_folder_zip(f: Folder, exclude: str | None = None) -> BytesIO:
 
     :param f: Source folder.
     :param exclude: Optional regular expression for excluded paths.
+    :param include_script: Whether to include the local sync script in the archive.
     :return: Seekable ZIP stream positioned at the beginning.
     :raises RouteException: If the exclusion pattern or an archive path is invalid.
     """
@@ -1256,10 +1263,22 @@ def build_folder_zip(f: Folder, exclude: str | None = None) -> BytesIO:
         user = get_current_user_object()
         metadata_items = [zip_item_rights(f, "", user)]
         add_folder_to_zip(zf, f, compiled, user, metadata_items)
-        metadata = {"version": 1, "items": metadata_items}
+        host = (current_app.config.get("TIM_HOST") or "").rstrip("/")
+        metadata = {
+            "version": 1,
+            "source": {
+                "url": host,
+                "folder": f.path,
+                "user": user.name,
+            },
+            "items": metadata_items,
+        }
         zf.writestr(
             ZIP_METADATA_NAME, json.dumps(metadata, ensure_ascii=False, indent=2)
         )
+        if include_script:
+            script_path = Path(__file__).resolve().with_name("tim_sync.py")
+            zf.writestr("tim_sync.py", script_path.read_text(encoding="utf-8"))
 
     memory_file.seek(0)
     return memory_file

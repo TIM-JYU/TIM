@@ -86,6 +86,16 @@ const COPY_HELP_ADDRESS: string = "/view/tim/TIM-ohjeet#hakemistonkopionti";
                 <button (click)="zipFolder(copyFolderPath, copyFolderExclude)" class="timButton"
                         *ngIf="copyingFolder == 'notcopying'" i18n>Zip folder
                 </button>
+                <label style="margin-left: 1em;" i18n-title
+                    title="Include a local Python sync script (tim_sync.py) in the downloaded ZIP archive."
+                >
+                <input style="margin-right: 0.5em;"
+                    type="checkbox"
+                    name="packPythonScript"
+                    [(ngModel)]="packPythonScript"
+                >
+                <span i18n>Pack python script</span>
+                </label>
                 <label style="margin-left: 1em;"  i18n-title
                     title="When enabled, the generated URL includes autozip=1 and starts ZIP download automatically when the page opens."
                 >
@@ -169,6 +179,7 @@ export class CopyFolderComponent implements OnInit {
     excludedItems: Set<string>;
     copyHelp: string = COPY_HELP_ADDRESS;
     autoZip = false;
+    packPythonScript = false;
 
     constructor(private http: HttpClient) {
         this.copyingFolder = "notcopying";
@@ -476,6 +487,7 @@ export class CopyFolderComponent implements OnInit {
                 {
                     destination: path,
                     exclude: excludingRe,
+                    include_script: this.packPythonScript,
                 },
                 {responseType: "blob"}
             )

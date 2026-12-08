@@ -7,7 +7,7 @@ import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
-from typing import IO
+from typing import IO, Any, cast
 
 from flask import Response, request
 
@@ -46,6 +46,8 @@ from timApp.util.flask.responsehelper import json_response
 from timApp.util.utils import join_location, local_timezone
 
 ZIP_METADATA_NAME = ".tim-metadata.json"
+ZIP_SYNC_SCRIPT_NAME = "tim_sync.py"
+ZIP_SYNC_CONFIG_NAME = ".tim-sync.json"
 MAX_ENTRIES = 10000
 MAX_UNCOMPRESSED_SIZE = 100 * 1024 * 1024
 MISSING_PAR_ATTR = "zip_missing_par"
@@ -59,7 +61,7 @@ class ZipEntry:
     content: str | None = None
 
 
-def parse_zip_right(right: dict) -> dict:
+def parse_zip_right(right: dict[str, Any]) -> dict[str, Any]:
     """Validate a ZIP right and convert its timestamps and duration.
 
     :param right: JSON object describing a group right.
@@ -71,7 +73,7 @@ def parse_zip_right(right: dict) -> dict:
         access_type = AccessType[right["type"]]
         if not isinstance(group, str) or not group:
             raise ValueError("Invalid group name")
-        result = {"group": group, "type": access_type}
+        result: dict[str, Any] = {"group": group, "type": access_type}
         for key in ("accessible_from", "accessible_to", "duration_from", "duration_to"):
             value = right.get(key)
             if value is not None:
@@ -126,7 +128,7 @@ def zip_modified(info: zipfile.ZipInfo) -> datetime:
         raise RouteException(f"Invalid ZIP timestamp: {info.filename}") from e
 
 
-def read_zip(file: IO[bytes]) -> tuple[list[ZipEntry], dict[str, dict]]:
+def read_zip(file: IO[bytes]) -> tuple[list[ZipEntry], dict[str, dict[str, Any]]]:
     """Validate and read an archive without extracting filesystem paths.
 
     :param file: Seekable binary ZIP stream.
@@ -146,13 +148,18 @@ def read_zip(file: IO[bytes]) -> tuple[list[ZipEntry], dict[str, dict]]:
             raise RouteException("ZIP archive exceeds the import size or entry limit.")
         paths: set[str] = set()
         entries: list[ZipEntry] = []
-        metadata: dict[str, dict] = {}
+        metadata: dict[str, dict[str, Any]] = {}
         for info in infos:
             name = info.filename
             if info.flag_bits & 1:
                 raise RouteException("Encrypted ZIP entries are not supported.")
             if stat.S_ISLNK(info.external_attr >> 16):
                 raise RouteException(f"ZIP symbolic links are not supported: {name}")
+            if (
+                name in (ZIP_SYNC_SCRIPT_NAME, ZIP_SYNC_CONFIG_NAME)
+                and not info.is_dir()
+            ):
+                continue
             if name == ZIP_METADATA_NAME:
                 if name in paths or info.is_dir():
                     raise RouteException("Duplicate or invalid ZIP metadata file.")
@@ -231,7 +238,9 @@ def read_zip(file: IO[bytes]) -> tuple[list[ZipEntry], dict[str, dict]]:
 
 
 def preserve_missing_paragraphs(
-    incoming: list[dict], existing: list[DocParagraph], delete_missing: bool
+    incoming: list[dict[str, Any]],
+    existing: list[DocParagraph],
+    delete_missing: bool,
 ) -> tuple[str, bool]:
     """Keep missing paragraphs and mark them unless deletion is requested.
 
@@ -249,10 +258,10 @@ def preserve_missing_paragraphs(
         for p in existing
         if p.get_attr(MISSING_PAR_ATTR) in missing_ids
     }
-    before: dict[str, list[dict]] = {}
-    tail: list[dict] = []
-    settings: list[dict] = []
-    pending: list[dict] = []
+    before: dict[str, list[dict[str, Any]]] = {}
+    tail: list[dict[str, Any]] = []
+    settings: list[dict[str, Any]] = []
+    pending: list[dict[str, Any]] = []
     marked = False
     for par in existing:
         par_id = par.get_id()
@@ -292,7 +301,7 @@ def preserve_missing_paragraphs(
 
 
 def add_new_paragraphs(
-    incoming: list[dict], existing: list[DocParagraph]
+    incoming: list[dict[str, Any]], existing: list[DocParagraph]
 ) -> tuple[str, bool]:
     """Insert ZIP-only paragraphs without modifying or moving existing paragraphs.
 
@@ -303,15 +312,15 @@ def add_new_paragraphs(
     existing_ids = {p.get_id() for p in existing}
     incoming_ids = {p["id"] for p in incoming}
     marked_ids = {p.get_attr(MISSING_PAR_ATTR) for p in existing}
-    before: dict[str, list[dict]] = {}
-    pending: list[dict] = []
+    before: dict[str, list[dict[str, Any]]] = {}
+    pending: list[dict[str, Any]] = []
     for par in incoming:
         if par["id"] in existing_ids:
             before.setdefault(par["id"], []).extend(pending)
             pending = []
         elif not par.get("attrs", {}).get("settings"):
             pending.append(par)
-    merged = []
+    merged: list[dict[str, Any]] = []
     marked = False
     for old_par in existing:
         par_id = old_par.get_id()
@@ -337,7 +346,7 @@ def add_new_paragraphs(
 
 
 def restore_zip_rights(
-    item: Item, path: str, metadata: dict[str, dict], user: User
+    item: Item, path: str, metadata: dict[str, dict[str, Any]], user: User
 ) -> list[dict[str, str]]:
     """Restore available group rights on a newly created item.
 
@@ -525,7 +534,8 @@ def import_zip_stream(
         assert entry.content is not None and entry.modified is not None
         try:
             parser = DocumentParser(entry.content)
-            stable_ids = all(p.get("id") for p in parser.get_blocks())
+            blocks = cast(list[dict[str, Any]], cast(object, parser.get_blocks()))
+            stable_ids = all(p.get("id") for p in blocks)
             parser.add_missing_attributes()  # type: ignore[no-untyped-call]
             parser.validate_structure().raise_if_has_any_issues()  # type: ignore[no-untyped-call]
             is_new = doc is None
@@ -567,10 +577,10 @@ def import_zip_stream(
             for par in old_pars:
                 verify_par_edit_access(par)
             if older:
-                content, _ = add_new_paragraphs(parser.get_blocks(), old_pars)
+                content, _ = add_new_paragraphs(blocks, old_pars)
             else:
                 content, _ = preserve_missing_paragraphs(
-                    parser.get_blocks(), old_pars, delete_missing
+                    blocks, old_pars, delete_missing
                 )
             merged_parser = DocumentParser(content)
             merged_parser.validate_structure().raise_if_has_any_issues()  # type: ignore[no-untyped-call]
@@ -611,7 +621,10 @@ def import_zip_stream(
         else:
             unchanged_documents.append(path)
         if any(
-            p.get("attrs", {}).get(MISSING_PAR_ATTR) for p in merged_parser.get_blocks()
+            p.get("attrs", {}).get(MISSING_PAR_ATTR)
+            for p in cast(
+                list[dict[str, Any]], cast(object, merged_parser.get_blocks())
+            )
         ):
             marked.append(path)
     owners = [

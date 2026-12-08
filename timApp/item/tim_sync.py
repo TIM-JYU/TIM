@@ -1,0 +1,482 @@
+#!/usr/bin/env python3
+"""Local synchronization script for TIM folder ZIP exports."""
+
+import argparse
+import getpass
+import http.client
+import io
+import json
+import os
+import sys
+import urllib.parse
+import uuid
+import zipfile
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+try:
+    import keyring  # type: ignore[import-not-found]
+except ImportError:
+    keyring = None  # type: ignore[assignment]
+
+METADATA_FILE = ".tim-metadata.json"
+CONFIG_FILE = ".tim-sync.json"
+SCRIPT_FILE = Path(__file__).name
+IGNORED_TOP_NAMES = {
+    SCRIPT_FILE,
+    CONFIG_FILE,
+    ".git",
+    "__pycache__",
+    ".venv",
+}
+IGNORED_SUFFIXES = (".pyc", ".zip")
+
+
+def read_metadata(root: Path) -> dict[str, Any]:
+    """Read TIM ZIP metadata from the working directory.
+
+    :param root: Root directory of the extracted TIM folder.
+    :return: Parsed metadata dictionary.
+    """
+    path = root / METADATA_FILE
+    if not path.is_file():
+        raise SystemExit(
+            f"Missing {METADATA_FILE} in {root}. Run this script in an extracted TIM folder."
+        )
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def load_config(root: Path) -> dict[str, str] | None:
+    """Load saved sync configuration if present.
+
+    :param root: Root directory of the extracted TIM folder.
+    :return: Saved config dictionary or None.
+    """
+    path = root / CONFIG_FILE
+    if not path.is_file():
+        return None
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        return None
+    return {str(k): str(v) for k, v in data.items() if isinstance(v, str)}
+
+
+def save_config(root: Path, config: dict[str, str]) -> None:
+    """Save non-secret sync configuration to the local folder.
+
+    :param root: Root directory of the extracted TIM folder.
+    :param config: Configuration dictionary to persist.
+    """
+    path = root / CONFIG_FILE
+    path.write_text(json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def keyring_service(url: str) -> str:
+    """Return the keyring service name for a TIM server URL.
+
+    :param url: Base URL of the TIM server.
+    :return: Service identifier for keyring.
+    """
+    return f"tim-zip-sync:{url.rstrip('/')}"
+
+
+def load_credentials(url: str, username: str) -> tuple[str, str] | None:
+    """Load API key and PIN from the OS keyring if available.
+
+    :param url: Base URL of the TIM server.
+    :param username: TIM username.
+    :return: Tuple of (api_key, pin) or None.
+    """
+    if keyring is None:
+        return None
+    raw = keyring.get_password(keyring_service(url), username)
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+        key = data.get("key")
+        pin = data.get("pin")
+        if isinstance(key, str) and isinstance(pin, str) and key and pin:
+            return key, pin
+    except json.JSONDecodeError:
+        return None
+    return None
+
+
+def save_credentials(url: str, username: str, key: str, pin: str) -> bool:
+    """Store API key and PIN in the OS keyring if available.
+
+    :param url: Base URL of the TIM server.
+    :param username: TIM username.
+    :param key: Personal API key.
+    :param pin: Key PIN.
+    :return: True if saved to keyring, False if keyring is unavailable.
+    """
+    if keyring is None:
+        return False
+    payload = json.dumps({"key": key, "pin": pin})
+    keyring.set_password(keyring_service(url), username, payload)
+    return True
+
+
+def prompt_value(label: str, default: str = "") -> str:
+    """Prompt for a text value with an optional default.
+
+    :param label: Prompt label shown to the user.
+    :param default: Default value used when input is empty.
+    :return: Entered or default value.
+    """
+    suffix = f" [{default}]" if default else ""
+    while True:
+        value = input(f"{label}{suffix}: ").strip()
+        if value:
+            return value
+        if default:
+            return default
+
+
+def prompt_credentials() -> tuple[str, str]:
+    """Prompt for API key and PIN without echoing them.
+
+    :return: Tuple of (api_key, pin).
+    """
+    while True:
+        key = input("API key: ").strip()
+        if key:
+            break
+    while True:
+        pin = getpass.getpass("PIN: ").strip()
+        if pin:
+            break
+    return key, pin
+
+
+def setup_sync(root: Path, metadata: dict[str, Any]) -> tuple[dict[str, str], str, str]:
+    """Interactively configure server details and credentials.
+
+    :param root: Root directory of the extracted TIM folder.
+    :param metadata: Parsed .tim-metadata.json content.
+    :return: Tuple of (config, api_key, pin).
+    """
+    source = metadata.get("source")
+    if not isinstance(source, dict):
+        source = {}
+    existing = load_config(root) or {}
+
+    default_url = existing.get("url") or str(source.get("url") or "")
+    default_folder = existing.get("folder") or str(source.get("folder") or "")
+    default_user = existing.get("username") or str(source.get("user") or "")
+
+    url = prompt_value("TIM URL", default_url).rstrip("/")
+    folder = prompt_value("Remote folder path", default_folder).strip("/")
+    username = prompt_value("Username", default_user)
+    key, pin = prompt_credentials()
+
+    config = {"url": url, "folder": folder, "username": username}
+    save_config(root, config)
+    if save_credentials(url, username, key, pin):
+        print(f"Saved configuration to {CONFIG_FILE} and credentials to OS keyring.")
+    else:
+        print(
+            f"Saved configuration to {CONFIG_FILE}. "
+            "Install 'keyring' (pip install keyring) to store API key and PIN in your OS keyring."
+        )
+    return config, key, pin
+
+
+def should_ignore(rel_path: Path) -> bool:
+    """Return True if a relative path should be excluded from push archives.
+
+    :param rel_path: Path relative to the sync root.
+    :return: True when the path is local tooling or temporary data.
+    """
+    parts = rel_path.parts
+    if not parts:
+        return True
+    if parts[0] in IGNORED_TOP_NAMES:
+        return True
+    if any(part.startswith(".") and part != METADATA_FILE for part in parts):
+        return True
+    if rel_path.name.endswith(IGNORED_SUFFIXES):
+        return True
+    return False
+
+
+def build_push_zip(root: Path) -> bytes:
+    """Create an in-memory ZIP archive of local TIM content for pushing.
+
+    :param root: Root directory of the extracted TIM folder.
+    :return: Raw ZIP file bytes.
+    """
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for current, dirs, files in os.walk(root):
+            cur_path = Path(current)
+            rel_dir = cur_path.relative_to(root)
+            dirs[:] = sorted(d for d in dirs if not should_ignore(rel_dir / d))
+            if rel_dir != Path("."):
+                zinfo = zipfile.ZipInfo(rel_dir.as_posix() + "/")
+                mtime = datetime.fromtimestamp(cur_path.stat().st_mtime)
+                zinfo.date_time = (
+                    mtime.year,
+                    mtime.month,
+                    mtime.day,
+                    mtime.hour,
+                    mtime.minute,
+                    mtime.second,
+                )
+                zf.writestr(zinfo, b"")
+            for filename in sorted(files):
+                file_path = cur_path / filename
+                rel_file = file_path.relative_to(root)
+                if should_ignore(rel_file):
+                    continue
+                zinfo = zipfile.ZipInfo(rel_file.as_posix())
+                mtime = datetime.fromtimestamp(file_path.stat().st_mtime)
+                zinfo.date_time = (
+                    mtime.year,
+                    mtime.month,
+                    mtime.day,
+                    mtime.hour,
+                    mtime.minute,
+                    mtime.second,
+                )
+                zf.writestr(zinfo, file_path.read_bytes())
+    return buf.getvalue()
+
+
+def encode_multipart(
+    fields: dict[str, str], files: dict[str, tuple[str, bytes]] | None = None
+) -> tuple[str, bytes]:
+    """Encode form fields and optional files as multipart/form-data.
+
+    :param fields: Form text fields.
+    :param files: Optional mapping of field name to (filename, content).
+    :return: Tuple of (Content-Type header value, encoded body bytes).
+    """
+    boundary = f"----timsync-{uuid.uuid4().hex}"
+    body = io.BytesIO()
+    for name, value in fields.items():
+        body.write(f"--{boundary}\r\n".encode("utf-8"))
+        body.write(
+            f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode("utf-8")
+        )
+        body.write(value.encode("utf-8"))
+        body.write(b"\r\n")
+    if files:
+        for name, (filename, content) in files.items():
+            body.write(f"--{boundary}\r\n".encode("utf-8"))
+            body.write(
+                f'Content-Disposition: form-data; name="{name}"; filename="{filename}"\r\n'
+                "Content-Type: application/zip\r\n\r\n".encode("utf-8")
+            )
+            body.write(content)
+            body.write(b"\r\n")
+    body.write(f"--{boundary}--\r\n".encode("utf-8"))
+    return f"multipart/form-data; boundary={boundary}", body.getvalue()
+
+
+def post_multipart(
+    base_url: str,
+    endpoint: str,
+    fields: dict[str, str],
+    files: dict[str, tuple[str, bytes]] | None = None,
+) -> tuple[int, bytes]:
+    """Send a multipart POST request to TIM using the standard library.
+
+    :param base_url: Base URL of the TIM server.
+    :param endpoint: API path relative to the base URL.
+    :param fields: Form fields to send.
+    :param files: Optional files to upload.
+    :return: Tuple of (HTTP status code, response body bytes).
+    """
+    parsed = urllib.parse.urlsplit(base_url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise SystemExit(f"Invalid TIM URL: {base_url}")
+    if parsed.scheme == "http":
+        print(
+            "WARNING: Using unencrypted HTTP; API key, PIN and content are sent in clear text.",
+            file=sys.stderr,
+        )
+    content_type, body = encode_multipart(fields, files)
+    conn_cls = (
+        http.client.HTTPSConnection
+        if parsed.scheme == "https"
+        else http.client.HTTPConnection
+    )
+    prefix = parsed.path.rstrip("/")
+    conn = conn_cls(parsed.netloc, timeout=60)
+    try:
+        conn.request(
+            "POST",
+            f"{prefix}{endpoint}",
+            body=body,
+            headers={
+                "Content-Type": content_type,
+                "Content-Length": str(len(body)),
+            },
+        )
+        resp = conn.getresponse()
+        return resp.status, resp.read()
+    finally:
+        conn.close()
+
+
+def extract_pull_zip(root: Path, zip_bytes: bytes) -> int:
+    """Extract pulled TIM content into the working directory.
+
+    :param root: Root directory of the local TIM folder.
+    :param zip_bytes: Raw ZIP archive bytes received from TIM.
+    :return: Number of extracted files.
+    """
+    count = 0
+    resolved_root = root.resolve()
+    with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+        for info in zf.infolist():
+            name = info.filename
+            if name in (SCRIPT_FILE, CONFIG_FILE):
+                continue
+            target = (root / name).resolve()
+            if target != resolved_root and resolved_root not in target.parents:
+                raise SystemExit(f"Unsafe path in pulled ZIP: {name}")
+            if info.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(zf.read(info))
+            ts = datetime(*info.date_time).timestamp()
+            os.utime(target, (ts, ts))
+            count += 1
+    return count
+
+
+def print_push_result(raw: bytes) -> None:
+    """Print a concise summary of a ZIP push response.
+
+    :param raw: JSON response bytes from TIM.
+    """
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        print("Push succeeded.")
+        return
+    created = len(data.get("created", []))
+    updated = len(data.get("updated", []))
+    unchanged = len(data.get("unchanged", []))
+    skipped = len(data.get("skipped", []))
+    print(
+        f"Push completed: {updated} updated, {created} created, "
+        f"{unchanged} unchanged, {skipped} skipped."
+    )
+    for item in data.get("warnings", []) + data.get("skipped", []):
+        print(f"  Warning: {item}")
+
+
+def do_push(root: Path, config: dict[str, str], key: str, pin: str) -> None:
+    """Package and push the local folder to TIM.
+
+    :param root: Root directory of the extracted TIM folder.
+    :param config: Sync configuration dictionary.
+    :param key: Personal API key.
+    :param pin: Key PIN.
+    """
+    archive = build_push_zip(root)
+    status, body = post_multipart(
+        config["url"],
+        "/api/zip-transfer/push",
+        {
+            "username": config["username"],
+            "key": key,
+            "pin": pin,
+            "folder": config["folder"],
+        },
+        {"file": ("transfer.zip", archive)},
+    )
+    if status >= 400:
+        raise SystemExit(
+            f"Push failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
+        )
+    print_push_result(body)
+
+
+def do_pull(root: Path, config: dict[str, str], key: str, pin: str) -> None:
+    """Pull the latest folder ZIP from TIM and extract it locally.
+
+    :param root: Root directory of the extracted TIM folder.
+    :param config: Sync configuration dictionary.
+    :param key: Personal API key.
+    :param pin: Key PIN.
+    """
+    status, body = post_multipart(
+        config["url"],
+        "/api/zip-transfer/pull",
+        {
+            "username": config["username"],
+            "key": key,
+            "pin": pin,
+            "folder": config["folder"],
+        },
+    )
+    if status >= 400:
+        raise SystemExit(
+            f"Pull failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
+        )
+    count = extract_pull_zip(root, body)
+    print(f"Pull completed: {count} files updated.")
+
+
+def main() -> None:
+    """Run local TIM folder synchronization."""
+    parser = argparse.ArgumentParser(description="Synchronize an extracted TIM folder.")
+    parser.add_argument(
+        "--setup", action="store_true", help="Reconfigure connection and credentials"
+    )
+    parser.add_argument(
+        "--push", action="store_true", help="Only push local changes to TIM"
+    )
+    parser.add_argument(
+        "--pull", action="store_true", help="Only pull latest files from TIM"
+    )
+    args = parser.parse_args()
+
+    if args.push and args.pull:
+        raise SystemExit(
+            "Cannot combine --push and --pull; omit both to push and then pull."
+        )
+
+    root = Path.cwd()
+    metadata = read_metadata(root)
+    config = load_config(root)
+
+    first_run = config is None
+    if first_run or args.setup:
+        config, key, pin = setup_sync(root, metadata)
+        if first_run and not args.push and not args.pull:
+            answer = (
+                input("Initial setup complete. Push and pull now? [y/N]: ")
+                .strip()
+                .lower()
+            )
+            if answer != "y":
+                return
+    else:
+        assert config is not None
+        creds = load_credentials(config["url"], config["username"])
+        if creds is None:
+            key, pin = prompt_credentials()
+            save_credentials(config["url"], config["username"], key, pin)
+        else:
+            key, pin = creds
+
+    if args.pull:
+        do_pull(root, config, key, pin)
+    elif args.push:
+        do_push(root, config, key, pin)
+    else:
+        do_push(root, config, key, pin)
+        do_pull(root, config, key, pin)
+
+
+if __name__ == "__main__":
+    main()

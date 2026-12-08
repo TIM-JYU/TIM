@@ -49,6 +49,10 @@ class PersonalApiKeyTest(TimRouteTest):
         self.assertEqual(
             verify_api_key("testuser1", key, "kissa", ZIP_PUSH_SCOPE), user_id
         )
+        self.assertEqual(
+            verify_api_key("testuser1", key, "kissa", ZIP_PUSH_SCOPE), user_id
+        )
+        self.assertIsNone(verify_api_key("testuser1", key, "wrong", ZIP_PUSH_SCOPE))
         self.assertIsNone(verify_api_key("testuser1", key, "kissa", ZIP_PUSH_SCOPE))
         self.delete(f"/settings/personalApiKeys/{key_id}")
         self.assertIsNone(verify_api_key("testuser1", key, "kissa", ZIP_PUSH_SCOPE))

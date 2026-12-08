@@ -19,7 +19,7 @@ MAX_KEY_NAME_LENGTH = 200
 KEY_PREFIX_LENGTH = 5
 MIN_AUTH_ATTEMPT_INTERVAL_SECONDS = 5
 ZIP_PUSH_SCOPE = "zip_push"
-KEY_PATTERN = re.compile(r"([1-9][0-9]{0,9})-([0-9A-F]{64})\Z")
+KEY_PATTERN = re.compile(r"([1-9][0-9]{0,9})[-_]([0-9A-F]{64})\Z")
 
 
 class PersonalApiKey(db.Model):
@@ -60,7 +60,7 @@ def create_api_key(user_id: int, name: str, pin: str) -> tuple[PersonalApiKey, s
     )
     db.session.add(key)
     db.session.flush()
-    return key, f"{key.id}-{secret}"
+    return key, f"{key.id}_{secret}"
 
 
 def verify_api_key(
@@ -111,4 +111,10 @@ def verify_api_key(
     user = db.session.get(User, row.user_id)
     if user is None or user.is_deleted:
         return None
+    with db.engine.begin() as conn:
+        conn.execute(
+            update(PersonalApiKey)
+            .where(PersonalApiKey.id == key_id)
+            .values(last_auth_attempt=None)
+        )
     return row.user_id
