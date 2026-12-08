@@ -213,6 +213,7 @@ class QuantumCircuitMarkup(GenericMarkupModel):
     showPrintField: bool | None = None
     showOutputBits: bool | None = None
     showExport: bool | None = None
+    showHelp: bool | None = None
     samplingMode: str | None = None
     nSamples: int | None = None
     modelCircuit: list[GateInfo] | None = None

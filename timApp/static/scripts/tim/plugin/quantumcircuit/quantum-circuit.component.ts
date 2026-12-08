@@ -175,6 +175,7 @@ const QuantumCircuitMarkup = t.intersection([
         showPrintField: withDefault(t.boolean, true),
         showOutputBits: withDefault(t.boolean, true),
         showExport: withDefault(t.boolean, false),
+        showHelp: withDefault(t.boolean, true),
         samplingMode: withDefault(
             t.keyof({sample: null, autoSample: null, matrix: null}),
             "matrix"
@@ -333,6 +334,7 @@ export interface CircuitOptions {
                         </tim-quantum-gate-menu>
                         <tim-quantum-toolbox [activeGateInfo]="activeGateInfo"
                                              [isToolboxStaticHeight]="isToolboxStaticHeight"
+                                             [showHelp]="showHelp"
                                              (close)="handleActiveGateHide()"></tim-quantum-toolbox>
                     </div>
 
@@ -532,6 +534,10 @@ export class QuantumCircuitComponent
 
     get showExport() {
         return this.markup.showExport;
+    }
+
+    get showHelp() {
+        return this.markup.showHelp;
     }
 
     get samplingMode() {
