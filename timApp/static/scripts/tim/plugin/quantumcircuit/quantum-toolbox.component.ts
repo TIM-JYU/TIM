@@ -50,7 +50,7 @@ import {
                 </p>
             </div>
 
-            <a href="/view/tim/ohjeita/kvanttisimulaattori"
+            <a *ngIf="showHelp" href="/view/tim/ohjeita/kvanttisimulaattori"
                target="_blank">
                 <span class="glyphicon glyphicon-question-sign help-icon" i18n-title title="Instructions"></span>
             </a>
@@ -65,6 +65,9 @@ export class QuantumToolboxComponent implements OnInit, OnChanges {
 
     @Input()
     isToolboxStaticHeight: boolean = true;
+
+    @Input()
+    showHelp: boolean = true;
 
     matrixTable: TableCellData[][] = [];
     controlsString: string = "";
