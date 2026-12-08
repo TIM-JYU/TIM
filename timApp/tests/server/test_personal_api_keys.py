@@ -86,8 +86,8 @@ class PersonalApiKeyTest(TimRouteTest):
         self.assertEqual(response.headers["Cache-Control"], "no-store")
         created = response.get_json()
         key_id = created["id"]
-        secret = created["key"].split("-", 1)[1]
-        self.assertEqual(created["key"], f"{key_id}-{secret}")
+        secret = created["key"].split("_", 1)[1]
+        self.assertEqual(created["key"], f"{key_id}_{secret}")
         self.assertEqual(len(secret), 64)
         stored = db.session.get(PersonalApiKey, key_id)
         self.assertEqual(stored.prefix, secret[:5])
