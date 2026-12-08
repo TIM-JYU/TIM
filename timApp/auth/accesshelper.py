@@ -844,11 +844,13 @@ def del_attr_if_exists(obj, attr_name: str):
 
 def can_see_par_source(u: User, p: DocParagraph):
     d = p.doc.get_docinfo()
-    if u.has_copy_access(d):
-        return True
     if not u.has_view_access(d):
         return False
-    if not p.is_plugin() and not p.has_plugins():
+    if u.has_manage_access(d):
+        return True
+    if u.has_copy_access(d) and not p.is_settings():
+        return True
+    if not p.is_plugin() and not p.has_plugins() and not p.is_settings():
         return True
     return False
 
