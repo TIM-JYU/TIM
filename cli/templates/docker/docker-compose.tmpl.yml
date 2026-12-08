@@ -389,16 +389,16 @@ ${ partial("docker", "csplugin_mongodb.tmpl.yml") if csplugin.is_mongodb_enabled
    CADDY_EXTRA_TIM_CONFIG: ${ jsonify(caddy.extra_tim_config) }
    STATUS_PAGE_URL: ${tim.status_page_url}
   restart: unless-stopped
-  profiles:
-   - prod
-   - dev
-   - test
+  profiles: ${ jsonify(["prod", "dev", "test"] if caddy.is_enabled else ["caddy-disabled"]) }
   ports: ${
      jsonify(
        ([ caddy.http_port  + ":80" ] if caddy.http_port  else []) +
        ([ caddy.https_port + ":443"] if caddy.https_port else [])
      )
  }
+  networks: ${ jsonify(
+    {"default": {}, **({"tim_proxy": {"aliases": [compose.project_name + "-caddy"]}} if caddy.proxy_network else {})}
+  ) }
  mailman-test:
   image: ${compose.images_repository}/mailman-core:dev
   restart: unless-stopped
@@ -441,7 +441,7 @@ ${ partial("docker", "csplugin_mongodb.tmpl.yml") if csplugin.is_mongodb_enabled
     - feedback
     - redis
     - oiko
-    - caddy
+""" + ("    - caddy\n" if caddy.is_enabled else "") + """
     - postgresql-test
     - mailman-test
    """ if not tim.is_dev else "[]"}
@@ -466,3 +466,4 @@ volumes:
 networks:
  db:
  csplugin_db:
+ ${"tim_proxy: " + jsonify({"external": True, "name": caddy.proxy_network}) if caddy.proxy_network else ""}

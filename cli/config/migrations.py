@@ -94,9 +94,14 @@ def _add_tim_healthcheck_setting(_config: TIMConfig) -> None:
     """Write new TIM health check and csplugin defaults to existing configurations."""
 
 
+def _add_caddy_settings(_config: TIMConfig) -> None:
+    """Write Caddy service and proxy network defaults to existing configurations."""
+
+
 MIGRATIONS: List[Callable[[TIMConfig], None]] = [
     _migrate_variables,
     _add_tim_healthcheck_setting,
+    _add_caddy_settings,
 ]
 
 

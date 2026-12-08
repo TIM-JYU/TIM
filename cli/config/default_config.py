@@ -7,7 +7,7 @@ Default configuration for TIM.
 from enum import Enum
 
 
-CURRENT_REVISION = 2
+CURRENT_REVISION = 3
 
 DEFAULT_CONFIG = {
     "__meta__": {
@@ -93,6 +93,19 @@ The maximum jitter to add to the gunicorn_max_requests setting.
         ),
     },
     "caddy": {
+        "is_enabled": (
+            "yes",
+            """
+Start this instance's Caddy service with the normal Compose profiles.
+""",
+        ),
+        "proxy_network": (
+            "",
+            """
+Optional existing external Docker network for a front reverse proxy.
+Caddy joins it with the alias <compose.project_name>-caddy.
+""",
+        ),
         "domains": (
             "http://",
             """
