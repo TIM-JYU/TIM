@@ -515,10 +515,87 @@ def do_pull(root: Path, config: dict[str, str], key: str, pin: str) -> None:
     print(f"Pull completed: {count} files updated.")
 
 
+def print_status(root: Path, metadata: dict) -> int:
+    """Print current sync target configuration and credential presence.
+
+    :param root: Root directory of the local or extracted TIM folder.
+    :param metadata: Parsed .tim-metadata.json content.
+    :return: Process exit code.
+    """
+    metadata_path = root / METADATA_FILE
+    print(f"Local folder: {root.resolve()}")
+    if not metadata_path.exists():
+        print(f"Metadata ({METADATA_FILE}): not found")
+        return 0
+
+    source = (
+        metadata.get("source", {}) if isinstance(metadata.get("source"), dict) else {}
+    )
+    raw_url = str(source.get("url") or "").strip()
+    raw_folder = str(source.get("folder") or "").strip()
+    username = str(source.get("user") or "").strip()
+    config = get_source_config(metadata)
+
+    print(f"Metadata ({METADATA_FILE}): found")
+    print(f"  Target URL:    {config['url'] if config else (raw_url or '<not set>')}")
+    print(
+        f"  Remote folder: {config['folder'] if config else (raw_folder or '<not set>')}"
+    )
+    print(f"  Username:      {username or '<not set>'}")
+
+    items = metadata.get("items")
+    if isinstance(items, list):
+        print(f"  Tracked items: {len(items)}")
+
+    if config:
+        creds = load_credentials(config["url"], config["username"])
+        if creds:
+            api_key, pin = creds
+            print(
+                f"  Keyring:       found (key={api_key}, pin={'set' if pin else 'missing'})"
+            )
+        else:
+            print("  Keyring:       not found for this URL and username")
+    return 0
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse command-line arguments for tim_sync.py.
+
+    :param argv: Optional argument list; defaults to sys.argv[1:].
+    :return: Parsed argument namespace.
+    """
+    parser = argparse.ArgumentParser(
+        description="Synchronize a local TIM folder archive with a remote TIM instance."
+    )
+    parser.add_argument(
+        "folder",
+        nargs="?",
+        default=".",
+        help="Path to the local folder containing .tim-metadata.json (default: current directory).",
+    )
+    parser.add_argument(
+        "--status",
+        action="store_true",
+        help="Show configured target URL, remote folder, user, and keyring status without syncing.",
+    )
+    parser.add_argument(
+        "--setup",
+        action="store_true",
+        help="Configure or update target URL, remote folder, username, and credentials.",
+    )
+    return parser.parse_args(argv)
+
+
 def main() -> None:
     """Run local TIM folder synchronization."""
     parser = argparse.ArgumentParser(
         description="Synchronize a local or extracted TIM folder."
+    )
+    parser.add_argument(
+        "--status",
+        action="store_true",
+        help="Show configured sync target, user, and keyring status",
     )
     parser.add_argument(
         "--setup", action="store_true", help="Reconfigure connection and credentials"
@@ -529,48 +606,58 @@ def main() -> None:
     parser.add_argument(
         "--pull", action="store_true", help="Only pull latest files from TIM"
     )
-    args = parser.parse_args()
+    try:
+        args = parser.parse_args()
 
-    if args.push and args.pull:
-        raise SystemExit(
-            "Cannot combine --push and --pull; omit both to push and then pull."
-        )
-
-    root = Path.cwd()
-    metadata = read_metadata(root)
-    config = get_source_config(metadata)
-
-    if config is None or args.setup:
-        config, key, pin = setup_sync(root, metadata)
-        if not args.push and not args.pull:
-            answer = input("Setup complete. Push and pull now? [y/N]: ").strip().lower()
-            if answer != "y":
-                return
-    else:
-        creds = load_credentials(config["url"], config["username"])
-        if creds is None:
-            print(
-                f"Sync target: {config['url']} / {config['folder']} "
-                f"(user: {config['username']})"
+        if args.push and args.pull:
+            raise SystemExit(
+                "Cannot combine --push and --pull; omit both to push and then pull."
             )
-            key, pin = prompt_credentials()
-            if save_credentials(config["url"], config["username"], key, pin):
-                print("Saved credentials to OS keyring.")
-            else:
-                print(
-                    "Install 'keyring' (pip install keyring) to store API key and PIN "
-                    "in your OS keyring."
-                )
-        else:
-            key, pin = creds
 
-    if args.pull:
-        do_pull(root, config, key, pin)
-    elif args.push:
-        do_push(root, config, key, pin)
-    else:
-        do_push(root, config, key, pin)
-        do_pull(root, config, key, pin)
+        root = Path.cwd()
+        metadata = read_metadata(root)
+
+        if args.status:
+            print_status(root, metadata)
+            return
+
+        config = get_source_config(metadata)
+
+        if config is None or args.setup:
+            config, key, pin = setup_sync(root, metadata)
+            if not args.push and not args.pull:
+                answer = (
+                    input("Setup complete. Push and pull now? [y/N]: ").strip().lower()
+                )
+                if answer != "y":
+                    return
+        else:
+            creds = load_credentials(config["url"], config["username"])
+            if creds is None:
+                print(
+                    f"Sync target: {config['url']} / {config['folder']} "
+                    f"(user: {config['username']})"
+                )
+                key, pin = prompt_credentials()
+                if save_credentials(config["url"], config["username"], key, pin):
+                    print("Saved credentials to OS keyring.")
+                else:
+                    print(
+                        "Install 'keyring' (pip install keyring) to store API key "
+                        "and PIN in your OS keyring."
+                    )
+            else:
+                key, pin = creds
+
+        if args.pull:
+            do_pull(root, config, key, pin)
+        elif args.push:
+            do_push(root, config, key, pin)
+        else:
+            do_push(root, config, key, pin)
+            do_pull(root, config, key, pin)
+    except KeyboardInterrupt as exc:
+        raise SystemExit("\nCancelled.") from exc
 
 
 if __name__ == "__main__":
