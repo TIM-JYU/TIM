@@ -122,7 +122,7 @@ interface AnswerIncorrectRow {
             <div *ngIf="error.errorType === 'no-inputs-checked'">
                 <p i18n>No inputs were checked.</p>
                 <p i18n>Check that modelInput matches at least one input where the ignored qubits are 0.</p>
-            <div>
+            </div>
         </div>
     `,
     styleUrls: ["quantum-error.component.scss"],

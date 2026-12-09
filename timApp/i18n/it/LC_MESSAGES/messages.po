@@ -98,20 +98,19 @@ msgstr "Espandi spostando il mouse sull'esercizio o cliccando"
 
 #: plugin/quantum_circuit/quantumCircuit.py:666
 msgid "Invalid value for ignored qubits."
-msgstr "Valor no válido para los cúbits que se deben ignorar."
+msgstr "Valore non valido per i qubit ignorati."
 
 #: plugin/quantum_circuit/quantumCircuit.py:669
 msgid ""
 "Could not set ignored qubits. Check that there are no duplicate indices and "
 "that all indices refer to existing qubits."
 msgstr ""
-"No se pudieron establecer los cúbits que se deben ignorar. Compruebe que no "
-"haya índices duplicados y que todos los índices correspondan a cúbits "
-"existentes."
+"Impossibile impostare i qubit ignorati. Verifica che non ci siano indici "
+"duplicati e che tutti gli indici corrispondano a qubit esistenti."
 
 #: plugin/quantum_circuit/quantumCircuit.py:674
 msgid "All qubits are marked to be ignored."
-msgstr "Todos los cúbits están marcados para ser ignorados."
+msgstr "Tutti i qubit sono contrassegnati come ignorati."
 
 #: plugin/tableform/tableForm.py:550
 msgid "Full name"
