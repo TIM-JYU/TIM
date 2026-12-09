@@ -98,7 +98,7 @@ from timApp.folder.folder_view import try_return_folder
 from timApp.item.block import BlockType, Block
 from timApp.item.blockrelevance import BlockRelevance
 from timApp.item.item import Item
-from timApp.item.manage import do_copy_folder, CopyOptions
+from timApp.item.folder_copy import do_copy_folder, CopyOptions
 from timApp.item.partitioning import (
     get_piece_size_from_cookie,
     decide_view_range,

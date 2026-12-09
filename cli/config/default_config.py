@@ -9,6 +9,7 @@ from enum import Enum
 
 CURRENT_REVISION = 3
 
+# noinspection HttpUrlsUsage
 DEFAULT_CONFIG = {
     "__meta__": {
         "revision": (

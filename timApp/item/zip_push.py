@@ -13,7 +13,7 @@ from timApp.auth.accesshelper import (
 )
 from timApp.auth.api_key import ZIP_PUSH_SCOPE, verify_api_key
 from timApp.folder.folder import Folder
-from timApp.item.manage import build_folder_zip
+from timApp.item.zip_export import build_folder_zip
 from timApp.item.zip_import import import_zip, import_zip_stream
 from timApp.item.zip_push_network import pull_zip, send_zip_push
 from timApp.tim_app import csrf

@@ -1,0 +1,208 @@
+import json
+import re
+import struct
+import zipfile
+from datetime import timezone
+from io import BytesIO
+from pathlib import Path
+from re import Pattern
+
+from flask import current_app
+
+from timApp.auth.sessioninfo import get_current_user_object
+from timApp.folder.folder import Folder
+from timApp.item.item import Item
+from timApp.item.zip_import import ZIP_METADATA_NAME
+from timApp.user.user import User
+from timApp.util.flask.requesthelper import RouteException
+from timApp.util.utils import local_timezone
+
+
+def get_pattern(exclude: str | None) -> Pattern[str]:
+    if not exclude:
+        exclude = "a^"
+    try:
+        return re.compile(exclude)
+    except re.error:
+        raise RouteException(f"Wrong pattern format: {exclude}")
+
+
+def build_folder_zip(
+    f: Folder, exclude: str | None = None, include_script: bool = False
+) -> BytesIO:
+    """Build a folder ZIP with item metadata and permitted content.
+
+    The caller must check manage access to the root folder. Nested items are
+    filtered by the current user's copy and view permissions.
+
+    :param f: Source folder.
+    :param exclude: Optional regular expression for excluded paths.
+    :param include_script: Whether to include the local sync script in the archive.
+    :return: Seekable ZIP stream positioned at the beginning.
+    :raises RouteException: If the exclusion pattern or an archive path is invalid.
+    """
+    compiled = get_pattern(exclude)
+
+    memory_file = BytesIO()
+    with zipfile.ZipFile(memory_file, "w", zipfile.ZIP_DEFLATED) as zf:
+        user = get_current_user_object()
+        metadata_items = [zip_item_rights(f, "", user)]
+        add_folder_to_zip(zf, f, compiled, user, metadata_items)
+        host = (current_app.config.get("TIM_HOST") or "").rstrip("/")
+        metadata = {
+            "version": 1,
+            "source": {
+                "url": host,
+                "folder": f.path,
+                "user": user.name,
+            },
+            "items": metadata_items,
+        }
+        zf.writestr(
+            ZIP_METADATA_NAME, json.dumps(metadata, ensure_ascii=False, indent=2)
+        )
+        if include_script:
+            script_path = Path(__file__).resolve().with_name("tim_sync.py")
+            zf.writestr("tim_sync.py", script_path.read_text(encoding="utf-8"))
+
+    memory_file.seek(0)
+    return memory_file
+
+
+def zip_item_info(item: Item, path: str) -> zipfile.ZipInfo:
+    """Create a ZIP entry with the item's modification time.
+
+    :param item: Document or folder to export.
+    :param path: Entry path inside the ZIP archive.
+    :return: ZIP entry metadata.
+    """
+    block = item.block
+    modified = block.modified or block.created
+    if modified.tzinfo is None:
+        modified = modified.replace(tzinfo=timezone.utc)
+    local_time = modified.astimezone(local_timezone)
+    if local_time.year < 1980:
+        date_time = (1980, 1, 1, 0, 0, 0)
+    elif local_time.year > 2107:
+        date_time = (2107, 12, 31, 23, 59, 58)
+    else:
+        date_time = (
+            local_time.year,
+            local_time.month,
+            local_time.day,
+            local_time.hour,
+            local_time.minute,
+            local_time.second,
+        )
+    info = zipfile.ZipInfo(path, date_time)
+    info.compress_type = zipfile.ZIP_DEFLATED
+    if path.endswith("/"):
+        info.external_attr = (0o40775 << 16) | 0x10
+    timestamp = int(modified.timestamp())
+    if 0 <= timestamp <= 0xFFFFFFFF:
+        info.extra = struct.pack("<HHBI", 0x5455, 5, 1, timestamp)
+    return info
+
+
+def zip_item_rights(item: Item, path: str, user: User) -> dict:
+    """Return exported rights for an item, or null if the user cannot manage it."""
+    rights = None
+    if user.has_manage_access(item):
+        rights = []
+        for access in item.block.accesses.values():
+            duration = access.duration
+            rights.append(
+                {
+                    "group": access.usergroup.name,
+                    "type": access.access_type.name,
+                    "accessible_from": (
+                        access.accessible_from.isoformat()
+                        if access.accessible_from is not None
+                        else None
+                    ),
+                    "accessible_to": (
+                        access.accessible_to.isoformat()
+                        if access.accessible_to is not None
+                        else None
+                    ),
+                    "duration_microseconds": (
+                        (duration.days * 86400 + duration.seconds) * 1000000
+                        + duration.microseconds
+                        if duration is not None
+                        else None
+                    ),
+                    "duration_from": (
+                        access.duration_from.isoformat()
+                        if access.duration_from is not None
+                        else None
+                    ),
+                    "duration_to": (
+                        access.duration_to.isoformat()
+                        if access.duration_to is not None
+                        else None
+                    ),
+                    "require_confirm": access.require_confirm,
+                }
+            )
+        rights.sort(key=lambda right: (right["group"], right["type"]))
+    return {
+        "path": path,
+        "type": "folder" if isinstance(item, Folder) else "document",
+        "title": item.title,
+        "rights": rights,
+    }
+
+
+def add_folder_to_zip(
+    zf: zipfile.ZipFile,
+    folder: Folder,
+    exclude_re: Pattern[str],
+    user: User,
+    metadata_items: list[dict],
+    base_path: str = "",
+) -> None:
+    """Add folder contents recursively to ZIP while preserving folder structure.
+
+    :param zf: Open ZIP file handle.
+    :param folder: Folder to export.
+    :param exclude_re: Compiled regex for excluded item paths.
+    :param user: User performing the export (for access checks).
+    :param metadata_items: Metadata entries for exported items.
+    :param base_path: Parent path inside ZIP for current recursion level.
+    :return: None
+    """
+    import posixpath
+
+    if base_path:
+        zf.writestr(zip_item_info(folder, f"{base_path}/"), b"")
+        metadata_items.append(zip_item_rights(folder, base_path, user))
+
+    for doc in folder.get_all_documents(include_subdirs=False):
+        if exclude_re.search(doc.path):
+            continue
+        if not user.has_copy_access(doc):
+            continue
+        zip_path = (
+            posixpath.join(base_path, doc.short_name) if base_path else doc.short_name
+        )
+        if zip_path == ZIP_METADATA_NAME:
+            raise RouteException(f"ZIP metadata name conflicts with {doc.path}")
+        zf.writestr(
+            zip_item_info(doc, zip_path),
+            doc.document.export_markdown().encode("utf-8"),
+        )
+        metadata_items.append(zip_item_rights(doc, zip_path, user))
+
+    for subfolder in folder.get_all_folders():
+        if exclude_re.search(subfolder.path):
+            continue
+        if not user.has_view_access(subfolder):
+            continue
+        sub_path = (
+            posixpath.join(base_path, subfolder.short_name)
+            if base_path
+            else subfolder.short_name
+        )
+        if sub_path == ZIP_METADATA_NAME:
+            raise RouteException(f"ZIP metadata name conflicts with {subfolder.path}")
+        add_folder_to_zip(zf, subfolder, exclude_re, user, metadata_items, sub_path)

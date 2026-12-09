@@ -10,7 +10,7 @@ from timApp.auth.accesstype import AccessType
 from timApp.document.docentry import DocEntry
 from timApp.folder.folder import Folder
 from timApp.item.block import BlockType
-from timApp.item.manage import ZIP_METADATA_NAME
+from timApp.item.zip_export import ZIP_METADATA_NAME
 from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.timdb.sqa import db
 from timApp.user.user import User
@@ -236,6 +236,7 @@ class FolderTest(TimRouteTest):
         self.assertEqual(stmts, 13)
 
 
+# noinspection DuplicatedCode
 class FolderCopyTest(TimRouteTest):
     def test_import_zip(self):
         self.login_test1()
@@ -318,7 +319,7 @@ class FolderCopyTest(TimRouteTest):
         self.assertEqual(["sub/doc"], result["marked"])
         self.assertEqual(["sub/doc"], result["updated_documents"])
         self.assertEqual(local_time, imported.block.modified)
-        result = upload(older_archive)
+        upload(older_archive)
         imported = DocEntry.try_find_by_path(f"{dest_path}/sub/doc")
         self.assertEqual(
             1, imported.document.export_markdown().count("older ZIP addition")

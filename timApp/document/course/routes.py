@@ -6,10 +6,11 @@ from flask import current_app, Response
 from sqlalchemy.orm import selectinload
 
 from timApp.auth.sessioninfo import get_current_user_object
+from timApp.bookmark.bookmarks import BookmarkDictGroup
 from timApp.document.docentry import DocEntry, get_documents
 from timApp.folder.folder import Folder
 from timApp.item.block import Block
-from timApp.item.manage import do_copy_folder
+from timApp.item.folder_copy import do_copy_folder
 from timApp.util.flask.requesthelper import NotExist
 from timApp.util.flask.responsehelper import json_response
 from timApp.util.flask.typedblueprint import TypedBlueprint
@@ -39,17 +40,18 @@ def get_documents_from_bookmark_folder(foldername: str) -> Response:
     """
     if not current_app.config["BOOKMARKS_ENABLED"]:
         return json_response([])
-    folder = None
+    folder: BookmarkDictGroup | None = None
     paths = []
     bookmark_folders = get_current_user_object().bookmarks
     for bookmark_folder in bookmark_folders.as_dict():
         if bookmark_folder["name"] == foldername:
             folder = bookmark_folder
-    if folder:
+    if folder is not None:
         for bookmark in folder["items"]:
             paths.append(bookmark["link"].replace("/view/", "", 1))
     else:
         return json_response([])
+    # noinspection protected-member
     docs = get_documents(
         filter_user=get_current_user_object(),
         custom_filter=DocEntry.name.in_(paths),

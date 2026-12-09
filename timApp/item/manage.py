@@ -1,19 +1,12 @@
 """Routes for manage view."""
 
-import json
-import re
-import struct
-import zipfile
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from enum import Enum
-from pathlib import Path
-from re import Pattern
-from io import BytesIO
 from urllib.parse import urlparse, parse_qsl, urlencode
 
-from flask import current_app, redirect
+from flask import redirect
 from flask import render_template, Response, send_file
 from flask import request
 from isodate import Duration
@@ -35,31 +28,36 @@ from timApp.auth.accesshelper import (
 )
 from timApp.auth.accesstype import AccessType
 from timApp.auth.auth_models import AccessTypeModel, BlockAccess
-from timApp.auth.sessioninfo import get_current_user_group_object
-from timApp.auth.sessioninfo import get_current_user_object
-from timApp.document.create_item import copy_document_and_enum_translations
+from timApp.auth.sessioninfo import (
+    get_current_user_object,
+    get_current_user_group_object,
+)
 from timApp.document.docentry import DocEntry
 from timApp.document.docinfo import find_free_name, DocInfo
-from timApp.document.exceptions import ValidationException
-from timApp.folder.createopts import FolderCreationOptions
-from timApp.folder.folder import Folder, path_includes
-from timApp.item.block import BlockType, Block, copy_default_rights
-from timApp.item.copy_rights import copy_rights
+from timApp.folder.folder import Folder
+from timApp.item.block import BlockType, Block
 from timApp.item.deleting import soft_delete_document, get_trash_folder
-from timApp.item.item import Item, ItemBase
+from timApp.item.item import ItemBase
 from timApp.item.validation import (
     validate_item,
     validate_item_and_create_intermediate_folders,
     has_special_chars,
 )
-from timApp.item.zip_import import ZIP_METADATA_NAME, import_zip
+from timApp.item.zip_import import import_zip
+from timApp.item.zip_export import build_folder_zip, get_pattern
+from timApp.item.folder_copy import (
+    CopyOptions,
+    collect_visible_copyable_items,
+    do_copy_folder,
+    get_copy_folder_params,
+)
 from timApp.plugin.jsrunner.util import (
     save_fields,
     FieldSaveRequest,
     FieldSaveUserEntry,
 )
 from timApp.timdb.sqa import db, run_sql
-from timApp.user.user import User, ItemOrBlock
+from timApp.user.user import ItemOrBlock
 from timApp.user.usergroup import UserGroup
 from timApp.user.users import (
     remove_default_access,
@@ -70,7 +68,6 @@ from timApp.user.users import (
 from timApp.user.userutils import (
     grant_access,
     grant_default_access,
-    is_some_default_right_document,
     ReplaceAccessAction,
     expire_access,
 )
@@ -94,7 +91,6 @@ from timApp.util.utils import (
     get_current_time,
     cached_property,
     seq_to_str,
-    local_timezone,
 )
 from timApp.velp.velp import delete_velp_group, DEFAULT_PERSONAL_VELP_GROUP_NAME
 from timApp.velp.velp_models import VelpGroup
@@ -1097,23 +1093,6 @@ def change_title(item_id: int, new_title: str) -> Response:
     return ok_response()
 
 
-def get_copy_folder_params(folder_id: int, dest: str, exclude: str | None):
-    f = get_folder_or_abort(folder_id)
-    verify_view_access(f, message=f"Missing view access to folder {f.path}")
-    compiled = get_pattern(exclude)
-    if path_includes(dest, f.path):
-        raise AccessDenied("Cannot copy folder inside of itself.")
-    return f, dest, compiled
-
-
-@dataclass
-class CopyOptions:
-    copy_active_rights: bool = True
-    copy_expired_rights: bool = False
-    stop_on_errors: bool = True
-    apply_default_rights: bool = False
-
-
 @manage_page.post("/copy/<int:folder_id>")
 def copy_folder_endpoint(
     folder_id: int,
@@ -1123,47 +1102,6 @@ def copy_folder_endpoint(
 ) -> Response:
     nf, errors = do_copy_folder(folder_id, destination, exclude, copy_options)
     return json_response({"new_folder": nf, "errors": [str(e) for e in errors]})
-
-
-def do_copy_folder(
-    folder_id: int,
-    destination: str,
-    exclude: str | None,
-    copy_options: CopyOptions = CopyOptions(),
-):
-    f, dest, compiled = get_copy_folder_params(folder_id, destination, exclude)
-    o = get_current_user_group_object()
-    nf = Folder.find_by_path(dest)
-    if not nf:
-        validate_item_and_create_intermediate_folders(
-            dest,
-            BlockType.Folder,
-            o,
-            apply_default_rights=copy_options.apply_default_rights,
-        )
-        nf = Folder.create(
-            dest,
-            o,
-            creation_opts=FolderCreationOptions(
-                apply_default_rights=copy_options.apply_default_rights
-            ),
-        )
-    u = get_current_user_object()
-    errors = copy_folder(f, nf, u, compiled, copy_options)
-    if errors and copy_options.stop_on_errors:
-        db.session.rollback()
-    else:
-        db.session.commit()
-    return nf, errors
-
-
-def get_pattern(exclude: str | None) -> Pattern[str]:
-    if not exclude:
-        exclude = "a^"
-    try:
-        return re.compile(exclude)
-    except:
-        raise RouteException(f"Wrong pattern format: {exclude}")
 
 
 @manage_page.post("/copy/<int:folder_id>/preview")
@@ -1242,348 +1180,7 @@ def zip_folder(
     )
 
 
-def build_folder_zip(
-    f: Folder, exclude: str | None = None, include_script: bool = False
-) -> BytesIO:
-    """Build a folder ZIP with item metadata and permitted content.
-
-    The caller must check manage access to the root folder. Nested items are
-    filtered by the current user's copy and view permissions.
-
-    :param f: Source folder.
-    :param exclude: Optional regular expression for excluded paths.
-    :param include_script: Whether to include the local sync script in the archive.
-    :return: Seekable ZIP stream positioned at the beginning.
-    :raises RouteException: If the exclusion pattern or an archive path is invalid.
-    """
-    compiled = get_pattern(exclude)
-
-    memory_file = BytesIO()
-    with zipfile.ZipFile(memory_file, "w", zipfile.ZIP_DEFLATED) as zf:
-        user = get_current_user_object()
-        metadata_items = [zip_item_rights(f, "", user)]
-        add_folder_to_zip(zf, f, compiled, user, metadata_items)
-        host = (current_app.config.get("TIM_HOST") or "").rstrip("/")
-        metadata = {
-            "version": 1,
-            "source": {
-                "url": host,
-                "folder": f.path,
-                "user": user.name,
-            },
-            "items": metadata_items,
-        }
-        zf.writestr(
-            ZIP_METADATA_NAME, json.dumps(metadata, ensure_ascii=False, indent=2)
-        )
-        if include_script:
-            script_path = Path(__file__).resolve().with_name("tim_sync.py")
-            zf.writestr("tim_sync.py", script_path.read_text(encoding="utf-8"))
-
-    memory_file.seek(0)
-    return memory_file
-
-
-def get_doc_content_text(doc: DocInfo) -> str:
-    """Return document content in the same format as manage editor fulltext.
-
-    :param doc: Document entry to export.
-    :return: Markdown content with paragraph metadata/ids.
-    """
-    return doc.document.export_markdown()
-
-
-def zip_item_info(item: Item, path: str) -> zipfile.ZipInfo:
-    """Create a ZIP entry with the item's modification time.
-
-    :param item: Document or folder to export.
-    :param path: Entry path inside the ZIP archive.
-    :return: ZIP entry metadata.
-    """
-    block = item.block
-    modified = block.modified or block.created
-    if modified.tzinfo is None:
-        modified = modified.replace(tzinfo=timezone.utc)
-    local_time = modified.astimezone(local_timezone)
-    if local_time.year < 1980:
-        date_time = (1980, 1, 1, 0, 0, 0)
-    elif local_time.year > 2107:
-        date_time = (2107, 12, 31, 23, 59, 58)
-    else:
-        date_time = (
-            local_time.year,
-            local_time.month,
-            local_time.day,
-            local_time.hour,
-            local_time.minute,
-            local_time.second,
-        )
-    info = zipfile.ZipInfo(path, date_time)
-    info.compress_type = zipfile.ZIP_DEFLATED
-    if path.endswith("/"):
-        info.external_attr = (0o40775 << 16) | 0x10
-    timestamp = int(modified.timestamp())
-    if 0 <= timestamp <= 0xFFFFFFFF:
-        info.extra = struct.pack("<HHBI", 0x5455, 5, 1, timestamp)
-    return info
-
-
-def zip_item_rights(item: Item, path: str, user: User) -> dict:
-    """Return exported rights for an item, or null if the user cannot manage it."""
-    rights = None
-    if user.has_manage_access(item):
-        rights = []
-        for access in item.block.accesses.values():
-            duration = access.duration
-            rights.append(
-                {
-                    "group": access.usergroup.name,
-                    "type": access.access_type.name,
-                    "accessible_from": (
-                        access.accessible_from.isoformat()
-                        if access.accessible_from is not None
-                        else None
-                    ),
-                    "accessible_to": (
-                        access.accessible_to.isoformat()
-                        if access.accessible_to is not None
-                        else None
-                    ),
-                    "duration_microseconds": (
-                        (duration.days * 86400 + duration.seconds) * 1000000
-                        + duration.microseconds
-                        if duration is not None
-                        else None
-                    ),
-                    "duration_from": (
-                        access.duration_from.isoformat()
-                        if access.duration_from is not None
-                        else None
-                    ),
-                    "duration_to": (
-                        access.duration_to.isoformat()
-                        if access.duration_to is not None
-                        else None
-                    ),
-                    "require_confirm": access.require_confirm,
-                }
-            )
-        rights.sort(key=lambda right: (right["group"], right["type"]))
-    return {
-        "path": path,
-        "type": "folder" if isinstance(item, Folder) else "document",
-        "title": item.title,
-        "rights": rights,
-    }
-
-
-def add_folder_to_zip(
-    zf: zipfile.ZipFile,
-    folder: Folder,
-    exclude_re: Pattern[str],
-    user: User,
-    metadata_items: list[dict],
-    base_path: str = "",
-) -> None:
-    """Add folder contents recursively to ZIP while preserving folder structure.
-
-    :param zf: Open ZIP file handle.
-    :param folder: Folder to export.
-    :param exclude_re: Compiled regex for excluded item paths.
-    :param user: User performing the export (for access checks).
-    :param metadata_items: Metadata entries for exported items.
-    :param base_path: Parent path inside ZIP for current recursion level.
-    :return: None
-    """
-    import posixpath
-
-    if base_path:
-        zf.writestr(zip_item_info(folder, f"{base_path}/"), b"")
-        metadata_items.append(zip_item_rights(folder, base_path, user))
-
-    for doc in folder.get_all_documents(include_subdirs=False):
-        if exclude_re.search(doc.path):
-            continue
-        if not user.has_copy_access(doc):
-            continue
-        zip_path = (
-            posixpath.join(base_path, doc.short_name) if base_path else doc.short_name
-        )
-        if zip_path == ZIP_METADATA_NAME:
-            raise RouteException(f"ZIP metadata name conflicts with {doc.path}")
-        content_text = get_doc_content_text(doc)
-        zf.writestr(zip_item_info(doc, zip_path), content_text.encode("utf-8"))
-        metadata_items.append(zip_item_rights(doc, zip_path, user))
-
-    for subfolder in folder.get_all_folders():
-        if exclude_re.search(subfolder.path):
-            continue
-        if not user.has_view_access(subfolder):
-            continue
-        sub_path = (
-            posixpath.join(base_path, subfolder.short_name)
-            if base_path
-            else subfolder.short_name
-        )
-        if sub_path == ZIP_METADATA_NAME:
-            raise RouteException(f"ZIP metadata name conflicts with {subfolder.path}")
-        add_folder_to_zip(zf, subfolder, exclude_re, user, metadata_items, sub_path)
-
-
 @manage_page.post("/unzip/<int:folder_id>")
 def unzip_folder(folder_id: int) -> Response:
     """Import a ZIP archive into a TIM folder."""
     return import_zip(folder_id)
-
-
-def collect_visible_copyable_items(
-    folder: Folder, exclude_re: Pattern[str], user: User
-) -> list[Item]:
-    items: list[Item] = []
-
-    for d in folder.get_all_documents(include_subdirs=False):
-        if exclude_re.search(d.path):
-            continue
-        if not user.has_copy_access(d):
-            continue
-        items.append(d)
-
-    for f in folder.get_all_folders():
-        if exclude_re.search(f.path):
-            continue
-        if not user.has_view_access(f):
-            continue
-        items.append(f)
-        items.extend(collect_visible_copyable_items(f, exclude_re, user))
-
-    return items
-
-
-def copy_folder(
-    from_folder: Folder,
-    to_folder: Folder,
-    user_who_copies: User,
-    exclude_re: Pattern,
-    options: CopyOptions,
-) -> list[ValidationException]:
-    errors = []
-    process_queue: list[tuple[Folder, Folder]] = [(from_folder, to_folder)]
-    user_who_copies_group = user_who_copies.get_personal_group()
-    default_right_documents = []
-    folder_opts = FolderCreationOptions(
-        get_templates_rights_from_parent=False,
-        apply_default_rights=options.apply_default_rights,
-    )
-
-    def do_copy_doc(doc: DocInfo, folder_to: Folder) -> bool | None:
-        if exclude_re.search(doc.path):
-            return False
-        if not user_who_copies.has_copy_access(doc):
-            # raise AccessDenied(f"Missing copy access to document {doc.path}")
-            return False
-        nd_path = join_location(folder_to.path, doc.short_name)
-        if DocEntry.find_by_path(nd_path):
-            raise AccessDenied(f"Document already exists at path {nd_path}")
-        nd = DocEntry.create(
-            nd_path,
-            title=doc.title,
-            folder_opts=folder_opts,
-        )
-        copy_rights(
-            doc,
-            nd,
-            new_owner=user_who_copies,
-            copy_active=options.copy_active_rights,
-            copy_expired=options.copy_expired_rights,
-        )
-        if options.apply_default_rights:
-            copy_default_rights(
-                nd, BlockType.Document, owners_to_skip=[user_who_copies_group]
-            )
-        nd.document.modifier_group_id = user_who_copies_group.id
-        try:
-            for tr, new_tr in copy_document_and_enum_translations(
-                doc, nd, copy_uploads=True
-            ):
-                copy_rights(
-                    tr,
-                    new_tr,
-                    new_owner=user_who_copies,
-                    copy_active=options.copy_active_rights,
-                    copy_expired=options.copy_expired_rights,
-                )
-                if options.apply_default_rights:
-                    copy_default_rights(
-                        new_tr,
-                        BlockType.Document,
-                        owners_to_skip=[user_who_copies_group],
-                    )
-        except ValidationException as e:
-            errors.append(e)
-            if options.stop_on_errors:
-                return None
-        return True
-
-    while process_queue:
-        f_from, f_to = process_queue.pop()
-        db.session.flush()
-        if not user_who_copies.can_write_to_folder(f_to):
-            raise AccessDenied(f"Missing edit access to folder {f_to.path}")
-        if not user_who_copies.has_view_access(f_from):
-            # This used to be “copy,” but is now “view,” because users can
-            # manually copy a document from a view-only folder if the document
-            # itself allows copying.
-            raise AccessDenied(f"Missing view access to folder {f_from.path}")
-
-        for d in f_from.get_all_documents(include_subdirs=False):
-            if is_some_default_right_document(d):
-                default_right_documents.append((d, f_to))
-                continue
-
-            match do_copy_doc(d, f_to):
-                case False:
-                    continue
-                case None:
-                    return errors
-
-        for f in f_from.get_all_folders():
-            if exclude_re.search(f.path):
-                continue
-            if not user_who_copies.has_view_access(f):
-                continue
-            nf_path = join_location(f_to.path, f.short_name)
-            nf = Folder.find_by_path(nf_path)
-            if nf:
-                pass
-            else:
-                nf = Folder.create(
-                    nf_path,
-                    title=f.title,
-                    creation_opts=folder_opts,
-                )
-                copy_rights(
-                    f,
-                    nf,
-                    new_owner=user_who_copies,
-                    copy_active=options.copy_active_rights,
-                    copy_expired=options.copy_expired_rights,
-                )
-                if options.apply_default_rights:
-                    copy_default_rights(
-                        nf,
-                        BlockType.Folder,
-                        owners_to_skip=[user_who_copies_group],
-                    )
-            process_queue.append((f, nf))
-
-    # Copy default permissions last to ensure they are not re-applied during copying, which
-    # can cause DB persistence errors
-    for d, f_to in default_right_documents:
-        db.session.flush()
-        match do_copy_doc(d, f_to):
-            case False:
-                continue
-            case None:
-                return errors
-
-    return errors
