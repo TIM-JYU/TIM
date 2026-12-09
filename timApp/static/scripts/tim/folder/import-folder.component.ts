@@ -1,3 +1,5 @@
+// noinspection HttpUrlsUsage
+
 import {Component} from "@angular/core";
 import {HttpClient} from "@angular/common/http";
 import {itemglobals} from "tim/util/globals";
@@ -156,7 +158,9 @@ interface RemoteConnection {
                 <label for="remote-tim-url" i18n>Remote TIM address</label>
                 <span id="remote-tim-url-help" i18n="@@zipPushAddressHelp"> — Server address including https://, without a document path; trailing slash optional.</span>
                 <input id="remote-tim-url" type="url" class="form-control"
-                       autocomplete="off" [(ngModel)]="remote.url"
+                       [ngModel]="remote.url"
+                       (ngModelChange)="onRemoteUrlChange($event)"
+                       (paste)="onRemoteUrlPaste($event)"
                        placeholder="https://example.tim.education"
                        aria-describedby="remote-tim-url-help">
             </div>
@@ -166,14 +170,16 @@ interface RemoteConnection {
                 <span id="remote-tim-folder-help" i18n> — TIM folder path without
                     /manage/ or /view/ and without leading or trailing slashes.</span>
                 <input id="remote-tim-folder" type="text" class="form-control"
-                       autocomplete="off" [(ngModel)]="remote.folder"
+                       [ngModel]="remote.folder"
+                       (ngModelChange)="onRemoteFolderChange($event)"
+                       (paste)="onRemoteFolderPaste($event)"
                        placeholder="users/username/folder"
                        aria-describedby="remote-tim-folder-help">
             </div>
             <div class="form-group">
                 <label for="remote-tim-user" i18n>Remote TIM username</label>
                 <input id="remote-tim-user" type="text" class="form-control"
-                       autocomplete="off" [(ngModel)]="remote.username">
+                       [(ngModel)]="remote.username">
             </div>
             <div class="form-group">
                 <label for="remote-tim-prefix" i18n="@@zipPushKey">API key</label>
@@ -259,33 +265,218 @@ export class ImportFolderComponent {
     }.${itemglobals().curr_item.id}`;
 
     constructor(private http: HttpClient) {
-        try {
-            const stored = localStorage.getItem(this.remoteStorageKey);
-            if (stored) {
-                const value: unknown = JSON.parse(stored);
-                if (typeof value !== "object" || value === null) {
-                    throw new Error("Invalid saved connection");
-                }
-                const fields = value as Record<string, unknown>;
-                if (
-                    typeof fields.url !== "string" ||
-                    typeof fields.folder !== "string" ||
-                    typeof fields.username !== "string" ||
-                    typeof fields.keyPrefix !== "string"
-                ) {
-                    throw new Error("Invalid saved connection");
-                }
-                this.remote = {
-                    url: fields.url,
-                    folder: fields.folder,
-                    username: fields.username,
-                    keyPrefix: fields.keyPrefix,
-                };
-            } else {
-                this.remote.username = itemglobals().current_user.name;
+        this.loadSavedRemote();
+    }
+
+    private normalizeRemoteFolder(rawPath: string): string {
+        let value = rawPath.trim();
+        if (!value) {
+            return "";
+        }
+        if (/^https?:\/\//i.test(value)) {
+            try {
+                value = new URL(value).pathname;
+            } catch {
+                return value.replace(/^\/+|\/+$/g, "");
             }
+        }
+        value = value.replace(/^\/+|\/+$/g, "");
+        if (value === "view" || value === "manage") {
+            return "";
+        }
+        if (value.startsWith("view/")) {
+            value = value.slice("view/".length);
+        } else if (value.startsWith("manage/")) {
+            value = value.slice("manage/".length);
+        }
+        return value.replace(/^\/+|\/+$/g, "");
+    }
+
+    private parseStoredRemote(raw: string): RemoteConnection | undefined {
+        const parsed: unknown = JSON.parse(raw);
+        if (typeof parsed !== "object" || parsed === null) {
+            return undefined;
+        }
+        const fields = parsed as Record<string, unknown>;
+        if (
+            typeof fields.url !== "string" ||
+            typeof fields.folder !== "string" ||
+            typeof fields.username !== "string" ||
+            typeof fields.keyPrefix !== "string"
+        ) {
+            return undefined;
+        }
+        return {
+            url: fields.url,
+            folder: fields.folder,
+            username: fields.username,
+            keyPrefix: fields.keyPrefix,
+        };
+    }
+
+    private loadSavedRemote() {
+        let stored: string | null;
+        try {
+            stored = localStorage.getItem(this.remoteStorageKey);
         } catch {
             this.remoteStorageError = true;
+            return;
+        }
+
+        if (!stored) {
+            this.remote.username = itemglobals().current_user.name;
+            return;
+        }
+
+        try {
+            const loaded = this.parseStoredRemote(stored);
+            if (!loaded) {
+                this.remoteStorageError = true;
+                return;
+            }
+            this.remote = loaded;
+        } catch {
+            this.remoteStorageError = true;
+        }
+    }
+
+    private parseRemoteUrl(rawValue: string): {url: string; folder?: string} {
+        const trimmed = rawValue.trim();
+        if (!trimmed) {
+            return {url: ""};
+        }
+        try {
+            const parsed = new URL(trimmed);
+            if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+                return {url: trimmed.replace(/\/+$/, "")};
+            }
+            const baseUrl = `${parsed.protocol}//${parsed.host}`.replace(
+                /\/+$/,
+                ""
+            );
+            const folderPath = this.normalizeRemoteFolder(parsed.pathname);
+            return folderPath
+                ? {url: baseUrl, folder: folderPath}
+                : {url: baseUrl};
+        } catch {
+            return {url: trimmed.replace(/\/+$/, "")};
+        }
+    }
+
+    private extractHostIfUrl(rawValue: string): string | undefined {
+        const trimmed = rawValue.trim();
+        if (!trimmed) {
+            return undefined;
+        }
+        try {
+            const parsed = new URL(trimmed);
+            if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+                return undefined;
+            }
+            return this.normalizeBaseUrl(`${parsed.protocol}//${parsed.host}`);
+        } catch {
+            return undefined;
+        }
+    }
+
+    private applyFolderInput(rawValue: string) {
+        const extractedHost = this.extractHostIfUrl(rawValue);
+        if (extractedHost && !this.normalizeBaseUrl(this.remote.url)) {
+            this.remote.url = extractedHost;
+            this.suggestKeyPrefixIfEmpty();
+        }
+        this.remote.folder = this.normalizeRemoteFolder(rawValue);
+    }
+
+    onRemoteFolderChange(value: string) {
+        this.remote.folder = this.normalizeRemoteFolder(value);
+    }
+
+    onRemoteFolderPaste(event: ClipboardEvent) {
+        const pasted = event.clipboardData?.getData("text");
+        if (pasted === undefined) {
+            return;
+        }
+        event.preventDefault();
+        this.applyFolderInput(pasted);
+    }
+
+    onRemoteUrlChange(value: string) {
+        const parsed = this.parseRemoteUrl(value);
+        this.remote.url = parsed.url;
+        if (parsed.folder !== undefined) {
+            this.remote.folder = parsed.folder;
+        }
+        this.suggestKeyPrefixIfEmpty();
+    }
+
+    onRemoteUrlPaste(event: ClipboardEvent) {
+        const pasted = event.clipboardData?.getData("text");
+        if (!pasted) {
+            return;
+        }
+        const parsed = this.parseRemoteUrl(pasted);
+        if (parsed.folder !== undefined) {
+            event.preventDefault();
+            this.remote.url = parsed.url;
+            this.remote.folder = parsed.folder;
+            this.suggestKeyPrefixIfEmpty();
+        }
+    }
+
+    private normalizeBaseUrl(rawUrl: string): string {
+        return rawUrl.trim().replace(/\/+$/, "");
+    }
+
+    private findSavedKeyPrefixForUrl(rawUrl: string): string | undefined {
+        const targetUrl = this.normalizeBaseUrl(rawUrl);
+        if (!targetUrl) {
+            return undefined;
+        }
+        let fallbackKey: string | undefined;
+        const targetUser = this.remote.username.trim();
+        try {
+            for (let i = 0; i < localStorage.length; i++) {
+                const storageKey = localStorage.key(i);
+                if (
+                    !storageKey ||
+                    !storageKey.startsWith("tim.remote-connection.")
+                ) {
+                    continue;
+                }
+                const raw = localStorage.getItem(storageKey);
+                if (!raw) {
+                    continue;
+                }
+                const conn = this.parseStoredRemote(raw);
+                if (!conn) {
+                    continue;
+                }
+                const connUrl = this.normalizeBaseUrl(conn.url);
+                const key = conn.keyPrefix.trim();
+                if (connUrl !== targetUrl || !key) {
+                    continue;
+                }
+                if (targetUser && conn.username.trim() === targetUser) {
+                    return key;
+                }
+                if (!fallbackKey) {
+                    fallbackKey = key;
+                }
+            }
+        } catch {
+            return undefined;
+        }
+        return fallbackKey;
+    }
+
+    private suggestKeyPrefixIfEmpty() {
+        if (this.remote.keyPrefix.trim()) {
+            return;
+        }
+        const suggested = this.findSavedKeyPrefixForUrl(this.remote.url);
+        if (suggested) {
+            this.remote.keyPrefix = suggested;
         }
     }
 

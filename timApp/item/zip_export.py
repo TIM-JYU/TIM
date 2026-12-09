@@ -2,7 +2,7 @@ import json
 import re
 import struct
 import zipfile
-from datetime import timezone
+from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
 from re import Pattern
@@ -16,6 +16,19 @@ from timApp.item.zip_import import ZIP_METADATA_NAME
 from timApp.user.user import User
 from timApp.util.flask.requesthelper import RouteException
 from timApp.util.utils import local_timezone
+
+
+def get_item_modified_utc(item: Item) -> datetime:
+    """Return the item's modification timestamp normalized to UTC.
+
+    :param item: Document or folder whose modification time is read.
+    :return: Modification timestamp in UTC, falling back to creation time.
+    """
+    block = item.block
+    modified = block.modified or block.created
+    if modified.tzinfo is None:
+        return modified.replace(tzinfo=timezone.utc)
+    return modified.astimezone(timezone.utc)
 
 
 def get_pattern(exclude: str | None) -> Pattern[str]:
@@ -46,7 +59,7 @@ def build_folder_zip(
     memory_file = BytesIO()
     with zipfile.ZipFile(memory_file, "w", zipfile.ZIP_DEFLATED) as zf:
         user = get_current_user_object()
-        metadata_items = [zip_item_rights(f, "", user)]
+        metadata_items = [zip_item_metadata(f, "", user)]
         add_folder_to_zip(zf, f, compiled, user, metadata_items)
         host = (current_app.config.get("TIM_HOST") or "").rstrip("/")
         metadata = {
@@ -74,12 +87,9 @@ def zip_item_info(item: Item, path: str) -> zipfile.ZipInfo:
 
     :param item: Document or folder to export.
     :param path: Entry path inside the ZIP archive.
-    :return: ZIP entry metadata.
+    :return: ZIP entry metadata with DOS date_time and UTC extra timestamp.
     """
-    block = item.block
-    modified = block.modified or block.created
-    if modified.tzinfo is None:
-        modified = modified.replace(tzinfo=timezone.utc)
+    modified = get_item_modified_utc(item)
     local_time = modified.astimezone(local_timezone)
     if local_time.year < 1980:
         date_time = (1980, 1, 1, 0, 0, 0)
@@ -104,53 +114,72 @@ def zip_item_info(item: Item, path: str) -> zipfile.ZipInfo:
     return info
 
 
-def zip_item_rights(item: Item, path: str, user: User) -> dict:
-    """Return exported rights for an item, or null if the user cannot manage it."""
-    rights = None
-    if user.has_manage_access(item):
-        rights = []
-        for access in item.block.accesses.values():
-            duration = access.duration
-            rights.append(
-                {
-                    "group": access.usergroup.name,
-                    "type": access.access_type.name,
-                    "accessible_from": (
-                        access.accessible_from.isoformat()
-                        if access.accessible_from is not None
-                        else None
-                    ),
-                    "accessible_to": (
-                        access.accessible_to.isoformat()
-                        if access.accessible_to is not None
-                        else None
-                    ),
-                    "duration_microseconds": (
-                        (duration.days * 86400 + duration.seconds) * 1000000
-                        + duration.microseconds
-                        if duration is not None
-                        else None
-                    ),
-                    "duration_from": (
-                        access.duration_from.isoformat()
-                        if access.duration_from is not None
-                        else None
-                    ),
-                    "duration_to": (
-                        access.duration_to.isoformat()
-                        if access.duration_to is not None
-                        else None
-                    ),
-                    "require_confirm": access.require_confirm,
-                }
-            )
-        rights.sort(key=lambda right: (right["group"], right["type"]))
-    return {
+def zip_item_rights(item: Item, user: User) -> list[dict] | None:
+    """Return exported rights for an item, or None if the user cannot manage it.
+
+    :param item: Document or folder whose access rights are read.
+    :param user: User performing the export.
+    :return: Sorted list of serialized right dictionaries, or None.
+    """
+    if not user.has_manage_access(item):
+        return None
+    rights: list[dict] = []
+    for access in item.block.accesses.values():
+        duration = access.duration
+        rights.append(
+            {
+                "group": access.usergroup.name,
+                "type": access.access_type.name,
+                "accessible_from": (
+                    access.accessible_from.isoformat()
+                    if access.accessible_from is not None
+                    else None
+                ),
+                "accessible_to": (
+                    access.accessible_to.isoformat()
+                    if access.accessible_to is not None
+                    else None
+                ),
+                "duration_microseconds": (
+                    (duration.days * 86400 + duration.seconds) * 1000000
+                    + duration.microseconds
+                    if duration is not None
+                    else None
+                ),
+                "duration_from": (
+                    access.duration_from.isoformat()
+                    if access.duration_from is not None
+                    else None
+                ),
+                "duration_to": (
+                    access.duration_to.isoformat()
+                    if access.duration_to is not None
+                    else None
+                ),
+                "require_confirm": access.require_confirm,
+            }
+        )
+    rights.sort(key=lambda right: (right["group"], right["type"]))
+    return rights
+
+
+def zip_item_metadata(item: Item, path: str, user: User) -> dict:
+    """Build metadata dictionary for a ZIP item, including last_modified for docs.
+
+    :param item: Document or folder being exported.
+    :param path: Relative path of the item inside the ZIP archive.
+    :param user: User performing the export.
+    :return: Metadata dictionary stored in .tim-metadata.json.
+    """
+    meta: dict = {
         "path": path,
         "type": "folder" if isinstance(item, Folder) else "document",
         "title": item.title,
-        "rights": rights,
+        "rights": zip_item_rights(item, user),
     }
+    if not isinstance(item, Folder):
+        meta["last_modified"] = get_item_modified_utc(item).isoformat()
+    return meta
 
 
 def add_folder_to_zip(
@@ -175,7 +204,7 @@ def add_folder_to_zip(
 
     if base_path:
         zf.writestr(zip_item_info(folder, f"{base_path}/"), b"")
-        metadata_items.append(zip_item_rights(folder, base_path, user))
+        metadata_items.append(zip_item_metadata(folder, base_path, user))
 
     for doc in folder.get_all_documents(include_subdirs=False):
         if exclude_re.search(doc.path):
@@ -191,7 +220,7 @@ def add_folder_to_zip(
             zip_item_info(doc, zip_path),
             doc.document.export_markdown().encode("utf-8"),
         )
-        metadata_items.append(zip_item_rights(doc, zip_path, user))
+        metadata_items.append(zip_item_metadata(doc, zip_path, user))
 
     for subfolder in folder.get_all_folders():
         if exclude_re.search(subfolder.path):

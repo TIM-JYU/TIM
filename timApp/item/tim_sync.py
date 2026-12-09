@@ -32,16 +32,17 @@ IGNORED_SUFFIXES = (".pyc", ".zip")
 
 
 def read_metadata(root: Path) -> dict[str, Any]:
-    """Read TIM ZIP metadata from the working directory.
+    """Read TIM ZIP metadata from the working directory if present.
 
-    :param root: Root directory of the extracted TIM folder.
-    :return: Parsed metadata dictionary.
+    If .tim-metadata.json does not exist yet, return an initial metadata
+    dictionary so synchronization can start from a local folder.
+
+    :param root: Root directory of the local or extracted TIM folder.
+    :return: Parsed metadata dictionary or an initial empty structure.
     """
     path = root / METADATA_FILE
     if not path.is_file():
-        raise SystemExit(
-            f"Missing {METADATA_FILE} in {root}. Run this script in an extracted TIM folder."
-        )
+        return {"version": 1, "items": []}
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise SystemExit(f"Invalid {METADATA_FILE} in {root}: expected JSON object.")
@@ -70,8 +71,8 @@ def get_source_config(metadata: dict[str, Any]) -> dict[str, str] | None:
     source = metadata.get("source")
     if not isinstance(source, dict):
         return None
-    url = str(source.get("url") or "").strip().rstrip("/")
-    folder = str(source.get("folder") or "").strip("/")
+    url = normalize_base_url(str(source.get("url") or ""))
+    folder = normalize_remote_folder(str(source.get("folder") or ""))
     username = str(source.get("user") or "").strip()
     if not (url and folder and username):
         return None
@@ -135,33 +136,98 @@ def prompt_value(label: str, default: str = "") -> str:
     """
     suffix = f" [{default}]" if default else ""
     while True:
-        value = input(f"{label}{suffix}: ").strip()
+        try:
+            value = input(f"{label}{suffix}: ").strip()
+        except KeyboardInterrupt as exc:
+            raise SystemExit("\nCancelled.") from exc
         if value:
             return value
         if default:
             return default
 
 
-def prompt_credentials() -> tuple[str, str]:
+def prompt_credentials(default_key: str | None = None) -> tuple[str, str]:
     """Prompt for API key and PIN without echoing PIN.
 
+    :param default_key: Optional existing API key suggested when pressing Enter.
     :return: Tuple of (api_key, pin).
     """
+    suffix = f" [{default_key}]" if default_key else ""
     while True:
-        key = input("API key: ").strip()
+        try:
+            key = input(f"API key{suffix}: ").strip()
+        except KeyboardInterrupt as exc:
+            raise SystemExit("\nCancelled.") from exc
         if key:
             break
+        if default_key:
+            key = default_key
+            break
     while True:
-        pin = getpass.getpass("PIN: ").strip()
+        try:
+            pin = getpass.getpass("PIN: ").strip()
+        except KeyboardInterrupt as exc:
+            raise SystemExit("\nCancelled.") from exc
         if pin:
             break
     return key, pin
 
 
+def normalize_base_url(raw_url: str) -> str:
+    """Normalize a TIM base URL by stripping surrounding whitespace and trailing slashes.
+
+    :param raw_url: Raw URL string.
+    :return: Normalized base URL.
+    """
+    return raw_url.strip().rstrip("/")
+
+
+def normalize_remote_folder(raw_folder: str) -> str:
+    """Normalize a folder path or pasted TIM URL into a clean relative folder path.
+
+    Strips scheme/host if a full URL is pasted, removes leading /view/ or
+    /manage/ prefixes, and trims leading or trailing slashes.
+
+    :param raw_folder: Raw folder path or pasted TIM URL.
+    :return: Normalized folder path without leading or trailing slashes.
+    """
+    value = raw_folder.strip()
+    if not value:
+        return ""
+    parsed = urllib.parse.urlsplit(value)
+    if parsed.scheme in ("http", "https") and parsed.netloc:
+        value = parsed.path
+
+    value = value.strip("/")
+    if value in ("view", "manage"):
+        return ""
+    if value.startswith("view/"):
+        value = value[len("view/") :]
+    elif value.startswith("manage/"):
+        value = value[len("manage/") :]
+    return value.strip("/")
+
+
+def parse_tim_url_input(raw_url: str) -> tuple[str, str]:
+    """Split a pasted TIM URL into base URL and suggested folder path.
+
+    :param raw_url: Raw URL or base URL entered by the user.
+    :return: Tuple of (base_url, suggested_folder_path).
+    """
+    cleaned = raw_url.strip()
+    parsed = urllib.parse.urlsplit(cleaned)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return normalize_base_url(cleaned), ""
+
+    base_url = normalize_base_url(f"{parsed.scheme}://{parsed.netloc}")
+    suggested_folder = normalize_remote_folder(parsed.path)
+    return base_url, suggested_folder
+
+
 def setup_sync(root: Path, metadata: dict[str, Any]) -> tuple[dict[str, str], str, str]:
     """Interactively configure server details and credentials.
 
-    :param root: Root directory of the extracted TIM folder.
+    :param root: Root directory of the local or extracted TIM folder.
     :param metadata: Parsed .tim-metadata.json content.
     :return: Tuple of (config, api_key, pin).
     """
@@ -170,14 +236,26 @@ def setup_sync(root: Path, metadata: dict[str, Any]) -> tuple[dict[str, str], st
         source = {}
         metadata["source"] = source
 
-    default_url = str(source.get("url") or "").strip().rstrip("/")
-    default_folder = str(source.get("folder") or "").strip("/")
+    default_url = normalize_base_url(str(source.get("url") or ""))
+    default_folder = normalize_remote_folder(str(source.get("folder") or ""))
     default_user = str(source.get("user") or "").strip()
 
-    url = prompt_value("TIM URL", default_url).rstrip("/")
-    folder = prompt_value("Remote folder path", default_folder).strip("/")
+    raw_url = prompt_value("TIM URL", default_url)
+    url, parsed_folder = parse_tim_url_input(raw_url)
+    if url != raw_url.strip():
+        print(f"Used URL: {url}")
+
+    suggested_folder = default_folder or parsed_folder
+    raw_folder = prompt_value("Remote folder path", suggested_folder)
+    folder = normalize_remote_folder(raw_folder)
+    if folder != raw_folder.strip():
+        print(f"Used path: {folder}")
+
     username = prompt_value("Username", default_user)
-    key, pin = prompt_credentials()
+
+    existing_creds = load_credentials(url, username)
+    default_key = existing_creds[0] if existing_creds else None
+    key, pin = prompt_credentials(default_key=default_key)
 
     source["url"] = url
     source["folder"] = folder
@@ -190,7 +268,8 @@ def setup_sync(root: Path, metadata: dict[str, Any]) -> tuple[dict[str, str], st
     else:
         print(
             f"Updated {METADATA_FILE}. "
-            "Install 'keyring' (pip install keyring) to store API key and PIN in your OS keyring."
+            "Install 'keyring' (pip install keyring) to store API key and PIN "
+            "in your OS keyring."
         )
     return config, key, pin
 
@@ -438,7 +517,9 @@ def do_pull(root: Path, config: dict[str, str], key: str, pin: str) -> None:
 
 def main() -> None:
     """Run local TIM folder synchronization."""
-    parser = argparse.ArgumentParser(description="Synchronize an extracted TIM folder.")
+    parser = argparse.ArgumentParser(
+        description="Synchronize a local or extracted TIM folder."
+    )
     parser.add_argument(
         "--setup", action="store_true", help="Reconfigure connection and credentials"
     )

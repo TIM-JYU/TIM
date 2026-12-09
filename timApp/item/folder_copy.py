@@ -29,7 +29,18 @@ from timApp.user.userutils import is_some_default_right_document
 from timApp.util.utils import join_location
 
 
-def get_copy_folder_params(folder_id: int, dest: str, exclude: str | None):
+def get_copy_folder_params(
+    folder_id: int, dest: str, exclude: str | None
+) -> tuple[Folder, str, Pattern[str]]:
+    """Validate folder copy parameters and compile the exclusion pattern.
+
+    :param folder_id: Source folder identifier.
+    :param dest: Destination folder path.
+    :param exclude: Optional regular expression for excluded paths.
+    :return: Tuple of source folder, destination path, and compiled regex.
+    :raises AccessDenied: If view access is missing or destination is inside source.
+    :raises RouteException: If the folder is missing or exclusion pattern is invalid.
+    """
     f = get_folder_or_abort(folder_id)
     verify_view_access(f, message=f"Missing view access to folder {f.path}")
     compiled = get_pattern(exclude)
@@ -40,6 +51,8 @@ def get_copy_folder_params(folder_id: int, dest: str, exclude: str | None):
 
 @dataclass
 class CopyOptions:
+    """Options controlling folder copying behavior and rights transfer."""
+
     copy_active_rights: bool = True
     copy_expired_rights: bool = False
     stop_on_errors: bool = True
@@ -51,7 +64,15 @@ def do_copy_folder(
     destination: str,
     exclude: str | None,
     copy_options: CopyOptions = CopyOptions(),
-):
+) -> tuple[Folder, list[ValidationException]]:
+    """Copy a folder tree to a target path and commit or roll back changes.
+
+    :param folder_id: Source folder identifier.
+    :param destination: Destination folder path.
+    :param exclude: Optional regular expression for excluded paths.
+    :param copy_options: Options controlling rights and error handling.
+    :return: Tuple of target folder and collected copy errors.
+    """
     f, dest, compiled = get_copy_folder_params(folder_id, destination, exclude)
     o = get_current_user_group_object()
     nf = Folder.find_by_path(dest)
