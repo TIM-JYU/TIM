@@ -45,6 +45,14 @@ from timApp.util.flask.requesthelper import RouteException
 from timApp.util.flask.responsehelper import json_response
 from timApp.util.utils import join_location, local_timezone
 
+try:
+    from flask_babel import gettext as _
+except ImportError:  # pragma: no cover
+    from gettext import gettext as _
+
+from timApp.document.block_merge import build_merged_blocks
+
+
 ZIP_METADATA_NAME = ".tim-metadata.json"
 ZIP_SYNC_SCRIPT_NAME = "tim_sync.py"
 MAX_ENTRIES = 10000
@@ -414,6 +422,53 @@ def import_zip(folder_id: int) -> Response:
     return import_zip_stream(folder_id, file.stream, delete_missing_value == "true")
 
 
+def _merge_incoming_paragraphs(
+    incoming_blocks: list[dict[str, Any]],
+    existing_pars: list[DocParagraph],
+    delete_missing: bool,
+) -> tuple[str, bool]:
+    """Merge incoming ZIP blocks with existing document paragraphs.
+
+    Runs 3-way block merging, optionally removes blocks absent from the
+    incoming archive when deletion is requested, and serializes the result
+    for the document writer.
+
+    :param incoming_blocks: Parsed block dictionaries from the incoming ZIP.
+    :param existing_pars: Current document paragraphs in document order.
+    :param delete_missing: Whether blocks absent from incoming may be dropped.
+    :return: Tuple of serialized editor text and whether warnings/conflicts occurred.
+    """
+    tim_blocks = [par.dict() for par in existing_pars]
+    base_blocks: list[dict[str, Any]] = []
+    blocks_by_id: dict[str, dict[str, Any]] = {
+        str(block["id"]): block
+        for block in (*tim_blocks, *incoming_blocks)
+        if block.get("id")
+    }
+
+    final_blocks, warning_blocks, merge_result = build_merged_blocks(
+        base_blocks=base_blocks,
+        tim_blocks=tim_blocks,
+        incoming_blocks=incoming_blocks,
+        blocks_by_id=blocks_by_id,
+    )
+
+    merged_blocks = list(final_blocks)
+    if delete_missing:
+        incoming_ids = {
+            str(block["id"]) for block in incoming_blocks if block.get("id")
+        }
+        merged_blocks = [
+            block
+            for block in merged_blocks
+            if not block.get("id") or str(block["id"]) in incoming_ids
+        ]
+
+    content = DocumentWriter(merged_blocks + list(warning_blocks)).get_text()  # type: ignore[no-untyped-call]
+    has_issues = bool(warning_blocks or merge_result.content_conflicts)
+    return content, has_issues
+
+
 def import_zip_stream(
     folder_id: int, stream: IO[bytes], delete_missing: bool = False
 ) -> Response:
@@ -575,9 +630,11 @@ def import_zip_stream(
             if older:
                 content, _ = add_new_paragraphs(blocks, old_pars)
             else:
-                content, _ = preserve_missing_paragraphs(
+                content, has_merge_issues = _merge_incoming_paragraphs(
                     blocks, old_pars, delete_missing
                 )
+                if has_merge_issues:
+                    marked.append(path)
             merged_parser = DocumentParser(content)
             merged_parser.validate_structure().raise_if_has_any_issues()  # type: ignore[no-untyped-call]
         except (AccessDenied, ValidationException, TimDbException) as e:

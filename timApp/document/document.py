@@ -552,7 +552,7 @@ class Document:
         dest = os.fdopen(destfd, "w")
 
         ts = time()
-        timestamp = datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
+        timestamp = datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S.%f")
         entry = {
             "group_id": self.modifier_group_id,
             "par_id": par_id,

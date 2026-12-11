@@ -1,0 +1,610 @@
+from collections.abc import Callable
+from enum import IntEnum
+from typing import Any
+from dataclasses import dataclass, field
+from timApp.document.block_order_compare import OrderMergeResult, compare_block_orders
+from timApp.document.block_merge_warnings import apply_order_conflict_warnings
+
+type Block = dict[str, Any]
+type BlockIndexMap = dict[str, int]
+type BlockMap = dict[str, Block]
+type StateTriple = tuple[int, int, int]
+
+try:
+    from flask_babel import gettext as _
+except ImportError:  # pragma: no cover
+    from gettext import gettext as _
+
+
+@dataclass
+class BlockMergeResult:
+    """Combined output of 3-way content merge and block order comparison.
+
+    :param entries: Per-block merge entries produced from MERGE_TABLE.
+    :param content_conflicts: Entries flagged as content conflicts.
+    :param order: Order comparison result with ordered_ids, accepted, and conflicts.
+    """
+
+    entries: list[dict[str, Any]]
+    content_conflicts: list[dict[str, Any]] = field(default_factory=list)
+    order: OrderMergeResult = field(
+        default_factory=lambda: OrderMergeResult(
+            ordered_ids=[], accepted=[], conflicts=[]
+        )
+    )
+
+    @property
+    def ordered_ids(self) -> list[str]:
+        """Return the merged block ID sequence from order comparison."""
+        return self.order.ordered_ids
+
+    @property
+    def accepted(self) -> list[dict[str, object]]:
+        """Return accepted block placements and orderings."""
+        return self.order.accepted
+
+    @property
+    def order_conflicts(self) -> list[dict[str, object]]:
+        """Return detected block ordering conflicts."""
+        return self.order.conflicts
+
+
+def _extract_candidate_ids(
+    blocks: list[Block],
+    *,
+    drop_deleted: bool = True,
+) -> list[str]:
+    """Extract ordered block IDs from a merged candidate block list.
+
+    :param blocks: Candidate block dictionaries from content merge.
+    :param drop_deleted: If True, skip blocks marked as deleted.
+    :return: Ordered list of block IDs, using a fallback key for blocks without an ID.
+    """
+    ids: list[str] = []
+    for idx, block in enumerate(blocks):
+        if drop_deleted and block.get("deleted"):
+            continue
+        raw_id = block.get("id")
+        if isinstance(raw_id, str) and raw_id:
+            block_id = raw_id
+        elif raw_id is not None and str(raw_id):
+            block_id = str(raw_id)
+        else:
+            block_id = f"__inc_new_{idx}"
+        ids.append(block_id)
+    return ids
+
+
+class BlockState(IntEnum):
+    """Block state code relative to Base: 0 = absent, 1 = same as Base, 2 = changed."""
+
+    ABSENT = 0
+    SAME_AS_BASE = 1
+    CHANGED_FROM_BASE = 2
+
+
+@dataclass(frozen=True)
+class MergeContext:
+    """Context passed to a merge handler function for a single block.
+
+    :param block_id: Block identifier or synthetic id for a new incoming block.
+    :param states: Mapping with 'base', 'tim', and 'incoming' 0/1/2 state codes.
+    :param blocks: Mapping with 'base', 'tim', and 'incoming' Block or None.
+    :param indices: Mapping with 'base', 'tim', and 'incoming' index or None.
+    """
+
+    block_id: str
+    states: dict[str, int]
+    blocks: dict[str, Block | None]
+    indices: dict[str, int | None]
+
+
+@dataclass(frozen=True)
+class MergeResult:
+    """Result returned by a merge handler function.
+
+    :param block: Resulting block dictionary, or None when deleted.
+    :param conflict: True if manual or conflict resolution is required.
+    :param reason: Short outcome identifier for the applied rule.
+    """
+
+    block: Block | None
+    conflict: bool = False
+    reason: str = "ok"
+    delete_from_tim: bool = False
+
+
+type MergeHandler = Callable[[MergeContext], MergeResult]
+
+
+def _normalize_attrs(attrs: Any) -> dict[str, str]:
+    """Normalize paragraph attributes into a plain string dictionary.
+
+    :param attrs: Raw attributes value from a block dictionary.
+    :return: Dictionary mapping attribute keys to string values.
+    """
+    if not isinstance(attrs, dict):
+        return {}
+    return {str(k): str(v) for k, v in attrs.items() if v is not None}
+
+
+def _block_content_key(block: Block) -> tuple[str, dict[str, str]]:
+    """Extract comparable Markdown text and normalized attributes from a block.
+
+    :param block: Block dictionary containing 'md' and optional 'attrs'.
+    :return: Tuple of normalized Markdown string and attributes dictionary.
+    """
+    md = str(block.get("md") or "")
+    attrs = _normalize_attrs(block.get("attrs"))
+    return md, attrs
+
+
+def _build_id_index_map(
+    blocks: list[Block],
+    allow_missing_id: bool = False,
+    missing_prefix: str = "__new_incoming_",
+) -> tuple[BlockIndexMap, BlockMap]:
+    """Build an id-to-index lookup dictionary and block map.
+
+    :param blocks: Ordered list of block dictionaries.
+    :param allow_missing_id: Whether blocks without an id get a synthetic key.
+    :param missing_prefix: Prefix for synthetic keys when id is missing.
+    :return: Tuple of (id_to_index, blocks_by_id).
+    """
+    id_to_index: BlockIndexMap = {}
+    blocks_by_id: BlockMap = {}
+    missing_counter = 0
+
+    for idx, block in enumerate(blocks):
+        raw_id = block.get("id")
+        if raw_id:
+            block_id = str(raw_id)
+        elif allow_missing_id:
+            block_id = f"{missing_prefix}{missing_counter}"
+            missing_counter += 1
+        else:
+            continue
+
+        if block_id not in id_to_index:
+            id_to_index[block_id] = idx
+            blocks_by_id[block_id] = block
+
+    return id_to_index, blocks_by_id
+
+
+def _compute_state(
+    candidate: Block | None,
+    base: Block | None,
+) -> BlockState:
+    """Compute 0/1/2 state for a TIM or Incoming block relative to Base.
+
+    :param candidate: Block from TIM or Incoming, or None if absent.
+    :param base: Corresponding block from Base, or None if absent.
+    :return: BlockState (0 = absent, 1 = same as Base, 2 = changed from Base).
+    """
+    if candidate is None:
+        return BlockState.ABSENT
+    if base is None:
+        return BlockState.CHANGED_FROM_BASE
+    if _block_content_key(candidate) == _block_content_key(base):
+        return BlockState.SAME_AS_BASE
+    return BlockState.CHANGED_FROM_BASE
+
+
+def classify_blocks(
+    base_blocks: list[Block],
+    tim_blocks: list[Block],
+    incoming_blocks: list[Block],
+) -> dict[str, Any]:
+    """Build index maps and compute 0/1/2 states in (base, tim, incoming) order.
+
+    :param base_blocks: Ordered Base block dictionaries.
+    :param tim_blocks: Ordered TIM block dictionaries currently stored in TIM.
+    :param incoming_blocks: Ordered Incoming block dictionaries.
+    :return: Dictionary containing order, indices, blocks, and 0/1/2 states.
+    """
+    base_index, base_by_id = _build_id_index_map(base_blocks, allow_missing_id=False)
+    tim_index, tim_by_id = _build_id_index_map(tim_blocks, allow_missing_id=False)
+    incoming_index, incoming_by_id = _build_id_index_map(
+        incoming_blocks, allow_missing_id=True, missing_prefix="__new_incoming_"
+    )
+
+    ordered_ids: list[str] = []
+    seen: set[str] = set()
+    for id_map in (incoming_index, tim_index, base_index):
+        for block_id in id_map:
+            if block_id not in seen:
+                seen.add(block_id)
+                ordered_ids.append(block_id)
+
+    states: dict[str, dict[str, int]] = {}
+    for block_id in ordered_ids:
+        base_block = base_by_id.get(block_id)
+        tim_block = tim_by_id.get(block_id)
+        incoming_block = incoming_by_id.get(block_id)
+
+        states[block_id] = {
+            "base": int(
+                BlockState.SAME_AS_BASE if base_block is not None else BlockState.ABSENT
+            ),
+            "tim": int(_compute_state(tim_block, base_block)),
+            "incoming": int(_compute_state(incoming_block, base_block)),
+        }
+
+    return {
+        "order": ordered_ids,
+        "indices": {
+            "base": base_index,
+            "tim": tim_index,
+            "incoming": incoming_index,
+        },
+        "blocks": {
+            "base": base_by_id,
+            "tim": tim_by_id,
+            "incoming": incoming_by_id,
+        },
+        "states": states,
+    }
+
+
+# noinspection unused-parameter
+def _handle_delete_from_tim(ctx: MergeContext) -> MergeResult:
+    """Remove a block from TIM when it is unchanged in TIM but deleted in Incoming.
+
+    :param ctx: Merge context for the current block.
+    :return: MergeResult with block=None and delete_from_tim=True.
+    """
+    return MergeResult(
+        block=None,
+        conflict=False,
+        reason="delete_from_tim",
+        delete_from_tim=True,
+    )
+
+
+def _handle_keep_tim(ctx: MergeContext) -> MergeResult:
+    """Keep the TIM block as the selected result.
+
+    :param ctx: Merge context for the current block.
+    :return: MergeResult containing the TIM block.
+    """
+    return MergeResult(block=ctx.blocks["tim"], conflict=False, reason="keep_tim")
+
+
+def _handle_apply_incoming(ctx: MergeContext) -> MergeResult:
+    """Apply the Incoming block as the selected result.
+
+    :param ctx: Merge context for the current block.
+    :return: MergeResult containing the Incoming block.
+    """
+    return MergeResult(
+        block=ctx.blocks["incoming"], conflict=False, reason="apply_incoming"
+    )
+
+
+# noinspection unused-parameter
+def _handle_delete(ctx: MergeContext) -> MergeResult:
+    """Mark the block as deleted.
+
+    :param ctx: Merge context for the current block.
+    :return: MergeResult with block set to None.
+    """
+    return MergeResult(block=None, conflict=False, reason="delete")
+
+
+def _handle_both_changed(ctx: MergeContext) -> MergeResult:
+    """Resolve blocks changed from Base on both TIM and Incoming sides.
+
+    :param ctx: Merge context for the current block.
+    :return: MergeResult keeping identical changes or flagging a conflict.
+    """
+    tim_block = ctx.blocks["tim"]
+    incoming_block = ctx.blocks["incoming"]
+    if (
+        tim_block is not None
+        and incoming_block is not None
+        and _block_content_key(tim_block) == _block_content_key(incoming_block)
+    ):
+        return MergeResult(block=tim_block, conflict=False, reason="identical_change")
+    return MergeResult(block=tim_block, conflict=True, reason="conflict_both_changed")
+
+
+def _handle_conflict(ctx: MergeContext) -> MergeResult:
+    """Flag a conflict when TIM and Incoming states clash.
+
+    :param ctx: Merge context for the current block.
+    :return: MergeResult marked as a conflict.
+    """
+    chosen = (
+        ctx.blocks["tim"] if ctx.blocks["tim"] is not None else ctx.blocks["incoming"]
+    )
+    return MergeResult(block=chosen, conflict=True, reason="conflict")
+
+
+def _imp(ctx: MergeContext) -> MergeResult:
+    """Return a MergeResult with a red warning block for an impossible state.
+
+    :param ctx: Merge context with block ID, 0/1/2 states, blocks, and indices.
+    :return: MergeResult containing a red warning block and context details.
+    """
+    header = _(
+        "Unexpected 3-way merge state combination (this should not occur). "
+        "Inspect the details below and remove this red block."
+    )
+    details = (
+        f"block_id={ctx.block_id!r}, "
+        f"states={ctx.states!r}, "
+        f"indices={ctx.indices!r}, "
+        f"base={ctx.blocks.get('base')!r}, "
+        f"tim={ctx.blocks.get('tim')!r}, "
+        f"incoming={ctx.blocks.get('incoming')!r}"
+    )
+    red_block: Block = {
+        "id": ctx.block_id,
+        "md": f"{header}\n\n```text\n{details}\n```",
+        "attrs": {
+            "bg": "red",
+            "conflict_type": "impossible_case",
+        },
+    }
+    return MergeResult(
+        block=red_block,
+        conflict=True,
+        reason="impossible_case",
+    )
+
+
+MERGE_TABLE: dict[StateTriple, MergeHandler] = {
+    (0, 0, 0): _imp,
+    (0, 0, 1): _imp,
+    (0, 0, 2): _handle_apply_incoming,
+    (0, 1, 0): _imp,
+    (0, 1, 1): _imp,
+    (0, 1, 2): _imp,
+    (0, 2, 0): _handle_keep_tim,
+    (0, 2, 1): _imp,
+    (0, 2, 2): _handle_both_changed,
+    (1, 0, 0): _handle_delete,
+    (1, 0, 1): _handle_delete,
+    (1, 0, 2): _handle_conflict,
+    (1, 1, 0): _handle_delete_from_tim,
+    (1, 1, 1): _handle_keep_tim,
+    (1, 1, 2): _handle_apply_incoming,
+    (1, 2, 0): _handle_conflict,
+    (1, 2, 1): _handle_keep_tim,
+    (1, 2, 2): _handle_both_changed,
+    (2, 0, 0): _imp,
+    (2, 0, 1): _imp,
+    (2, 0, 2): _imp,
+    (2, 1, 0): _imp,
+    (2, 1, 1): _imp,
+    (2, 1, 2): _imp,
+    (2, 2, 0): _imp,
+    (2, 2, 1): _imp,
+    (2, 2, 2): _imp,
+}
+
+
+def _build_candidate_order_lists(
+    entries: list[dict[str, Any]],
+    incoming_order: list[str],
+    incoming_by_id: BlockMap,
+) -> tuple[list[str], list[str]]:
+    """Build candidate ID lists for New TIM and New Incoming from merge entries.
+
+    :param entries: Merged block entries produced by MERGE_TABLE handling.
+    :param incoming_order: Block IDs in Incoming order (including synthetic IDs).
+    :param incoming_by_id: Mapping from block ID to Incoming block dictionary.
+    :return: Tuple of (new_tim_ids, new_incoming_ids).
+    """
+    deleted_ids: set[str] = set()
+    new_tim_ids: list[str] = []
+
+    for entry in entries:
+        block_id = str(entry["id"])
+        if entry["delete_from_tim"] or entry["action"] == "delete":
+            deleted_ids.add(block_id)
+            continue
+        if entry["block"] is not None:
+            new_tim_ids.append(block_id)
+
+    new_incoming_ids: list[str] = [
+        block_id
+        for block_id in incoming_order
+        if block_id in incoming_by_id and block_id not in deleted_ids
+    ]
+
+    return new_tim_ids, new_incoming_ids
+
+
+def merge_blocks(
+    base_blocks: list[Block],
+    tim_blocks: list[Block],
+    incoming_blocks: list[Block],
+    *,
+    include_order: bool = True,
+) -> BlockMergeResult:
+    """Merge Base, TIM, and Incoming blocks using 0/1/2 states and MERGE_TABLE.
+
+    :param base_blocks: Ordered Base block dictionaries.
+    :param tim_blocks: Ordered TIM block dictionaries currently stored in TIM.
+    :param incoming_blocks: Ordered Incoming block dictionaries.
+    :param include_order: Whether to compare New TIM and New Incoming block orders.
+    :return: BlockMergeResult containing entries, content_conflicts, and order info.
+    """
+    classified = classify_blocks(base_blocks, tim_blocks, incoming_blocks)
+    ordered_ids: list[str] = classified["order"]
+    states: dict[str, dict[str, int]] = classified["states"]
+    indices: dict[str, BlockIndexMap] = classified["indices"]
+    blocks_by_side: dict[str, BlockMap] = classified["blocks"]
+
+    entries: list[dict[str, Any]] = []
+    content_conflicts: list[dict[str, Any]] = []
+
+    for block_id in ordered_ids:
+        block_states = states[block_id]
+        triple: StateTriple = (
+            block_states["base"],
+            block_states["tim"],
+            block_states["incoming"],
+        )
+        ctx = MergeContext(
+            block_id=block_id,
+            states=block_states,
+            blocks={
+                "base": blocks_by_side["base"].get(block_id),
+                "tim": blocks_by_side["tim"].get(block_id),
+                "incoming": blocks_by_side["incoming"].get(block_id),
+            },
+            indices={
+                "base": indices["base"].get(block_id),
+                "tim": indices["tim"].get(block_id),
+                "incoming": indices["incoming"].get(block_id),
+            },
+        )
+        handler = MERGE_TABLE.get(triple, _handle_conflict)
+        result = handler(ctx)
+
+        entry = {
+            "id": block_id,
+            "states": block_states,
+            "triple": triple,
+            "action": result.reason,
+            "block": result.block,
+            "delete_from_tim": result.delete_from_tim,
+            "conflict": result.conflict,
+        }
+        entries.append(entry)
+        if result.conflict:
+            content_conflicts.append(entry)
+
+    if not include_order:
+        return BlockMergeResult(
+            entries=entries,
+            content_conflicts=content_conflicts,
+        )
+
+    new_tim_ids, new_incoming_ids = _build_candidate_order_lists(
+        entries=entries,
+        incoming_order=list(indices["incoming"].keys()),
+        incoming_by_id=blocks_by_side["incoming"],
+    )
+    order_result = compare_block_orders(new_tim_ids, new_incoming_ids)
+
+    return BlockMergeResult(
+        entries=entries,
+        content_conflicts=content_conflicts,
+        order=order_result,
+    )
+
+
+def build_merged_blocks(
+    base_blocks: list[dict[str, Any]],
+    tim_blocks: list[dict[str, Any]],
+    incoming_blocks: list[dict[str, Any]],
+    blocks_by_id: dict[str, dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], BlockMergeResult]:
+    """Merge TIM blocks and apply order-conflict anchors and red warning blocks.
+
+    :param base_blocks: Common base block list from 3-way merge.
+    :param tim_blocks: Current TIM block list.
+    :param incoming_blocks: Incoming block list to merge into TIM.
+    :param blocks_by_id: Mapping from block ID to candidate block dictionary.
+    :return: Tuple of (final_blocks, warning_blocks, merge_result).
+    """
+    merge_result = merge_blocks(base_blocks, tim_blocks, incoming_blocks)
+
+    # Sisältökonfliktit ovat merge_result.content_conflicts-listassa; ne voidaan
+    # tarvittaessa merkitä tai käsitellä erikseen dokumentin tallennusvaiheessa.
+    for conflict in merge_result.content_conflicts:
+        conflict_id = conflict.get("id")
+        if conflict_id is not None and str(conflict_id) in blocks_by_id:
+            blocks_by_id[str(conflict_id)]["has_content_conflict"] = True
+
+    if merge_result.order_conflicts:
+        ordered_blocks, warning_blocks = apply_order_conflict_warnings(
+            merge_result,
+            blocks_by_id,
+        )
+        return ordered_blocks, warning_blocks, merge_result
+
+    ordered_blocks = [
+        blocks_by_id[block_id]
+        for block_id in merge_result.ordered_ids
+        if block_id in blocks_by_id
+    ]
+    return ordered_blocks, [], merge_result
+
+
+def _format_tim_attr_value(value: Any) -> str:
+    """Format a single attribute value for a TIM Markdown attribute block."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    escaped = str(value).replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
+def _block_to_markdown(block: dict[str, Any]) -> str:
+    """Convert a merged block dictionary into TIM Markdown text with attributes."""
+    md = str(block.get("md") or "").rstrip()
+    attrs = block.get("attrs")
+    if not isinstance(attrs, dict) or not attrs:
+        return md
+
+    formatted_attrs = " ".join(
+        f"{k}={_format_tim_attr_value(v)}" for k, v in attrs.items() if v is not None
+    )
+    if not formatted_attrs:
+        return md
+
+    if not md:
+        return f"{{{formatted_attrs}}}"
+    return f"{md}\n\n{{{formatted_attrs}}}"
+
+
+def apply_merged_blocks_to_doc(
+    doc: Any,
+    base_blocks: list[dict[str, Any]],
+    tim_blocks: list[dict[str, Any]],
+    incoming_blocks: list[dict[str, Any]],
+    blocks_by_id: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """Run 3-way merge, update document paragraphs, and return warnings and conflicts.
+
+    :param doc: Target TIM Document instance.
+    :param base_blocks: Base block dictionaries.
+    :param tim_blocks: Current TIM block dictionaries.
+    :param incoming_blocks: Incoming block dictionaries.
+    :param blocks_by_id: Lookup map from block ID to candidate block dictionary.
+    :return: Summary dictionary with counts, warning blocks, and content conflicts.
+    """
+    final_blocks, warning_blocks, merge_result = build_merged_blocks(
+        base_blocks=base_blocks,
+        tim_blocks=tim_blocks,
+        incoming_blocks=incoming_blocks,
+        blocks_by_id=blocks_by_id,
+    )
+
+    # Päivitä tai lisää lohkot dokumenttiin
+    for block in final_blocks:
+        par_id = block.get("id")
+        md_text = _block_to_markdown(block)
+        if par_id and doc.has_paragraph(str(par_id)):
+            par = doc.get_paragraph(str(par_id))
+            par.set_markdown(md_text)
+            par.save()
+        else:
+            doc.add_paragraph(md_text, par_id=str(par_id) if par_id else None)
+
+    # Lisää punaiset varoituslohkot dokumenttiin
+    for warning in warning_blocks:
+        doc.add_paragraph(_block_to_markdown(warning))
+
+    return {
+        "merged_count": len(final_blocks),
+        "warning_blocks": warning_blocks,
+        "content_conflicts": merge_result.content_conflicts,
+        "order_conflicts": merge_result.order_conflicts,
+    }
