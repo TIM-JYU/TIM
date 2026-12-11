@@ -309,6 +309,52 @@ class TimSyncTest(unittest.TestCase):
         self.assertIn("  sub/\n  old\n", output)
 
 
+class TimSyncForcePullTest(unittest.TestCase):
+    """Tests for making the local folder exactly like TIM."""
+
+    def test_force_pull_replaces_and_moves_local_only_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "changed").write_text("local", encoding="utf-8")
+            (root / "same").write_text("same", encoding="utf-8")
+            (root / "local-only").write_text("mine", encoding="utf-8")
+            (root / "gone").mkdir()
+            (root / "gone" / "inner").write_text("x", encoding="utf-8")
+            (root / ".git").mkdir()
+            (root / ".git" / "config").write_text("git", encoding="utf-8")
+            (root / "tim_sync.py").write_text("script", encoding="utf-8")
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr(".tim-metadata.json", '{"version": 1, "items": []}')
+                zf.writestr("changed", "tim")
+                zf.writestr("same", "same")
+                zf.writestr("sub/", "")
+                zf.writestr("sub/new", "new")
+            raw = buf.getvalue()
+
+            updated, backed_up = tim_sync.extract_pull_zip(
+                root, raw, protected={"changed"}, force=True
+            )
+            removed = tim_sync.remove_local_only_files(
+                root, {n.rstrip("/") for n in zipfile.ZipFile(io.BytesIO(raw)).namelist()}
+            )
+
+            self.assertEqual(["changed", "sub/new"], updated)
+            self.assertEqual(["changed"], backed_up)
+            self.assertEqual(["gone/inner", "local-only"], removed)
+            self.assertEqual("tim", (root / "changed").read_text(encoding="utf-8"))
+            local = root / tim_sync.LOCAL_BACKUP_DIR
+            self.assertEqual("local", (local / "changed").read_text(encoding="utf-8"))
+            self.assertEqual("mine", (local / "local-only").read_text(encoding="utf-8"))
+            self.assertEqual("x", (local / "gone" / "inner").read_text(encoding="utf-8"))
+            self.assertFalse((root / "local-only").exists())
+            self.assertFalse((root / "gone").exists())
+            self.assertTrue((root / "sub").is_dir())
+            self.assertTrue((root / ".git" / "config").is_file())
+            self.assertTrue((root / "tim_sync.py").is_file())
+            self.assertFalse((root / tim_sync.REMOTE_COPY_DIR).exists())
+
+
 class TimSyncMainTest(unittest.TestCase):
     """Tests for the rules of main: which targets are pushed and when to pull."""
 
@@ -364,9 +410,18 @@ class TimSyncMainTest(unittest.TestCase):
         push.assert_not_called()
         pull.assert_not_called()
 
-    def test_pull_force_is_not_supported(self):
-        _, pull, _, error, _ = self.run_main(["--pull", "--force"])
-        self.assertIsNotNone(error)
+    def test_pull_force_asks_and_does_not_push(self):
+        push, pull, ask, error, _ = self.run_main(["--pull", "--force"])
+        self.assertIsNone(error)
+        ask.assert_called_once()
+        push.assert_not_called()
+        self.assertTrue(pull.call_args.kwargs["force"])
+
+    def test_pull_force_with_several_urls_is_an_error(self):
+        _, pull, _, error, _ = self.run_main(
+            ["--pull", "--force"], url="https://a.example,https://b.example"
+        )
+        self.assertIn("only with one TIM URL", error)
         pull.assert_not_called()
 
     def test_force_asks_and_never_pulls(self):

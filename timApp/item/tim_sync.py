@@ -511,11 +511,53 @@ def _merge_pulled_metadata(root: Path, pulled: bytes, protected: set[str]) -> by
     return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
+def _back_up(root: Path, name: str, data: bytes) -> None:
+    """Write a previous local version of a file under LOCAL_BACKUP_DIR."""
+    copy = root / LOCAL_BACKUP_DIR / name
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    copy.write_bytes(data)
+
+
+def remove_local_only_files(root: Path, keep: set[str]) -> list[str]:
+    """Move synchronized local files that are not in keep under LOCAL_BACKUP_DIR.
+
+    Only files that a push would send are considered. Folders left empty
+    and not in keep are removed.
+
+    :param root: Root directory of the local TIM folder.
+    :param keep: Relative paths of the pulled files and folders (folders
+        without a trailing slash).
+    :return: Relative paths of the moved files.
+    """
+    moved: list[str] = []
+    folders: list[Path] = []
+    for current, dirs, files in os.walk(root):
+        cur_path = Path(current)
+        rel_dir = cur_path.relative_to(root)
+        dirs[:] = sorted(d for d in dirs if not should_ignore(rel_dir / d))
+        if rel_dir != Path("."):
+            folders.append(rel_dir)
+        for name in sorted(files):
+            rel = rel_dir / name
+            if should_ignore(rel) or rel.as_posix() in keep:
+                continue
+            path = cur_path / name
+            _back_up(root, rel.as_posix(), path.read_bytes())
+            path.unlink()
+            moved.append(rel.as_posix())
+    for rel_dir in reversed(folders):
+        path = root / rel_dir
+        if rel_dir.as_posix() not in keep and not any(path.iterdir()):
+            path.rmdir()
+    return sorted(moved)
+
+
 def extract_pull_zip(
     root: Path,
     zip_bytes: bytes,
     protected: set[str] | None = None,
     backup: set[str] | None = None,
+    force: bool = False,
 ) -> tuple[list[str], list[str]]:
     """Extract pulled TIM content into the working directory.
 
@@ -529,10 +571,12 @@ def extract_pull_zip(
     :param zip_bytes: Raw ZIP archive bytes received from TIM.
     :param protected: Relative document paths whose local files must be kept.
     :param backup: Relative document paths whose local files are backed up.
+    :param force: Back up and update every differing file, ignoring
+        protected and backup.
     :return: Paths of updated content files (not the metadata file or remote
         copies) and the paths that were backed up.
     """
-    protected = protected or set()
+    protected = set() if force else protected or set()
     backup = backup or set()
     backed_up: list[str] = []
     updated: list[str] = []
@@ -556,10 +600,12 @@ def extract_pull_zip(
             local = target.read_bytes() if target.is_file() else None
             if local == data:
                 continue
-            if local is not None and name in backup:
-                copy = root / LOCAL_BACKUP_DIR / name
-                copy.parent.mkdir(parents=True, exist_ok=True)
-                copy.write_bytes(local)
+            if (
+                local is not None
+                and name != METADATA_FILE
+                and (force or name in backup)
+            ):
+                _back_up(root, name, local)
                 backed_up.append(name)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
@@ -735,6 +781,7 @@ def do_pull(
     pin: str,
     protected: set[str] | None = None,
     backup: set[str] | None = None,
+    force: bool = False,
 ) -> None:
     """Pull the latest folder ZIP from TIM and extract it locally.
 
@@ -744,6 +791,8 @@ def do_pull(
     :param pin: Key PIN.
     :param protected: Paths whose local files are kept (skipped by the push).
     :param backup: Paths whose local files are backed up before updating.
+    :param force: Make the local folder exactly like TIM. Differing and
+        local-only files are moved under LOCAL_BACKUP_DIR.
     """
     status, body = post_multipart(
         config["url"],
@@ -759,7 +808,12 @@ def do_pull(
         raise SystemExit(
             f"Pull failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
         )
-    updated, backed_up = extract_pull_zip(root, body, protected, backup)
+    updated, backed_up = extract_pull_zip(root, body, protected, backup, force)
+    removed: list[str] = []
+    if force:
+        with zipfile.ZipFile(io.BytesIO(body), "r") as zf:
+            keep = {name.rstrip("/") for name in zf.namelist()}
+        removed = remove_local_only_files(root, keep)
     print(
         f"Pull completed: {len(updated)} "
         f"{'file' if len(updated) == 1 else 'files'} updated."
@@ -774,11 +828,15 @@ def do_pull(
         for path in sorted(protected):
             print(f"  {path}")
     if backed_up:
-        print(
-            "Updated partially pushed files from TIM; "
-            f"the previous local versions are in {LOCAL_BACKUP_DIR}/:"
+        reason = "Replaced local changes" if force else (
+            "Updated partially pushed files from TIM"
         )
+        print(f"{reason}; the previous local versions are in {LOCAL_BACKUP_DIR}/:")
         for path in backed_up:
+            print(f"  {path}")
+    if removed:
+        print(f"Moved files that are not in TIM to {LOCAL_BACKUP_DIR}/:")
+        for path in removed:
             print(f"  {path}")
 
 
@@ -830,23 +888,31 @@ def print_status(root: Path, metadata: dict) -> int:
     return 0
 
 
-def confirm_force(config: dict[str, str], urls: list[str]) -> bool:
-    """Ask before a force push, which overwrites and deletes items in TIM.
+def confirm_force(config: dict[str, str], urls: list[str], pull: bool = False) -> bool:
+    """Ask before a force push or pull, which overwrites and deletes items.
 
     :param config: Sync configuration dictionary.
-    :param urls: TIM servers that will be changed.
+    :param urls: TIM servers involved.
+    :param pull: Whether the local folder is changed instead of TIM.
     :return: True if the user confirmed.
     """
-    print(
-        f"Force push makes the folder {config['folder']} exactly like this "
-        "local folder on:"
-    )
-    for url in urls:
-        print(f"  {url}")
-    print(
-        "Changes made in TIM are overwritten, and documents and folders that "
-        "are not in the local folder are moved to the TIM trash."
-    )
+    if pull:
+        print(
+            f"Force pull makes this local folder exactly like {config['folder']} on "
+            f"{urls[0]}. Local changes and files that are not in TIM are moved "
+            f"to {LOCAL_BACKUP_DIR}/."
+        )
+    else:
+        print(
+            f"Force push makes the folder {config['folder']} exactly like this "
+            "local folder on:"
+        )
+        for url in urls:
+            print(f"  {url}")
+        print(
+            "Changes made in TIM are overwritten, and documents and folders that "
+            "are not in the local folder are moved to the TIM trash."
+        )
     try:
         answer = input("Continue? [y/N]: ").strip().lower()
     except KeyboardInterrupt as exc:
@@ -881,10 +947,11 @@ def main() -> None:
         "--force",
         action="store_true",
         help="Push without merging and move items missing locally to the TIM "
-        "trash; never pulls",
+        "trash; never pulls. With --pull: make the local folder exactly like "
+        f"TIM, moving local changes to {LOCAL_BACKUP_DIR}/",
     )
     parser.add_argument(
-        "--yes", action="store_true", help="Do not ask before a force push"
+        "--yes", action="store_true", help="Do not ask before --force"
     )
     try:
         args = parser.parse_args()
@@ -893,8 +960,6 @@ def main() -> None:
             raise SystemExit(
                 "Cannot combine --push and --pull; omit both to push and then pull."
             )
-        if args.pull and args.force:
-            raise SystemExit("--pull --force is not supported yet.")
 
         root = Path.cwd()
         metadata = read_metadata(root)
@@ -920,12 +985,16 @@ def main() -> None:
                 "--pull works only with one TIM URL; this folder has "
                 f"{len(urls)}: {', '.join(urls)}"
             )
-        if args.force and not args.yes and not confirm_force(config, urls):
+        if (
+            args.force
+            and not args.yes
+            and not confirm_force(config, urls, pull=args.pull)
+        ):
             raise SystemExit("Cancelled.")
 
         if args.pull:
             key, pin = get_credentials(urls[0], config["username"], creds)
-            do_pull(root, config, key, pin)
+            do_pull(root, config, key, pin, force=args.force)
             return
 
         failed: list[str] = []
