@@ -6,12 +6,14 @@ import zipfile
 from datetime import datetime, timedelta
 from io import BytesIO
 
+from timApp.auth.accesstype import AccessType
 from timApp.document.block_merge_warnings import CONFLICT_ATTR, CONFLICT_TYPE_ATTR
 from timApp.document.docentry import DocEntry
 from timApp.document.documentwriter import DocumentWriter
 from timApp.folder.folder import Folder
 from timApp.item.zip_export import ZIP_METADATA_NAME
 from timApp.tests.server.timroutetest import TimRouteTest
+from timApp.timdb.sqa import db
 from timApp.util.utils import get_current_time, local_timezone
 
 
@@ -25,6 +27,19 @@ def replace_zip_entry(archive: bytes, name: str, content: str) -> bytes:
         for info in src.infolist():
             data = content.encode("utf-8") if info.filename == name else src.read(info)
             dst.writestr(info, data)
+    return result.getvalue()
+
+
+def remove_zip_entries(archive: bytes, prefixes: tuple[str, ...]) -> bytes:
+    """Return a copy of archive without the entries whose name starts with a prefix."""
+    result = BytesIO()
+    with (
+        zipfile.ZipFile(BytesIO(archive)) as src,
+        zipfile.ZipFile(result, "w", zipfile.ZIP_DEFLATED) as dst,
+    ):
+        for info in src.infolist():
+            if not info.filename.startswith(prefixes):
+                dst.writestr(info, src.read(info))
     return result.getvalue()
 
 
@@ -231,3 +246,75 @@ class ZipMergeTest(TimRouteTest):
         self.assertEqual(["doc"], result["marked"])
         dest = DocEntry.try_find_by_path(f"{dest_path}/doc")
         self.assertIn("two", dest.document.export_markdown())
+
+    def test_force_import_makes_folder_like_zip(self):
+        """Force replaces content without merging and trashes items not in the ZIP."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-merge-force")
+        doc = self.try_create_doc(f"{root_path}/doc")
+        p1 = doc.document.add_paragraph("one")
+        self.try_create_doc(f"{root_path}/gone")
+        self.try_create_doc(f"{root_path}/sub/inner")
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        root_id = root.id
+        archive = self.json_post(f"/zip/{root_id}", {"exclude": ""})
+        assert isinstance(archive, bytes)
+
+        # Changed in TIM after the export; force must not keep the change.
+        doc.document.add_paragraph("TIM addition")
+        zip_text = DocumentWriter([{"id": p1.id, "md": "one ZIP", "attrs": {}}]).get_text()
+        changed = remove_zip_entries(
+            replace_zip_entry(archive, "doc", zip_text), ("gone", "sub/")
+        )
+
+        result = self.post(
+            f"/unzip/{root_id}",
+            data={"file": (BytesIO(changed), "test.zip"), "force": "true"},
+        )
+
+        self.assertEqual([], result["skipped"])
+        self.assertEqual(["doc"], result["updated_documents"])
+        self.assertEqual([], result["marked"])
+        self.assertEqual(["sub/", "gone"], result["deleted"])
+        pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
+        self.assertEqual([(p1.id, "one ZIP")], [(p.id, p.get_markdown()) for p in pars])
+        self.assertIsNone(DocEntry.find_by_path(f"{root_path}/gone"))
+        self.assertIsNone(Folder.find_by_path(f"{root_path}/sub"))
+        self.assertIsNone(DocEntry.find_by_path(f"{root_path}/sub/inner"))
+
+        result = self.post(
+            f"/unzip/{root_id}",
+            data={"file": (BytesIO(changed), "test.zip"), "force": "true"},
+        )
+        self.assertEqual(["doc"], result["unchanged_documents"])
+        self.assertEqual([], result["deleted"])
+
+    def test_force_import_keeps_items_not_owned(self):
+        """Force does not delete items the importing user does not own."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-merge-force-owner")
+        self.try_create_doc(f"{root_path}/doc")
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        root_id = root.id
+        self.test_user_2.grant_access(root, AccessType.edit)
+        db.session.commit()
+        self.login_test2()
+        archive = self.json_post(f"/zip/{root_id}", {"exclude": ""})
+        assert isinstance(archive, bytes)
+
+        result = self.post(
+            f"/unzip/{root_id}",
+            data={
+                "file": (BytesIO(remove_zip_entries(archive, ("doc",))), "test.zip"),
+                "force": "true",
+            },
+        )
+
+        self.assertEqual([], result["deleted"])
+        self.assertEqual(
+            [{"path": "doc", "reason": "Missing owner access; not deleted."}],
+            result["skipped"],
+        )
+        self.assertIsNotNone(DocEntry.find_by_path(f"{root_path}/doc"))

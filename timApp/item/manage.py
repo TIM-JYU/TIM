@@ -1050,10 +1050,13 @@ def verify_permission_edit_access(i: ItemOrBlock, perm_type: AccessType) -> bool
         return False
 
 
-@manage_page.delete("/documents/<int:doc_id>")
-def del_document(doc_id: int) -> Response:
-    d = get_doc_or_abort(doc_id)
-    verify_ownership(d)
+def delete_document_to_trash(d: DocInfo) -> None:
+    """Move a document to the trash folder and delete its own velp groups.
+
+    The caller checks the access and commits.
+
+    :param d: Document to delete.
+    """
     soft_delete_document(d)
 
     # remove attached velp groups
@@ -1065,6 +1068,29 @@ def del_document(doc_id: int) -> Response:
             # delete velp group and db references
             delete_velp_group(vg.id)
 
+
+def delete_folder_to_trash(f: Folder) -> None:
+    """Move a folder with its contents to the trash folder.
+
+    The caller checks the access and commits.
+
+    :param f: Folder to delete.
+    :raises AccessDenied: If the folder is a personal folder.
+    :raises RouteException: If the folder is already in the trash.
+    """
+    if f.location == "users":
+        raise AccessDenied("Personal folders cannot be deleted.")
+    trash = get_trash_folder()
+    if f.location == trash.path:
+        raise RouteException("Folder is already deleted.")
+    f.rename_path(find_free_name(trash, f))
+
+
+@manage_page.delete("/documents/<int:doc_id>")
+def del_document(doc_id: int) -> Response:
+    d = get_doc_or_abort(doc_id)
+    verify_ownership(d)
+    delete_document_to_trash(d)
     db.session.commit()
     return ok_response()
 
@@ -1073,13 +1099,7 @@ def del_document(doc_id: int) -> Response:
 def delete_folder(folder_id: int) -> Response:
     f = get_folder_or_abort(folder_id)
     verify_ownership(f)
-    if f.location == "users":
-        raise AccessDenied("Personal folders cannot be deleted.")
-    trash = get_trash_folder()
-    if f.location == trash.path:
-        raise RouteException("Folder is already deleted.")
-    trash_path = find_free_name(trash, f)
-    f.rename_path(trash_path)
+    delete_folder_to_trash(f)
     db.session.commit()
     return ok_response()
 

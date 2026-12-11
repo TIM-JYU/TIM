@@ -476,10 +476,15 @@ def import_zip(folder_id: int) -> Response:
     file = request.files.get("file")
     if not file or not file.filename:
         raise RouteException("ZIP file missing.")
-    delete_missing_value = request.form.get("delete_missing", "false")
-    if delete_missing_value not in ("true", "false"):
-        raise RouteException("Invalid delete_missing option.")
-    return import_zip_stream(folder_id, file.stream, delete_missing_value == "true")
+    options = {}
+    for name in ("delete_missing", "force"):
+        value = request.form.get(name, "false")
+        if value not in ("true", "false"):
+            raise RouteException(f"Invalid {name} option.")
+        options[name] = value == "true"
+    return import_zip_stream(
+        folder_id, file.stream, options["delete_missing"], options["force"]
+    )
 
 
 def _merge_incoming_paragraphs(
@@ -532,8 +537,68 @@ def _merge_incoming_paragraphs(
     return content, has_issues, summarize_merge(merge_result)
 
 
+def _delete_items_missing_from_zip(
+    root: Folder, keep: set[str], user: User, skipped: list[dict[str, str]]
+) -> list[str]:
+    """Move documents and folders under root that are not in the ZIP to the trash.
+
+    A folder is moved with its contents. Items the user does not own are kept
+    and reported in skipped.
+
+    :param root: Import destination folder.
+    :param keep: Paths relative to root of all documents and folders in the ZIP.
+    :param user: Importing user.
+    :param skipped: List to which kept items are added.
+    :return: Deleted paths relative to root; folders end with "/".
+    """
+    # manage imports this module, so import its helpers only when needed.
+    from timApp.item.manage import delete_document_to_trash, delete_folder_to_trash
+
+    prefix = root.path + "/"
+    deleted: list[str] = []
+    deleted_folders: list[str] = []
+
+    def inside_deleted(rel: str) -> bool:
+        return any(rel.startswith(f + "/") for f in deleted_folders)
+
+    for folder in sorted(
+        Folder.get_all_in_path(root.path, recurse=True), key=lambda f: f.path
+    ):
+        rel = folder.path[len(prefix) :]
+        if rel in keep or inside_deleted(rel):
+            continue
+        if not user.has_ownership(folder):
+            skipped.append(
+                {"path": rel + "/", "reason": "Missing owner access; not deleted."}
+            )
+            continue
+        try:
+            delete_folder_to_trash(folder)
+        except (AccessDenied, RouteException) as e:
+            db.session.rollback()
+            skipped.append({"path": rel + "/", "reason": str(e)})
+            continue
+        db.session.commit()
+        deleted_folders.append(rel)
+        deleted.append(rel + "/")
+    for doc in root.get_all_documents(include_subdirs=True):
+        rel = doc.path[len(prefix) :]
+        if rel in keep or inside_deleted(rel):
+            continue
+        if not user.has_ownership(doc):
+            skipped.append({"path": rel, "reason": "Missing owner access; not deleted."})
+            continue
+        delete_document_to_trash(doc)
+        db.session.commit()
+        deleted.append(rel)
+    return deleted
+
+
 def import_zip_stream(
-    folder_id: int, stream: IO[bytes], delete_missing: bool = False
+    folder_id: int,
+    stream: IO[bytes],
+    delete_missing: bool = False,
+    force: bool = False,
 ) -> Response:
     """Import a seekable ZIP stream using the current user's permissions.
 
@@ -542,6 +607,9 @@ def import_zip_stream(
     :param folder_id: Existing destination folder ID.
     :param stream: Seekable binary ZIP stream.
     :param delete_missing: Delete missing non-settings paragraphs instead of marking them.
+    :param force: Make the folder exactly like the ZIP: documents get the ZIP
+        content without merging, and documents and folders not in the ZIP are
+        moved to the trash.
     :return: JSON response with import results and source owners.
     :raises RouteException: If the archive is invalid.
     :raises AccessDenied: If the user lacks required access to the root.
@@ -673,11 +741,12 @@ def import_zip_stream(
                 old_modified = old_modified.replace(tzinfo=timezone.utc)
             base_blocks = (
                 None
-                if is_new
+                if is_new or force
                 else get_zip_base_blocks(doc, metadata.get(path, {}))
             )
             older = (
                 base_blocks is None
+                and not force
                 and not is_new
                 and original != entry.content
                 and entry.modified < old_modified
@@ -699,7 +768,9 @@ def import_zip_stream(
                 verify_par_edit_access(par)
             has_merge_issues = False
             merge_summary: dict[str, int] | None = None
-            if base_blocks is not None:
+            if force:
+                content = DocumentWriter(parser.get_blocks()).get_text()  # type: ignore[no-untyped-call]
+            elif base_blocks is not None:
                 # Same document exported from this TIM: real 3-way merge.
                 # Deletions follow MERGE_TABLE, so delete_missing is not applied.
                 content, has_merge_issues, merge_summary = _merge_incoming_paragraphs(
@@ -724,7 +795,7 @@ def import_zip_stream(
         title_changed = (
             not is_new
             and title is not None
-            and entry.modified > old_modified
+            and (force or entry.modified > old_modified)
             and doc.title != title
         )
         if title_changed:
@@ -758,6 +829,10 @@ def import_zip_stream(
             )
         ):
             marked.append(path)
+    deleted: list[str] = []
+    if force:
+        keep = set(dirs) | {entry.path for entry in docs}
+        deleted = _delete_items_missing_from_zip(root, keep, user, skipped)
     owners = [
         {
             "path": path,
@@ -775,6 +850,7 @@ def import_zip_stream(
             "updated_documents": updated_documents,
             "unchanged_documents": unchanged_documents,
             "created_folders": created_folders,
+            "deleted": deleted,
             "skipped": skipped,
             "marked": marked,
             "summary": summary,
