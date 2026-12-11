@@ -6,6 +6,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 from timApp.item import tim_sync
 
@@ -271,3 +272,145 @@ class TimSyncTest(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             tim_sync.print_push_result(b"not json")
         self.assertEqual("Push succeeded.\n", out.getvalue())
+
+    def test_split_urls_normalizes_and_drops_duplicates(self):
+        self.assertEqual(
+            ["https://a.example", "https://b.example"],
+            tim_sync.split_urls(" https://a.example/, https://b.example ,,https://a.example"),
+        )
+
+    def test_get_source_config_with_several_urls(self):
+        cfg = tim_sync.get_source_config(
+            {
+                "source": {
+                    "url": "https://a.example/, https://b.example",
+                    "folder": "kurssi",
+                    "user": "u",
+                }
+            }
+        )
+        self.assertEqual("https://a.example,https://b.example", cfg["url"])
+
+    def test_do_push_sends_force_only_when_given(self):
+        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        with tempfile.TemporaryDirectory() as tmp:
+            for force in (False, True):
+                with mock.patch.object(
+                    tim_sync, "post_multipart", return_value=(200, b"{}")
+                ) as post, contextlib.redirect_stdout(io.StringIO()):
+                    tim_sync.do_push(Path(tmp), config, "k", "p", force)
+                fields = post.call_args.args[2]
+                self.assertEqual(force, fields.get("force") == "true")
+                self.assertEqual(force, "force" in fields)
+
+    def test_print_push_result_lists_deleted(self):
+        output = self._push_output({"deleted": ["sub/", "old"]})
+        self.assertIn("Moved to the TIM trash", output)
+        self.assertIn("  sub/\n  old\n", output)
+
+
+class TimSyncMainTest(unittest.TestCase):
+    """Tests for the rules of main: which targets are pushed and when to pull."""
+
+    def run_main(self, args, url="https://a.example", answer="y"):
+        metadata = {"source": {"url": url, "folder": "f", "user": "u"}}
+        out = io.StringIO()
+        with (
+            mock.patch.object(tim_sync.sys, "argv", ["tim_sync.py", *args]),
+            mock.patch.object(tim_sync, "read_metadata", return_value=metadata),
+            mock.patch.object(
+                tim_sync, "get_credentials", return_value=("k", "p")
+            ),
+            mock.patch.object(
+                tim_sync, "do_push", return_value=(set(), set())
+            ) as push,
+            mock.patch.object(tim_sync, "do_pull") as pull,
+            mock.patch("builtins.input", return_value=answer) as ask,
+            contextlib.redirect_stdout(out),
+        ):
+            error = None
+            try:
+                tim_sync.main()
+            except SystemExit as e:
+                error = str(e)
+        return push, pull, ask, error, out.getvalue()
+
+    def pushed_urls(self, push):
+        return [c.args[1]["url"] for c in push.call_args_list]
+
+    def test_one_url_pushes_and_pulls(self):
+        push, pull, ask, error, _ = self.run_main([])
+        self.assertIsNone(error)
+        self.assertEqual(["https://a.example"], self.pushed_urls(push))
+        pull.assert_called_once()
+        ask.assert_not_called()
+
+    def test_several_urls_push_to_all_without_pull(self):
+        push, pull, _, error, out = self.run_main(
+            [], url="https://a.example,https://b.example"
+        )
+        self.assertIsNone(error)
+        self.assertEqual(
+            ["https://a.example", "https://b.example"], self.pushed_urls(push)
+        )
+        pull.assert_not_called()
+        self.assertIn("== https://b.example ==", out)
+
+    def test_pull_with_several_urls_is_an_error(self):
+        push, pull, _, error, _ = self.run_main(
+            ["--pull"], url="https://a.example,https://b.example"
+        )
+        self.assertIn("only with one TIM URL", error)
+        push.assert_not_called()
+        pull.assert_not_called()
+
+    def test_pull_force_is_not_supported(self):
+        _, pull, _, error, _ = self.run_main(["--pull", "--force"])
+        self.assertIsNotNone(error)
+        pull.assert_not_called()
+
+    def test_force_asks_and_never_pulls(self):
+        push, pull, ask, error, _ = self.run_main(["--force"])
+        self.assertIsNone(error)
+        ask.assert_called_once()
+        self.assertTrue(push.call_args.args[4])
+        pull.assert_not_called()
+
+    def test_force_cancelled(self):
+        push, _, _, error, _ = self.run_main(["--force"], answer="n")
+        self.assertEqual("Cancelled.", error)
+        push.assert_not_called()
+
+    def test_force_yes_does_not_ask(self):
+        push, _, ask, error, _ = self.run_main(["--force", "--yes"])
+        self.assertIsNone(error)
+        ask.assert_not_called()
+        push.assert_called_once()
+
+    def test_failed_target_does_not_stop_others(self):
+        def push_side_effect(root, config, key, pin, force):
+            if config["url"] == "https://a.example":
+                raise OSError("connection refused")
+            return set(), set()
+
+        metadata = {
+            "source": {
+                "url": "https://a.example,https://b.example",
+                "folder": "f",
+                "user": "u",
+            }
+        }
+        with (
+            mock.patch.object(tim_sync.sys, "argv", ["tim_sync.py"]),
+            mock.patch.object(tim_sync, "read_metadata", return_value=metadata),
+            mock.patch.object(tim_sync, "get_credentials", return_value=("k", "p")),
+            mock.patch.object(
+                tim_sync, "do_push", side_effect=push_side_effect
+            ) as push,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            with self.assertRaises(SystemExit) as cm:
+                tim_sync.main()
+        self.assertEqual(2, push.call_count)
+        self.assertIn("https://a.example", str(cm.exception))
+        self.assertNotIn("https://b.example", str(cm.exception))

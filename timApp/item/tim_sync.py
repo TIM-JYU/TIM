@@ -72,11 +72,12 @@ def get_source_config(metadata: dict[str, Any]) -> dict[str, str] | None:
 
     :param metadata: Parsed .tim-metadata.json content.
     :return: Dictionary with url, folder, username or None if incomplete.
+        url may hold several comma-separated URLs; see split_urls.
     """
     source = metadata.get("source")
     if not isinstance(source, dict):
         return None
-    url = normalize_base_url(str(source.get("url") or ""))
+    url = ",".join(split_urls(str(source.get("url") or "")))
     folder = normalize_remote_folder(str(source.get("folder") or ""))
     username = str(source.get("user") or "").strip()
     if not (url and folder and username):
@@ -187,6 +188,47 @@ def normalize_base_url(raw_url: str) -> str:
     return raw_url.strip().rstrip("/")
 
 
+def split_urls(value: str) -> list[str]:
+    """Split a comma-separated list of TIM base URLs and normalize each.
+
+    :param value: One URL or several URLs separated by commas.
+    :return: Normalized non-empty URLs in the given order, without duplicates.
+    """
+    urls: list[str] = []
+    for part in value.split(","):
+        url = normalize_base_url(part)
+        if url and url not in urls:
+            urls.append(url)
+    return urls
+
+
+def get_credentials(
+    url: str, username: str, cache: dict[str, tuple[str, str]]
+) -> tuple[str, str]:
+    """Return the API key and PIN for a TIM server, asking for them if needed.
+
+    :param url: Base URL of the TIM server.
+    :param username: TIM username.
+    :param cache: Credentials already entered in this run, by URL; updated.
+    :return: Tuple of (api_key, pin).
+    """
+    if url in cache:
+        return cache[url]
+    creds = load_credentials(url, username)
+    if creds is None:
+        print(f"Credentials for {url} (user: {username})")
+        creds = prompt_credentials()
+        if save_credentials(url, username, *creds):
+            print("Saved credentials to OS keyring.")
+        else:
+            print(
+                "Install 'keyring' (pip install keyring) to store API key "
+                "and PIN in your OS keyring."
+            )
+    cache[url] = creds
+    return creds
+
+
 def normalize_remote_folder(raw_folder: str) -> str:
     """Normalize a folder path or pasted TIM URL into a clean relative folder path.
 
@@ -229,24 +271,34 @@ def parse_tim_url_input(raw_url: str) -> tuple[str, str]:
     return base_url, suggested_folder
 
 
-def setup_sync(root: Path, metadata: dict[str, Any]) -> tuple[dict[str, str], str, str]:
+def setup_sync(
+    root: Path, metadata: dict[str, Any]
+) -> tuple[dict[str, str], dict[str, tuple[str, str]]]:
     """Interactively configure server details and credentials.
+
+    Several TIM URLs can be given separated by commas, for example for
+    pushing the same tasks to several exam servers. They share the remote
+    folder and username, but each has its own API key and PIN.
 
     :param root: Root directory of the local or extracted TIM folder.
     :param metadata: Parsed .tim-metadata.json content.
-    :return: Tuple of (config, api_key, pin).
+    :return: Tuple of (config, credentials by URL).
     """
     source = metadata.get("source")
     if not isinstance(source, dict):
         source = {}
         metadata["source"] = source
 
-    default_url = normalize_base_url(str(source.get("url") or ""))
+    default_url = ",".join(split_urls(str(source.get("url") or "")))
     default_folder = normalize_remote_folder(str(source.get("folder") or ""))
     default_user = str(source.get("user") or "").strip()
 
-    raw_url = prompt_value("TIM URL", default_url)
-    url, parsed_folder = parse_tim_url_input(raw_url)
+    raw_url = prompt_value("TIM URL (several separated by commas)", default_url)
+    parsed = [parse_tim_url_input(part) for part in raw_url.split(",") if part.strip()]
+    url = ",".join(split_urls(",".join(u for u, _ in parsed)))
+    if not url:
+        raise SystemExit("No TIM URL given.")
+    parsed_folder = parsed[0][1]
     if url != raw_url.strip():
         print(f"Used URL: {url}")
 
@@ -258,9 +310,15 @@ def setup_sync(root: Path, metadata: dict[str, Any]) -> tuple[dict[str, str], st
 
     username = prompt_value("Username", default_user)
 
-    existing_creds = load_credentials(url, username)
-    default_key = existing_creds[0] if existing_creds else None
-    key, pin = prompt_credentials(default_key=default_key)
+    creds: dict[str, tuple[str, str]] = {}
+    saved = True
+    for target in split_urls(url):
+        if "," in url:
+            print(f"Credentials for {target}")
+        existing_creds = load_credentials(target, username)
+        default_key = existing_creds[0] if existing_creds else None
+        creds[target] = prompt_credentials(default_key=default_key)
+        saved = save_credentials(target, username, *creds[target]) and saved
 
     source["url"] = url
     source["folder"] = folder
@@ -268,7 +326,7 @@ def setup_sync(root: Path, metadata: dict[str, Any]) -> tuple[dict[str, str], st
     save_metadata(root, metadata)
 
     config = {"url": url, "folder": folder, "username": username}
-    if save_credentials(url, username, key, pin):
+    if saved:
         print(f"Updated {METADATA_FILE} and saved credentials to OS keyring.")
     else:
         print(
@@ -276,7 +334,7 @@ def setup_sync(root: Path, metadata: dict[str, Any]) -> tuple[dict[str, str], st
             "Install 'keyring' (pip install keyring) to store API key and PIN "
             "in your OS keyring."
         )
-    return config, key, pin
+    return config, creds
 
 
 def should_ignore(rel_path: Path) -> bool:
@@ -577,6 +635,11 @@ def print_push_result(raw: bytes, config: dict[str, str] | None = None) -> None:
             text = _summary_text(counts)
             if text:
                 print(f"  {path}: {text}")
+    deleted = _result_list(data, "deleted")
+    if deleted:
+        print("Moved to the TIM trash (not in the local folder):")
+        for path in deleted:
+            print(f"  {path}")
     for label, key in (
         ("Skipped", "skipped"),
         ("Partial", "partial"),
@@ -630,26 +693,31 @@ def not_fully_pushed_paths(raw: bytes) -> tuple[set[str], set[str]]:
 
 
 def do_push(
-    root: Path, config: dict[str, str], key: str, pin: str
+    root: Path, config: dict[str, str], key: str, pin: str, force: bool = False
 ) -> tuple[set[str], set[str]]:
     """Package and push the local folder to TIM.
 
     :param root: Root directory of the extracted TIM folder.
-    :param config: Sync configuration dictionary.
+    :param config: Sync configuration dictionary with a single URL.
     :param key: Personal API key.
     :param pin: Key PIN.
+    :param force: Make the TIM folder exactly like the local folder: no
+        merging, and items missing locally are moved to the TIM trash.
     :return: Tuple of (skipped paths, partially imported paths).
     """
     archive = build_push_zip(root)
+    fields = {
+        "username": config["username"],
+        "key": key,
+        "pin": pin,
+        "folder": config["folder"],
+    }
+    if force:
+        fields["force"] = "true"
     status, body = post_multipart(
         config["url"],
         "/api/zip-transfer/push",
-        {
-            "username": config["username"],
-            "key": key,
-            "pin": pin,
-            "folder": config["folder"],
-        },
+        fields,
         {"file": ("transfer.zip", archive)},
     )
     if status >= 400:
@@ -747,47 +815,51 @@ def print_status(root: Path, metadata: dict) -> int:
         print(f"  Tracked items: {len(items)}")
 
     if config:
-        creds = load_credentials(config["url"], config["username"])
-        if creds:
-            api_key, pin = creds
-            print(
-                f"  Keyring:       found (key={api_key}, pin={'set' if pin else 'missing'})"
-            )
-        else:
-            print("  Keyring:       not found for this URL and username")
+        urls = split_urls(config["url"])
+        for url in urls:
+            label = f" ({url})" if len(urls) > 1 else ""
+            creds = load_credentials(url, config["username"])
+            if creds:
+                api_key, pin = creds
+                print(
+                    f"  Keyring{label}: found "
+                    f"(key={api_key}, pin={'set' if pin else 'missing'})"
+                )
+            else:
+                print(f"  Keyring{label}: not found for this URL and username")
     return 0
 
 
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    """Parse command-line arguments for tim_sync.py.
+def confirm_force(config: dict[str, str], urls: list[str]) -> bool:
+    """Ask before a force push, which overwrites and deletes items in TIM.
 
-    :param argv: Optional argument list; defaults to sys.argv[1:].
-    :return: Parsed argument namespace.
+    :param config: Sync configuration dictionary.
+    :param urls: TIM servers that will be changed.
+    :return: True if the user confirmed.
     """
-    parser = argparse.ArgumentParser(
-        description="Synchronize a local TIM folder archive with a remote TIM instance."
+    print(
+        f"Force push makes the folder {config['folder']} exactly like this "
+        "local folder on:"
     )
-    parser.add_argument(
-        "folder",
-        nargs="?",
-        default=".",
-        help="Path to the local folder containing .tim-metadata.json (default: current directory).",
+    for url in urls:
+        print(f"  {url}")
+    print(
+        "Changes made in TIM are overwritten, and documents and folders that "
+        "are not in the local folder are moved to the TIM trash."
     )
-    parser.add_argument(
-        "--status",
-        action="store_true",
-        help="Show configured target URL, remote folder, user, and keyring status without syncing.",
-    )
-    parser.add_argument(
-        "--setup",
-        action="store_true",
-        help="Configure or update target URL, remote folder, username, and credentials.",
-    )
-    return parser.parse_args(argv)
+    try:
+        answer = input("Continue? [y/N]: ").strip().lower()
+    except KeyboardInterrupt as exc:
+        raise SystemExit("\nCancelled.") from exc
+    return answer == "y"
 
 
 def main() -> None:
-    """Run local TIM folder synchronization."""
+    """Run local TIM folder synchronization.
+
+    Without options, pushes the local folder and then pulls from TIM. With
+    several TIM URLs, or with --force, only pushes.
+    """
     parser = argparse.ArgumentParser(
         description="Synchronize a local or extracted TIM folder."
     )
@@ -805,6 +877,15 @@ def main() -> None:
     parser.add_argument(
         "--pull", action="store_true", help="Only pull latest files from TIM"
     )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Push without merging and move items missing locally to the TIM "
+        "trash; never pulls",
+    )
+    parser.add_argument(
+        "--yes", action="store_true", help="Do not ask before a force push"
+    )
     try:
         args = parser.parse_args()
 
@@ -812,6 +893,8 @@ def main() -> None:
             raise SystemExit(
                 "Cannot combine --push and --pull; omit both to push and then pull."
             )
+        if args.pull and args.force:
+            raise SystemExit("--pull --force is not supported yet.")
 
         root = Path.cwd()
         metadata = read_metadata(root)
@@ -821,39 +904,46 @@ def main() -> None:
             return
 
         config = get_source_config(metadata)
+        creds: dict[str, tuple[str, str]] = {}
 
         if config is None or args.setup:
-            config, key, pin = setup_sync(root, metadata)
-            if not args.push and not args.pull:
-                answer = (
-                    input("Setup complete. Push and pull now? [y/N]: ").strip().lower()
-                )
-                if answer != "y":
+            config, creds = setup_sync(root, metadata)
+            if not args.push and not args.pull and not args.force:
+                answer = input("Setup complete. Synchronize now? [y/N]: ")
+                if answer.strip().lower() != "y":
                     return
-        else:
-            creds = load_credentials(config["url"], config["username"])
-            if creds is None:
-                print(
-                    f"Sync target: {config['url']} / {config['folder']} "
-                    f"(user: {config['username']})"
-                )
-                key, pin = prompt_credentials()
-                if save_credentials(config["url"], config["username"], key, pin):
-                    print("Saved credentials to OS keyring.")
-                else:
-                    print(
-                        "Install 'keyring' (pip install keyring) to store API key "
-                        "and PIN in your OS keyring."
-                    )
-            else:
-                key, pin = creds
+
+        urls = split_urls(config["url"])
+        several = len(urls) > 1
+        if args.pull and several:
+            raise SystemExit(
+                "--pull works only with one TIM URL; this folder has "
+                f"{len(urls)}: {', '.join(urls)}"
+            )
+        if args.force and not args.yes and not confirm_force(config, urls):
+            raise SystemExit("Cancelled.")
 
         if args.pull:
+            key, pin = get_credentials(urls[0], config["username"], creds)
             do_pull(root, config, key, pin)
-        elif args.push:
-            do_push(root, config, key, pin)
-        else:
-            skipped, partial = do_push(root, config, key, pin)
+            return
+
+        failed: list[str] = []
+        for url in urls:
+            target = dict(config, url=url)
+            key, pin = get_credentials(url, config["username"], creds)
+            if several:
+                print(f"== {url} ==")
+            try:
+                skipped, partial = do_push(root, target, key, pin, args.force)
+            except (SystemExit, OSError) as e:
+                if not several:
+                    raise
+                print(f"Push failed: {e}")
+                failed.append(url)
+        if failed:
+            raise SystemExit(f"Push failed for: {', '.join(failed)}")
+        if not (args.push or args.force or several):
             do_pull(root, config, key, pin, skipped, partial)
     except KeyboardInterrupt as exc:
         raise SystemExit("\nCancelled.") from exc

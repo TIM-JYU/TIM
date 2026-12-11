@@ -298,7 +298,7 @@ class ZipMergeTest(TimRouteTest):
         root = Folder.find_by_path(root_path)
         assert root is not None
         root_id = root.id
-        self.test_user_2.grant_access(root, AccessType.edit)
+        self.test_user_2.grant_access(root, AccessType.manage)
         db.session.commit()
         self.login_test2()
         archive = self.json_post(f"/zip/{root_id}", {"exclude": ""})
