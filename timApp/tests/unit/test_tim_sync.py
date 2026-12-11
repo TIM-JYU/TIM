@@ -53,6 +53,72 @@ class TimSyncTest(unittest.TestCase):
                 (root / "tim_sync.py").read_text(encoding="utf-8"), "local-script"
             )
 
+    def test_extract_pull_zip_keeps_protected_files_and_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "sub").mkdir()
+            (root / "sub" / "doc").write_text("local edit", encoding="utf-8")
+            (root / "other").write_text("old", encoding="utf-8")
+            old_item = {"path": "sub/doc", "doc_id": 5, "exported_at": "old"}
+            (root / ".tim-metadata.json").write_text(
+                json.dumps({"version": 1, "items": [old_item]}), encoding="utf-8"
+            )
+
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("sub/", "")
+                zf.writestr("sub/doc", "tim version")
+                zf.writestr("other", "new")
+                zf.writestr(
+                    ".tim-metadata.json",
+                    json.dumps(
+                        {
+                            "version": 1,
+                            "source": {"url": "https://tim.example"},
+                            "items": [
+                                {"path": "sub/doc", "doc_id": 5, "exported_at": "new"},
+                                {"path": "other", "doc_id": 6, "exported_at": "new"},
+                            ],
+                        }
+                    ),
+                )
+
+            count = tim_sync.extract_pull_zip(root, buf.getvalue(), {"sub/doc"})
+
+            self.assertEqual(2, count)  # other + metadata
+            self.assertEqual(
+                "local edit", (root / "sub" / "doc").read_text(encoding="utf-8")
+            )
+            self.assertEqual(
+                "tim version",
+                (root / ".tim-remote" / "sub" / "doc").read_text(encoding="utf-8"),
+            )
+            self.assertEqual("new", (root / "other").read_text(encoding="utf-8"))
+            metadata = json.loads(
+                (root / ".tim-metadata.json").read_text(encoding="utf-8")
+            )
+            items = {i["path"]: i for i in metadata["items"]}
+            self.assertEqual(old_item, items["sub/doc"])
+            self.assertEqual("new", items["other"]["exported_at"])
+            self.assertEqual("https://tim.example", metadata["source"]["url"])
+
+            raw = tim_sync.build_push_zip(root)
+            with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+                self.assertFalse(
+                    any(n.startswith(".tim-remote") for n in zf.namelist())
+                )
+
+    def test_not_fully_pushed_paths(self):
+        raw = json.dumps(
+            {
+                "skipped": [{"path": "a", "reason": "x"}, "bad"],
+                "partial": [{"path": "b", "reason": "y"}],
+                "marked": ["c"],
+            }
+        ).encode("utf-8")
+        self.assertEqual({"a", "b"}, tim_sync.not_fully_pushed_paths(raw))
+        self.assertEqual(set(), tim_sync.not_fully_pushed_paths(b"not json"))
+
     def test_get_source_config_reads_metadata(self):
         cfg = tim_sync.get_source_config(
             {
