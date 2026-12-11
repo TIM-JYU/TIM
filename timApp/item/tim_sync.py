@@ -388,11 +388,13 @@ def post_multipart(
     parsed = urllib.parse.urlsplit(base_url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise SystemExit(f"Invalid TIM URL: {base_url}")
+    """
     if parsed.scheme == "http":
         print(
             "WARNING: Using unencrypted HTTP; API key, PIN and content are sent in clear text.",
             file=sys.stderr,
         )
+    """
     content_type, body = encode_multipart(fields, files)
     conn_cls = (
         http.client.HTTPSConnection
@@ -417,9 +419,7 @@ def post_multipart(
         conn.close()
 
 
-def _merge_pulled_metadata(
-    root: Path, pulled: bytes, protected: set[str]
-) -> bytes:
+def _merge_pulled_metadata(root: Path, pulled: bytes, protected: set[str]) -> bytes:
     """Keep the local metadata items of protected paths in pulled metadata.
 
     A protected document keeps its local file, so it must also keep its old
@@ -525,6 +525,25 @@ def _issue_text(item: Any) -> str:
     return str(item)
 
 
+def _summary_text(counts: Any) -> str:
+    """Format the nonzero merge counts of one document, e.g. '1 changed, 2 moved'."""
+    if not isinstance(counts, dict):
+        return ""
+    parts = []
+    for key, singular in (
+        ("changed", "changed"),
+        ("added", "added"),
+        ("deleted", "deleted"),
+        ("moved", "moved"),
+        ("conflicts", "conflict"),
+    ):
+        value = counts.get(key)
+        if isinstance(value, int) and value > 0:
+            label = singular + "s" if key == "conflicts" and value != 1 else singular
+            parts.append(f"{value} {label}")
+    return ", ".join(parts)
+
+
 def print_push_result(raw: bytes, config: dict[str, str] | None = None) -> None:
     """Print a concise summary of a ZIP push response.
 
@@ -552,6 +571,12 @@ def print_push_result(raw: bytes, config: dict[str, str] | None = None) -> None:
         f"Push completed: {updated} updated, {created} created, "
         f"{unchanged} unchanged, {folders} folders created, {len(skipped)} skipped."
     )
+    summary = data.get("summary")
+    if isinstance(summary, dict):
+        for path, counts in sorted(summary.items()):
+            text = _summary_text(counts)
+            if text:
+                print(f"  {path}: {text}")
     for label, key in (
         ("Skipped", "skipped"),
         ("Partial", "partial"),

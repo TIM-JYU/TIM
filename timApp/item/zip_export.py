@@ -71,12 +71,19 @@ def build_folder_zip(
             },
             "items": metadata_items,
         }
+        # Without an explicit ZipInfo, writestr would use the server's local
+        # time (UTC in containers), which clients read as TIM's local time.
+        now = get_current_time()
         zf.writestr(
-            ZIP_METADATA_NAME, json.dumps(metadata, ensure_ascii=False, indent=2)
+            zip_info_at(ZIP_METADATA_NAME, now),
+            json.dumps(metadata, ensure_ascii=False, indent=2),
         )
         if include_script:
             script_path = Path(__file__).resolve().with_name("tim_sync.py")
-            zf.writestr("tim_sync.py", script_path.read_text(encoding="utf-8"))
+            zf.writestr(
+                zip_info_at("tim_sync.py", now),
+                script_path.read_text(encoding="utf-8"),
+            )
 
     memory_file.seek(0)
     return memory_file
@@ -89,7 +96,19 @@ def zip_item_info(item: Item, path: str) -> zipfile.ZipInfo:
     :param path: Entry path inside the ZIP archive.
     :return: ZIP entry metadata with DOS date_time and UTC extra timestamp.
     """
-    modified = get_item_modified_utc(item)
+    return zip_info_at(path, get_item_modified_utc(item))
+
+
+def zip_info_at(path: str, modified: datetime) -> zipfile.ZipInfo:
+    """Create a ZIP entry with the given modification time.
+
+    The DOS date_time is in TIM's local timezone regardless of the server's
+    timezone, and the UTC time is also stored as an extended timestamp.
+
+    :param path: Entry path inside the ZIP archive.
+    :param modified: Timezone-aware modification time.
+    :return: ZIP entry metadata with DOS date_time and UTC extra timestamp.
+    """
     local_time = modified.astimezone(local_timezone)
     if local_time.year < 1980:
         date_time = (1980, 1, 1, 0, 0, 0)

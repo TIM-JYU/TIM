@@ -40,7 +40,7 @@ class TestMergeIncomingParagraphs(unittest.TestCase):
             "timApp.item.zip_import.DocumentWriter",
             side_effect=_FakeDocumentWriter,
         ):
-            text, has_issues = _merge_incoming_paragraphs(
+            text, has_issues, summary = _merge_incoming_paragraphs(
                 incoming_blocks=incoming,
                 existing_pars=existing,  # type: ignore[arg-type]
                 delete_missing=False,
@@ -62,7 +62,7 @@ class TestMergeIncomingParagraphs(unittest.TestCase):
                 {"id": "b2", "md": "Delete me"},
             ],
             [],
-            MagicMock(content_conflicts=[], order_conflicts=[]),
+            MagicMock(content_conflicts=[], order_conflicts=[], entries=[], accepted=[]),
         )
 
         with (
@@ -75,7 +75,7 @@ class TestMergeIncomingParagraphs(unittest.TestCase):
                 side_effect=_FakeDocumentWriter,
             ),
         ):
-            text, has_issues = _merge_incoming_paragraphs(
+            text, has_issues, summary = _merge_incoming_paragraphs(
                 incoming_blocks=incoming,
                 existing_pars=existing,  # type: ignore[arg-type]
                 delete_missing=True,
@@ -103,7 +103,7 @@ class TestMergeIncomingParagraphs(unittest.TestCase):
             "timApp.item.zip_import.DocumentWriter",
             side_effect=_FakeDocumentWriter,
         ):
-            text, has_issues = _merge_incoming_paragraphs(
+            text, has_issues, summary = _merge_incoming_paragraphs(
                 incoming_blocks=incoming,
                 existing_pars=existing,  # type: ignore[arg-type]
                 delete_missing=False,
@@ -112,6 +112,10 @@ class TestMergeIncomingParagraphs(unittest.TestCase):
 
         self.assertEqual("one ZIP\n\ntwo TIM", text)
         self.assertFalse(has_issues)
+        self.assertEqual(
+            {"changed": 1, "added": 0, "deleted": 1, "moved": 0, "conflicts": 0},
+            summary,
+        )
 
 
 if __name__ == "__main__":

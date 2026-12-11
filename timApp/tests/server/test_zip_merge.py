@@ -1,7 +1,9 @@
 """Tests for 3-way merging when a ZIP exported from TIM is imported back."""
 
 import json
+import struct
 import zipfile
+from datetime import datetime, timedelta
 from io import BytesIO
 
 from timApp.document.block_merge_warnings import CONFLICT_ATTR, CONFLICT_TYPE_ATTR
@@ -10,6 +12,7 @@ from timApp.document.documentwriter import DocumentWriter
 from timApp.folder.folder import Folder
 from timApp.item.zip_export import ZIP_METADATA_NAME
 from timApp.tests.server.timroutetest import TimRouteTest
+from timApp.util.utils import get_current_time, local_timezone
 
 
 def replace_zip_entry(archive: bytes, name: str, content: str) -> bytes:
@@ -140,11 +143,12 @@ class ZipMergeTest(TimRouteTest):
         archive = self.json_post(f"/zip/{root_id}", {"exclude": ""})
         assert isinstance(archive, bytes)
 
-        # TIM moves a after c. The ZIP moves a after d and e to the beginning.
-        doc.document.delete_paragraph(a.id)
-        doc.document.insert_paragraph("a", insert_before_id=d.id, par_id=a.id)
+        # TIM moves b to the beginning. The ZIP moves b to the end and e to
+        # the beginning.
+        doc.document.delete_paragraph(b.id)
+        doc.document.insert_paragraph("b", insert_before_id=a.id, par_id=b.id)
         zip_text = DocumentWriter(
-            [{"id": p.id, "md": p.get_markdown(), "attrs": {}} for p in (e, b, c, d, a)]
+            [{"id": p.id, "md": p.get_markdown(), "attrs": {}} for p in (e, a, c, d, b)]
         ).get_text()
         changed = replace_zip_entry(archive, "doc", zip_text)
 
@@ -157,12 +161,16 @@ class ZipMergeTest(TimRouteTest):
         result = upload()
         self.assertEqual([], result["skipped"])
         self.assertEqual(["doc"], result["marked"])
-        pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
-        marker = pars[4]
         self.assertEqual(
-            [e.id, b.id, c.id, a.id, marker.id, d.id], [p.id for p in pars]
+            {"changed": 0, "added": 0, "deleted": 0, "moved": 1, "conflicts": 1},
+            result["summary"]["doc"],
         )
-        self.assertEqual(a.id, marker.get_attr(CONFLICT_ATTR))
+        pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
+        marker = pars[1]
+        self.assertEqual(
+            [b.id, marker.id, e.id, a.id, c.id, d.id], [p.id for p in pars]
+        )
+        self.assertEqual(b.id, marker.get_attr(CONFLICT_ATTR))
         self.assertEqual("order", marker.get_attr(CONFLICT_TYPE_ATTR))
         self.assertIn(f"(#{d.id})", marker.get_markdown())
 
@@ -170,6 +178,27 @@ class ZipMergeTest(TimRouteTest):
         self.assertEqual(["doc"], result["unchanged_documents"])
         pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
         self.assertEqual(6, len(pars))
+
+    def test_metadata_entry_uses_local_time(self):
+        """The metadata entry's DOS time is TIM local time, like document entries."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-merge-time")
+        self.try_create_doc(f"{root_path}/doc")
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        before = get_current_time()
+        archive = self.json_post(f"/zip/{root.id}", {"exclude": ""})
+        after = get_current_time()
+        assert isinstance(archive, bytes)
+        with zipfile.ZipFile(BytesIO(archive)) as zf:
+            info = zf.getinfo(ZIP_METADATA_NAME)
+        dos_time = local_timezone.localize(datetime(*info.date_time))
+        # DOS times have a two-second resolution.
+        self.assertLessEqual(before - timedelta(seconds=2), dos_time)
+        self.assertLessEqual(dos_time, after)
+        _, _, _, timestamp = struct.unpack("<HHBI", info.extra)
+        self.assertLessEqual(int(before.timestamp()), timestamp)
+        self.assertLessEqual(timestamp, int(after.timestamp()))
 
     def test_import_to_other_document_has_no_base(self):
         """A ZIP exported from another document falls back to marking missing blocks."""

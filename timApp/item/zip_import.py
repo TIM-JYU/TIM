@@ -50,7 +50,7 @@ try:
 except ImportError:  # pragma: no cover
     from gettext import gettext as _
 
-from timApp.document.block_merge import build_merged_blocks
+from timApp.document.block_merge import build_merged_blocks, summarize_merge
 from timApp.document.version_blocks import get_base_blocks
 
 
@@ -487,7 +487,7 @@ def _merge_incoming_paragraphs(
     existing_pars: list[DocParagraph],
     delete_missing: bool,
     base_blocks: list[dict[str, Any]] | None = None,
-) -> tuple[str, bool]:
+) -> tuple[str, bool, dict[str, int]]:
     """Merge incoming ZIP blocks with existing document paragraphs.
 
     Runs 3-way block merging, optionally removes blocks absent from the
@@ -498,7 +498,8 @@ def _merge_incoming_paragraphs(
     :param existing_pars: Current document paragraphs in document order.
     :param delete_missing: Whether blocks absent from incoming may be dropped.
     :param base_blocks: Blocks of the version the ZIP was exported from.
-    :return: Tuple of serialized editor text and whether warnings/conflicts occurred.
+    :return: Tuple of serialized editor text, whether warnings/conflicts
+        occurred, and counts of the changes (see summarize_merge).
     """
     tim_blocks = [par.dict() for par in existing_pars]
     if base_blocks is None:
@@ -528,7 +529,7 @@ def _merge_incoming_paragraphs(
         or merge_result.content_conflicts
         or merge_result.order_conflicts
     )
-    return content, has_issues
+    return content, has_issues, summarize_merge(merge_result)
 
 
 def import_zip_stream(
@@ -574,6 +575,7 @@ def import_zip_stream(
     created_folders: list[str] = []
     skipped: list[dict[str, str]] = []
     marked: list[str] = []
+    summary: dict[str, dict[str, int]] = {}
     partial: list[dict[str, str]] = []
     rights_issues: list[dict[str, str]] = []
     blocked: set[str] = set()
@@ -696,10 +698,11 @@ def import_zip_stream(
             for par in old_pars:
                 verify_par_edit_access(par)
             has_merge_issues = False
+            merge_summary: dict[str, int] | None = None
             if base_blocks is not None:
                 # Same document exported from this TIM: real 3-way merge.
                 # Deletions follow MERGE_TABLE, so delete_missing is not applied.
-                content, has_merge_issues = _merge_incoming_paragraphs(
+                content, has_merge_issues, merge_summary = _merge_incoming_paragraphs(
                     blocks, old_pars, False, base_blocks
                 )
             elif older:
@@ -746,6 +749,8 @@ def import_zip_stream(
             updated_documents.append(path)
         else:
             unchanged_documents.append(path)
+        if merge_summary is not None and any(merge_summary.values()):
+            summary[path] = merge_summary
         if has_merge_issues or any(
             p.get("attrs", {}).get(MISSING_PAR_ATTR)
             for p in cast(
@@ -772,6 +777,7 @@ def import_zip_stream(
             "created_folders": created_folders,
             "skipped": skipped,
             "marked": marked,
+            "summary": summary,
             "partial": partial,
             "rights_issues": rights_issues,
             "source_owners": owners,

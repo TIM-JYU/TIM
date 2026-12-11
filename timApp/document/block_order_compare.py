@@ -11,7 +11,7 @@ class OrderMergeResult:
 
 
 def _lcs_ids(seq_a: list[str], seq_b: list[str]) -> set[str]:
-    """Return block IDs belonging to one Longest Common Subsequence."""
+    """Return block IDs belonging to one longest common subsequence of two orders."""
     n, m = len(seq_a), len(seq_b)
     dp = [[0] * (m + 1) for _ in range(n + 1)]
     for i in range(n - 1, -1, -1):
@@ -20,19 +20,18 @@ def _lcs_ids(seq_a: list[str], seq_b: list[str]) -> set[str]:
                 dp[i][j] = 1 + dp[i + 1][j + 1]
             else:
                 dp[i][j] = max(dp[i + 1][j], dp[i][j + 1])
-
-    lcs_set: set[str] = set()
+    result: set[str] = set()
     i = j = 0
     while i < n and j < m:
         if seq_a[i] == seq_b[j]:
-            lcs_set.add(seq_a[i])
+            result.add(seq_a[i])
             i += 1
             j += 1
         elif dp[i + 1][j] >= dp[i][j + 1]:
             i += 1
         else:
             j += 1
-    return lcs_set
+    return result
 
 
 def _previous_common(seq: list[str], block_id: str, common: set[str]) -> str | None:
@@ -69,22 +68,87 @@ def _insert_after_neighbour(
     ordered.append(block_id)
 
 
+def _classify_pairs(
+    base_ids: list[str], common: list[str], incoming_ids: list[str]
+) -> tuple[list[set[int]], list[set[int]], set[int]]:
+    """Find, for blocks in both TIM and Incoming, which side changed each pair's order.
+
+    :param base_ids: Block IDs in Base order.
+    :param common: Blocks found in both TIM and Incoming, in TIM order.
+    :param incoming_ids: Block IDs in Incoming order.
+    :return: Tuple of (tim_only, zip_only, unknown). tim_only[k] and zip_only[k]
+        hold the indices of blocks whose order relative to common[k] only TIM or
+        only Incoming changed. unknown holds blocks not in Base whose order
+        TIM and Incoming disagree on.
+    """
+    n = len(common)
+    inc_pos = {b: i for i, b in enumerate(incoming_ids)}
+    base_pos = {b: i for i, b in enumerate(base_ids)}
+    tim_only: list[set[int]] = [set() for _ in range(n)]
+    zip_only: list[set[int]] = [set() for _ in range(n)]
+    unknown: set[int] = set()
+    for i in range(n):
+        a = common[i]
+        for j in range(i + 1, n):
+            b = common[j]
+            if inc_pos[a] < inc_pos[b]:
+                continue  # same order as in TIM
+            if a not in base_pos or b not in base_pos:
+                unknown.add(j if b not in base_pos else i)
+            elif base_pos[a] < base_pos[b]:
+                zip_only[i].add(j)
+                zip_only[j].add(i)
+            else:
+                tim_only[i].add(j)
+                tim_only[j].add(i)
+    return tim_only, zip_only, unknown
+
+
+def _order_from_pairs(
+    common: list[str], zip_only: list[set[int]], forced: set[int]
+) -> list[str] | None:
+    """Return the order that satisfies all pair orders, or None if they form a cycle.
+
+    A pair follows Incoming if only Incoming changed it and neither block is
+    forced; otherwise it follows TIM.
+
+    :param common: Blocks in TIM order.
+    :param zip_only: Pairs whose order only Incoming changed.
+    :param forced: Blocks whose pairs all follow TIM.
+    :return: Merged order of common, or None.
+    """
+    n = len(common)
+    wins = [0] * n  # number of blocks each block must precede
+    for i in range(n):
+        for j in range(i + 1, n):
+            if j in zip_only[i] and i not in forced and j not in forced:
+                wins[j] += 1
+            else:
+                wins[i] += 1
+    # A complete set of pair orders is consistent exactly when the win counts
+    # are all different; the order is then by decreasing win count.
+    if sorted(wins) != list(range(n)):
+        return None
+    return [common[k] for k in sorted(range(n), key=lambda k: -wins[k])]
+
+
 def merge_block_order(
     base_ids: list[str], tim_ids: list[str], incoming_ids: list[str]
 ) -> OrderMergeResult:
     """Merge the block orders of TIM and Incoming using Base as the common ancestor.
 
-    The TIM order is the starting point. For blocks found in both TIM and
-    Incoming:
+    For each pair of blocks found in both TIM and Incoming, the side that
+    changed the pair's order relative to Base wins; if neither or both changed
+    it, TIM and Incoming agree. If these pair orders are consistent, they
+    define the result and there are no conflicts.
 
-    - moved only in Incoming (relative to Base): use the Incoming position,
-    - moved only in TIM, or in neither: keep the TIM position,
-    - moved in both to different places: keep the TIM position and report
-      an order conflict.
+    If they contradict each other (for example TIM moved a block to the
+    beginning and Incoming moved it to the end), the block whose pairs were
+    changed by both sides keeps its TIM order and is reported as an order
+    conflict; this is repeated until the orders are consistent.
 
-    Blocks found only in Incoming are placed after their nearest Incoming
-    predecessor. A block counts as unmoved on a side if it belongs to the
-    longest common subsequence of Base and that side.
+    Blocks found only in TIM are placed after their nearest TIM predecessor,
+    and blocks found only in Incoming after their nearest Incoming predecessor.
 
     :param base_ids: Block IDs in Base order.
     :param tim_ids: Kept block IDs in TIM order.
@@ -93,38 +157,51 @@ def merge_block_order(
         conflict has "id" and "incoming_prev", the block before it in Incoming.
     """
     tim_set, inc_set = set(tim_ids), set(incoming_ids)
-    common = tim_set & inc_set
-    common_tim = [b for b in tim_ids if b in common]
-    common_inc = [b for b in incoming_ids if b in common]
-    base_common = [b for b in base_ids if b in common]
-    in_base = set(base_common)
-    tim_unmoved = _lcs_ids(base_common, [b for b in common_tim if b in in_base])
-    inc_unmoved = _lcs_ids(base_common, [b for b in common_inc if b in in_base])
+    common = [b for b in tim_ids if b in inc_set]
+    common_set = set(common)
+    common_inc = [b for b in incoming_ids if b in tim_set]
+    tim_only, zip_only, conflict_idx = _classify_pairs(base_ids, common, incoming_ids)
 
-    accepted: list[dict[str, object]] = []
-    conflicts: list[dict[str, object]] = []
-    moved_by_incoming: set[str] = set()
-    for bid in common_tim:
-        moved_in_tim = bid not in tim_unmoved
-        moved_in_inc = bid not in inc_unmoved
-        if moved_in_inc and not moved_in_tim:
-            moved_by_incoming.add(bid)
-            accepted.append({"type": "incoming_move", "id": bid})
-        elif moved_in_inc and moved_in_tim:
-            tim_prev = _previous_common(common_tim, bid, common)
-            inc_prev = _previous_common(common_inc, bid, common)
-            if tim_prev == inc_prev:
-                accepted.append({"type": "same_move", "id": bid})
-            else:
-                conflicts.append(
-                    {"type": "order", "id": bid, "incoming_prev": inc_prev}
-                )
+    forced = set(conflict_idx)
+    ordered = _order_from_pairs(common, zip_only, forced)
+    while ordered is None:
+        candidates = [
+            k for k in range(len(common)) if k not in forced and tim_only[k] and zip_only[k]
+        ]
+        if not candidates:
+            # Should not happen; fall back to the TIM order.
+            conflict_idx |= {k for k, pairs in enumerate(zip_only) if pairs - forced}
+            ordered = list(common)
+            break
+        k = max(
+            candidates,
+            key=lambda c: (len(tim_only[c]) * len(zip_only[c] - forced), -c),
+        )
+        forced.add(k)
+        conflict_idx.add(k)
+        ordered = _order_from_pairs(common, zip_only, forced)
 
-    ordered = [b for b in tim_ids if b not in moved_by_incoming]
+    conflicts: list[dict[str, object]] = [
+        {
+            "type": "order",
+            "id": common[k],
+            "incoming_prev": _previous_common(common_inc, common[k], common_set),
+        }
+        for k in sorted(conflict_idx)
+    ]
+    # Report the fewest blocks whose moves turn the TIM order into the result.
+    # Which of equally long alternatives is reported is arbitrary.
+    unmoved = _lcs_ids(common, ordered)
+    accepted: list[dict[str, object]] = [
+        {"type": "incoming_move", "id": bid} for bid in common if bid not in unmoved
+    ]
+
+    for bid in tim_ids:
+        if bid not in inc_set:
+            _insert_after_neighbour(ordered, bid, tim_ids)
     for bid in incoming_ids:
-        if bid not in tim_set or bid in moved_by_incoming:
+        if bid not in tim_set:
             _insert_after_neighbour(ordered, bid, incoming_ids)
-            if bid not in tim_set:
-                accepted.append({"type": "incoming_only_placed", "id": bid})
+            accepted.append({"type": "incoming_only_placed", "id": bid})
 
     return OrderMergeResult(ordered_ids=ordered, accepted=accepted, conflicts=conflicts)

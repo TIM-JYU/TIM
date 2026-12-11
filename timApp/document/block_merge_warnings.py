@@ -1,8 +1,9 @@
 """Red TODO marker blocks for conflicts found while merging ZIP content into TIM.
 
 A marker is a separate block placed right after the block it concerns. It
-has the attributes zip_conflict=<block id> and zip_conflict_type=<type>.
-The merged blocks themselves are never modified.
+has the attributes zip_conflict=<block id> and zip_conflict_type=<type>;
+order markers also have zip_conflict_after=<id of the block before it in the
+ZIP>. The merged blocks themselves are never modified.
 """
 
 from __future__ import annotations
@@ -14,9 +15,12 @@ from timApp.document.documentwriter import DocumentWriter
 from timApp.document.randutils import random_id
 
 _BACKTICKS_RE = re.compile(r"`{3,}")
+_MD_PUNCTUATION_RE = re.compile(r"""([!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])""")
+SNIPPET_LENGTH = 60
 
 CONFLICT_ATTR = "zip_conflict"
 CONFLICT_TYPE_ATTR = "zip_conflict_type"
+CONFLICT_AFTER_ATTR = "zip_conflict_after"
 
 CONTENT_CONFLICT_MESSAGES = {
     "both_changed": (
@@ -50,13 +54,54 @@ def _fence(text: str) -> str:
     return f"{ticks}\n{text}\n{ticks}"
 
 
-def _marker(block_id: str, conflict_type: str, md: str) -> dict[str, Any]:
+def _marker(
+    block_id: str, conflict_type: str, md: str, **extra_attrs: str
+) -> dict[str, Any]:
     """Build a marker block with a new ID and conflict attributes."""
     return {
         "id": random_id(),
         "md": md,
-        "attrs": {CONFLICT_ATTR: block_id, CONFLICT_TYPE_ATTR: conflict_type},
+        "attrs": {
+            CONFLICT_ATTR: block_id,
+            CONFLICT_TYPE_ATTR: conflict_type,
+            **extra_attrs,
+        },
     }
+
+
+def _escape_md(text: str) -> str:
+    """Escape Markdown punctuation so that text is shown literally."""
+    return _MD_PUNCTUATION_RE.sub(r"\\\1", text)
+
+
+def describe_block(block: dict[str, Any] | None, block_id: str) -> str:
+    """Return a short, Markdown-safe description of a block for marker texts.
+
+    Plugins are described by their plugin name and task ID, because their
+    first line rarely tells much. Other blocks are described by their first
+    non-empty line without heading marks, shortened to SNIPPET_LENGTH.
+
+    :param block: Block dictionary, or None if unknown.
+    :param block_id: ID used when the block has no usable text.
+    :return: Description, already escaped for Markdown.
+    """
+    attrs = (block or {}).get("attrs")
+    attrs = attrs if isinstance(attrs, dict) else {}
+    if attrs.get("plugin"):
+        text = f"plugin {attrs['plugin']}"
+        if attrs.get("taskId"):
+            text += f", task {attrs['taskId']}"
+        return _escape_md(text)
+    if "settings" in attrs:
+        return "settings"
+    md = str((block or {}).get("md") or "")
+    line = next((row.strip() for row in md.splitlines() if row.strip()), "")
+    line = line.lstrip("#").strip()
+    if not line:
+        return _escape_md(block_id)
+    if len(line) > SNIPPET_LENGTH:
+        line = line[: SNIPPET_LENGTH - 1].rstrip() + "\u2026"
+    return f"\u201c{_escape_md(line)}\u201d"
 
 
 def build_content_conflict_block(
@@ -79,24 +124,33 @@ def build_content_conflict_block(
 
 
 def build_order_conflict_block(
-    block_id: str, incoming_prev: str | None
+    block_id: str,
+    incoming_prev: str | None,
+    prev_block: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a red TODO block that is placed after a block with an order conflict.
 
-    The link uses the paragraph ID, which TIM renders as the element ID, so the
+    The text describes the block that was before it in the ZIP, so the place
+    can be found even when the link does not scroll in a short document. The
+    link uses the paragraph ID, which TIM renders as the element ID, so the
     block it points to does not need to be modified.
 
     :param block_id: ID of the block whose TIM position was kept.
     :param incoming_prev: ID of the block before it in the ZIP, or None if it was first.
+    :param prev_block: The block with ID incoming_prev, used for its description.
     :return: Block dictionary with a new ID and conflict marker attributes.
     """
-    position = (
-        f"after [this block](#{incoming_prev})"
-        if incoming_prev
-        else "at the beginning of the document"
-    )
+    if incoming_prev:
+        position = (
+            f"after the block {describe_block(prev_block, incoming_prev)} "
+            f"([go to block](#{incoming_prev}))"
+        )
+    else:
+        position = "at the beginning of the document"
     md = f"[{ORDER_CONFLICT_MESSAGE.format(position=position)}]{{.red}}"
-    return _marker(block_id, "order", md)
+    return _marker(
+        block_id, "order", md, **{CONFLICT_AFTER_ATTR: incoming_prev or ""}
+    )
 
 
 def content_conflict_type(entry: dict[str, Any]) -> str | None:
@@ -143,31 +197,46 @@ def build_content_conflict_blocks(
 
 def build_order_conflict_blocks(
     order_conflicts: list[dict[str, object]],
+    blocks_by_id: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Build marker blocks for all order conflicts of a merge.
 
     :param order_conflicts: Conflicts from merge_block_order.
+    :param blocks_by_id: Merged blocks by ID, used to describe the ZIP position.
     :return: Marker blocks.
     """
-    return [
-        build_order_conflict_block(
-            str(c["id"]),
-            str(c["incoming_prev"]) if c.get("incoming_prev") else None,
+    blocks_by_id = blocks_by_id or {}
+    markers = []
+    for c in order_conflicts:
+        prev = str(c["incoming_prev"]) if c.get("incoming_prev") else None
+        markers.append(
+            build_order_conflict_block(
+                str(c["id"]), prev, blocks_by_id.get(prev) if prev else None
+            )
         )
-        for c in order_conflicts
-    ]
+    return markers
 
 
 def _marker_key(block: dict[str, Any]) -> tuple[str, str, str] | None:
-    """Return (block ID, conflict type, Markdown) of a marker block, else None."""
+    """Return the identity of a marker block, or None if it is not a marker.
+
+    Order markers are identified by the block and its ZIP predecessor, so a
+    changed description of the predecessor does not create a new marker.
+    Content markers are identified by their text, which shows the ZIP version.
+
+    :param block: Block dictionary.
+    :return: Tuple of (block ID, conflict type, predecessor ID or Markdown).
+    """
     attrs = block.get("attrs")
     if not isinstance(attrs, dict) or not attrs.get(CONFLICT_ATTR):
         return None
-    return (
-        str(attrs[CONFLICT_ATTR]),
-        str(attrs.get(CONFLICT_TYPE_ATTR) or ""),
-        str(block.get("md") or "").strip(),
+    conflict_type = str(attrs.get(CONFLICT_TYPE_ATTR) or "")
+    detail = (
+        str(attrs.get(CONFLICT_AFTER_ATTR) or "")
+        if conflict_type == "order"
+        else str(block.get("md") or "").strip()
     )
+    return str(attrs[CONFLICT_ATTR]), conflict_type, detail
 
 
 def insert_conflict_markers(

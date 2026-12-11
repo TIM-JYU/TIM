@@ -8,11 +8,16 @@ from timApp.document.block_merge import (
     MergeContext,
     MergeResult,
     _imp,
+    summarize_merge,
 )
 from timApp.document.block_order_compare import merge_block_order
 from timApp.document.block_merge_warnings import (
+    CONFLICT_AFTER_ATTR,
     CONFLICT_ATTR,
     CONFLICT_TYPE_ATTR,
+    SNIPPET_LENGTH,
+    build_order_conflict_block,
+    describe_block,
 )
 
 
@@ -203,15 +208,54 @@ class TestMergeBlockOrder(unittest.TestCase):
         self.assertEqual(["c", "a", "b"], res.ordered_ids)
         self.assertEqual([], res.conflicts)
 
-    def test_different_moves_on_both_sides_conflict(self) -> None:
-        """Report only the block moved by both sides, not its unmoved neighbours."""
+    def test_opposite_moves_of_same_block_conflict(self) -> None:
+        """TIM moves b to the beginning and the ZIP to the end: keep TIM, report b."""
+        res = merge_block_order(
+            ["a", "b", "c", "d"], ["b", "a", "c", "d"], ["a", "c", "d", "b"]
+        )
+        self.assertEqual(["b", "a", "c", "d"], res.ordered_ids)
+        self.assertEqual(
+            [{"type": "order", "id": "b", "incoming_prev": "d"}], res.conflicts
+        )
+
+    def test_opposite_moves_keep_other_zip_moves(self) -> None:
+        """Only the conflicting block keeps its TIM order; another ZIP move is applied."""
+        res = merge_block_order(
+            ["a", "b", "c", "d", "e"],
+            ["b", "a", "c", "d", "e"],  # TIM: b to the beginning
+            ["e", "a", "c", "d", "b"],  # ZIP: b to the end, e to the beginning
+        )
+        self.assertEqual(["b", "e", "a", "c", "d"], res.ordered_ids)
+        self.assertEqual(["b"], [c["id"] for c in res.conflicts])
+
+    def test_zip_move_further_than_tim_move_is_not_a_conflict(self) -> None:
+        """Both moved a forward, the ZIP further: both changes hold, no conflict."""
         res = merge_block_order(
             ["a", "b", "c", "d"], ["b", "c", "a", "d"], ["b", "c", "d", "a"]
         )
-        self.assertEqual(["b", "c", "a", "d"], res.ordered_ids)
-        self.assertEqual(
-            [{"type": "order", "id": "a", "incoming_prev": "d"}], res.conflicts
+        self.assertEqual(["b", "c", "d", "a"], res.ordered_ids)
+        self.assertEqual([], res.conflicts)
+
+    def test_moves_affecting_same_block_combine(self) -> None:
+        """TIM moves y before x and the ZIP moves z to the front: both hold."""
+        res = merge_block_order(["x", "y", "z"], ["y", "x", "z"], ["z", "x", "y"])
+        self.assertEqual(["z", "y", "x"], res.ordered_ids)
+        self.assertEqual([], res.conflicts)
+
+    def test_moves_of_different_blocks_far_apart_combine(self) -> None:
+        """TIM moves d to the front and the ZIP moves a to the end."""
+        res = merge_block_order(
+            ["a", "b", "c", "d"], ["d", "a", "b", "c"], ["b", "c", "d", "a"]
         )
+        self.assertEqual(["d", "b", "c", "a"], res.ordered_ids)
+        self.assertEqual([], res.conflicts)
+
+    def test_tim_only_blocks_follow_their_tim_neighbour(self) -> None:
+        """A TIM-only block (e.g. a marker) moves with the block before it."""
+        res = merge_block_order(
+            ["a", "b", "c"], ["a", "m", "b", "c"], ["b", "c", "a"]
+        )
+        self.assertEqual(["b", "c", "a", "m"], res.ordered_ids)
 
     def test_same_move_on_both_sides_is_not_a_conflict(self) -> None:
         """Accept a block moved to the same place on both sides."""
@@ -353,8 +397,8 @@ class TestBuildMergedBlocks(unittest.TestCase):
     def test_build_merged_blocks_with_order_conflict(self) -> None:
         """Keep TIM position and add one order marker when both sides moved a block."""
         base = [{"id": i, "md": i.upper()} for i in ("a", "b", "c", "d")]
-        tim = [{"id": i, "md": i.upper()} for i in ("b", "c", "a", "d")]
-        incoming = [{"id": i, "md": i.upper()} for i in ("b", "c", "d", "a")]
+        tim = [{"id": i, "md": i.upper()} for i in ("b", "a", "c", "d")]
+        incoming = [{"id": i, "md": i.upper()} for i in ("a", "c", "d", "b")]
         originals = [dict(b) for b in tim + incoming]
 
         final_blocks, warning_blocks, merge_result = build_merged_blocks(
@@ -364,17 +408,18 @@ class TestBuildMergedBlocks(unittest.TestCase):
         )
 
         self.assertEqual(
-            [{"type": "order", "id": "a", "incoming_prev": "d"}],
+            [{"type": "order", "id": "b", "incoming_prev": "d"}],
             merge_result.order_conflicts,
         )
         self.assertEqual(1, len(warning_blocks))
         marker = warning_blocks[0]
         self.assertEqual(
-            {CONFLICT_ATTR: "a", CONFLICT_TYPE_ATTR: "order"}, marker["attrs"]
+            {CONFLICT_ATTR: "b", CONFLICT_TYPE_ATTR: "order", CONFLICT_AFTER_ATTR: "d"},
+            marker["attrs"],
         )
         self.assertIn("(#d)", marker["md"])
         self.assertEqual(
-            ["b", "c", "a", marker["id"], "d"], [b["id"] for b in final_blocks]
+            ["b", marker["id"], "a", "c", "d"], [b["id"] for b in final_blocks]
         )
         self.assertEqual(originals, tim + incoming)
 
@@ -400,6 +445,82 @@ class TestBuildMergedBlocks(unittest.TestCase):
         assert result.block is not None
         self.assertEqual(result.block["attrs"]["bg"], "red")
         self.assertIn("b99", result.block["md"])
+
+
+class TestSummarizeMerge(unittest.TestCase):
+    """Unit tests for counting what a merge changed."""
+
+    def test_counts_changes_moves_and_conflicts(self) -> None:
+        base = [{"id": i, "md": i} for i in ("a", "b", "c", "d", "e")]
+        tim = [
+            {"id": "b", "md": "b"},  # TIM moves b to the beginning
+            {"id": "a", "md": "a"},
+            {"id": "c", "md": "c TIM"},
+            {"id": "d", "md": "d"},
+            {"id": "e", "md": "e"},
+        ]
+        incoming = [
+            {"id": "e", "md": "e ZIP"},  # changed and moved to the beginning
+            {"id": "a", "md": "a"},
+            {"id": "c", "md": "c ZIP"},  # content conflict
+            {"id": "b", "md": "b"},  # moved to the end: order conflict
+            {"id": "n", "md": "new"},
+        ]  # d deleted
+
+        _, _, merge_result = build_merged_blocks(base, tim, incoming)
+
+        self.assertEqual(
+            {"changed": 1, "added": 1, "deleted": 1, "moved": 1, "conflicts": 2},
+            summarize_merge(merge_result),
+        )
+
+
+class TestOrderMarkerDescription(unittest.TestCase):
+    """Unit tests for describing the ZIP position in order conflict markers."""
+
+    def test_text_block_first_line_is_quoted_and_escaped(self) -> None:
+        text = describe_block({"md": "\n## Otsikko *tähti* [x] $a$\nmore"}, "id1")
+        self.assertEqual(
+            "“Otsikko \\*tähti\\* \\[x\\] \\$a\\$”", text
+        )
+
+    def test_long_line_is_shortened(self) -> None:
+        text = describe_block({"md": "x" * 100}, "id1")
+        self.assertEqual("“" + "x" * (SNIPPET_LENGTH - 1) + "…”", text)
+
+    def test_plugin_is_described_by_plugin_and_task(self) -> None:
+        block = {"md": "stem: x", "attrs": {"plugin": "csPlugin", "taskId": "t1"}}
+        self.assertEqual("plugin csPlugin\\, task t1", describe_block(block, "p"))
+        block = {"md": "", "attrs": {"plugin": "csPlugin"}}
+        self.assertEqual("plugin csPlugin", describe_block(block, "p"))
+
+    def test_empty_or_unknown_block_uses_id(self) -> None:
+        self.assertEqual("abc", describe_block({"md": "  \n"}, "abc"))
+        self.assertEqual("abc", describe_block(None, "abc"))
+
+    def test_marker_describes_and_links_zip_predecessor(self) -> None:
+        marker = build_order_conflict_block("b", "d", {"id": "d", "md": "dd4"})
+        self.assertIn("after the block “dd4” ([go to block](#d))", marker["md"])
+        self.assertEqual("d", marker["attrs"][CONFLICT_AFTER_ATTR])
+        first = build_order_conflict_block("b", None)
+        self.assertIn("at the beginning of the document", first["md"])
+
+    def test_changed_predecessor_text_does_not_duplicate_marker(self) -> None:
+        """Order markers are matched by predecessor ID, not by their text."""
+        base = [{"id": i, "md": i.upper()} for i in ("a", "b", "c", "d")]
+        tim = [{"id": i, "md": i.upper()} for i in ("b", "a", "c", "d")]
+        incoming = [{"id": i, "md": i.upper()} for i in ("a", "c", "d", "b")]
+
+        first, markers, _ = build_merged_blocks(base, tim, incoming)
+        self.assertEqual(1, len(markers))
+        self.assertIn("“D”", markers[0]["md"])
+
+        changed_tim = [
+            dict(b, md="D changed in TIM") if b["id"] == "d" else b for b in first
+        ]
+        second, new_markers, _ = build_merged_blocks(base, changed_tim, incoming)
+        self.assertEqual([], new_markers)
+        self.assertEqual([b["id"] for b in first], [b["id"] for b in second])
 
 
 class TestContentConflictBlocks(unittest.TestCase):

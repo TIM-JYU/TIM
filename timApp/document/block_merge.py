@@ -399,7 +399,7 @@ def _build_candidate_order_lists(
 
     New TIM keeps the kept TIM blocks in their TIM order. Blocks that exist
     only in Incoming are left to New Incoming, so that order comparison
-    places them by their Incoming neighbours.
+    places them by their Incoming neighbors.
 
     :param entries: Merged block entries produced by MERGE_TABLE handling.
     :param tim_order: Block IDs in TIM order.
@@ -559,6 +559,26 @@ def build_merged_blocks(
     _, incoming_by_id = _build_id_index_map(incoming_blocks)
     markers = build_content_conflict_blocks(
         merge_result.entries, incoming_by_id
-    ) + build_order_conflict_blocks(merge_result.order_conflicts)
+    ) + build_order_conflict_blocks(merge_result.order_conflicts, chosen)
     final_blocks, new_markers = insert_conflict_markers(ordered_blocks, markers)
     return final_blocks, new_markers, merge_result
+
+
+def summarize_merge(merge_result: BlockMergeResult) -> dict[str, int]:
+    """Count what a merge changed in TIM, for reporting to the user.
+
+    :param merge_result: Result of merge_blocks.
+    :return: Counts of blocks changed, added and deleted by Incoming, blocks
+        moved to their Incoming position, and content and order conflicts.
+    """
+    actions = [(e.get("action"), tuple(e.get("triple") or ())) for e in merge_result.entries]
+    return {
+        "changed": sum(
+            1 for a, t in actions if a == "apply_incoming" and t == (1, 1, 2)
+        ),
+        "added": sum(1 for a, t in actions if a == "apply_incoming" and t == (0, 0, 2)),
+        "deleted": sum(1 for a, _ in actions if a == "delete_from_tim"),
+        "moved": sum(1 for a in merge_result.accepted if a.get("type") == "incoming_move"),
+        "conflicts": len(merge_result.content_conflicts)
+        + len(merge_result.order_conflicts),
+    }

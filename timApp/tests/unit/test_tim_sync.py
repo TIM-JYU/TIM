@@ -253,6 +253,19 @@ class TimSyncTest(unittest.TestCase):
         self.assertIn("sub/doc: https://tim.example/view/kurssi/sub/doc", output)
         self.assertIn("run pull", output)
 
+    def test_print_push_result_merge_summary(self):
+        output = self._push_output(
+            {
+                "updated_documents": ["a", "b"],
+                "summary": {
+                    "b": {"changed": 0, "added": 0, "deleted": 0, "moved": 0, "conflicts": 0},
+                    "a": {"changed": 1, "added": 2, "deleted": 0, "moved": 1, "conflicts": 1},
+                },
+            }
+        )
+        self.assertIn("  a: 1 changed, 2 added, 1 moved, 1 conflict\n", output)
+        self.assertNotIn("  b:", output)
+
     def test_print_push_result_non_json(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
