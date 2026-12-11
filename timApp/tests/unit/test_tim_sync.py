@@ -1,3 +1,4 @@
+import contextlib
 import io
 import json
 import tempfile
@@ -84,3 +85,47 @@ class TimSyncTest(unittest.TestCase):
         self.assertIn(b'name="folder"\r\n\r\nkurssi\r\n', body)
         self.assertIn(b'filename="transfer.zip"', body)
         self.assertIn(b"PK\x03\x04", body)
+
+    def _push_output(self, data, config=None) -> str:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            tim_sync.print_push_result(json.dumps(data).encode("utf-8"), config)
+        return out.getvalue()
+
+    def test_print_push_result_counts_and_issues(self):
+        output = self._push_output(
+            {
+                "imported": ["a", "b", "c", "sub/"],
+                "created_documents": ["a"],
+                "updated_documents": ["b", "c"],
+                "unchanged_documents": ["d"],
+                "created_folders": ["sub"],
+                "skipped": [{"path": "x", "reason": "Missing edit access."}],
+                "partial": [{"path": "c", "reason": "ZIP is older.", "url": "/view/c"}],
+                "rights_issues": [{"path": "a", "reason": "Group not found: g"}],
+                "marked": [],
+            }
+        )
+        self.assertIn(
+            "Push completed: 2 updated, 1 created, 1 unchanged, "
+            "1 folders created, 1 skipped.",
+            output,
+        )
+        self.assertIn("Skipped: x: Missing edit access.", output)
+        self.assertIn("Partial: c: ZIP is older.", output)
+        self.assertIn("Rights: a: Group not found: g", output)
+        self.assertNotIn("TODO", output)
+
+    def test_print_push_result_marked_documents_and_pull_hint(self):
+        output = self._push_output(
+            {"updated_documents": ["sub/doc"], "marked": ["sub/doc"]},
+            {"url": "https://tim.example", "folder": "kurssi", "username": "u"},
+        )
+        self.assertIn("sub/doc: https://tim.example/view/kurssi/sub/doc", output)
+        self.assertIn("run pull", output)
+
+    def test_print_push_result_non_json(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            tim_sync.print_push_result(b"not json")
+        self.assertEqual("Push succeeded.\n", out.getvalue())

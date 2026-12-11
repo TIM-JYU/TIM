@@ -440,26 +440,67 @@ def extract_pull_zip(root: Path, zip_bytes: bytes) -> int:
     return count
 
 
-def print_push_result(raw: bytes) -> None:
+def _result_list(data: dict[str, Any], key: str) -> list[Any]:
+    """Return a list field of a push response, or an empty list if it is missing."""
+    value = data.get(key)
+    return value if isinstance(value, list) else []
+
+
+def _issue_text(item: Any) -> str:
+    """Format a {path, reason} item of a push response."""
+    if isinstance(item, dict):
+        return f"{item.get('path', '?')}: {item.get('reason', '')}"
+    return str(item)
+
+
+def print_push_result(raw: bytes, config: dict[str, str] | None = None) -> None:
     """Print a concise summary of a ZIP push response.
 
+    Lists skipped and partially imported items, rights that could not be
+    restored, and documents that got red TODO blocks for conflicts or
+    missing blocks.
+
     :param raw: JSON response bytes from TIM.
+    :param config: Sync configuration used to build document links, if given.
     """
     try:
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         print("Push succeeded.")
         return
-    created = len(data.get("created", []))
-    updated = len(data.get("updated", []))
-    unchanged = len(data.get("unchanged", []))
-    skipped = len(data.get("skipped", []))
+    if not isinstance(data, dict):
+        print("Push succeeded.")
+        return
+    created = len(_result_list(data, "created_documents"))
+    updated = len(_result_list(data, "updated_documents"))
+    unchanged = len(_result_list(data, "unchanged_documents"))
+    folders = len(_result_list(data, "created_folders"))
+    skipped = _result_list(data, "skipped")
     print(
         f"Push completed: {updated} updated, {created} created, "
-        f"{unchanged} unchanged, {skipped} skipped."
+        f"{unchanged} unchanged, {folders} folders created, {len(skipped)} skipped."
     )
-    for item in data.get("warnings", []) + data.get("skipped", []):
-        print(f"  Warning: {item}")
+    for label, key in (
+        ("Skipped", "skipped"),
+        ("Partial", "partial"),
+        ("Rights", "rights_issues"),
+    ):
+        for item in _result_list(data, key):
+            print(f"  {label}: {_issue_text(item)}")
+
+    marked = _result_list(data, "marked")
+    if not marked:
+        return
+    print("Red TODO blocks (conflicts or missing blocks) were added or remain in:")
+    for path in marked:
+        if config and config.get("url") and config.get("folder"):
+            print(f"  {path}: {config['url']}/view/{config['folder']}/{path}")
+        else:
+            print(f"  {path}")
+    print(
+        "Resolve the TODO blocks in TIM, then run pull before editing these "
+        "documents locally. Otherwise the same conflicts appear on the next push."
+    )
 
 
 def do_push(root: Path, config: dict[str, str], key: str, pin: str) -> None:
@@ -486,7 +527,7 @@ def do_push(root: Path, config: dict[str, str], key: str, pin: str) -> None:
         raise SystemExit(
             f"Push failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
         )
-    print_push_result(body)
+    print_push_result(body, config)
 
 
 def do_pull(root: Path, config: dict[str, str], key: str, pin: str) -> None:
