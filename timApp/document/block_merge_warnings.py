@@ -1,82 +1,120 @@
-"""Visible warning blocks for conflicts found while merging ZIP content into TIM."""
-
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from timApp.document.documentwriter import DocumentWriter
-from timApp.document.randutils import random_id
+if TYPE_CHECKING:
+    from timApp.document.block_merge import BlockMergeResult
 
-CONFLICT_ATTR = "zip_conflict"
-CONFLICT_TYPE_ATTR = "zip_conflict_type"
-
-_BACKTICKS_RE = re.compile(r"`+")
-
-_MESSAGES = {
-    "content": (
-        "TODO: Conflict: this block was changed both in TIM and in the ZIP. "
-        "The block above is the TIM version and the ZIP version is shown below. "
-        "Combine the changes and delete this block."
-    ),
-    "deleted_in_tim": (
-        "TODO: Conflict: the block above was deleted in TIM but changed in the ZIP, "
-        "so the ZIP version was restored. Delete it and this block if the removal "
-        "was intended."
-    ),
-    "deleted_in_zip": (
-        "TODO: Conflict: the block above was deleted in the ZIP but changed in TIM, "
-        "so the TIM version was kept. Delete it and this block if the removal "
-        "was intended."
-    ),
-    "order": (
-        "TODO: Conflict: the block above was moved both in TIM and in the ZIP. "
-        "The TIM position was kept; in the ZIP it was {position}. Move the block "
-        "if needed and delete this block."
-    ),
-}
+_ANCHOR_RE = re.compile(r"(?:^|[\s{])#([A-Za-z0-9_-]+)")
 
 
-def _fence(text: str) -> str:
-    """Wrap text in a code fence longer than any backtick run inside it."""
-    longest = max((len(m) for m in _BACKTICKS_RE.findall(text)), default=0)
-    ticks = "`" * max(3, longest + 1)
-    return f"{ticks}\n{text}\n{ticks}"
+def _to_str_id(value: Any) -> str:
+    """Convert a block identifier value into a clean string or empty string."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value
+    return str(value)
 
 
-def block_source(block: dict[str, Any]) -> str:
-    """Return a block as TIM Markdown including its attributes."""
-    return DocumentWriter([block]).get_text().strip("\n")  # type: ignore[no-untyped-call]
+def ensure_block_anchor(block_markdown: str, block_id: str) -> tuple[str, str]:
+    """Ensure a block header contains a #name anchor and return (Markdown, anchor).
 
-
-def build_conflict_block(
-    conflict_type: str,
-    block_id: str,
-    incoming: dict[str, Any] | None = None,
-    position: str = "",
-) -> dict[str, Any]:
-    """Build a red TODO block describing a merge conflict of one block.
-
-    :param conflict_type: One of content, deleted_in_tim, deleted_in_zip or order.
-    :param block_id: ID of the block the conflict concerns.
-    :param incoming: Incoming block shown to the user for content conflicts.
-    :param position: Description of the block's position in the ZIP for order conflicts.
-    :return: Block dictionary with a new ID and conflict marker attributes.
+    :param block_markdown: Markdown text of the block, including any header attributes.
+    :param block_id: Identifier of the block used when generating fallback anchor ``block<id>``.
+    :return: Tuple of updated block Markdown and the resolved anchor name without '#'.
     """
-    message = _MESSAGES[conflict_type].format(position=position)
-    md = f"[{message}]{{.red}}"
-    if incoming is not None:
-        md += "\n\n" + _fence(block_source(incoming))
+    lines = block_markdown.splitlines()
+    if not lines:
+        return block_markdown, f"block{block_id}"
+
+    header = lines[0]
+    match = _ANCHOR_RE.search(header)
+    if match:
+        return block_markdown, match.group(1)
+
+    anchor = f"block{block_id}"
+    if "{" in header and "}" in header:
+        lines[0] = header.replace("{", f"{{#{anchor} ", 1)
+    else:
+        lines[0] = f"{header} {{#{anchor}}}"
+
+    return "\n".join(lines), anchor
+
+
+def build_red_warning_block(
+    conflict: dict[str, Any],
+    target_anchor: str,
+) -> dict[str, Any]:
+    """Build a non-destructive red TIM warning block for an order conflict.
+
+    :param conflict: Conflict dictionary from order comparison describing the loser and winner.
+    :param target_anchor: Anchor name (without leading '#') pointing to the winning block.
+    :return: Block dictionary representing the red warning block in TIM.
+    """
+    loser_id = str(conflict.get("loser_id") or conflict.get("tim_id") or "")
+    winner_id = str(conflict.get("winner_id") or conflict.get("incoming_id") or "")
+    warning_id = f"warn_{loser_id}_{winner_id}".strip("_") or "warn_order_conflict"
+
+    md = (
+        f"Lohkon järjestys muuttui päivityksessä: lohko on siirretty kohtaan "
+        f"[#{target_anchor}](#{target_anchor}). Tarkista kohta ja poista tämä punainen "
+        f"huomiolohko, kun tarkistus on valmis."
+    )
+
     return {
-        "id": random_id(),
+        "id": warning_id,
         "md": md,
-        "attrs": {CONFLICT_ATTR: block_id, CONFLICT_TYPE_ATTR: conflict_type},
+        "attrs": {
+            "bg": "red",
+            "conflict_type": "order",
+            "loser_id": loser_id,
+            "winner_id": winner_id,
+            "target_anchor": target_anchor,
+        },
     }
 
 
-def conflict_key(block: dict[str, Any]) -> tuple[str, str] | None:
-    """Return (block ID, conflict type) if the block is a conflict marker."""
-    attrs = block.get("attrs")
-    if not isinstance(attrs, dict) or not attrs.get(CONFLICT_ATTR):
-        return None
-    return str(attrs[CONFLICT_ATTR]), str(attrs.get(CONFLICT_TYPE_ATTR) or "")
+def apply_order_conflict_warnings(
+    merge_result: BlockMergeResult,
+    blocks_by_id: dict[str, dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Ensure anchors on winning blocks and build red warning blocks for conflicts.
+
+    :param merge_result: Combined result containing ordered_ids and order_conflicts.
+    :param blocks_by_id: Mapping from block ID to block dictionary containing 'md'.
+    :return: Tuple of (ordered_blocks_with_anchors, warning_blocks).
+    """
+    warning_blocks: list[dict[str, Any]] = []
+    warnings_after_loser: dict[str, list[dict[str, Any]]] = {}
+
+    for conflict in merge_result.order_conflicts:
+        winner_id = _to_str_id(conflict.get("winner_id")) or _to_str_id(
+            conflict.get("incoming_id")
+        )
+        loser_id = _to_str_id(conflict.get("loser_id")) or _to_str_id(
+            conflict.get("tim_id")
+        )
+
+        anchor = f"block{winner_id}" if winner_id else "block"
+        winner_block = blocks_by_id.get(winner_id)
+        if winner_block is not None:
+            raw_md = str(winner_block.get("md") or "")
+            updated_md, anchor = ensure_block_anchor(raw_md, winner_id)
+            winner_block["md"] = updated_md
+
+        warning_block = build_red_warning_block(conflict, anchor)
+        warning_blocks.append(warning_block)
+        if loser_id:
+            warnings_after_loser.setdefault(loser_id, []).append(warning_block)
+
+    ordered_blocks: list[dict[str, Any]] = []
+    for block_id in merge_result.ordered_ids:
+        block = blocks_by_id.get(block_id)
+        if block is not None:
+            ordered_blocks.append(block)
+        if block_id in warnings_after_loser:
+            ordered_blocks.extend(warnings_after_loser[block_id])
+
+    return ordered_blocks, warning_blocks
