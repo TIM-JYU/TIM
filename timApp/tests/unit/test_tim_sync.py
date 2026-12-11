@@ -44,8 +44,9 @@ class TimSyncTest(unittest.TestCase):
                 zf.writestr("doc.md", "new-with-id")
                 zf.writestr("tim_sync.py", "overwrite-attempt")
 
-            count = tim_sync.extract_pull_zip(root, buf.getvalue())
+            count, backed_up = tim_sync.extract_pull_zip(root, buf.getvalue())
             self.assertEqual(count, 1)
+            self.assertEqual([], backed_up)
             self.assertEqual(
                 (root / "doc.md").read_text(encoding="utf-8"), "new-with-id"
             )
@@ -83,9 +84,12 @@ class TimSyncTest(unittest.TestCase):
                     ),
                 )
 
-            count = tim_sync.extract_pull_zip(root, buf.getvalue(), {"sub/doc"})
+            count, backed_up = tim_sync.extract_pull_zip(
+                root, buf.getvalue(), {"sub/doc"}
+            )
 
             self.assertEqual(2, count)  # other + metadata
+            self.assertEqual([], backed_up)
             self.assertEqual(
                 "local edit", (root / "sub" / "doc").read_text(encoding="utf-8")
             )
@@ -116,8 +120,47 @@ class TimSyncTest(unittest.TestCase):
                 "marked": ["c"],
             }
         ).encode("utf-8")
-        self.assertEqual({"a", "b"}, tim_sync.not_fully_pushed_paths(raw))
-        self.assertEqual(set(), tim_sync.not_fully_pushed_paths(b"not json"))
+        self.assertEqual(({"a"}, {"b"}), tim_sync.not_fully_pushed_paths(raw))
+        self.assertEqual((set(), set()), tim_sync.not_fully_pushed_paths(b"[]"))
+        self.assertEqual(
+            (set(), set()), tim_sync.not_fully_pushed_paths(b"not json")
+        )
+
+    def test_extract_pull_zip_backs_up_partially_pushed_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a").write_text("local edit", encoding="utf-8")
+            (root / "same").write_text("unchanged", encoding="utf-8")
+            (root / ".tim-metadata.json").write_text(
+                json.dumps({"version": 1, "items": [{"path": "a"}]}),
+                encoding="utf-8",
+            )
+            new_metadata = {
+                "version": 1,
+                "items": [{"path": "a", "doc_id": 1, "exported_at": "new"}],
+            }
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("a", "tim version")
+                zf.writestr("same", "unchanged")
+                zf.writestr(".tim-metadata.json", json.dumps(new_metadata))
+
+            count, backed_up = tim_sync.extract_pull_zip(
+                root, buf.getvalue(), backup={"a", "same"}
+            )
+
+            self.assertEqual(3, count)
+            self.assertEqual(["a"], backed_up)
+            self.assertEqual("tim version", (root / "a").read_text(encoding="utf-8"))
+            self.assertEqual(
+                "local edit",
+                (root / ".tim-local" / "a").read_text(encoding="utf-8"),
+            )
+            self.assertFalse((root / ".tim-local" / "same").exists())
+            metadata = json.loads(
+                (root / ".tim-metadata.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(new_metadata, metadata)
 
     def test_get_source_config_reads_metadata(self):
         cfg = tim_sync.get_source_config(

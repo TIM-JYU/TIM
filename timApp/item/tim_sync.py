@@ -29,9 +29,11 @@ IGNORED_TOP_NAMES = {
     ".venv",
 }
 IGNORED_SUFFIXES = (".pyc", ".zip")
-# TIM versions of documents whose local changes a push did not fully import.
-# Hidden, so build_push_zip never sends them.
+# TIM versions of documents that a push skipped, and previous local versions
+# of documents that a push imported only partially. Hidden, so
+# build_push_zip never sends them.
 REMOTE_COPY_DIR = ".tim-remote"
+LOCAL_BACKUP_DIR = ".tim-local"
 
 
 def read_metadata(root: Path) -> dict[str, Any]:
@@ -452,19 +454,28 @@ def _merge_pulled_metadata(
 
 
 def extract_pull_zip(
-    root: Path, zip_bytes: bytes, protected: set[str] | None = None
-) -> int:
+    root: Path,
+    zip_bytes: bytes,
+    protected: set[str] | None = None,
+    backup: set[str] | None = None,
+) -> tuple[int, list[str]]:
     """Extract pulled TIM content into the working directory.
 
     Files of protected paths are not overwritten; their TIM version is
     written under REMOTE_COPY_DIR instead, and their metadata items are kept.
+    Files of backup paths are updated normally, but a differing local version
+    is first copied under LOCAL_BACKUP_DIR.
 
     :param root: Root directory of the local TIM folder.
     :param zip_bytes: Raw ZIP archive bytes received from TIM.
     :param protected: Relative document paths whose local files must be kept.
-    :return: Number of extracted files, not counting remote copies.
+    :param backup: Relative document paths whose local files are backed up.
+    :return: Number of extracted files (not counting remote copies) and the
+        paths that were backed up.
     """
     protected = protected or set()
+    backup = backup or set()
+    backed_up: list[str] = []
     count = 0
     resolved_root = root.resolve()
     with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
@@ -483,13 +494,20 @@ def extract_pull_zip(
                 data = _merge_pulled_metadata(root, data, protected)
             elif name in protected:
                 target = root / REMOTE_COPY_DIR / name
+            elif name in backup and target.is_file():
+                local = target.read_bytes()
+                if local != data:
+                    copy = root / LOCAL_BACKUP_DIR / name
+                    copy.parent.mkdir(parents=True, exist_ok=True)
+                    copy.write_bytes(local)
+                    backed_up.append(name)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
             ts = datetime(*info.date_time).timestamp()
             os.utime(target, (ts, ts))
             if name not in protected:
                 count += 1
-    return count
+    return count, backed_up
 
 
 def _result_list(data: dict[str, Any], key: str) -> list[Any]:
@@ -555,37 +573,45 @@ def print_push_result(raw: bytes, config: dict[str, str] | None = None) -> None:
     )
 
 
-def not_fully_pushed_paths(raw: bytes) -> set[str]:
-    """Return paths that a push skipped or imported only partially.
+def not_fully_pushed_paths(raw: bytes) -> tuple[set[str], set[str]]:
+    """Return paths that a push skipped and paths it imported only partially.
 
-    Their local files contain changes that are not in TIM, so a following
-    pull must not overwrite them.
+    Skipped files contain local changes that are not in TIM at all, so a
+    following pull must keep them. Partially imported files got their new
+    blocks into TIM; a pull may update them, but their local version is
+    backed up first.
 
     :param raw: JSON response bytes from a push.
-    :return: Relative paths from the skipped and partial lists.
+    :return: Tuple of (skipped paths, partially imported paths).
     """
     try:
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
-        return set()
+        return set(), set()
     if not isinstance(data, dict):
-        return set()
-    return {
-        item["path"]
-        for key in ("skipped", "partial")
-        for item in _result_list(data, key)
-        if isinstance(item, dict) and isinstance(item.get("path"), str)
-    }
+        return set(), set()
+
+    def paths(key: str) -> set[str]:
+        return {
+            item["path"]
+            for item in _result_list(data, key)
+            if isinstance(item, dict) and isinstance(item.get("path"), str)
+        }
+
+    skipped = paths("skipped")
+    return skipped, paths("partial") - skipped
 
 
-def do_push(root: Path, config: dict[str, str], key: str, pin: str) -> set[str]:
+def do_push(
+    root: Path, config: dict[str, str], key: str, pin: str
+) -> tuple[set[str], set[str]]:
     """Package and push the local folder to TIM.
 
     :param root: Root directory of the extracted TIM folder.
     :param config: Sync configuration dictionary.
     :param key: Personal API key.
     :param pin: Key PIN.
-    :return: Paths whose local changes were not fully imported.
+    :return: Tuple of (skipped paths, partially imported paths).
     """
     archive = build_push_zip(root)
     status, body = post_multipart(
@@ -613,6 +639,7 @@ def do_pull(
     key: str,
     pin: str,
     protected: set[str] | None = None,
+    backup: set[str] | None = None,
 ) -> None:
     """Pull the latest folder ZIP from TIM and extract it locally.
 
@@ -620,7 +647,8 @@ def do_pull(
     :param config: Sync configuration dictionary.
     :param key: Personal API key.
     :param pin: Key PIN.
-    :param protected: Paths whose local files are kept, e.g. not fully pushed ones.
+    :param protected: Paths whose local files are kept (skipped by the push).
+    :param backup: Paths whose local files are backed up before updating.
     """
     status, body = post_multipart(
         config["url"],
@@ -636,14 +664,21 @@ def do_pull(
         raise SystemExit(
             f"Pull failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
         )
-    count = extract_pull_zip(root, body, protected)
+    count, backed_up = extract_pull_zip(root, body, protected, backup)
     print(f"Pull completed: {count} files updated.")
     if protected:
         print(
-            "Kept local files that were not fully pushed; "
+            "Kept local files that the push skipped; "
             f"their TIM versions are in {REMOTE_COPY_DIR}/:"
         )
         for path in sorted(protected):
+            print(f"  {path}")
+    if backed_up:
+        print(
+            "Updated partially pushed files from TIM; "
+            f"the previous local versions are in {LOCAL_BACKUP_DIR}/:"
+        )
+        for path in backed_up:
             print(f"  {path}")
 
 
@@ -786,8 +821,8 @@ def main() -> None:
         elif args.push:
             do_push(root, config, key, pin)
         else:
-            protected = do_push(root, config, key, pin)
-            do_pull(root, config, key, pin, protected)
+            skipped, partial = do_push(root, config, key, pin)
+            do_pull(root, config, key, pin, skipped, partial)
     except KeyboardInterrupt as exc:
         raise SystemExit("\nCancelled.") from exc
 
