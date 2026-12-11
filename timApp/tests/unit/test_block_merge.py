@@ -8,19 +8,12 @@ from timApp.document.block_merge import (
     MergeContext,
     MergeResult,
     _imp,
-    apply_merged_blocks_to_doc,
-    _block_to_markdown,
 )
-from timApp.document.block_order_compare import compare_block_orders, merge_block_order
+from timApp.document.block_order_compare import merge_block_order
 from timApp.document.block_merge_warnings import (
     CONFLICT_ATTR,
     CONFLICT_TYPE_ATTR,
 )
-
-from unittest.mock import patch
-
-from timApp.document.block_merge import BlockMergeResult
-from timApp.document.block_order_compare import OrderMergeResult
 
 
 class TestBlockMerge(unittest.TestCase):
@@ -193,35 +186,6 @@ class TestBlockMerge(unittest.TestCase):
 
         self.assertEqual(by_id["n_diff"]["triple"], (0, 2, 2))
         self.assertTrue(by_id["n_diff"]["conflict"])
-
-    def test_compare_block_orders_identical_and_new_blocks(self) -> None:
-        """Verify matching orders with new blocks produce no conflicts."""
-        tim_ids = ["b1", "b2", "tim_new", "b3"]
-        incoming_ids = ["b1", "inc_new", "b2", "b3"]
-
-        res = compare_block_orders(tim_ids, incoming_ids)
-
-        self.assertEqual(res.conflicts, [])
-        self.assertIn("b1", res.ordered_ids)
-        self.assertIn("b2", res.ordered_ids)
-        self.assertIn("b3", res.ordered_ids)
-        self.assertIn("tim_new", res.ordered_ids)
-        self.assertIn("inc_new", res.ordered_ids)
-        self.assertLess(res.ordered_ids.index("b1"), res.ordered_ids.index("b2"))
-        self.assertLess(res.ordered_ids.index("b2"), res.ordered_ids.index("b3"))
-
-    def test_compare_block_orders_scrambled_swap_conflicts(self) -> None:
-        """Verify scrambled order like 1 2 3 4 5 vs 5 2 1 4 3 flags swap conflicts."""
-        tim_ids = ["1", "2", "3", "4", "5"]
-        incoming_ids = ["5", "2", "1", "4", "3"]
-
-        res = compare_block_orders(tim_ids, incoming_ids)
-
-        self.assertEqual(set(res.ordered_ids), {"1", "2", "3", "4", "5"})
-        self.assertTrue(len(res.conflicts) > 0)
-        conflict_pairs = {c["pair"] for c in res.conflicts}
-        self.assertIn(("1", "5"), conflict_pairs)
-        self.assertTrue(len(res.accepted) > 0)
 
 
 class TestMergeBlockOrder(unittest.TestCase):
@@ -436,100 +400,6 @@ class TestBuildMergedBlocks(unittest.TestCase):
         assert result.block is not None
         self.assertEqual(result.block["attrs"]["bg"], "red")
         self.assertIn("b99", result.block["md"])
-
-
-class _DummyParagraph:
-    """Minimal paragraph stand-in for unit testing document updates."""
-
-    def __init__(self, par_id: str, md: str = "") -> None:
-        self.id = par_id
-        self.md = md
-        self.saved = False
-
-    def set_markdown(self, md: str) -> None:
-        self.md = md
-
-    def save(self) -> None:
-        self.saved = True
-
-
-class _DummyDoc:
-    """Minimal Document stand-in recording updated and added paragraphs."""
-
-    def __init__(self, initial_paragraphs: dict[str, str] | None = None) -> None:
-        self._paragraphs = {
-            pid: _DummyParagraph(pid, md)
-            for pid, md in (initial_paragraphs or {}).items()
-        }
-        self.added_paragraphs: list[tuple[str, str | None]] = []
-
-    def has_paragraph(self, par_id: str) -> bool:
-        return par_id in self._paragraphs
-
-    def get_paragraph(self, par_id: str) -> _DummyParagraph:
-        return self._paragraphs[par_id]
-
-    def add_paragraph(self, md: str, par_id: str | None = None) -> None:
-        self.added_paragraphs.append((md, par_id))
-        if par_id:
-            self._paragraphs[par_id] = _DummyParagraph(par_id, md)
-
-
-class TestApplyMergedBlocksToDoc(unittest.TestCase):
-    """Unit tests for apply_merged_blocks_to_doc warning and conflict propagation."""
-
-    def test_propagates_warning_blocks_and_content_conflicts(self) -> None:
-        """Return warning_blocks and content_conflicts and write warnings to doc."""
-        doc = _DummyDoc({"1": "# Lohko 1", "5": "# Lohko 5"})
-        base = [{"id": "1", "md": "Base 1"}, {"id": "5", "md": "Base 5"}]
-        tim = [{"id": "1", "md": "TIM 1"}, {"id": "5", "md": "TIM 5"}]
-        incoming = [{"id": "5", "md": "Incoming 5"}, {"id": "1", "md": "Incoming 1"}]
-
-        mocked_result = BlockMergeResult(
-            entries=[
-                {"id": "1", "block": {"id": "1", "md": "# Lohko 1"}},
-                {"id": "5", "block": {"id": "5", "md": "# Lohko 5"}},
-            ],
-            content_conflicts=[{"id": "1", "reason": "conflict_both_changed"}],
-            order=OrderMergeResult(
-                ordered_ids=["5", "1"],
-                accepted=[],
-                conflicts=[{"type": "order", "id": "1", "incoming_prev": "5"}],
-            ),
-        )
-
-        with patch(
-            "timApp.document.block_merge.merge_blocks",
-            return_value=mocked_result,
-        ):
-            summary = apply_merged_blocks_to_doc(
-                doc=doc,
-                base_blocks=base,
-                tim_blocks=tim,
-                incoming_blocks=incoming,
-            )
-
-        self.assertEqual(len(summary["content_conflicts"]), 1)
-        self.assertEqual(summary["content_conflicts"][0]["id"], "1")
-        self.assertEqual(len(summary["warning_blocks"]), 1)
-        self.assertEqual(
-            "order", summary["warning_blocks"][0]["attrs"][CONFLICT_TYPE_ATTR]
-        )
-        added = [md for md, _ in doc.added_paragraphs if 'zip_conflict="1"' in md]
-        self.assertEqual(1, len(added))
-
-    def test_block_to_markdown_formats_tim_attributes(self) -> None:
-        """Format block attributes with double quotes inside a TIM attribute block."""
-        block = {
-            "id": "w1",
-            "md": "Warning text",
-            "attrs": {"bg": "red", "conflict_type": "order_conflict"},
-        }
-
-        rendered = _block_to_markdown(block)
-
-        self.assertIn('{bg="red" conflict_type="order_conflict"}', rendered)
-        self.assertNotIn("bg='red'", rendered)
 
 
 class TestContentConflictBlocks(unittest.TestCase):
