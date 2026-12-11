@@ -1,4 +1,20 @@
 from dataclasses import dataclass
+from typing import TypedDict
+
+
+class OrderPlacement(TypedDict):
+    """A block placed by the order merge: type is incoming_move or incoming_only_placed."""
+
+    type: str
+    id: str
+
+
+class OrderConflict(TypedDict):
+    """A block moved differently in TIM and Incoming; its TIM position was kept."""
+
+    type: str
+    id: str
+    incoming_prev: str | None
 
 
 @dataclass
@@ -6,8 +22,8 @@ class OrderMergeResult:
     """Result of comparing block orders between updated TIM and Incoming lists."""
 
     ordered_ids: list[str]
-    accepted: list[dict[str, object]]
-    conflicts: list[dict[str, object]]
+    accepted: list[OrderPlacement]
+    conflicts: list[OrderConflict]
 
 
 def _lcs_ids(seq_a: list[str], seq_b: list[str]) -> set[str]:
@@ -71,7 +87,7 @@ def _insert_after_neighbour(
 def _classify_pairs(
     base_ids: list[str], common: list[str], incoming_ids: list[str]
 ) -> tuple[list[set[int]], list[set[int]], set[int]]:
-    """Find, for blocks in both TIM and Incoming, which side changed each pair's order.
+    """Find which side changed the order of each pair of blocks in both TIM and Incoming.
 
     :param base_ids: Block IDs in Base order.
     :param common: Blocks found in both TIM and Incoming, in TIM order.
@@ -107,14 +123,15 @@ def _classify_pairs(
 def _order_from_pairs(
     common: list[str], zip_only: list[set[int]], forced: set[int]
 ) -> list[str] | None:
-    """Return the order that satisfies all pair orders, or None if they form a cycle.
+    """Return the order that satisfies the orders of all pairs, or None if there is a cycle.
 
-    A pair follows Incoming if only Incoming changed it and neither block is
-    forced; otherwise it follows TIM.
+    The order of two blocks is taken from Incoming if only Incoming changed
+    it and neither block is forced; otherwise it is taken from TIM.
 
     :param common: Blocks in TIM order.
-    :param zip_only: Pairs whose order only Incoming changed.
-    :param forced: Blocks whose pairs all follow TIM.
+    :param zip_only: For each block, the blocks whose order relative to it
+        only Incoming changed.
+    :param forced: Blocks that keep their TIM order relative to all others.
     :return: Merged order of common, or None.
     """
     n = len(common)
@@ -125,7 +142,7 @@ def _order_from_pairs(
                 wins[j] += 1
             else:
                 wins[i] += 1
-    # A complete set of pair orders is consistent exactly when the win counts
+    # The orders of all pairs are consistent exactly when the win counts
     # are all different; the order is then by decreasing win count.
     if sorted(wins) != list(range(n)):
         return None
@@ -137,15 +154,16 @@ def merge_block_order(
 ) -> OrderMergeResult:
     """Merge the block orders of TIM and Incoming using Base as the common ancestor.
 
-    For each pair of blocks found in both TIM and Incoming, the side that
-    changed the pair's order relative to Base wins; if neither or both changed
-    it, TIM and Incoming agree. If these pair orders are consistent, they
-    define the result and there are no conflicts.
+    For each two blocks found in both TIM and Incoming, the side that changed
+    their order relative to Base wins; if no side or both sides changed it,
+    TIM and Incoming agree. If these orders are consistent, they define the
+    result and there are no conflicts.
 
     If they contradict each other (for example TIM moved a block to the
-    beginning and Incoming moved it to the end), the block whose pairs were
-    changed by both sides keeps its TIM order and is reported as an order
-    conflict; this is repeated until the orders are consistent.
+    beginning and Incoming moved it to the end), a block whose order relative
+    to other blocks was changed by both sides keeps its TIM order and is
+    reported as an order conflict; this is repeated until the orders are
+    consistent.
 
     Blocks found only in TIM are placed after their nearest TIM predecessor,
     and blocks found only in Incoming after their nearest Incoming predecessor.
@@ -166,7 +184,9 @@ def merge_block_order(
     ordered = _order_from_pairs(common, zip_only, forced)
     while ordered is None:
         candidates = [
-            k for k in range(len(common)) if k not in forced and tim_only[k] and zip_only[k]
+            k
+            for k in range(len(common))
+            if k not in forced and tim_only[k] and zip_only[k]
         ]
         if not candidates:
             # Should not happen; fall back to the TIM order.
@@ -181,7 +201,7 @@ def merge_block_order(
         conflict_idx.add(k)
         ordered = _order_from_pairs(common, zip_only, forced)
 
-    conflicts: list[dict[str, object]] = [
+    conflicts: list[OrderConflict] = [
         {
             "type": "order",
             "id": common[k],
@@ -192,7 +212,7 @@ def merge_block_order(
     # Report the fewest blocks whose moves turn the TIM order into the result.
     # Which of equally long alternatives is reported is arbitrary.
     unmoved = _lcs_ids(common, ordered)
-    accepted: list[dict[str, object]] = [
+    accepted: list[OrderPlacement] = [
         {"type": "incoming_move", "id": bid} for bid in common if bid not in unmoved
     ]
 

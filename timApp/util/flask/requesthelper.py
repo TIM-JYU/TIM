@@ -42,8 +42,12 @@ def verify_json_params(
 ) -> list[Any]:
     """Gets the specified JSON parameters from the request.
 
+    :param args: Names of the parameters.
     :param default: The default value for the parameter if it is not found from the request.
     :param require: If True and the parameter is not found, the request is aborted.
+    :param error_msgs: Error messages for missing parameters, one for each name
+        in args; by default a generic message is used.
+    :return: Values of the parameters in the order of args.
     """
     warnings.warn(
         'Do not use this function in new code. Define a dataclass and use "use_model" decorator in route.',
@@ -60,7 +64,6 @@ def verify_json_params(
             val = default
         else:
             raise RouteException(err or f"Missing required parameter in request: {arg}")
-            return []
 
         result.append(val)
     return result
@@ -135,7 +138,8 @@ def get_consent_opt() -> Consent | None:
 
 def get_request_time() -> str | None:
     try:
-        return f"{time.monotonic() - g.request_start_time:.3g}s"
+        elapsed: float = time.monotonic() - g.request_start_time
+        return f"{elapsed:.3g}s"
     except AttributeError:
         return None
 

@@ -46,7 +46,9 @@ yaml_loader = CSafeLoader
 
 
 class YamlBlock:
-    def __init__(self, values: dict = None, merge_hints: YamlMergeInfo | None = None):
+    def __init__(
+        self, values: dict | None = None, merge_hints: YamlMergeInfo | None = None
+    ):
         self.values = values if values is not None else {}
         self.merge_hints = merge_hints
         self.settings_hash = ""
@@ -537,7 +539,7 @@ def __merge_helper(
                     if key in default_append_keys
                     else MergeStyle.Replace
                 )
-                if merge_info:
+                if merge_info is not None:
                     m = merge_info.get(key, m)
                 if m == MergeStyle.Replace:
                     a[key] = b[key]

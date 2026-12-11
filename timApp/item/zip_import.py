@@ -20,6 +20,7 @@ from timApp.auth.sessioninfo import get_current_user_object
 from timApp.auth.accesstype import AccessType
 from timApp.auth.auth_models import BlockAccess
 from timApp.document.docentry import DocEntry
+from timApp.document.docinfo import DocInfo
 from timApp.document.docparagraph import DocParagraph
 from timApp.document.documentparser import DocumentParser
 from timApp.document.documentwriter import DocumentWriter
@@ -143,12 +144,12 @@ def parse_zip_base_info(item: dict[str, Any]) -> None:
 
 
 def get_zip_base_blocks(
-    doc: DocEntry, meta: dict[str, Any]
+    doc: DocInfo, meta: dict[str, Any]
 ) -> list[dict[str, Any]] | None:
     """Return the Base blocks of a document as they were when the ZIP was exported.
 
     Base is used only when the metadata identifies this same document on this
-    same TIM instance. Otherwise the ZIP has no known common ancestor.
+    same TIM instance. Otherwise, the ZIP has no known common ancestor.
 
     :param doc: Existing target document.
     :param meta: Metadata item of the document from the ZIP.
@@ -558,8 +559,8 @@ def _delete_items_missing_from_zip(
     deleted: list[str] = []
     deleted_folders: list[str] = []
 
-    def inside_deleted(rel: str) -> bool:
-        return any(rel.startswith(f + "/") for f in deleted_folders)
+    def inside_deleted(item_path: str) -> bool:
+        return any(item_path.startswith(f + "/") for f in deleted_folders)
 
     for folder in sorted(
         Folder.get_all_in_path(root.path, recurse=True), key=lambda f: f.path

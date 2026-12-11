@@ -484,4 +484,5 @@ a: 1
         src2 = d.get_source_document()
         self.assertEqual({"x": 2, "source_document": 10}, s2.get_yaml_block())
         self.assertIsNone(src1)
+        assert src2 is not None
         self.assertEqual(10, src2.doc_id)

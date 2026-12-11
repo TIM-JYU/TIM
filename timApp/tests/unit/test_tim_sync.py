@@ -362,7 +362,7 @@ class TimSyncMainTest(unittest.TestCase):
         metadata = {"source": {"url": url, "folder": "f", "user": "u"}}
         out = io.StringIO()
         with (
-            mock.patch.object(tim_sync.sys, "argv", ["tim_sync.py", *args]),
+            mock.patch("sys.argv", ["tim_sync.py", *args]),
             mock.patch.object(tim_sync, "read_metadata", return_value=metadata),
             mock.patch.object(
                 tim_sync, "get_credentials", return_value=("k", "p")
@@ -456,7 +456,7 @@ class TimSyncMainTest(unittest.TestCase):
             }
         }
         with (
-            mock.patch.object(tim_sync.sys, "argv", ["tim_sync.py"]),
+            mock.patch("sys.argv", ["tim_sync.py"]),
             mock.patch.object(tim_sync, "read_metadata", return_value=metadata),
             mock.patch.object(tim_sync, "get_credentials", return_value=("k", "p")),
             mock.patch.object(

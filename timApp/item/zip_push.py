@@ -52,6 +52,7 @@ def folder_path(value: object) -> str:
     return path
 
 
+# noinspection DuplicatedCode
 @zip_push.post("/manage/zip-push/<int:folder_id>")
 def send_folder(folder_id: int) -> Response:
     """Export a managed local folder and push it to a remote TIM.
@@ -86,6 +87,7 @@ def send_folder(folder_id: int) -> Response:
     return json_response(result)
 
 
+# noinspection DuplicatedCode
 @zip_push.post("/manage/zip-push/<int:folder_id>/pull")
 def pull_folder(folder_id: int) -> Response:
     """Pull a remote folder ZIP and import it as the current local user.

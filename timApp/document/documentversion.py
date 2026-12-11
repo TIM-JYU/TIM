@@ -1,10 +1,11 @@
 from difflib import HtmlDiff
-from typing import Optional
 
 from timApp.document.docparagraph import DocParagraph
 from timApp.document.docsettings import DocSettings
 from timApp.document.document import Document
+from timApp.document.editing.documenteditresult import DocumentEditResult
 from timApp.document.preloadoption import PreloadOption
+from timApp.document.validationresult import DoValidation
 from timApp.document.version import Version
 
 
@@ -75,12 +76,12 @@ class DocumentVersion(Document):
         else:
             return DocParagraph.get_latest(self.doc_id, par_id)
 
-    def get_settings(self) -> DocSettings:
+    def get_settings(self, show_errors: bool = False) -> DocSettings:
         if self.settings is None:
-            self.settings = super().get_settings()
+            self.settings = super().get_settings(show_errors)
         return self.settings
 
-    def add_paragraph_obj(self, p: DocParagraph) -> DocParagraph:
+    def add_paragraph_obj(self, p: DocParagraph, update_meta=True) -> DocParagraph:
         raise Exception("Called DocumentVersion.add_paragraph_obj")
 
     def add_paragraph(
@@ -93,7 +94,7 @@ class DocumentVersion(Document):
     ) -> DocParagraph:
         raise Exception("Called DocumentVersion.add_ref_paragraph")
 
-    def delete_paragraph(self, par_id: str):
+    def delete_paragraph(self, par_id: str, par_index: int = -1) -> bool:
         assert False, "Called DocumentVersion.delete_paragraph"
 
     def insert_paragraph(
@@ -112,16 +113,22 @@ class DocumentVersion(Document):
         raise Exception("Called DocumentVersion.modify_paragraph")
 
     def update_section(
-        self, text: str, par_id_first: str, par_id_last: str, do_validate=True
-    ) -> tuple[str, str]:
+        self,
+        new_pars: list[DocParagraph],
+        par_id_first: str,
+        par_id_last: str,
+        do_validation: DoValidation = DoValidation.EXCEPTION,
+    ) -> tuple[str, str, DocumentEditResult]:
         raise Exception("Called DocumentVersion.update_section")
 
     def update(
-        self, text: str, original: str, strict_validation=True, do_validate=True
-    ):
+        self, text: str, original: str, strict_validation=True, regenerate_ids=False
+    ) -> tuple[str, str, DocumentEditResult]:
         raise Exception("Called DocumentVersion.update")
 
-    def modify_paragraph_obj(self, par_id: str, p: DocParagraph) -> DocParagraph:
+    def modify_paragraph_obj(
+        self, par_id: str, p: DocParagraph, force=False
+    ) -> DocParagraph:
         raise Exception("Called DocumentVersion.modify_paragraph_obj")
 
     def insert_paragraph_obj(

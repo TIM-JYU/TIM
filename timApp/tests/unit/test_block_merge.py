@@ -229,7 +229,7 @@ class TestMergeBlockOrder(unittest.TestCase):
         self.assertEqual(["b"], [c["id"] for c in res.conflicts])
 
     def test_zip_move_further_than_tim_move_is_not_a_conflict(self) -> None:
-        """Both moved a forward, the ZIP further: both changes hold, no conflict."""
+        """Both moved forward, the ZIP further: both changes hold, no conflict."""
         res = merge_block_order(
             ["a", "b", "c", "d"], ["b", "c", "a", "d"], ["b", "c", "d", "a"]
         )
@@ -243,7 +243,7 @@ class TestMergeBlockOrder(unittest.TestCase):
         self.assertEqual([], res.conflicts)
 
     def test_moves_of_different_blocks_far_apart_combine(self) -> None:
-        """TIM moves d to the front and the ZIP moves a to the end."""
+        """TIM moves "d" to the front and the ZIP moves "a" to the end."""
         res = merge_block_order(
             ["a", "b", "c", "d"], ["d", "a", "b", "c"], ["b", "c", "d", "a"]
         )
@@ -252,9 +252,7 @@ class TestMergeBlockOrder(unittest.TestCase):
 
     def test_tim_only_blocks_follow_their_tim_neighbour(self) -> None:
         """A TIM-only block (e.g. a marker) moves with the block before it."""
-        res = merge_block_order(
-            ["a", "b", "c"], ["a", "m", "b", "c"], ["b", "c", "a"]
-        )
+        res = merge_block_order(["a", "b", "c"], ["a", "m", "b", "c"], ["b", "c", "a"])
         self.assertEqual(["b", "c", "a", "m"], res.ordered_ids)
 
     def test_same_move_on_both_sides_is_not_a_conflict(self) -> None:
@@ -281,6 +279,7 @@ class TestMergeBlockOrder(unittest.TestCase):
         self.assertEqual([], res.conflicts)
 
 
+# noinspection DuplicatedCode
 class TestBuildMergedBlocks(unittest.TestCase):
     """Unit tests for build_merged_blocks with and without order conflicts."""
 
@@ -311,10 +310,7 @@ class TestBuildMergedBlocks(unittest.TestCase):
         self.assertEqual(1, len(warning_blocks))
         self.assertEqual(
             [("b1", "TIM 1"), warning_blocks[0], ("b2", "Base 2")],
-            [
-                b if b is warning_blocks[0] else (b["id"], b["md"])
-                for b in final_blocks
-            ],
+            [b if b is warning_blocks[0] else (b["id"], b["md"]) for b in final_blocks],
         )
         self.assertNotIn("has_content_conflict", final_blocks[0])
 
@@ -362,7 +358,7 @@ class TestBuildMergedBlocks(unittest.TestCase):
                 "A changed in ZIP",
                 "B changed in TIM",
                 "D",
-                "Added in ZIP without id",  # placed right after its ZIP neighbour D
+                "Added in ZIP without id",  # placed right after its ZIP neighbor D
                 "Added in TIM",
             ],
             mds,
@@ -371,7 +367,7 @@ class TestBuildMergedBlocks(unittest.TestCase):
         self.assertEqual(tim_copy, tim)
 
     def test_build_merged_blocks_keeps_tim_order_of_tim_only_blocks(self) -> None:
-        """Keep a block added in the middle of TIM in place and place ZIP additions by neighbours."""
+        """Keep a block added in the middle of TIM in place and place ZIP additions by neighbors."""
         base = [{"id": "a", "md": "A"}, {"id": "b", "md": "B"}, {"id": "c", "md": "C"}]
         tim = [
             {"id": "a", "md": "A"},
@@ -475,14 +471,13 @@ class TestSummarizeMerge(unittest.TestCase):
         )
 
 
+# noinspection DuplicatedCode
 class TestOrderMarkerDescription(unittest.TestCase):
     """Unit tests for describing the ZIP position in order conflict markers."""
 
     def test_text_block_first_line_is_quoted_and_escaped(self) -> None:
         text = describe_block({"md": "\n## Otsikko *tähti* [x] $a$\nmore"}, "id1")
-        self.assertEqual(
-            "“Otsikko \\*tähti\\* \\[x\\] \\$a\\$”", text
-        )
+        self.assertEqual("“Otsikko \\*tähti\\* \\[x\\] \\$a\\$”", text)
 
     def test_long_line_is_shortened(self) -> None:
         text = describe_block({"md": "x" * 100}, "id1")

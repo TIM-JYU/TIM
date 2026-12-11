@@ -119,14 +119,14 @@ class DocumentParser:
         :type doc_text: str
         """
         self._doc_text: str = doc_text
-        self._blocks: [dict] = []
+        self._blocks: list[dict] = []
         self._break_on_empty_line = False
         self._last_setting: DocumentParserOptions | None = None
         self.options: DocumentParserOptions = (
             options if options is not None else DocumentParserOptions()
         )
 
-    def get_blocks(self) -> [dict]:
+    def get_blocks(self) -> list[dict]:
         self._parse_document()
         return self._blocks
 
@@ -155,7 +155,7 @@ class DocumentParser:
         return True
 
     @staticmethod
-    def do_validate_structure(blocks: [dict]) -> ValidationResult:
+    def do_validate_structure(blocks: list[dict]) -> ValidationResult:
         found_ids = set()
         found_tasks = ErrorSet()
         found_areas = ErrorSet()

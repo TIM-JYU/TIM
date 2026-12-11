@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from enum import Enum
 from itertools import accumulate
 from typing import TYPE_CHECKING
@@ -28,7 +29,7 @@ class ItemVisibility(Enum):
     Represents the visibility level of an item.
     Visibility level is determined by view access,
     such that it always represents the least restrictive access level:
-    if both 'Anonymous users' and say a Haka group (= organisation) have view access,
+    if both 'Anonymous users' and say a Haka group (= organization) have view access,
     the visibility level would be 'PUBLIC' (corresponding to 'Anonymous users').
     """
 
@@ -43,6 +44,9 @@ class ItemVisibility(Enum):
 class ItemBase:
     """An item that can be assigned permissions."""
 
+    # A relationship in the mapped subclasses; may be unset on new objects.
+    _block: Block
+
     @property
     def owners(self):
         return self.block.owners if self.block else None
@@ -50,17 +54,21 @@ class ItemBase:
     @property
     def block(self) -> Block:
         # Relationships are not loaded when constructing an object with __init__.
-        if not hasattr(self, "_block") or self._block is None:
-            self._block = db.session.get(Block, self.id, populate_existing=True)
-        return self._block
+        block = getattr(self, "_block", None)
+        if block is None:
+            block = db.session.get(Block, self.id, populate_existing=True)
+            if block is None:
+                raise TimDbException(f"Block {self.id} does not exist.")
+            self._block = block
+        return block
 
     @property
-    def id(self):
+    def id(self) -> int:
         """Returns the item id."""
         raise NotImplementedError
 
     @property
-    def last_modified(self):
+    def last_modified(self) -> datetime | None:
         return self.block.modified if self.block else None
 
     @property
@@ -72,7 +80,7 @@ class ItemBase:
         return self.block.children
 
     @property
-    def relevance(self) -> BlockRelevance:
+    def relevance(self) -> BlockRelevance | None:
         return self.block.relevance if self.block else None
 
 
@@ -80,16 +88,16 @@ class Item(ItemBase):
     """An item that exists in the TIM directory hierarchy. Currently :class:`~.Folder` and :class:`~.DocInfo`."""
 
     @property
-    def id(self):
+    def id(self) -> int:
         raise NotImplementedError
 
     @property
-    def path(self):
+    def path(self) -> str:
         """Returns the Document path, including the language part in case of a translation."""
         raise NotImplementedError
 
     @property
-    def path_without_lang(self):
+    def path_without_lang(self) -> str:
         """Returns the Document path without the language part in case of a translation."""
         raise NotImplementedError
 
@@ -115,6 +123,7 @@ class Item(ItemBase):
     @property
     def title(self):
         if self.block is None:
+            # noinspection unreachable-code
             return "All documents"
         if not self.block.description:
             return self.short_name
@@ -132,6 +141,7 @@ class Item(ItemBase):
     @property
     def visibility(self) -> ItemVisibility:
         if self.block is None:
+            # noinspection unreachable-code
             return ItemVisibility.NONE
 
         groups_with_access = set(
@@ -159,6 +169,8 @@ class Item(ItemBase):
         # If none of the above, it must be private.
         return ItemVisibility.PRIVATE
 
+    # Folder._block is the mapped relationship, needed for the load options.
+    # noinspection PyProtectedMember
     def parents_to_root(self, include_root=True, eager_load_groups=False):
         if not self.path_without_lang:
             return []
@@ -183,7 +195,7 @@ class Item(ItemBase):
                 .selectinload(Block.accesses)
                 .joinedload(BlockAccess.usergroup)
             )
-        crumbs = run_sql(crumbs_stmt).scalars().all()
+        crumbs = list(run_sql(crumbs_stmt).scalars().all())
         if include_root:
             crumbs.append(Folder.get_root())
         return crumbs
@@ -206,7 +218,9 @@ class Item(ItemBase):
         folder = self.location
         from timApp.folder.folder import Folder
 
-        return Folder.find_by_path(folder) if folder else Folder.get_root()
+        parent = Folder.find_by_path(folder) if folder else Folder.get_root()
+        assert parent is not None, f"Parent folder {folder} not found"
+        return parent
 
     @property
     def public(self):
@@ -217,18 +231,15 @@ class Item(ItemBase):
             from timApp.auth.sessioninfo import get_current_user_object
 
             curr_user = get_current_user_object()
+        modified = self.last_modified
         return {
             "name": self.short_name,
             "path": self.path,
             "title": self.title,
             "location": self.location,
             "id": self.id,
-            "modified": date_to_relative(self.last_modified)
-            if self.last_modified
-            else None,
-            "modifiedTimeFull": self.last_modified.replace(microsecond=0)
-            if self.last_modified
-            else None,
+            "modified": date_to_relative(modified) if modified else None,
+            "modifiedTimeFull": modified.replace(microsecond=0) if modified else None,
             "owners": self.owners,
             "rights": get_user_rights_for_item(self, curr_user),
             "unpublished": self.block.is_unpublished() if self.block else False,

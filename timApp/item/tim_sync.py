@@ -7,7 +7,6 @@ import http.client
 import io
 import json
 import os
-import sys
 import urllib.parse
 import uuid
 import zipfile
@@ -481,7 +480,7 @@ def _merge_pulled_metadata(root: Path, pulled: bytes, protected: set[str]) -> by
     """Keep the local metadata items of protected paths in pulled metadata.
 
     A protected document keeps its local file, so it must also keep its old
-    Base (doc_id/exported_at). Otherwise the next push would treat TIM's
+    Base (doc_id/exported_at). Otherwise, the next push would treat TIM's
     newer changes as reverted by the local file.
 
     :param root: Root directory of the local TIM folder.
@@ -705,7 +704,7 @@ def print_push_result(raw: bytes, config: dict[str, str] | None = None) -> None:
             print(f"  {path}")
     print(
         "Resolve the TODO blocks in TIM, then run pull before editing these "
-        "documents locally. Otherwise the same conflicts appear on the next push."
+        "documents locally. Otherwise, the same conflicts appear on the next push."
     )
 
 
@@ -828,8 +827,10 @@ def do_pull(
         for path in sorted(protected):
             print(f"  {path}")
     if backed_up:
-        reason = "Replaced local changes" if force else (
-            "Updated partially pushed files from TIM"
+        reason = (
+            "Replaced local changes"
+            if force
+            else "Updated partially pushed files from TIM"
         )
         print(f"{reason}; the previous local versions are in {LOCAL_BACKUP_DIR}/:")
         for path in backed_up:
@@ -950,9 +951,7 @@ def main() -> None:
         "trash; never pulls. With --pull: make the local folder exactly like "
         f"TIM, moving local changes to {LOCAL_BACKUP_DIR}/",
     )
-    parser.add_argument(
-        "--yes", action="store_true", help="Do not ask before --force"
-    )
+    parser.add_argument("--yes", action="store_true", help="Do not ask before --force")
     try:
         args = parser.parse_args()
 
@@ -997,6 +996,13 @@ def main() -> None:
             do_pull(root, config, key, pin, force=args.force)
             return
 
+        if not (args.push or args.force or several):
+            target = dict(config, url=urls[0])
+            key, pin = get_credentials(urls[0], config["username"], creds)
+            skipped, partial = do_push(root, target, key, pin)
+            do_pull(root, target, key, pin, skipped, partial)
+            return
+
         failed: list[str] = []
         for url in urls:
             target = dict(config, url=url)
@@ -1004,7 +1010,7 @@ def main() -> None:
             if several:
                 print(f"== {url} ==")
             try:
-                skipped, partial = do_push(root, target, key, pin, args.force)
+                do_push(root, target, key, pin, args.force)
             except (SystemExit, OSError) as e:
                 if not several:
                     raise
@@ -1012,8 +1018,6 @@ def main() -> None:
                 failed.append(url)
         if failed:
             raise SystemExit(f"Push failed for: {', '.join(failed)}")
-        if not (args.push or args.force or several):
-            do_pull(root, config, key, pin, skipped, partial)
     except KeyboardInterrupt as exc:
         raise SystemExit("\nCancelled.") from exc
 

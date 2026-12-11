@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from timApp.document.block_order_compare import OrderConflict
 from timApp.document.documentwriter import DocumentWriter
 from timApp.document.randutils import random_id
 
@@ -148,13 +149,11 @@ def build_order_conflict_block(
     else:
         position = "at the beginning of the document"
     md = f"[{ORDER_CONFLICT_MESSAGE.format(position=position)}]{{.red}}"
-    return _marker(
-        block_id, "order", md, **{CONFLICT_AFTER_ATTR: incoming_prev or ""}
-    )
+    return _marker(block_id, "order", md, **{CONFLICT_AFTER_ATTR: incoming_prev or ""})
 
 
 def content_conflict_type(entry: dict[str, Any]) -> str | None:
-    """Return the conflict type of a merge entry, or None if no marker is needed.
+    """Return which conflict marker a merge entry needs, or None if it needs none.
 
     :param entry: Entry from BlockMergeResult.entries.
     :return: Key of CONTENT_CONFLICT_MESSAGES or None.
@@ -196,7 +195,7 @@ def build_content_conflict_blocks(
 
 
 def build_order_conflict_blocks(
-    order_conflicts: list[dict[str, object]],
+    order_conflicts: list[OrderConflict],
     blocks_by_id: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Build marker blocks for all order conflicts of a merge.
@@ -208,10 +207,10 @@ def build_order_conflict_blocks(
     blocks_by_id = blocks_by_id or {}
     markers = []
     for c in order_conflicts:
-        prev = str(c["incoming_prev"]) if c.get("incoming_prev") else None
+        prev = c["incoming_prev"]
         markers.append(
             build_order_conflict_block(
-                str(c["id"]), prev, blocks_by_id.get(prev) if prev else None
+                c["id"], prev, blocks_by_id.get(prev) if prev else None
             )
         )
     return markers

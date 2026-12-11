@@ -43,6 +43,7 @@ def remove_zip_entries(archive: bytes, prefixes: tuple[str, ...]) -> bytes:
     return result.getvalue()
 
 
+# noinspection DuplicatedCode
 class ZipMergeTest(TimRouteTest):
     def test_import_uses_base_from_export(self):
         self.login_test1()
@@ -263,7 +264,9 @@ class ZipMergeTest(TimRouteTest):
 
         # Changed in TIM after the export; force must not keep the change.
         doc.document.add_paragraph("TIM addition")
-        zip_text = DocumentWriter([{"id": p1.id, "md": "one ZIP", "attrs": {}}]).get_text()
+        zip_text = DocumentWriter(
+            [{"id": p1.id, "md": "one ZIP", "attrs": {}}]
+        ).get_text()
         changed = remove_zip_entries(
             replace_zip_entry(archive, "doc", zip_text), ("gone", "sub/")
         )

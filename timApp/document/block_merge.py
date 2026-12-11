@@ -2,7 +2,12 @@ from collections.abc import Callable
 from enum import IntEnum
 from typing import Any
 from dataclasses import dataclass, field
-from timApp.document.block_order_compare import OrderMergeResult, merge_block_order
+from timApp.document.block_order_compare import (
+    OrderConflict,
+    OrderMergeResult,
+    OrderPlacement,
+    merge_block_order,
+)
 from timApp.document.block_merge_warnings import (
     build_content_conflict_blocks,
     build_order_conflict_blocks,
@@ -43,12 +48,12 @@ class BlockMergeResult:
         return self.order.ordered_ids
 
     @property
-    def accepted(self) -> list[dict[str, object]]:
+    def accepted(self) -> list[OrderPlacement]:
         """Return accepted block placements and orderings."""
         return self.order.accepted
 
     @property
-    def order_conflicts(self) -> list[dict[str, object]]:
+    def order_conflicts(self) -> list[OrderConflict]:
         """Return detected block ordering conflicts."""
         return self.order.conflicts
 

@@ -61,7 +61,13 @@ class InsertOperation(Operation):
     def to_json(self):
         return {"before_id": self.before_id}
 
-    def __init__(self, op: OperationType, before_id: str) -> None:
+    def __init__(self, op: OperationType, before_id: str | None) -> None:
+        """Create an insert operation.
+
+        :param op: Operation type.
+        :param before_id: ID of the paragraph the new one was inserted before,
+            or None if the changelog entry has only after_id.
+        """
         super().__init__(op)
         self.before_id = before_id
 

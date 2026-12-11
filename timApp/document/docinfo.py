@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from heapq import heappush, heappop
 from itertools import accumulate
-from typing import Iterable, Generator, TYPE_CHECKING, Optional
+from typing import Any, Iterable, Generator, TYPE_CHECKING, Optional
 
 import sqlalchemy
 from sqlalchemy import select, Result, String
@@ -31,6 +31,7 @@ from tim_common.utils import safe_parse_item_list
 if TYPE_CHECKING:
     from timApp.document.translation.translation import Translation
     from timApp.document.docentry import DocEntry
+    from timApp.user.user import User
 
 GROUP_PREAMBLE_PREFIX = "preamble"
 GROUP_PREAMBLE_PATTERN = re.compile(
@@ -44,6 +45,9 @@ class DocInfo(Item):
     serialize_content: bool
     changelog_length: int
     serialization_route: str | None
+    # Caches set on first use; read with getattr because they may be unset.
+    _doc: Document | None
+    _preamble_docs: list[DocInfo] | None
 
     @property
     def path(self) -> str:
@@ -74,7 +78,9 @@ class DocInfo(Item):
             return self
         from timApp.document.docentry import DocEntry
 
-        return DocEntry.find_by_id(self.src_docid)
+        src = DocEntry.find_by_id(self.src_docid)
+        assert src is not None, f"Source document {self.src_docid} not found"
+        return src
 
     @property
     def aliases(self):
@@ -85,19 +91,23 @@ class DocInfo(Item):
     @property
     def document(self) -> Document:
         """Returns the corresponding Document object."""
-        if getattr(self, "_doc", None) is None:
-            self._doc = Document(self.id)
-            self._doc.docinfo = self
-        return self._doc
+        doc = getattr(self, "_doc", None)
+        if doc is None:
+            doc = Document(self.id)
+            doc.docinfo = self
+            self._doc = doc
+        return doc
 
     @property
     def document_as_current_user(self) -> Document:
-        if getattr(self, "_doc", None) is None:
+        doc = getattr(self, "_doc", None)
+        if doc is None:
             from timApp.auth.sessioninfo import get_current_user_group
 
-            self._doc = Document(self.id, modifier_group_id=get_current_user_group())
-            self._doc.docinfo = self
-        return self._doc
+            doc = Document(self.id, modifier_group_id=get_current_user_group())
+            doc.docinfo = self
+            self._doc = doc
+        return doc
 
     @property
     def last_modified(self):
@@ -119,16 +129,18 @@ class DocInfo(Item):
         """Gets the list of preamble documents for this document.
         The first document in the list is the nearest root.
         """
-        if getattr(self, "_preamble_docs", None) is None:
+        docs = getattr(self, "_preamble_docs", None)
+        if docs is None:
             preamble_setting = self.document.get_own_settings().get(
                 "preamble", DEFAULT_PREAMBLE_DOC
             )
-            self._preamble_docs = (
+            docs = (
                 self._get_preamble_docs_impl(preamble_setting)
                 if isinstance(preamble_setting, str)
                 else []
             )
-        return self._preamble_docs
+            self._preamble_docs = docs
+        return docs
 
     def get_preamble_pars_with_class(self, class_names: list[str]):
         """
@@ -421,7 +433,7 @@ class DocInfo(Item):
             .filter(Notification.block_id.in_([f.id for f in items]))
         )
         stmt = stmt.filter(condition)
-        return run_sql(stmt).scalars().all()
+        return list(run_sql(stmt).scalars().all())
 
     def has_translation(self, lang_id):
         for t in self.translations:
@@ -435,13 +447,13 @@ class DocInfo(Item):
         d = DocEntry(id=self.src_docid, name=new_name, public=is_public)
         db.session.add(d)
 
-    def to_json(self, **kwargs):
+    def to_json(self, curr_user: User | None = None) -> dict[str, Any]:
         serialize_content = getattr(self, "serialize_content", False)
         add_errors = (
             getattr(self, "serialization_route", None) == "manage" and serialize_content
         )
 
-        result = {**super().to_json(**kwargs), "isFolder": False}
+        result: dict[str, Any] = {**super().to_json(curr_user), "isFolder": False}
 
         if serialize_content:
             do_validation = DoValidation.CHECK if add_errors else DoValidation.NONE
