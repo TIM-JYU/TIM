@@ -458,25 +458,26 @@ def extract_pull_zip(
     zip_bytes: bytes,
     protected: set[str] | None = None,
     backup: set[str] | None = None,
-) -> tuple[int, list[str]]:
+) -> tuple[list[str], list[str]]:
     """Extract pulled TIM content into the working directory.
 
-    Files of protected paths are not overwritten; their TIM version is
-    written under REMOTE_COPY_DIR instead, and their metadata items are kept.
-    Files of backup paths are updated normally, but a differing local version
-    is first copied under LOCAL_BACKUP_DIR.
+    Only files whose content differs are written, so unchanged files keep
+    their modification times. Files of protected paths are not overwritten;
+    their TIM version is written under REMOTE_COPY_DIR instead, and their
+    metadata items are kept. Files of backup paths are updated normally, but
+    a differing local version is first copied under LOCAL_BACKUP_DIR.
 
     :param root: Root directory of the local TIM folder.
     :param zip_bytes: Raw ZIP archive bytes received from TIM.
     :param protected: Relative document paths whose local files must be kept.
     :param backup: Relative document paths whose local files are backed up.
-    :return: Number of extracted files (not counting remote copies) and the
-        paths that were backed up.
+    :return: Paths of updated content files (not the metadata file or remote
+        copies) and the paths that were backed up.
     """
     protected = protected or set()
     backup = backup or set()
     backed_up: list[str] = []
-    count = 0
+    updated: list[str] = []
     resolved_root = root.resolve()
     with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
         for info in zf.infolist():
@@ -494,20 +495,21 @@ def extract_pull_zip(
                 data = _merge_pulled_metadata(root, data, protected)
             elif name in protected:
                 target = root / REMOTE_COPY_DIR / name
-            elif name in backup and target.is_file():
-                local = target.read_bytes()
-                if local != data:
-                    copy = root / LOCAL_BACKUP_DIR / name
-                    copy.parent.mkdir(parents=True, exist_ok=True)
-                    copy.write_bytes(local)
-                    backed_up.append(name)
+            local = target.read_bytes() if target.is_file() else None
+            if local == data:
+                continue
+            if local is not None and name in backup:
+                copy = root / LOCAL_BACKUP_DIR / name
+                copy.parent.mkdir(parents=True, exist_ok=True)
+                copy.write_bytes(local)
+                backed_up.append(name)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
             ts = datetime(*info.date_time).timestamp()
             os.utime(target, (ts, ts))
-            if name not in protected:
-                count += 1
-    return count, backed_up
+            if name != METADATA_FILE and name not in protected:
+                updated.append(name)
+    return updated, backed_up
 
 
 def _result_list(data: dict[str, Any], key: str) -> list[Any]:
@@ -664,8 +666,13 @@ def do_pull(
         raise SystemExit(
             f"Pull failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
         )
-    count, backed_up = extract_pull_zip(root, body, protected, backup)
-    print(f"Pull completed: {count} files updated.")
+    updated, backed_up = extract_pull_zip(root, body, protected, backup)
+    print(
+        f"Pull completed: {len(updated)} "
+        f"{'file' if len(updated) == 1 else 'files'} updated."
+    )
+    for path in updated:
+        print(f"  {path}")
     if protected:
         print(
             "Kept local files that the push skipped; "

@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import os
 import tempfile
 import unittest
 import zipfile
@@ -44,8 +45,8 @@ class TimSyncTest(unittest.TestCase):
                 zf.writestr("doc.md", "new-with-id")
                 zf.writestr("tim_sync.py", "overwrite-attempt")
 
-            count, backed_up = tim_sync.extract_pull_zip(root, buf.getvalue())
-            self.assertEqual(count, 1)
+            updated, backed_up = tim_sync.extract_pull_zip(root, buf.getvalue())
+            self.assertEqual(["doc.md"], updated)
             self.assertEqual([], backed_up)
             self.assertEqual(
                 (root / "doc.md").read_text(encoding="utf-8"), "new-with-id"
@@ -84,11 +85,11 @@ class TimSyncTest(unittest.TestCase):
                     ),
                 )
 
-            count, backed_up = tim_sync.extract_pull_zip(
+            updated, backed_up = tim_sync.extract_pull_zip(
                 root, buf.getvalue(), {"sub/doc"}
             )
 
-            self.assertEqual(2, count)  # other + metadata
+            self.assertEqual(["other"], updated)
             self.assertEqual([], backed_up)
             self.assertEqual(
                 "local edit", (root / "sub" / "doc").read_text(encoding="utf-8")
@@ -145,11 +146,11 @@ class TimSyncTest(unittest.TestCase):
                 zf.writestr("same", "unchanged")
                 zf.writestr(".tim-metadata.json", json.dumps(new_metadata))
 
-            count, backed_up = tim_sync.extract_pull_zip(
+            updated, backed_up = tim_sync.extract_pull_zip(
                 root, buf.getvalue(), backup={"a", "same"}
             )
 
-            self.assertEqual(3, count)
+            self.assertEqual(["a"], updated)
             self.assertEqual(["a"], backed_up)
             self.assertEqual("tim version", (root / "a").read_text(encoding="utf-8"))
             self.assertEqual(
@@ -161,6 +162,25 @@ class TimSyncTest(unittest.TestCase):
                 (root / ".tim-metadata.json").read_text(encoding="utf-8")
             )
             self.assertEqual(new_metadata, metadata)
+
+    def test_extract_pull_zip_skips_unchanged_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            same = root / "same"
+            same.write_text("unchanged", encoding="utf-8")
+            os.utime(same, (1_000_000, 1_000_000))
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("same", "unchanged")
+                zf.writestr("new", "added in TIM")
+                zf.writestr(".tim-metadata.json", '{"version": 1, "items": []}')
+
+            updated, backed_up = tim_sync.extract_pull_zip(root, buf.getvalue())
+
+            self.assertEqual(["new"], updated)
+            self.assertEqual([], backed_up)
+            self.assertEqual(1_000_000, same.stat().st_mtime)
+            self.assertTrue((root / ".tim-metadata.json").is_file())
 
     def test_get_source_config_reads_metadata(self):
         cfg = tim_sync.get_source_config(
