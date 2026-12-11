@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
 from typing import IO, Any, cast
 
-from flask import Response, request
+from flask import Response, current_app, request
 
 from timApp.auth.accesshelper import (
     AccessDenied,
@@ -51,6 +51,7 @@ except ImportError:  # pragma: no cover
     from gettext import gettext as _
 
 from timApp.document.block_merge import build_merged_blocks
+from timApp.document.version_blocks import get_base_blocks
 
 
 ZIP_METADATA_NAME = ".tim-metadata.json"
@@ -103,6 +104,64 @@ def parse_zip_right(right: dict[str, Any]) -> dict[str, Any]:
         return result
     except (KeyError, TypeError, ValueError, OverflowError) as e:
         raise RouteException(f"Invalid ZIP right: {e}") from e
+
+
+def get_tim_origin() -> str:
+    """Return this TIM instance's host URL in a normalized, comparable form.
+
+    :return: Lowercase TIM_HOST without trailing slashes, or an empty string.
+    """
+    return str(current_app.config.get("TIM_HOST") or "").strip().rstrip("/").lower()
+
+
+def parse_zip_base_info(item: dict[str, Any]) -> None:
+    """Validate the optional Base identification fields of a ZIP metadata item.
+
+    Converts exported_at to a timezone-aware datetime in place.
+
+    :param item: Metadata item that may contain doc_id, exported_at and origin.
+    :raises RouteException: If a present field has an invalid value.
+    """
+    doc_id = item.get("doc_id")
+    if doc_id is not None and type(doc_id) is not int:
+        raise RouteException("Invalid ZIP metadata doc_id.")
+    origin = item.get("origin")
+    if origin is not None and not isinstance(origin, str):
+        raise RouteException("Invalid ZIP metadata origin.")
+    exported_at = item.get("exported_at")
+    if exported_at is None:
+        return
+    try:
+        if not isinstance(exported_at, str):
+            raise ValueError
+        value = datetime.fromisoformat(exported_at)
+    except ValueError as e:
+        raise RouteException("Invalid ZIP metadata exported_at.") from e
+    item["exported_at"] = (
+        value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+    )
+
+
+def get_zip_base_blocks(
+    doc: DocEntry, meta: dict[str, Any]
+) -> list[dict[str, Any]] | None:
+    """Return the Base blocks of a document as they were when the ZIP was exported.
+
+    Base is used only when the metadata identifies this same document on this
+    same TIM instance. Otherwise the ZIP has no known common ancestor.
+
+    :param doc: Existing target document.
+    :param meta: Metadata item of the document from the ZIP.
+    :return: Base block dictionaries, or None when no usable Base exists.
+    """
+    exported_at = meta.get("exported_at")
+    if (
+        meta.get("doc_id") != doc.id
+        or not isinstance(exported_at, datetime)
+        or meta.get("origin") != get_tim_origin()
+    ):
+        return None
+    return get_base_blocks(doc.id, exported_at) or None
 
 
 def zip_modified(info: zipfile.ZipInfo) -> datetime:
@@ -191,6 +250,7 @@ def read_zip(file: IO[bytes]) -> tuple[list[ZipEntry], dict[str, dict[str, Any]]
                         raise RouteException("Duplicate or invalid ZIP metadata item.")
                     if "title" in item and not isinstance(item["title"], str):
                         raise RouteException("Invalid ZIP metadata title.")
+                    parse_zip_base_info(item)
                     rights = item.get("rights")
                     if rights is not None and (
                         not isinstance(rights, list)
@@ -426,6 +486,7 @@ def _merge_incoming_paragraphs(
     incoming_blocks: list[dict[str, Any]],
     existing_pars: list[DocParagraph],
     delete_missing: bool,
+    base_blocks: list[dict[str, Any]] | None = None,
 ) -> tuple[str, bool]:
     """Merge incoming ZIP blocks with existing document paragraphs.
 
@@ -436,21 +497,17 @@ def _merge_incoming_paragraphs(
     :param incoming_blocks: Parsed block dictionaries from the incoming ZIP.
     :param existing_pars: Current document paragraphs in document order.
     :param delete_missing: Whether blocks absent from incoming may be dropped.
+    :param base_blocks: Blocks of the version the ZIP was exported from.
     :return: Tuple of serialized editor text and whether warnings/conflicts occurred.
     """
     tim_blocks = [par.dict() for par in existing_pars]
-    base_blocks: list[dict[str, Any]] = []
-    blocks_by_id: dict[str, dict[str, Any]] = {
-        str(block["id"]): block
-        for block in (*tim_blocks, *incoming_blocks)
-        if block.get("id")
-    }
+    if base_blocks is None:
+        base_blocks = []
 
     final_blocks, warning_blocks, merge_result = build_merged_blocks(
         base_blocks=base_blocks,
         tim_blocks=tim_blocks,
         incoming_blocks=incoming_blocks,
-        blocks_by_id=blocks_by_id,
     )
 
     merged_blocks = list(final_blocks)
@@ -464,8 +521,13 @@ def _merge_incoming_paragraphs(
             if not block.get("id") or str(block["id"]) in incoming_ids
         ]
 
-    content = DocumentWriter(merged_blocks + list(warning_blocks)).get_text()  # type: ignore[no-untyped-call]
-    has_issues = bool(warning_blocks or merge_result.content_conflicts)
+    # Order warning blocks are already placed inside final_blocks.
+    content = DocumentWriter(merged_blocks).get_text()  # type: ignore[no-untyped-call]
+    has_issues = bool(
+        warning_blocks
+        or merge_result.content_conflicts
+        or merge_result.order_conflicts
+    )
     return content, has_issues
 
 
@@ -607,8 +669,14 @@ def import_zip_stream(
             old_modified = doc.block.modified or doc.block.created
             if old_modified.tzinfo is None:
                 old_modified = old_modified.replace(tzinfo=timezone.utc)
+            base_blocks = (
+                None
+                if is_new
+                else get_zip_base_blocks(doc, metadata.get(path, {}))
+            )
             older = (
-                not is_new
+                base_blocks is None
+                and not is_new
                 and original != entry.content
                 and entry.modified < old_modified
             )
@@ -627,14 +695,19 @@ def import_zip_stream(
             old_pars = document.get_paragraphs()
             for par in old_pars:
                 verify_par_edit_access(par)
-            if older:
+            has_merge_issues = False
+            if base_blocks is not None:
+                # Same document exported from this TIM: real 3-way merge.
+                # Deletions follow MERGE_TABLE, so delete_missing is not applied.
+                content, has_merge_issues = _merge_incoming_paragraphs(
+                    blocks, old_pars, False, base_blocks
+                )
+            elif older:
                 content, _ = add_new_paragraphs(blocks, old_pars)
             else:
-                content, has_merge_issues = _merge_incoming_paragraphs(
+                content, _ = preserve_missing_paragraphs(
                     blocks, old_pars, delete_missing
                 )
-                if has_merge_issues:
-                    marked.append(path)
             merged_parser = DocumentParser(content)
             merged_parser.validate_structure().raise_if_has_any_issues()  # type: ignore[no-untyped-call]
         except (AccessDenied, ValidationException, TimDbException) as e:
@@ -673,7 +746,7 @@ def import_zip_stream(
             updated_documents.append(path)
         else:
             unchanged_documents.append(path)
-        if any(
+        if has_merge_issues or any(
             p.get("attrs", {}).get(MISSING_PAR_ATTR)
             for p in cast(
                 list[dict[str, Any]], cast(object, merged_parser.get_blocks())

@@ -12,10 +12,10 @@ from flask import current_app
 from timApp.auth.sessioninfo import get_current_user_object
 from timApp.folder.folder import Folder
 from timApp.item.item import Item
-from timApp.item.zip_import import ZIP_METADATA_NAME
+from timApp.item.zip_import import ZIP_METADATA_NAME, get_tim_origin
 from timApp.user.user import User
 from timApp.util.flask.requesthelper import RouteException
-from timApp.util.utils import local_timezone
+from timApp.util.utils import get_current_time, local_timezone
 
 
 def get_item_modified_utc(item: Item) -> datetime:
@@ -179,6 +179,11 @@ def zip_item_metadata(item: Item, path: str, user: User) -> dict:
     }
     if not isinstance(item, Folder):
         meta["last_modified"] = get_item_modified_utc(item).isoformat()
+        # Identify the exported document version for a later 3-way merge:
+        # the version active at exported_at in document doc_id on origin is Base.
+        meta["doc_id"] = item.id
+        meta["exported_at"] = get_current_time().isoformat()
+        meta["origin"] = get_tim_origin()
     return meta
 
 

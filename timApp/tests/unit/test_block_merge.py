@@ -11,11 +11,10 @@ from timApp.document.block_merge import (
     apply_merged_blocks_to_doc,
     _block_to_markdown,
 )
-from timApp.document.block_order_compare import compare_block_orders
+from timApp.document.block_order_compare import compare_block_orders, merge_block_order
 from timApp.document.block_merge_warnings import (
-    build_red_warning_block,
-    ensure_block_anchor,
-    apply_order_conflict_warnings,
+    CONFLICT_ATTR,
+    CONFLICT_TYPE_ATTR,
 )
 
 from unittest.mock import patch
@@ -225,75 +224,53 @@ class TestBlockMerge(unittest.TestCase):
         self.assertTrue(len(res.accepted) > 0)
 
 
-class TestBlockMergeWarnings(unittest.TestCase):
-    """Unit tests for block anchor generation and red order-conflict warning blocks."""
+class TestMergeBlockOrder(unittest.TestCase):
+    """Unit tests for Base-aware block order merging."""
 
-    def test_ensure_block_anchor_adds_block_id_when_missing(self) -> None:
-        """Add #block<id> to header when no anchor exists."""
-        updated_md, anchor = ensure_block_anchor("# Otsikko", "42")
+    def test_move_only_in_zip_is_applied(self) -> None:
+        """Use the Incoming position for a block that only the ZIP moved."""
+        res = merge_block_order(["a", "b", "c"], ["a", "b", "c"], ["b", "c", "a"])
+        self.assertEqual(["b", "c", "a"], res.ordered_ids)
+        self.assertEqual([], res.conflicts)
 
-        self.assertEqual(anchor, "block42")
-        self.assertEqual(updated_md, "# Otsikko {#block42}")
+    def test_move_only_in_tim_is_kept(self) -> None:
+        """Keep the TIM position for a block that only TIM moved."""
+        res = merge_block_order(["a", "b", "c"], ["c", "a", "b"], ["a", "b", "c"])
+        self.assertEqual(["c", "a", "b"], res.ordered_ids)
+        self.assertEqual([], res.conflicts)
 
-    def test_ensure_block_anchor_keeps_existing_anchor(self) -> None:
-        """Preserve an existing #name anchor in the block header."""
-        original = "# Otsikko {#oma-ankkuri}"
-        updated_md, anchor = ensure_block_anchor(original, "42")
-
-        self.assertEqual(anchor, "oma-ankkuri")
-        self.assertEqual(updated_md, original)
-
-    def test_build_red_warning_block_contains_anchor_link_and_red_bg(self) -> None:
-        """Build a red TIM warning block linking to the target anchor."""
-        conflict = {"winner_id": "10", "loser_id": "5"}
-        warning = build_red_warning_block(conflict, "block10")
-
-        self.assertEqual(warning["attrs"]["bg"], "red")
-        self.assertIn("(#block10)", warning["md"])
-        self.assertIn("poista", warning["md"].lower())
-
-
-class TestApplyOrderConflictWarnings(unittest.TestCase):
-    """Unit tests for applying anchors and red order-conflict warning blocks."""
-
-    def test_apply_order_conflict_warnings_adds_anchor_and_places_red_block(
-        self,
-    ) -> None:
-        """Ensure winner gets #block<id> anchor and red warning sits after loser."""
-        blocks_by_id = {
-            "1": {"id": "1", "md": "# Ensimmäinen"},
-            "2": {"id": "2", "md": "# Toinen"},
-            "5": {"id": "5", "md": "# Viides"},
-        }
-        merge_result = BlockMergeResult(
-            entries=[],
-            content_conflicts=[],
-            order=OrderMergeResult(
-                ordered_ids=["5", "1", "2"],
-                accepted=[],
-                conflicts=[{"winner_id": "5", "loser_id": "1"}],
-            ),
+    def test_different_moves_on_both_sides_conflict(self) -> None:
+        """Report only the block moved by both sides, not its unmoved neighbours."""
+        res = merge_block_order(
+            ["a", "b", "c", "d"], ["b", "c", "a", "d"], ["b", "c", "d", "a"]
+        )
+        self.assertEqual(["b", "c", "a", "d"], res.ordered_ids)
+        self.assertEqual(
+            [{"type": "order", "id": "a", "incoming_prev": "d"}], res.conflicts
         )
 
-        ordered_blocks, warning_blocks = apply_order_conflict_warnings(
-            merge_result,
-            blocks_by_id,
+    def test_same_move_on_both_sides_is_not_a_conflict(self) -> None:
+        """Accept a block moved to the same place on both sides."""
+        res = merge_block_order(["a", "b", "c"], ["b", "c", "a"], ["b", "c", "a"])
+        self.assertEqual(["b", "c", "a"], res.ordered_ids)
+        self.assertEqual([], res.conflicts)
+
+    def test_moves_on_both_sides_of_different_blocks_combine(self) -> None:
+        """Apply a ZIP move and keep a TIM move of another block."""
+        base = ["a", "b", "c", "d", "e"]
+        tim = ["b", "a", "c", "d", "e"]  # TIM swapped a and b
+        incoming = ["a", "b", "c", "e", "d"]  # ZIP swapped d and e
+        res = merge_block_order(base, tim, incoming)
+        self.assertEqual(["b", "a", "c", "e", "d"], res.ordered_ids)
+        self.assertEqual([], res.conflicts)
+
+    def test_new_blocks_follow_their_neighbours(self) -> None:
+        """Place ZIP-only blocks after their ZIP predecessor, also at the start."""
+        res = merge_block_order(
+            ["a", "b"], ["a", "t", "b"], ["z0", "a", "b", "z1", "z2"]
         )
-
-        # 1. Voittajalohkolla ("5") on nyt #block5-ankkuri
-        self.assertEqual(blocks_by_id["5"]["md"], "# Viides {#block5}")
-
-        # 2. Punainen huomiolohko luotiin ja linkittää ankkuriin #block5
-        self.assertEqual(len(warning_blocks), 1)
-        warning = warning_blocks[0]
-        self.assertEqual(warning["attrs"]["bg"], "red")
-        self.assertIn("(#block5)", warning["md"])
-
-        # 3. Häviäjän ("1") perässä heti seuraavana on punainen huomiolohko
-        ordered_ids = [b["id"] for b in ordered_blocks]
-        loser_pos = ordered_ids.index("1")
-        self.assertEqual(ordered_blocks[loser_pos + 1], warning)
-        self.assertEqual(ordered_ids[-1], "2")
+        self.assertEqual(["z0", "a", "t", "b", "z1", "z2"], res.ordered_ids)
+        self.assertEqual([], res.conflicts)
 
 
 class TestBuildMergedBlocks(unittest.TestCase):
@@ -313,80 +290,133 @@ class TestBuildMergedBlocks(unittest.TestCase):
             {"id": "b1", "md": "Incoming 1"},
             {"id": "b2", "md": "Base 2"},
         ]
-        blocks_by_id = {
-            "b1": {"id": "b1", "md": "# Lohko 1"},
-            "b2": {"id": "b2", "md": "# Lohko 2"},
-        }
 
         final_blocks, warning_blocks, merge_result = build_merged_blocks(
             base_blocks=base,
             tim_blocks=tim,
             incoming_blocks=incoming,
-            blocks_by_id=blocks_by_id,
         )
 
         self.assertEqual(merge_result.order_conflicts, [])
-        self.assertEqual(warning_blocks, [])
-        self.assertEqual(blocks_by_id["b1"]["md"], "# Lohko 1")
-        self.assertEqual(blocks_by_id["b2"]["md"], "# Lohko 2")
         self.assertTrue(any(c["id"] == "b1" for c in merge_result.content_conflicts))
-        self.assertTrue(blocks_by_id["b1"].get("has_content_conflict"))
+        # Conflict keeps the TIM version, followed by the conflict marker.
+        self.assertEqual(1, len(warning_blocks))
         self.assertEqual(
-            [b["id"] for b in final_blocks],
-            [bid for bid in merge_result.ordered_ids if bid in blocks_by_id],
+            [("b1", "TIM 1"), warning_blocks[0], ("b2", "Base 2")],
+            [
+                b if b is warning_blocks[0] else (b["id"], b["md"])
+                for b in final_blocks
+            ],
         )
+        self.assertNotIn("has_content_conflict", final_blocks[0])
 
-    def test_build_merged_blocks_with_order_conflict(self) -> None:
-        """Add winner anchor and place red warning after loser when order_conflicts exists."""
+    def test_build_merged_blocks_uses_merge_table_choice(self) -> None:
+        """Use the block chosen by MERGE_TABLE, not the Incoming block with the same ID."""
         base = [
-            {"id": "1", "md": "Base 1"},
-            {"id": "5", "md": "Base 5"},
+            {"id": "a", "md": "A"},
+            {"id": "b", "md": "B"},
+            {"id": "c", "md": "C"},
+            {"id": "d", "md": "D"},
         ]
         tim = [
-            {"id": "1", "md": "TIM 1"},
-            {"id": "5", "md": "TIM 5"},
+            {"id": "a", "md": "A"},
+            {"id": "b", "md": "B changed in TIM"},
+            {"id": "c", "md": "C"},
+            {"id": "d", "md": "D"},
+            {"id": "t", "md": "Added in TIM"},
         ]
         incoming = [
-            {"id": "5", "md": "Incoming 5"},
-            {"id": "1", "md": "Incoming 1"},
+            {"id": "a", "md": "A changed in ZIP"},
+            {"id": "b", "md": "B"},
+            {"id": "d", "md": "D"},
+            {"md": "Added in ZIP without id"},
         ]
-        blocks_by_id = {
-            "1": {"id": "1", "md": "# Ykkönen"},
-            "5": {"id": "5", "md": "# Vitonen"},
-        }
+        tim_copy = [dict(b) for b in tim]
 
-        mocked_result = BlockMergeResult(
-            entries=[],
-            content_conflicts=[{"id": "1", "reason": "both_modified"}],
-            order=OrderMergeResult(
-                ordered_ids=["5", "1"],
-                accepted=[],
-                conflicts=[{"winner_id": "5", "loser_id": "1"}],
-            ),
+        final_blocks, warning_blocks, merge_result = build_merged_blocks(
+            base_blocks=base,
+            tim_blocks=tim,
+            incoming_blocks=incoming,
         )
 
-        with patch(
-            "timApp.document.block_merge.merge_blocks",
-            return_value=mocked_result,
-        ):
-            final_blocks, warning_blocks, merge_result = build_merged_blocks(
-                base_blocks=base,
-                tim_blocks=tim,
-                incoming_blocks=incoming,
-                blocks_by_id=blocks_by_id,
-            )
+        self.assertEqual([], warning_blocks)
+        self.assertEqual([], merge_result.content_conflicts)
+        mds = [b["md"] for b in final_blocks]
+        self.assertIn("A changed in ZIP", mds)  # (1,1,2)
+        self.assertIn("B changed in TIM", mds)  # (1,2,1)
+        self.assertNotIn("C", mds)  # (1,1,0)
+        self.assertIn("D", mds)  # (1,1,1)
+        self.assertIn("Added in TIM", mds)  # (0,2,0)
+        self.assertIn("Added in ZIP without id", mds)  # (0,0,2)
+        self.assertEqual(5, len(final_blocks))
+        self.assertEqual(
+            [
+                "A changed in ZIP",
+                "B changed in TIM",
+                "D",
+                "Added in ZIP without id",  # placed right after its ZIP neighbour D
+                "Added in TIM",
+            ],
+            mds,
+        )
+        self.assertNotIn("id", final_blocks[mds.index("Added in ZIP without id")])
+        self.assertEqual(tim_copy, tim)
 
-        self.assertEqual(len(merge_result.order_conflicts), 1)
-        self.assertEqual(blocks_by_id["5"]["md"], "# Vitonen {#block5}")
-        self.assertTrue(blocks_by_id["1"].get("has_content_conflict"))
+    def test_build_merged_blocks_keeps_tim_order_of_tim_only_blocks(self) -> None:
+        """Keep a block added in the middle of TIM in place and place ZIP additions by neighbours."""
+        base = [{"id": "a", "md": "A"}, {"id": "b", "md": "B"}, {"id": "c", "md": "C"}]
+        tim = [
+            {"id": "a", "md": "A"},
+            {"id": "t", "md": "Added in TIM"},
+            {"id": "b", "md": "B"},
+            {"id": "c", "md": "C"},
+        ]
+        incoming = [
+            {"id": "a", "md": "A"},
+            {"id": "b", "md": "B"},
+            {"id": "z", "md": "Added in ZIP"},
+            {"id": "c", "md": "C"},
+        ]
 
-        self.assertEqual(len(warning_blocks), 1)
-        warning = warning_blocks[0]
-        self.assertEqual(warning["attrs"]["bg"], "red")
-        self.assertIn("(#block5)", warning["md"])
+        final_blocks, warning_blocks, merge_result = build_merged_blocks(
+            base, tim, incoming
+        )
 
-        loser_idx = final_blocks.index(blocks_by_id["1"])
-        self.assertEqual(final_blocks[loser_idx + 1], warning)
+        self.assertEqual([], warning_blocks)
+        self.assertEqual([], merge_result.order_conflicts)
+        self.assertEqual(["a", "t", "b", "z", "c"], [b["id"] for b in final_blocks])
+
+    def test_build_merged_blocks_with_order_conflict(self) -> None:
+        """Keep TIM position and add one order marker when both sides moved a block."""
+        base = [{"id": i, "md": i.upper()} for i in ("a", "b", "c", "d")]
+        tim = [{"id": i, "md": i.upper()} for i in ("b", "c", "a", "d")]
+        incoming = [{"id": i, "md": i.upper()} for i in ("b", "c", "d", "a")]
+        originals = [dict(b) for b in tim + incoming]
+
+        final_blocks, warning_blocks, merge_result = build_merged_blocks(
+            base_blocks=base,
+            tim_blocks=tim,
+            incoming_blocks=incoming,
+        )
+
+        self.assertEqual(
+            [{"type": "order", "id": "a", "incoming_prev": "d"}],
+            merge_result.order_conflicts,
+        )
+        self.assertEqual(1, len(warning_blocks))
+        marker = warning_blocks[0]
+        self.assertEqual(
+            {CONFLICT_ATTR: "a", CONFLICT_TYPE_ATTR: "order"}, marker["attrs"]
+        )
+        self.assertIn("(#d)", marker["md"])
+        self.assertEqual(
+            ["b", "c", "a", marker["id"], "d"], [b["id"] for b in final_blocks]
+        )
+        self.assertEqual(originals, tim + incoming)
+
+        again, new_markers, _ = build_merged_blocks(base, final_blocks, incoming)
+        self.assertEqual([], new_markers)
+        self.assertEqual([b["id"] for b in final_blocks], [b["id"] for b in again])
 
     def test_imp_returns_red_block_with_context_info(self) -> None:
         """Return a red warning block containing context fields for _imp."""
@@ -454,18 +484,17 @@ class TestApplyMergedBlocksToDoc(unittest.TestCase):
         base = [{"id": "1", "md": "Base 1"}, {"id": "5", "md": "Base 5"}]
         tim = [{"id": "1", "md": "TIM 1"}, {"id": "5", "md": "TIM 5"}]
         incoming = [{"id": "5", "md": "Incoming 5"}, {"id": "1", "md": "Incoming 1"}]
-        blocks_by_id = {
-            "1": {"id": "1", "md": "# Lohko 1"},
-            "5": {"id": "5", "md": "# Lohko 5"},
-        }
 
         mocked_result = BlockMergeResult(
-            entries=[],
+            entries=[
+                {"id": "1", "block": {"id": "1", "md": "# Lohko 1"}},
+                {"id": "5", "block": {"id": "5", "md": "# Lohko 5"}},
+            ],
             content_conflicts=[{"id": "1", "reason": "conflict_both_changed"}],
             order=OrderMergeResult(
                 ordered_ids=["5", "1"],
                 accepted=[],
-                conflicts=[{"winner_id": "5", "loser_id": "1"}],
+                conflicts=[{"type": "order", "id": "1", "incoming_prev": "5"}],
             ),
         )
 
@@ -478,16 +507,16 @@ class TestApplyMergedBlocksToDoc(unittest.TestCase):
                 base_blocks=base,
                 tim_blocks=tim,
                 incoming_blocks=incoming,
-                blocks_by_id=blocks_by_id,
             )
 
         self.assertEqual(len(summary["content_conflicts"]), 1)
         self.assertEqual(summary["content_conflicts"][0]["id"], "1")
         self.assertEqual(len(summary["warning_blocks"]), 1)
-        self.assertEqual(summary["warning_blocks"][0]["attrs"]["bg"], "red")
-        self.assertTrue(
-            any("bg='red'" in md or 'bg="red"' in md for md, _ in doc.added_paragraphs)
+        self.assertEqual(
+            "order", summary["warning_blocks"][0]["attrs"][CONFLICT_TYPE_ATTR]
         )
+        added = [md for md, _ in doc.added_paragraphs if 'zip_conflict="1"' in md]
+        self.assertEqual(1, len(added))
 
     def test_block_to_markdown_formats_tim_attributes(self) -> None:
         """Format block attributes with double quotes inside a TIM attribute block."""
@@ -501,6 +530,85 @@ class TestApplyMergedBlocksToDoc(unittest.TestCase):
 
         self.assertIn('{bg="red" conflict_type="order_conflict"}', rendered)
         self.assertNotIn("bg='red'", rendered)
+
+
+class TestContentConflictBlocks(unittest.TestCase):
+    """Unit tests for visible red TODO blocks of content conflicts."""
+
+    @staticmethod
+    def _markers(blocks: list[dict]) -> list[dict]:
+        return [b for b in blocks if (b.get("attrs") or {}).get(CONFLICT_ATTR)]
+
+    def test_both_changed_keeps_tim_and_shows_zip_version(self) -> None:
+        """Place a marker with the ZIP version right after the kept TIM block."""
+        base = [{"id": "a", "md": "A"}, {"id": "b", "md": "B"}]
+        tim = [{"id": "a", "md": "A TIM"}, {"id": "b", "md": "B"}]
+        incoming = [
+            {"id": "a", "md": "A ZIP\n```\ncode\n```", "attrs": {"classes": ["x"]}},
+            {"id": "b", "md": "B"},
+        ]
+
+        final_blocks, warning_blocks, _ = build_merged_blocks(base, tim, incoming)
+
+        self.assertEqual(3, len(final_blocks))
+        self.assertEqual(("a", "A TIM"), (final_blocks[0]["id"], final_blocks[0]["md"]))
+        self.assertEqual("b", final_blocks[2]["id"])
+        marker = final_blocks[1]
+        self.assertEqual(
+            {CONFLICT_ATTR: "a", CONFLICT_TYPE_ATTR: "both_changed"}, marker["attrs"]
+        )
+        self.assertIn("{.red}", marker["md"])
+        self.assertIn("A ZIP", marker["md"])
+        self.assertIn(".x", marker["md"])
+        self.assertNotIn('id="a"', marker["md"])
+        self.assertIn("````\n", marker["md"])  # fence longer than the inner ```
+        self.assertEqual([marker], warning_blocks)
+
+    def test_delete_conflicts_get_markers(self) -> None:
+        """Mark (1,0,2) as restored from the ZIP and (1,2,0) as kept from TIM."""
+        base = [{"id": "a", "md": "A"}, {"id": "b", "md": "B"}]
+        tim = [{"id": "b", "md": "B TIM"}]
+        incoming = [{"id": "a", "md": "A ZIP"}]
+
+        final_blocks, _, _ = build_merged_blocks(base, tim, incoming)
+
+        types = {
+            m["attrs"][CONFLICT_ATTR]: m["attrs"][CONFLICT_TYPE_ATTR]
+            for m in self._markers(final_blocks)
+        }
+        self.assertEqual({"a": "deleted_in_tim", "b": "deleted_in_zip"}, types)
+        mds = [b["md"] for b in final_blocks]
+        self.assertIn("A ZIP", mds)
+        self.assertIn("B TIM", mds)
+        for block_id in ("a", "b"):
+            idx = next(i for i, b in enumerate(final_blocks) if b.get("id") == block_id)
+            self.assertEqual(block_id, final_blocks[idx + 1]["attrs"][CONFLICT_ATTR])
+
+    def test_existing_marker_is_not_duplicated(self) -> None:
+        """Importing the same ZIP again keeps the single existing marker."""
+        base = [{"id": "a", "md": "A"}]
+        tim = [{"id": "a", "md": "A TIM"}]
+        incoming = [{"id": "a", "md": "A ZIP"}]
+
+        first, _, _ = build_merged_blocks(base, tim, incoming)
+        second, new_markers, merge_result = build_merged_blocks(base, first, incoming)
+
+        self.assertEqual([], new_markers)
+        self.assertEqual(1, len(self._markers(second)))
+        self.assertEqual(1, len(merge_result.content_conflicts))
+
+    def test_changed_zip_version_gets_new_marker(self) -> None:
+        """A different ZIP version of the conflicting block gets its own marker."""
+        base = [{"id": "a", "md": "A"}]
+        tim = [{"id": "a", "md": "A TIM"}]
+
+        first, _, _ = build_merged_blocks(base, tim, [{"id": "a", "md": "A ZIP"}])
+        second, new_markers, _ = build_merged_blocks(
+            base, first, [{"id": "a", "md": "A ZIP 2"}]
+        )
+
+        self.assertEqual(1, len(new_markers))
+        self.assertEqual(2, len(self._markers(second)))
 
 
 if __name__ == "__main__":

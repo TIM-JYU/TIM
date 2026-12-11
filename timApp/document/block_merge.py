@@ -2,8 +2,12 @@ from collections.abc import Callable
 from enum import IntEnum
 from typing import Any
 from dataclasses import dataclass, field
-from timApp.document.block_order_compare import OrderMergeResult, compare_block_orders
-from timApp.document.block_merge_warnings import apply_order_conflict_warnings
+from timApp.document.block_order_compare import OrderMergeResult, merge_block_order
+from timApp.document.block_merge_warnings import (
+    build_content_conflict_blocks,
+    build_order_conflict_blocks,
+    insert_conflict_markers,
+)
 
 type Block = dict[str, Any]
 type BlockIndexMap = dict[str, int]
@@ -387,18 +391,24 @@ MERGE_TABLE: dict[StateTriple, MergeHandler] = {
 
 def _build_candidate_order_lists(
     entries: list[dict[str, Any]],
+    tim_order: list[str],
     incoming_order: list[str],
     incoming_by_id: BlockMap,
 ) -> tuple[list[str], list[str]]:
     """Build candidate ID lists for New TIM and New Incoming from merge entries.
 
+    New TIM keeps the kept TIM blocks in their TIM order. Blocks that exist
+    only in Incoming are left to New Incoming, so that order comparison
+    places them by their Incoming neighbours.
+
     :param entries: Merged block entries produced by MERGE_TABLE handling.
+    :param tim_order: Block IDs in TIM order.
     :param incoming_order: Block IDs in Incoming order (including synthetic IDs).
     :param incoming_by_id: Mapping from block ID to Incoming block dictionary.
     :return: Tuple of (new_tim_ids, new_incoming_ids).
     """
     deleted_ids: set[str] = set()
-    new_tim_ids: list[str] = []
+    kept_ids: set[str] = set()
 
     for entry in entries:
         block_id = str(entry["id"])
@@ -406,7 +416,11 @@ def _build_candidate_order_lists(
             deleted_ids.add(block_id)
             continue
         if entry["block"] is not None:
-            new_tim_ids.append(block_id)
+            kept_ids.add(block_id)
+
+    new_tim_ids: list[str] = [
+        block_id for block_id in tim_order if block_id in kept_ids
+    ]
 
     new_incoming_ids: list[str] = [
         block_id
@@ -486,10 +500,13 @@ def merge_blocks(
 
     new_tim_ids, new_incoming_ids = _build_candidate_order_lists(
         entries=entries,
+        tim_order=list(indices["tim"].keys()),
         incoming_order=list(indices["incoming"].keys()),
         incoming_by_id=blocks_by_side["incoming"],
     )
-    order_result = compare_block_orders(new_tim_ids, new_incoming_ids)
+    order_result = merge_block_order(
+        list(indices["base"].keys()), new_tim_ids, new_incoming_ids
+    )
 
     return BlockMergeResult(
         entries=entries,
@@ -498,42 +515,53 @@ def merge_blocks(
     )
 
 
+def _chosen_blocks(merge_result: BlockMergeResult) -> BlockMap:
+    """Collect the block selected by MERGE_TABLE for each kept block ID.
+
+    Blocks are copied so that later steps (e.g. order warnings) do not modify
+    the caller's TIM or Incoming block dictionaries.
+
+    :param merge_result: Result of merge_blocks.
+    :return: Mapping from block ID (or synthetic ID) to the selected block.
+    """
+    chosen: BlockMap = {}
+    for entry in merge_result.entries:
+        block = entry["block"]
+        if block is not None:
+            chosen[str(entry["id"])] = dict(block)
+    return chosen
+
+
 def build_merged_blocks(
     base_blocks: list[dict[str, Any]],
     tim_blocks: list[dict[str, Any]],
     incoming_blocks: list[dict[str, Any]],
-    blocks_by_id: dict[str, dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], BlockMergeResult]:
-    """Merge TIM blocks and apply order-conflict anchors and red warning blocks.
+    """Merge blocks with MERGE_TABLE, order them and add conflict marker blocks.
+
+    The content of each block is the one chosen by its MERGE_TABLE handler and
+    the order comes from merge_block_order. A red TODO marker is placed after
+    every block with a content or order conflict, unless an identical marker
+    is already there. The markers are inside final_blocks and are also
+    returned separately for reporting.
 
     :param base_blocks: Common base block list from 3-way merge.
     :param tim_blocks: Current TIM block list.
     :param incoming_blocks: Incoming block list to merge into TIM.
-    :param blocks_by_id: Mapping from block ID to candidate block dictionary.
-    :return: Tuple of (final_blocks, warning_blocks, merge_result).
+    :return: Tuple of (final_blocks, new_marker_blocks, merge_result).
     """
     merge_result = merge_blocks(base_blocks, tim_blocks, incoming_blocks)
-
-    # Sisältökonfliktit ovat merge_result.content_conflicts-listassa; ne voidaan
-    # tarvittaessa merkitä tai käsitellä erikseen dokumentin tallennusvaiheessa.
-    for conflict in merge_result.content_conflicts:
-        conflict_id = conflict.get("id")
-        if conflict_id is not None and str(conflict_id) in blocks_by_id:
-            blocks_by_id[str(conflict_id)]["has_content_conflict"] = True
-
-    if merge_result.order_conflicts:
-        ordered_blocks, warning_blocks = apply_order_conflict_warnings(
-            merge_result,
-            blocks_by_id,
-        )
-        return ordered_blocks, warning_blocks, merge_result
-
+    chosen = _chosen_blocks(merge_result)
     ordered_blocks = [
-        blocks_by_id[block_id]
-        for block_id in merge_result.ordered_ids
-        if block_id in blocks_by_id
+        chosen[block_id] for block_id in merge_result.ordered_ids if block_id in chosen
     ]
-    return ordered_blocks, [], merge_result
+
+    _, incoming_by_id = _build_id_index_map(incoming_blocks)
+    markers = build_content_conflict_blocks(
+        merge_result.entries, incoming_by_id
+    ) + build_order_conflict_blocks(merge_result.order_conflicts)
+    final_blocks, new_markers = insert_conflict_markers(ordered_blocks, markers)
+    return final_blocks, new_markers, merge_result
 
 
 def _format_tim_attr_value(value: Any) -> str:
@@ -569,7 +597,6 @@ def apply_merged_blocks_to_doc(
     base_blocks: list[dict[str, Any]],
     tim_blocks: list[dict[str, Any]],
     incoming_blocks: list[dict[str, Any]],
-    blocks_by_id: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
     """Run 3-way merge, update document paragraphs, and return warnings and conflicts.
 
@@ -577,17 +604,15 @@ def apply_merged_blocks_to_doc(
     :param base_blocks: Base block dictionaries.
     :param tim_blocks: Current TIM block dictionaries.
     :param incoming_blocks: Incoming block dictionaries.
-    :param blocks_by_id: Lookup map from block ID to candidate block dictionary.
     :return: Summary dictionary with counts, warning blocks, and content conflicts.
     """
     final_blocks, warning_blocks, merge_result = build_merged_blocks(
         base_blocks=base_blocks,
         tim_blocks=tim_blocks,
         incoming_blocks=incoming_blocks,
-        blocks_by_id=blocks_by_id,
     )
 
-    # Päivitä tai lisää lohkot dokumenttiin
+    # Päivitä tai lisää lohkot dokumenttiin; varoituslohkot ovat jo final_blocksissa.
     for block in final_blocks:
         par_id = block.get("id")
         md_text = _block_to_markdown(block)
@@ -597,10 +622,6 @@ def apply_merged_blocks_to_doc(
             par.save()
         else:
             doc.add_paragraph(md_text, par_id=str(par_id) if par_id else None)
-
-    # Lisää punaiset varoituslohkot dokumenttiin
-    for warning in warning_blocks:
-        doc.add_paragraph(_block_to_markdown(warning))
 
     return {
         "merged_count": len(final_blocks),

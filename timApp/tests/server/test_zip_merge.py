@@ -1,0 +1,204 @@
+"""Tests for 3-way merging when a ZIP exported from TIM is imported back."""
+
+import json
+import zipfile
+from io import BytesIO
+
+from timApp.document.block_merge_warnings import CONFLICT_ATTR, CONFLICT_TYPE_ATTR
+from timApp.document.docentry import DocEntry
+from timApp.document.documentwriter import DocumentWriter
+from timApp.folder.folder import Folder
+from timApp.item.zip_export import ZIP_METADATA_NAME
+from timApp.tests.server.timroutetest import TimRouteTest
+
+
+def replace_zip_entry(archive: bytes, name: str, content: str) -> bytes:
+    """Return a copy of archive where the entry name has the given content."""
+    result = BytesIO()
+    with (
+        zipfile.ZipFile(BytesIO(archive)) as src,
+        zipfile.ZipFile(result, "w", zipfile.ZIP_DEFLATED) as dst,
+    ):
+        for info in src.infolist():
+            data = content.encode("utf-8") if info.filename == name else src.read(info)
+            dst.writestr(info, data)
+    return result.getvalue()
+
+
+class ZipMergeTest(TimRouteTest):
+    def test_import_uses_base_from_export(self):
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-merge")
+        doc = self.try_create_doc(f"{root_path}/doc")
+        document = doc.document
+        p1 = document.add_paragraph("one")
+        p2 = document.add_paragraph("two")
+        p3 = document.add_paragraph("three")
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        root_id = root.id
+
+        archive = self.json_post(f"/zip/{root_id}", {"exclude": ""})
+        assert isinstance(archive, bytes)
+        with zipfile.ZipFile(BytesIO(archive)) as zf:
+            metadata = json.loads(zf.read(ZIP_METADATA_NAME))
+        item = next(i for i in metadata["items"] if i["path"] == "doc")
+        self.assertEqual(doc.id, item["doc_id"])
+        self.assertIn("exported_at", item)
+        self.assertIn("origin", item)
+
+        # Changed in TIM after the export: (1,2,1) p2 modified only in TIM,
+        # (0,2,0) a new block in TIM.
+        document.modify_paragraph(p2.id, "two TIM")
+        document.add_paragraph("TIM addition")
+
+        # Changed in the ZIP: (1,1,2) p1 modified, (1,1,0) p3 deleted,
+        # p2 as in Base.
+        zip_text = DocumentWriter(
+            [
+                {"id": p1.id, "md": "one ZIP", "attrs": {}},
+                {"id": p2.id, "md": "two", "attrs": {}},
+            ]
+        ).get_text()
+        result = self.post(
+            f"/unzip/{root_id}",
+            data={
+                "file": (
+                    BytesIO(replace_zip_entry(archive, "doc", zip_text)),
+                    "test.zip",
+                )
+            },
+        )
+        self.assertEqual([], result["skipped"])
+        self.assertEqual(["doc"], result["updated_documents"])
+        self.assertEqual([], result["marked"])
+        self.assertEqual([], result["partial"])
+
+        doc = DocEntry.try_find_by_path(f"{root_path}/doc")
+        pars = doc.document.get_paragraphs()
+        self.assertEqual(
+            ["one ZIP", "two TIM", "TIM addition"], [p.get_markdown() for p in pars]
+        )
+        self.assertEqual([p1.id, p2.id], [p.id for p in pars[:2]])
+        self.assertNotIn(p3.id, [p.id for p in pars])
+
+    def test_content_conflict_is_marked_once(self):
+        """A block changed in TIM and in the ZIP keeps TIM's text and gets one marker."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-merge-conflict")
+        doc = self.try_create_doc(f"{root_path}/doc")
+        p1 = doc.document.add_paragraph("one")
+        p2 = doc.document.add_paragraph("two")
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        root_id = root.id
+        archive = self.json_post(f"/zip/{root_id}", {"exclude": ""})
+        assert isinstance(archive, bytes)
+
+        doc.document.modify_paragraph(p1.id, "one TIM")
+        zip_text = DocumentWriter(
+            [
+                {"id": p1.id, "md": "one ZIP", "attrs": {}},
+                {"id": p2.id, "md": "two", "attrs": {}},
+            ]
+        ).get_text()
+        changed = replace_zip_entry(archive, "doc", zip_text)
+
+        def upload():
+            return self.post(
+                f"/unzip/{root_id}",
+                data={"file": (BytesIO(changed), "test.zip")},
+            )
+
+        result = upload()
+        self.assertEqual([], result["skipped"])
+        self.assertEqual(["doc"], result["marked"])
+        pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
+        self.assertEqual(p1.id, pars[0].id)
+        self.assertEqual("one TIM", pars[0].get_markdown())
+        self.assertEqual(p1.id, pars[1].get_attr(CONFLICT_ATTR))
+        self.assertEqual("both_changed", pars[1].get_attr(CONFLICT_TYPE_ATTR))
+        self.assertIn("one ZIP", pars[1].get_markdown())
+        self.assertEqual(p2.id, pars[2].id)
+        self.assertEqual(3, len(pars))
+
+        result = upload()
+        self.assertEqual(["doc"], result["marked"])
+        self.assertEqual(["doc"], result["unchanged_documents"])
+        pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
+        self.assertEqual(3, len(pars))
+
+    def test_block_order_merge(self):
+        """Apply a move made only in the ZIP and mark a block moved on both sides."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-merge-order")
+        doc = self.try_create_doc(f"{root_path}/doc")
+        a, b, c, d, e = (doc.document.add_paragraph(t) for t in "abcde")
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        root_id = root.id
+        archive = self.json_post(f"/zip/{root_id}", {"exclude": ""})
+        assert isinstance(archive, bytes)
+
+        # TIM moves a after c. The ZIP moves a after d and e to the beginning.
+        doc.document.delete_paragraph(a.id)
+        doc.document.insert_paragraph("a", insert_before_id=d.id, par_id=a.id)
+        zip_text = DocumentWriter(
+            [{"id": p.id, "md": p.get_markdown(), "attrs": {}} for p in (e, b, c, d, a)]
+        ).get_text()
+        changed = replace_zip_entry(archive, "doc", zip_text)
+
+        def upload():
+            return self.post(
+                f"/unzip/{root_id}",
+                data={"file": (BytesIO(changed), "test.zip")},
+            )
+
+        result = upload()
+        self.assertEqual([], result["skipped"])
+        self.assertEqual(["doc"], result["marked"])
+        pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
+        marker = pars[4]
+        self.assertEqual(
+            [e.id, b.id, c.id, a.id, marker.id, d.id], [p.id for p in pars]
+        )
+        self.assertEqual(a.id, marker.get_attr(CONFLICT_ATTR))
+        self.assertEqual("order", marker.get_attr(CONFLICT_TYPE_ATTR))
+        self.assertIn(f"(#{d.id})", marker.get_markdown())
+
+        result = upload()
+        self.assertEqual(["doc"], result["unchanged_documents"])
+        pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
+        self.assertEqual(6, len(pars))
+
+    def test_import_to_other_document_has_no_base(self):
+        """A ZIP exported from another document falls back to marking missing blocks."""
+        self.login_test1()
+        source_path = self.get_personal_item_path("zip-merge-source")
+        dest_path = self.get_personal_item_path("zip-merge-dest")
+        source = self.try_create_doc(f"{source_path}/doc")
+        p1 = source.document.add_paragraph("one")
+        source.document.add_paragraph("two")
+        source_root = Folder.find_by_path(source_path)
+        assert source_root is not None
+        dest_info = self.create_folder(dest_path)
+        archive = self.json_post(f"/zip/{source_root.id}", {"exclude": ""})
+        assert isinstance(archive, bytes)
+        self.post(
+            f"/unzip/{dest_info['id']}",
+            data={"file": (BytesIO(archive), "test.zip")},
+        )
+
+        zip_text = DocumentWriter([{"id": p1.id, "md": "one", "attrs": {}}]).get_text()
+        result = self.post(
+            f"/unzip/{dest_info['id']}",
+            data={
+                "file": (
+                    BytesIO(replace_zip_entry(archive, "doc", zip_text)),
+                    "test.zip",
+                )
+            },
+        )
+        self.assertEqual(["doc"], result["marked"])
+        dest = DocEntry.try_find_by_path(f"{dest_path}/doc")
+        self.assertIn("two", dest.document.export_markdown())

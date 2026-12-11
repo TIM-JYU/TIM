@@ -62,7 +62,7 @@ class TestMergeIncomingParagraphs(unittest.TestCase):
                 {"id": "b2", "md": "Delete me"},
             ],
             [],
-            MagicMock(content_conflicts=[]),
+            MagicMock(content_conflicts=[], order_conflicts=[]),
         )
 
         with (
@@ -83,6 +83,34 @@ class TestMergeIncomingParagraphs(unittest.TestCase):
 
         self.assertIn("Keep me", text)
         self.assertNotIn("Delete me", text)
+        self.assertFalse(has_issues)
+
+    def test_base_keeps_tim_change_and_applies_zip_change(self) -> None:
+        """With Base, keep a TIM-only change and apply a ZIP-only change and deletion."""
+        base = [
+            {"id": "b1", "md": "one"},
+            {"id": "b2", "md": "two"},
+            {"id": "b3", "md": "three"},
+        ]
+        existing = [
+            _FakeParagraph({"id": "b1", "md": "one"}),
+            _FakeParagraph({"id": "b2", "md": "two TIM"}),
+            _FakeParagraph({"id": "b3", "md": "three"}),
+        ]
+        incoming = [{"id": "b1", "md": "one ZIP"}, {"id": "b2", "md": "two"}]
+
+        with patch(
+            "timApp.item.zip_import.DocumentWriter",
+            side_effect=_FakeDocumentWriter,
+        ):
+            text, has_issues = _merge_incoming_paragraphs(
+                incoming_blocks=incoming,
+                existing_pars=existing,  # type: ignore[arg-type]
+                delete_missing=False,
+                base_blocks=base,
+            )
+
+        self.assertEqual("one ZIP\n\ntwo TIM", text)
         self.assertFalse(has_issues)
 
 
