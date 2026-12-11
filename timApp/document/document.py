@@ -4,11 +4,10 @@ import json
 import os
 import shutil
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from pathlib import Path
 from tempfile import mkstemp
-from time import time
 from typing import Iterable, Generator, Optional, NoReturn
 from typing import TYPE_CHECKING
 
@@ -551,8 +550,8 @@ class Document:
         destfd, tmpname = mkstemp()
         dest = os.fdopen(destfd, "w")
 
-        ts = time()
-        timestamp = datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S.%f")
+        # Always UTC, because ChangelogEntry reads the naive timestamp as UTC.
+        timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")
         entry = {
             "group_id": self.modifier_group_id,
             "par_id": par_id,
