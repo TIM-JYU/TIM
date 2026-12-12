@@ -38,20 +38,30 @@ class MergeSides:
     both folders. So the sides are named, when known, instead of being called
     "TIM" and "the ZIP", which would mean a different folder on each side.
 
-    :param here: The importing side, or None for "TIM".
-    :param there: The side the ZIP came from, or None for "the ZIP".
+    :param here: The importing side as a folder name, shown as code, or None.
+    :param there: The side the ZIP came from as a folder name, or None.
+    :param here_text: Plain text name of the importing side when here is
+        None; default "TIM".
+    :param there_text: Plain text name of the incoming side when there is
+        None, such as "your editor"; default "the ZIP".
     """
 
     here: str | None = None
     there: str | None = None
+    here_text: str | None = None
+    there_text: str | None = None
 
     def here_name(self) -> str:
         """Return the Markdown name of the importing side."""
-        return _code(self.here) if self.here else _("TIM")
+        if self.here:
+            return _code(self.here)
+        return self.here_text or _("TIM")
 
     def there_name(self) -> str:
         """Return the Markdown name of the side the ZIP came from."""
-        return _code(self.there) if self.there else _("the ZIP")
+        if self.there:
+            return _code(self.there)
+        return self.there_text or _("the ZIP")
 
 
 def _code(name: str) -> str:

@@ -162,7 +162,20 @@ def get_base_blocks(
     version = _resolve_version_for_timestamp(doc, changelog, timestamp)
     if version is None:
         return []
+    return get_version_blocks(doc_id, version, par_ids)
 
+
+def get_version_blocks(
+    doc_id: int, version: Version, par_ids: Iterable[str] | None = None
+) -> list[dict[str, Any]]:
+    """Build an ordered list of block dictionaries of a document version.
+
+    :param doc_id: Document identifier.
+    :param version: Document version.
+    :param par_ids: Optional subset of paragraph IDs to include in document order.
+    :return: Blocks as in get_base_blocks, or an empty list if the version
+        does not exist.
+    """
     doc_ver = DocumentVersion(doc_id, version)
     if not doc_ver.exists():
         return []

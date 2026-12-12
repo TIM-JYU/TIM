@@ -623,6 +623,7 @@ export class PermCtrl implements IController {
             this.updateFullText(data.fulltext);
             d.versions = data.versions;
             this.saving = false;
+            await this.showMergeNotice(data);
         } else {
             const data = r.result.data;
             this.saving = false;
@@ -641,6 +642,28 @@ export class PermCtrl implements IController {
         }
     }
 
+    /**
+     * Tell the user if the save was merged with changes that someone else
+     * saved after this page loaded the document.
+     */
+    private async showMergeNotice(data: IManageResponse) {
+        if (!data.merged) {
+            return;
+        }
+        if (data.saved === false && data.editor_text !== undefined) {
+            // The saved text becomes the base of the next save, and the
+            // editor gets the merged text with conflict notes.
+            this.fulltext = data.editor_text.trim();
+            await showMessageDialog(
+                $localize`:@@manageMergedConflicts:The document was changed by someone else after you opened it, partly in the same blocks. Nothing was saved yet: the editor now has both changes, and the conflicts have red notes. Resolve them, delete the notes and save again.`
+            );
+            return;
+        }
+        await showMessageDialog(
+            $localize`:@@manageMerged:The document was changed by someone else after you opened it. Your changes were merged with theirs.`
+        );
+    }
+
     async saveDocumentWithWarnings() {
         const d = this.itemAsDocument();
         this.saving = true;
@@ -657,6 +680,7 @@ export class PermCtrl implements IController {
             const data = r.result.data;
             this.updateFullText(data.fulltext);
             d.versions = data.versions;
+            await this.showMergeNotice(data);
         } else {
             await showMessageDialog(r.result.data.error);
         }

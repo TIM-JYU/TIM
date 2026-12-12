@@ -267,3 +267,13 @@ msgstr ""
 
 msgid "Deleted in the ZIP but changed here after the export; not deleted."
 msgstr ""
+
+msgid "your editor"
+msgstr ""
+
+msgid "The document changed during the save; try again."
+msgstr ""
+
+#, python-format
+msgid "The text has unresolved notes about the blocks %(blocks)s. Combine the changes and delete the notes before saving."
+msgstr ""

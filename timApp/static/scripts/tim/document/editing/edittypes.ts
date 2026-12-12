@@ -20,6 +20,14 @@ export interface IManageResponse {
     duplicates: Duplicate[];
     versions: Array<IChangelogEntry>;
     fulltext: string;
+    // Whether the save was merged with changes saved after the editor loaded
+    // the document, and whether the merge marked conflicts.
+    merged?: boolean;
+    conflicts?: boolean;
+    // False when conflicts kept the save from being done: then fulltext is
+    // the saved document and editor_text the merged text to resolve.
+    saved?: boolean;
+    editor_text?: string;
 }
 
 export interface IParInfo {

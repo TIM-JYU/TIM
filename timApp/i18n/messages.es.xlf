@@ -12310,6 +12310,22 @@ Separate multiple addresses with commas or write each address on a new line.</so
           <context context-type="linenumber">745,744</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="manageMergedConflicts" datatype="html">
+        <source>The document was changed by someone else after you opened it, partly in the same blocks. Nothing was saved yet: the editor now has both changes, and the conflicts have red notes. Resolve them, delete the notes and save again.</source>
+        <target state="new">The document was changed by someone else after you opened it, partly in the same blocks. Nothing was saved yet: the editor now has both changes, and the conflicts have red notes. Resolve them, delete the notes and save again.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/item/manageCtrl.ts</context>
+          <context context-type="linenumber">658,657</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="manageMerged" datatype="html">
+        <source>The document was changed by someone else after you opened it. Your changes were merged with theirs.</source>
+        <target state="new">The document was changed by someone else after you opened it. Your changes were merged with theirs.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/item/manageCtrl.ts</context>
+          <context context-type="linenumber">656,653</context>
+        </context-group>
+      </trans-unit>
     </body>
   </file>
 </xliff>

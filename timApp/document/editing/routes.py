@@ -5,6 +5,9 @@ import re
 import tempfile
 import zipfile
 from dataclasses import field
+from typing import Any
+
+from flask_babel import gettext as _
 from flask import Blueprint, render_template
 from flask import current_app
 from flask import request
@@ -58,6 +61,10 @@ from timApp.document.translation.synchronize_translations import (
 from timApp.document.translation.translation import Translation
 from timApp.document.validationresult import DoValidation, list_to_html
 from timApp.document.version import Version
+from timApp.document.version_blocks import get_version_blocks
+from timApp.document.block_merge_warnings import CONFLICT_ATTR, MergeSides
+from timApp.document.document import Document
+from timApp.document.documentparser import DocumentParser
 from timApp.document.viewcontext import ViewRoute, ViewContext, default_view_ctx
 from timApp.document.yamlblock import YamlBlock
 from timApp.item.block import BlockType
@@ -100,6 +107,93 @@ from tim_common.marshmallow_dataclass import dataclass
 edit_page = Blueprint("edit_page", __name__, url_prefix="")  # TODO: Better URL prefix.
 
 
+def parse_editor_version(value: Any) -> Version | None:
+    """Parse the document version that an editor loaded.
+
+    :param value: A changelog entry with "ver", or a [major, minor] list.
+    :return: The version, or None if it is missing or invalid.
+    """
+    if isinstance(value, dict):
+        value = value.get("ver")
+    if (
+        isinstance(value, (list, tuple))
+        and len(value) == 2
+        and all(isinstance(v, int) and not isinstance(v, bool) for v in value)
+    ):
+        return value[0], value[1]
+    return None
+
+
+def merge_editor_text(
+    doc: Document, content: str, base_version: Version
+) -> tuple[str, str, bool] | None:
+    """Merge an editor's full text with changes saved after it was loaded.
+
+    The 3-way merge is the same as in ZIP import: Base is the loaded version,
+    TIM is the saved document and Incoming is the editor text. Conflicts get
+    red TODO markers instead of losing either change.
+
+    :param doc: Document to save.
+    :param content: Full text from the editor.
+    :param base_version: Version that the editor loaded.
+    :return: Merged text, the saved text it was merged with, and whether
+        conflicts were marked; or None if the loaded version is not found.
+        With conflicts the caller does not save, but returns the merged text
+        to the editor for the user to resolve.
+    """
+    from timApp.item.zip_import import MAX_MERGE_ATTEMPTS, _merge_incoming_paragraphs
+
+    base_blocks = get_version_blocks(doc.doc_id, base_version)
+    if not base_blocks:
+        return None
+    parser = DocumentParser(content)
+    blocks = parser.get_blocks()
+    parser.add_missing_attributes()
+    sides = MergeSides(there_text=_("your editor"))
+    for attempt in range(MAX_MERGE_ATTEMPTS):
+        if attempt:
+            doc.clear_mem_cache()
+        read_version = doc.get_version()
+        saved = doc.export_markdown()
+        merged, has_issues, _summary = _merge_incoming_paragraphs(
+            blocks, doc.get_paragraphs(), False, base_blocks, sides
+        )
+        if Document(doc.doc_id).get_version() == read_version:
+            return merged, saved, has_issues
+    raise RouteException(_("The document changed during the save; try again."))
+
+
+def abort_if_new_merge_notes(doc: Document, editor_pars: list[DocParagraph]) -> None:
+    """Refuse a save that adds conflict or missing-block notes.
+
+    A merge of the editor text returns such notes to the editor for a person
+    to resolve, so they must not be saved. Notes that a ZIP import already
+    saved in the document may stay until someone resolves them.
+
+    :param doc: Document to save.
+    :param editor_pars: Blocks of the editor text.
+    """
+    from timApp.item.zip_import import MISSING_PAR_ATTR
+
+    def note_target(par: DocParagraph) -> str | None:
+        return par.get_attr(CONFLICT_ATTR) or par.get_attr(MISSING_PAR_ATTR)
+
+    saved_notes = {p.get_id() for p in doc.get_paragraphs() if note_target(p)}
+    new_targets = [
+        str(note_target(p))
+        for p in editor_pars
+        if note_target(p) and p.get_id() not in saved_notes
+    ]
+    if new_targets:
+        raise RouteException(
+            _(
+                "The text has unresolved notes about the blocks %(blocks)s. "
+                "Combine the changes and delete the notes before saving."
+            )
+            % {"blocks": ", ".join(dict.fromkeys(new_targets))}
+        )
+
+
 @edit_page.post("/update/<int:doc_id>")
 def update_document(doc_id):
     """Route for updating a document as a whole.
@@ -111,6 +205,7 @@ def update_document(doc_id):
     # timdb = get_timdb()
     docinfo = get_doc_or_abort(doc_id)
     verify_edit_access(docinfo)
+    base_version: Version | None = None
     if "file" in request.files:
         file = request.files["file"]
         content = validate_uploaded_document_content(file)
@@ -130,6 +225,7 @@ def update_document(doc_id):
         content = request_json["fulltext"]
         original = request_json["original"]
         strict_validation = not request_json.get("ignore_warnings", False)
+        base_version = parse_editor_version(request_json.get("version"))
 
     if original is None:
         raise RouteException("Missing parameter: original")
@@ -138,11 +234,34 @@ def update_document(doc_id):
     doc = docinfo.document_as_current_user
     doc.preload_option = PreloadOption.all
     ver_before = doc.get_version()
+    merged = False
+    has_conflicts = False
     try:
+        if base_version is not None and base_version != ver_before:
+            # Someone else saved the document after the editor loaded it.
+            merge = merge_editor_text(doc, content, base_version)
+            if merge is not None:
+                content, original, has_conflicts = merge
+                merged = True
+                if has_conflicts:
+                    # A person is present, so the conflicts are resolved in
+                    # the editor before anything is saved.
+                    return json_response(
+                        {
+                            "versions": doc.get_changelog(),
+                            "fulltext": original,
+                            "editor_text": content,
+                            "duplicates": [],
+                            "merged": True,
+                            "conflicts": True,
+                            "saved": False,
+                        }
+                    )
         # To verify view rights for possible referenced paragraphs, we call this first:
         editor_pars = get_pars_from_editor_text(
             doc, content, break_on_elements=True, skip_access_check=True
         )
+        abort_if_new_merge_notes(doc, editor_pars)
 
         # TODO: Access check should be more fine-grained. Should only check pars that were actually edited.
         for p in doc.get_paragraphs():
@@ -171,7 +290,9 @@ def update_document(doc_id):
     except (TimDbException, ValidationException) as e:
         raise RouteException(str(e))
     pars = doc.get_paragraphs()
-    return manage_response(docinfo, pars, ver_before)
+    return manage_response(
+        docinfo, pars, ver_before, merged=merged, has_conflicts=has_conflicts
+    )
 
 
 def import_template(docinfo: DocInfo, template: DocInfo):
@@ -240,7 +361,13 @@ def import_template(docinfo: DocInfo, template: DocInfo):
     return manage_response(docinfo, pars, ver_before)
 
 
-def manage_response(docentry: DocInfo, pars: list[DocParagraph], ver_before: Version):
+def manage_response(
+    docentry: DocInfo,
+    pars: list[DocParagraph],
+    ver_before: Version,
+    merged: bool = False,
+    has_conflicts: bool = False,
+):
     doc = docentry.document_as_current_user
     chg = doc.get_changelog()
     notify_doc_watchers(
@@ -249,7 +376,16 @@ def manage_response(docentry: DocInfo, pars: list[DocParagraph], ver_before: Ver
     duplicates = check_duplicates(pars, doc)
     db.session.commit()
     return json_response(
-        {"versions": chg, "fulltext": doc.export_markdown(), "duplicates": duplicates}
+        {
+            "versions": chg,
+            "fulltext": doc.export_markdown(),
+            "duplicates": duplicates,
+            # Whether the text was merged with changes saved meanwhile, and
+            # whether the merge marked conflicts.
+            "merged": merged,
+            "conflicts": has_conflicts,
+            "saved": True,
+        }
     )
 
 
