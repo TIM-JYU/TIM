@@ -22,6 +22,7 @@ from timApp.auth.auth_models import BlockAccess
 from timApp.document.docentry import DocEntry
 from timApp.document.docinfo import DocInfo
 from timApp.document.docparagraph import DocParagraph
+from timApp.document.document import Document
 from timApp.document.documentparser import DocumentParser
 from timApp.document.documentwriter import DocumentWriter
 from timApp.document.editing.editrequest import get_pars_from_editor_text
@@ -60,6 +61,9 @@ ZIP_SYNC_SCRIPT_NAME = "tim_sync.py"
 MAX_ENTRIES = 10000
 MAX_UNCOMPRESSED_SIZE = 100 * 1024 * 1024
 MISSING_PAR_ATTR = "zip_missing_par"
+# How many times a document is read and merged again if another write
+# changes it while it is being imported.
+MAX_MERGE_ATTEMPTS = 3
 
 
 @dataclass
@@ -761,30 +765,49 @@ def import_zip_stream(
                     }
                 )
                 continue
-            pars = get_pars_from_editor_text(
-                document, entry.content, break_on_elements=True, skip_access_check=True
-            )
-            old_pars = document.get_paragraphs()
-            for par in old_pars:
-                verify_par_edit_access(par)
-            has_merge_issues = False
-            merge_summary: dict[str, int] | None = None
-            if force:
-                content = DocumentWriter(parser.get_blocks()).get_text()  # type: ignore[no-untyped-call]
-            elif base_blocks is not None:
-                # Same document exported from this TIM: real 3-way merge.
-                # Deletions follow MERGE_TABLE, so delete_missing is not applied.
-                content, has_merge_issues, merge_summary = _merge_incoming_paragraphs(
-                    blocks, old_pars, False, base_blocks
+            # Another write (a push or the block editor) may change the
+            # document while it is merged here. Then the merge is done again
+            # from the new TIM content, so that write is kept or marked.
+            for attempt in range(MAX_MERGE_ATTEMPTS):
+                if attempt:
+                    document.clear_mem_cache()
+                    original = document.export_markdown()
+                read_version = document.get_version()
+                pars = get_pars_from_editor_text(
+                    document,
+                    entry.content,
+                    break_on_elements=True,
+                    skip_access_check=True,
                 )
-            elif older:
-                content, _ = add_new_paragraphs(blocks, old_pars)
+                old_pars = document.get_paragraphs()
+                for par in old_pars:
+                    verify_par_edit_access(par)
+                has_merge_issues = False
+                merge_summary: dict[str, int] | None = None
+                if force:
+                    content = DocumentWriter(parser.get_blocks()).get_text()  # type: ignore[no-untyped-call]
+                elif base_blocks is not None:
+                    # Same document exported from this TIM: real 3-way merge.
+                    # Deletions follow MERGE_TABLE, so delete_missing is not applied.
+                    (
+                        content,
+                        has_merge_issues,
+                        merge_summary,
+                    ) = _merge_incoming_paragraphs(blocks, old_pars, False, base_blocks)
+                elif older:
+                    content, _ = add_new_paragraphs(blocks, old_pars)
+                else:
+                    content, _ = preserve_missing_paragraphs(
+                        blocks, old_pars, delete_missing
+                    )
+                merged_parser = DocumentParser(content)
+                merged_parser.validate_structure().raise_if_has_any_issues()  # type: ignore[no-untyped-call]
+                if Document(doc.id).get_version() == read_version:
+                    break
             else:
-                content, _ = preserve_missing_paragraphs(
-                    blocks, old_pars, delete_missing
+                raise TimDbException(
+                    "The document changed in TIM during the import; try again."
                 )
-            merged_parser = DocumentParser(content)
-            merged_parser.validate_structure().raise_if_has_any_issues()  # type: ignore[no-untyped-call]
         except (AccessDenied, ValidationException, TimDbException) as e:
             db.session.rollback()
             skipped.append({"path": path, "reason": str(e)})

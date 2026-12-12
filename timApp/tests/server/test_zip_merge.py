@@ -5,12 +5,14 @@ import struct
 import zipfile
 from datetime import datetime, timedelta
 from io import BytesIO
+from unittest.mock import patch
 
 from timApp.auth.accesstype import AccessType
 from timApp.document.block_merge_warnings import CONFLICT_ATTR, CONFLICT_TYPE_ATTR
 from timApp.document.docentry import DocEntry
 from timApp.document.documentwriter import DocumentWriter
 from timApp.folder.folder import Folder
+from timApp.item import zip_import
 from timApp.item.zip_export import ZIP_METADATA_NAME
 from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.timdb.sqa import db
@@ -41,6 +43,13 @@ def remove_zip_entries(archive: bytes, prefixes: tuple[str, ...]) -> bytes:
             if not info.filename.startswith(prefixes):
                 dst.writestr(info, src.read(info))
     return result.getvalue()
+
+
+def doc_zip_text(pars: list[tuple[str, str]]) -> str:
+    """Return the ZIP text of a document with the given (id, markdown) blocks."""
+    return DocumentWriter(
+        [{"id": par_id, "md": md, "attrs": {}} for par_id, md in pars]
+    ).get_text()
 
 
 # noinspection DuplicatedCode
@@ -321,3 +330,180 @@ class ZipMergeTest(TimRouteTest):
             result["skipped"],
         )
         self.assertIsNotNone(DocEntry.find_by_path(f"{root_path}/doc"))
+
+    def export_root(self, root_id: int) -> bytes:
+        archive = self.json_post(f"/zip/{root_id}", {"exclude": ""})
+        assert isinstance(archive, bytes)
+        return archive
+
+    def push_doc(self, root_id: int, archive: bytes, text: str) -> dict:
+        return self.post(
+            f"/unzip/{root_id}",
+            data={"file": (BytesIO(replace_zip_entry(archive, "doc", text)), "z.zip")},
+        )
+
+    def test_three_users_push_one_after_another(self):
+        """Each push merges against its own Base, so no user's changes are lost.
+
+        A and B export first. A pushes, then C exports, so C's Base already has
+        A's change. B and C change the same block, which is marked once.
+        """
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-merge-three")
+        doc = self.try_create_doc(f"{root_path}/doc")
+        p1, p2, p3, p4 = (
+            doc.document.add_paragraph(t) for t in ("one", "two", "three", "four")
+        )
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        root_id = root.id
+        for user in (self.test_user_2, self.test_user_3):
+            user.grant_access(root, AccessType.manage)
+            user.grant_access(doc, AccessType.manage)
+        db.session.commit()
+        original = [(p.id, p.get_markdown()) for p in (p1, p2, p3, p4)]
+
+        archive_a = self.export_root(root_id)
+        self.login_test2()
+        archive_b = self.export_root(root_id)
+
+        self.login_test1()
+        changed_a = list(original)
+        changed_a[0] = (p1.id, "one A")
+        result = self.push_doc(root_id, archive_a, doc_zip_text(changed_a))
+        self.assertEqual(["doc"], result["updated_documents"])
+
+        self.login_test3()
+        archive_c = self.export_root(root_id)
+
+        self.login_test2()
+        changed_b = list(original)
+        changed_b[1] = (p2.id, "two B")
+        changed_b[3] = (p4.id, "four B")
+        result = self.push_doc(root_id, archive_b, doc_zip_text(changed_b))
+        self.assertEqual(["doc"], result["updated_documents"])
+        self.assertEqual([], result["marked"])
+
+        self.login_test3()
+        changed_c = list(changed_a)
+        changed_c[2] = (p3.id, "three C")
+        changed_c[3] = (p4.id, "four C")
+        result = self.push_doc(root_id, archive_c, doc_zip_text(changed_c))
+        self.assertEqual(["doc"], result["marked"])
+
+        pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
+        self.assertEqual(
+            [
+                (p1.id, "one A"),
+                (p2.id, "two B"),
+                (p3.id, "three C"),
+                (p4.id, "four B"),
+            ],
+            [(p.id, p.get_markdown()) for p in pars if not p.get_attr(CONFLICT_ATTR)],
+        )
+        markers = [p for p in pars if p.get_attr(CONFLICT_ATTR)]
+        self.assertEqual([p4.id], [m.get_attr(CONFLICT_ATTR) for m in markers])
+        self.assertIn("four C", markers[0].get_markdown())
+
+    def test_push_during_other_write_loses_nothing(self):
+        """A change saved while a push is being merged must not be lost silently.
+
+        Simulates two simultaneous pushes: the other write happens after this
+        push has read the document and merged, but before it saves the result.
+        """
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-merge-race")
+        doc = self.try_create_doc(f"{root_path}/doc")
+        p1, p2, p3 = (doc.document.add_paragraph(t) for t in ("one", "two", "three"))
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        root_id = root.id
+        archive = self.export_root(root_id)
+        doc_id = doc.id
+
+        text = doc_zip_text([(p1.id, "one"), (p2.id, "two ZIP"), (p3.id, "three")])
+        with patch.object(
+            zip_import,
+            "_merge_incoming_paragraphs",
+            self.merge_with_other_writes(
+                doc_id, [(p1.id, "one other"), (p2.id, "two other")]
+            ),
+        ):
+            result = self.push_doc(root_id, archive, text)
+
+        self.assertEqual([], result["skipped"])
+        self.assertEqual(["doc"], result["marked"])
+        pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
+        # The other write changed p1 only: it stays.
+        # Both changed p2: TIM's text stays and the ZIP text is in a marker.
+        self.assertEqual(
+            [(p1.id, "one other"), (p2.id, "two other"), (p3.id, "three")],
+            [(p.id, p.get_markdown()) for p in pars if not p.get_attr(CONFLICT_ATTR)],
+        )
+        markers = [p for p in pars if p.get_attr(CONFLICT_ATTR)]
+        self.assertEqual([p2.id], [m.get_attr(CONFLICT_ATTR) for m in markers])
+        self.assertIn("two ZIP", markers[0].get_markdown())
+
+    def test_push_skips_document_that_keeps_changing(self):
+        """If the document changes during every merge attempt, it is skipped."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-merge-race-skip")
+        doc = self.try_create_doc(f"{root_path}/doc")
+        p1 = doc.document.add_paragraph("one")
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        root_id = root.id
+        archive = self.export_root(root_id)
+        doc_id = doc.id
+
+        writes = [
+            (p1.id, f"one other {i}") for i in range(zip_import.MAX_MERGE_ATTEMPTS)
+        ]
+        with patch.object(
+            zip_import,
+            "_merge_incoming_paragraphs",
+            self.merge_with_other_writes(doc_id, writes, one_per_call=True),
+        ):
+            result = self.push_doc(root_id, archive, doc_zip_text([(p1.id, "one ZIP")]))
+
+        self.assertEqual(
+            [
+                {
+                    "path": "doc",
+                    "reason": "The document changed in TIM during the import; try again.",
+                }
+            ],
+            result["skipped"],
+        )
+        pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
+        self.assertEqual([writes[-1][1]], [p.get_markdown() for p in pars])
+
+    @staticmethod
+    def merge_with_other_writes(
+        doc_id: int, writes: list[tuple[str, str]], one_per_call: bool = False
+    ):
+        """Return a merge function that lets another writer change the document.
+
+        The writes happen after the merge has read the document, as if another
+        request saved them at the same time.
+
+        :param doc_id: ID of the document that the other writer changes.
+        :param writes: (paragraph id, new markdown) pairs, used in order.
+        :param one_per_call: Do one write per merge call instead of all on the
+            first call.
+        :return: Replacement for zip_import._merge_incoming_paragraphs.
+        """
+        real_merge = zip_import._merge_incoming_paragraphs
+        pending = list(writes)
+
+        def merge(*args, **kwargs):
+            merged = real_merge(*args, **kwargs)
+            todo = pending[:1] if one_per_call else list(pending)
+            del pending[: len(todo)]
+            other = DocEntry.find_by_id(doc_id)
+            assert other is not None
+            for par_id, md in todo:
+                other.document.modify_paragraph(par_id, md)
+            return merged
+
+        return merge
