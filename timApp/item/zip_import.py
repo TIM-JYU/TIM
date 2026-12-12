@@ -54,7 +54,7 @@ except ImportError:  # pragma: no cover
 
 from timApp.document.block_merge import build_merged_blocks, summarize_merge
 from timApp.document.block_merge_warnings import missing_block_message
-from timApp.document.version_blocks import get_base_blocks
+from timApp.document.version_blocks import get_base_blocks, is_unchanged_since
 
 
 ZIP_METADATA_NAME = ".tim-metadata.json"
@@ -560,17 +560,28 @@ def _merge_incoming_paragraphs(
 
 
 def _delete_items_missing_from_zip(
-    root: Folder, keep: set[str], user: User, skipped: list[dict[str, str]]
+    root: Folder,
+    keep: set[str],
+    user: User,
+    skipped: list[dict[str, str]],
+    base_time: datetime | None = None,
 ) -> list[str]:
     """Move documents and folders under root that are not in the ZIP to the trash.
 
-    A folder is moved with its contents. Items the user does not own are kept
-    and reported in skipped.
+    Without base_time (force), everything missing is moved and a folder is
+    moved with its contents. With base_time, the ZIP side deleted a document
+    only if the document existed then; so only documents unchanged since
+    base_time are moved. A document changed since then is kept and reported
+    as a conflict, one created since then is a new document of this side and
+    is kept silently. Folders are not moved, because they have no versions.
+    Items the user does not own are kept and reported in skipped.
 
     :param root: Import destination folder.
     :param keep: Paths relative to root of all documents and folders in the ZIP.
     :param user: Importing user.
     :param skipped: List to which kept items are added.
+    :param base_time: Time when the ZIP side and this folder were last the
+        same, or None to make the folder exactly like the ZIP.
     :return: Deleted paths relative to root; folders end with "/".
     """
     # manage imports this module, so import its helpers only when needed.
@@ -583,9 +594,10 @@ def _delete_items_missing_from_zip(
     def inside_deleted(item_path: str) -> bool:
         return any(item_path.startswith(f + "/") for f in deleted_folders)
 
-    for folder in sorted(
-        Folder.get_all_in_path(root.path, recurse=True), key=lambda f: f.path
-    ):
+    folders = (
+        Folder.get_all_in_path(root.path, recurse=True) if base_time is None else []
+    )
+    for folder in sorted(folders, key=lambda f: f.path):
         rel = folder.path[len(prefix) :]
         if rel in keep or inside_deleted(rel):
             continue
@@ -606,6 +618,17 @@ def _delete_items_missing_from_zip(
     for doc in root.get_all_documents(include_subdirs=True):
         rel = doc.path[len(prefix) :]
         if rel in keep or inside_deleted(rel):
+            continue
+        if base_time is not None and not is_unchanged_since(doc.id, base_time):
+            if get_base_blocks(doc.id, base_time):
+                skipped.append(
+                    {
+                        "path": rel,
+                        "reason": "Deleted on the other side but changed here "
+                        "after the last sync; not deleted.",
+                        "url": doc.url_relative,
+                    }
+                )
             continue
         if not user.has_ownership(doc):
             skipped.append(
@@ -673,6 +696,8 @@ def import_zip_result(
     :param base_time: Use the version of each existing document at this time
         as the Base of the 3-way merge, instead of the Base identified by the
         ZIP metadata. A document without a version at that time has no Base.
+        Documents missing from the ZIP that are unchanged since base_time are
+        moved to the trash, because the ZIP side deleted them.
     :return: Import results and source owners, the earliest export time in
         the ZIP metadata as exported_at (or None), and the time when the
         import ended as imported_at, both as ISO 8601 text.
@@ -915,9 +940,11 @@ def import_zip_result(
         ):
             marked.append(path)
     deleted: list[str] = []
-    if force:
+    if force or base_time is not None:
         keep = set(dirs) | {entry.path for entry in docs}
-        deleted = _delete_items_missing_from_zip(root, keep, user, skipped)
+        deleted = _delete_items_missing_from_zip(
+            root, keep, user, skipped, None if force else base_time
+        )
     owners = [
         {
             "path": path,

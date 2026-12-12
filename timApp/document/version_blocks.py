@@ -128,6 +128,20 @@ def _resolve_version_for_timestamp(
     return latest.version
 
 
+def is_unchanged_since(doc_id: int, timestamp: datetime) -> bool:
+    """Return whether a document had a version at a time and has not changed since.
+
+    :param doc_id: Document identifier.
+    :param timestamp: Reference time.
+    :return: False if the document did not exist then, or has a newer version.
+    """
+    doc = Document(doc_id)
+    if not doc.exists():
+        return False
+    version = _resolve_version_for_timestamp(doc, _load_changelog(doc), timestamp)
+    return version is not None and version == doc.get_version()
+
+
 def get_base_blocks(
     doc_id: int,
     timestamp: datetime | str | None,

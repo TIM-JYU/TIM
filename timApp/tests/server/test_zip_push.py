@@ -524,3 +524,70 @@ class ZipPushTest(TimRouteTest):
             expect_status=400,
             expect_content={"error": "Invalid base_time option."},
         )
+
+    def test_sync_deletes_documents_deleted_on_the_other_side(self):
+        """Document deletions follow the 3-way rule, like block deletions."""
+        self.login_test1()
+        local = self.get_personal_item_path("del-local")
+        remote = self.get_personal_item_path("del-remote")
+        for name in ("keep", "gone", "conflict"):
+            self.try_create_doc(f"{local}/{name}", initial_par=name)
+        self.create_folder(remote)
+        folder_id = Folder.find_by_path(local).id
+        created = self.json_post(
+            "/settings/personalApiKeys", {"name": "del", "pin": "test"}
+        )
+        server = make_server("127.0.0.1", 0, app, threaded=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        data = {
+            "url": f"http://127.0.0.1:{server.server_port}",
+            "folder": remote,
+            "username": "testuser1",
+            "key": created["key"],
+            "pin": "test",
+        }
+        try:
+            with self.temp_config(
+                {
+                    "ZIP_PUSH_ALLOW_HTTP": True,
+                    "ZIP_PUSH_ALLOWED_NETWORKS": ["127.0.0.1"],
+                }
+            ):
+                self.json_post(f"/manage/zip-push/{folder_id}", {**data, "force": True})
+                # Deleted locally and unchanged remotely: deleted remotely too.
+                self.json_delete(
+                    f"/documents/{DocEntry.try_find_by_path(f'{local}/gone').id}"
+                )
+                # Deleted locally but changed remotely: kept and restored here.
+                self.json_delete(
+                    f"/documents/{DocEntry.try_find_by_path(f'{local}/conflict').id}"
+                )
+                DocEntry.try_find_by_path(f"{remote}/conflict").document.add_paragraph(
+                    "remote change"
+                )
+                # Created remotely after the last sync: comes here, is not deleted.
+                self.try_create_doc(f"{remote}/new", initial_par="new remote")
+
+                result = self.json_post(f"/manage/zip-push/{folder_id}/sync", data)
+
+            self.assertEqual(["gone"], result["push"]["deleted"])
+            self.assertEqual(
+                ["conflict"], [item["path"] for item in result["push"]["skipped"]]
+            )
+            self.assertEqual([], result["pull"]["deleted"])
+            for path in (local, remote):
+                self.assertIsNone(DocEntry.find_by_path(f"{path}/gone"), path)
+                self.assertIsNotNone(DocEntry.find_by_path(f"{path}/keep"), path)
+                self.assertIsNotNone(DocEntry.find_by_path(f"{path}/new"), path)
+                self.assertIn(
+                    "remote change",
+                    DocEntry.try_find_by_path(
+                        f"{path}/conflict"
+                    ).document.export_markdown(),
+                    path,
+                )
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
