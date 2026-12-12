@@ -1,0 +1,225 @@
+"""Tests for merging a block editor save with changes saved meanwhile."""
+
+from timApp.document.docinfo import DocInfo
+from timApp.tests.server.timroutetest import TimRouteTest
+
+
+class ParEditorMergeTest(TimRouteTest):
+    def make_doc(self) -> tuple[DocInfo, list[str]]:
+        d = self.create_doc(initial_par=["first", "second", "third"])
+        return d, [p.get_id() for p in d.document.get_paragraphs()]
+
+    def open_block(self, d: DocInfo, par_id: str) -> dict:
+        """Open one block in the editor, as the view does."""
+        return self.get(f"/getBlock/{d.id}/{par_id}")
+
+    def open_area(self, d: DocInfo, start: str, end: str) -> dict:
+        """Open an area in the editor, as the view does."""
+        return self.get(
+            f"/getBlock/{d.id}/{start}",
+            query_string={"area_start": start, "area_end": end},
+        )
+
+    def save_block(
+        self, d: DocInfo, par_id: str, text: str, opened: dict, **kwargs
+    ) -> dict:
+        return self.json_post(
+            "/postParagraph/",
+            {
+                "text": text,
+                "docId": d.id,
+                "par": par_id,
+                "par_next": None,
+                "version": opened["version"],
+                "opened_version": opened["version"],
+            },
+            **kwargs,
+        )
+
+    def save_area(
+        self,
+        d: DocInfo,
+        start: str,
+        end: str,
+        text: str,
+        version: list,
+        opened_version: list,
+        **extra,
+    ) -> dict:
+        return self.json_post(
+            "/postParagraph/",
+            {
+                "text": text,
+                "docId": d.id,
+                "area_start": start,
+                "area_end": end,
+                "par": None,
+                "par_next": None,
+                "version": version,
+                "opened_version": opened_version,
+                **extra,
+            },
+        )
+
+    def edit_whole_doc(self, d: DocInfo, old: str, new: str) -> None:
+        """Save a change as someone else, with the manage page."""
+        d.document.clear_mem_cache()
+        text = d.document.export_markdown()
+        self.update_whole_doc(d, text.replace(old, new))
+
+    def doc_text(self, d: DocInfo) -> str:
+        d.document.clear_mem_cache()
+        return d.document.export_markdown()
+
+    def test_change_elsewhere_does_not_affect_the_save(self):
+        self.login_test1()
+        d, ids = self.make_doc()
+        opened = self.open_block(d, ids[0])
+        self.edit_whole_doc(d, "third", "third by other")
+        result = self.save_block(d, ids[0], "first edited", opened)
+        self.assertNotIn("merged", result)
+        text = self.doc_text(d)
+        self.assertIn("first edited", text)
+        self.assertIn("third by other", text)
+
+    def test_same_block_conflict_is_returned_to_the_editor(self):
+        self.login_test1()
+        d, ids = self.make_doc()
+        opened = self.open_block(d, ids[0])
+        self.edit_whole_doc(d, "first", "first by other")
+        before = self.doc_text(d)
+        result = self.save_block(d, ids[0], "first edited", opened)
+        self.assertFalse(result["saved"])
+        self.assertTrue(result["conflicts"])
+        self.assertIn("first edited", result["editor_text"])
+        self.assertIn("first by other", result["editor_text"])
+        self.assertEqual(before, self.doc_text(d))
+        # The notes cannot be saved as such.
+        self.save_block(
+            d,
+            ids[0],
+            result["editor_text"],
+            {"version": result["version"]},
+            expect_status=400,
+            expect_contains="unresolved notes",
+        )
+        self.assertEqual(before, self.doc_text(d))
+
+    def test_heading_change_conflicts_with_a_body_change(self):
+        """The edited block is compared with itself, not as a deleted block."""
+        self.login_test1()
+        d = self.create_doc(initial_par="# Title\n\nbody")
+        par_id = d.document.get_paragraphs()[0].get_id()
+        opened = self.open_block(d, par_id)
+        self.edit_whole_doc(d, "body", "body by other")
+        result = self.save_block(d, par_id, "# Title edited\n\nbody", opened)
+        self.assertTrue(result["conflicts"])
+        editor_text = result["editor_text"]
+        self.assertIn('zip_conflict_type="both_changed"', editor_text)
+        self.assertIn("the saved document", editor_text)
+        self.assertIn("your editor", editor_text)
+        self.assertIn("keep one of them", editor_text)
+        self.assertIn("body by other", editor_text)
+        self.assertIn("Title edited", editor_text)
+
+    def test_area_changes_to_different_blocks_are_merged(self):
+        self.login_test1()
+        d, ids = self.make_doc()
+        opened = self.open_area(d, ids[0], ids[2])
+        self.edit_whole_doc(d, "third", "third by other")
+        result = self.save_area(
+            d,
+            ids[0],
+            ids[2],
+            opened["text"].replace("first", "first edited"),
+            opened["version"],
+            opened["version"],
+        )
+        self.assertTrue(result["merged"])
+        text = self.doc_text(d)
+        self.assertIn("first edited", text)
+        self.assertIn("third by other", text)
+        self.assertNotIn("zip_conflict", text)
+
+    def test_block_added_to_the_area_is_kept(self):
+        self.login_test1()
+        d, ids = self.make_doc()
+        opened = self.open_area(d, ids[0], ids[2])
+        self.edit_whole_doc(d, "second\n", "second\n\n#-\nadded by other\n")
+        self.save_area(
+            d,
+            ids[0],
+            ids[2],
+            opened["text"].replace("first", "first edited"),
+            opened["version"],
+            opened["version"],
+        )
+        text = self.doc_text(d)
+        self.assertIn("first edited", text)
+        self.assertIn("added by other", text)
+
+    def test_deleting_blocks_added_by_others_needs_confirmation(self):
+        self.login_test1()
+        d, ids = self.make_doc()
+        opened = self.open_area(d, ids[0], ids[2])
+        # Someone else changes the first block and adds a block to the area.
+        d.document.clear_mem_cache()
+        text = d.document.export_markdown()
+        self.update_whole_doc(
+            d,
+            text.replace("first", "first by other").replace(
+                "second\n", "second\n\n#-\nImportant addition\n"
+            ),
+        )
+        result = self.save_area(
+            d,
+            ids[0],
+            ids[2],
+            opened["text"].replace("first", "first edited"),
+            opened["version"],
+            opened["version"],
+        )
+        self.assertTrue(result["conflicts"])
+        self.assertIn("Important addition", result["editor_text"])
+
+        # The user resolves the conflict on the returned version, but
+        # deletes the added block as unknown.
+        current = self.open_area(d, ids[0], ids[2])
+        self.assertEqual(result["version"], current["version"])
+        resolved = "#-".join(
+            part
+            for part in current["text"].split("#-")
+            if "Important addition" not in part
+        ).replace("first by other", "first resolved")
+        self.assertEqual(3, resolved.count("#-"))
+        before = self.doc_text(d)
+        result = self.save_area(
+            d, ids[0], ids[2], resolved, current["version"], opened["version"]
+        )
+        self.assertFalse(result["saved"])
+        self.assertEqual(["Important addition"], result["confirm_delete"])
+        self.assertEqual(before, self.doc_text(d))
+
+        self.save_area(
+            d,
+            ids[0],
+            ids[2],
+            resolved,
+            current["version"],
+            opened["version"],
+            confirm_delete=True,
+        )
+        text = self.doc_text(d)
+        self.assertIn("first resolved", text)
+        self.assertNotIn("Important addition", text)
+        self.assertIn("second", text)
+        self.assertIn("third", text)
+        self.assertEqual(3, len(d.document.get_paragraphs()))
+
+    def test_save_without_version_works_as_before(self):
+        self.login_test1()
+        d, ids = self.make_doc()
+        self.edit_whole_doc(d, "first", "first by other")
+        self.post_par(d.document, "first edited", ids[0])
+        self.assertIn("first edited", self.doc_text(d))
+        self.assertNotIn("first by other", self.doc_text(d))

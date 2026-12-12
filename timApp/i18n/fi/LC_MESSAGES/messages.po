@@ -180,8 +180,8 @@ msgid "the ZIP"
 msgstr "ZIP"
 
 #, python-format
-msgid "TODO: Conflict: the block %(block)s was changed on both sides. It now has the version of %(here)s; the version of %(there)s is below. Combine them and delete this note."
-msgstr "TODO: Ristiriita: lohkoa %(block)s muutettiin molemmilla puolilla. Siinä on nyt kohteen %(here)s versio, ja alla on kohteen %(there)s versio. Yhdistä muutokset ja poista tämä huomautus."
+msgid "TODO: Conflict: the block %(block)s was changed on both sides. It now has the version of %(here)s; the version of %(there)s is below. Combine them, or keep one of them, and delete this note."
+msgstr "TODO: Ristiriita: lohkoa %(block)s muutettiin molemmilla puolilla. Siinä on nyt kohteen %(here)s versio, ja alla on kohteen %(there)s versio. Yhdistä muutokset tai jätä niistä toinen, ja poista tämä huomautus."
 
 #, python-format
 msgid "TODO: Conflict: the block %(block)s was deleted in %(here)s but changed in %(there)s, so it was restored. If it should be deleted, delete it and this note."
@@ -276,3 +276,6 @@ msgstr "Dokumentti muuttui tallennuksen aikana; yritä uudelleen."
 #, python-format
 msgid "The text has unresolved notes about the blocks %(blocks)s. Combine the changes and delete the notes before saving."
 msgstr "Tekstissä on ratkaisemattomia huomautuksia lohkoista %(blocks)s. Yhdistä muutokset ja poista huomautukset ennen tallennusta."
+
+msgid "the saved document"
+msgstr "”tallennettu dokumentti”"

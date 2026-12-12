@@ -181,7 +181,7 @@ msgid "the ZIP"
 msgstr ""
 
 #, python-format
-msgid "TODO: Conflict: the block %(block)s was changed on both sides. It now has the version of %(here)s; the version of %(there)s is below. Combine them and delete this note."
+msgid "TODO: Conflict: the block %(block)s was changed on both sides. It now has the version of %(here)s; the version of %(there)s is below. Combine them, or keep one of them, and delete this note."
 msgstr ""
 
 #, python-format
@@ -276,4 +276,7 @@ msgstr ""
 
 #, python-format
 msgid "The text has unresolved notes about the blocks %(blocks)s. Combine the changes and delete the notes before saving."
+msgstr ""
+
+msgid "the saved document"
 msgstr ""

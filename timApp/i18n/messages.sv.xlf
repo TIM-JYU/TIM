@@ -12224,6 +12224,50 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
           <context context-type="linenumber">656,653</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="parEditorMergedConflicts" datatype="html">
+        <source>Someone else changed these blocks after you opened the editor. Nothing was saved yet: the editor now has both changes, and the conflicts have red notes. Resolve them, delete the notes and save again.</source>
+        <target state="new">Someone else changed these blocks after you opened the editor. Nothing was saved yet: the editor now has both changes, and the conflicts have red notes. Resolve them, delete the notes and save again.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/editing.ts</context>
+          <context context-type="linenumber">664,663</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="parEditorConfirmDeleteTitle" datatype="html">
+        <source>Delete blocks added by others?</source>
+        <target state="new">Delete blocks added by others?</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/editing.ts</context>
+          <context context-type="linenumber">671,670</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="parEditorConfirmDelete" datatype="html">
+        <source>You are deleting blocks that someone else added or moved to this area while you were editing: <x id="blocks" equiv-text="notSaved.confirm_delete.join(
+                                &quot;, &quot;
+                            )"/>. Delete them?</source>
+        <target state="new">You are deleting blocks that someone else added or moved to this area while you were editing: <x id="blocks" equiv-text="notSaved.confirm_delete.join(
+                                &quot;, &quot;
+                            )"/>. Delete them?</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/editing.ts</context>
+          <context context-type="linenumber">672,670</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="parEditorChangedAgain" datatype="html">
+        <source>The blocks were changed again; try saving again.</source>
+        <target state="new">The blocks were changed again; try saving again.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/editing.ts</context>
+          <context context-type="linenumber">689</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="parEditorMerged" datatype="html">
+        <source>Someone else changed these blocks after you opened the editor. Your changes were merged with theirs.</source>
+        <target state="new">Someone else changed these blocks after you opened the editor. Your changes were merged with theirs.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/editing.ts</context>
+          <context context-type="linenumber">724,723</context>
+        </context-group>
+      </trans-unit>
     </body>
   </file>
 </xliff>

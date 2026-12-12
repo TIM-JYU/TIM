@@ -94,6 +94,9 @@ def get_block_schema(args: GetBlockModel):
 
 def get_block_2(args: GetBlockModel):
     d = get_doc_or_abort(args.doc_id)
+    # The editor sends the version back when saving, so that changes saved
+    # meanwhile by others can be merged instead of overwritten.
+    version = list(d.document.get_version())
     area_start = args.area_start
     area_end = args.area_end
     if area_start and area_end:
@@ -102,7 +105,7 @@ def get_block_2(args: GetBlockModel):
             section = d.document.export_section(area_start, area_end)
         except TimDbException as e:
             raise NotExist("Area not found. It may have been deleted.") from e
-        return json_response({"text": section})
+        return json_response({"text": section, "version": version})
     else:
         try:
             p = d.document.get_paragraph(args.par_id)
@@ -119,6 +122,8 @@ def get_block_2(args: GetBlockModel):
         except TimDbException as e:
             raise NotExist("Paragraph not found. It may have been deleted.") from e
         if args.use_exported:
-            return json_response({"text": par.get_exported_markdown()})
+            return json_response(
+                {"text": par.get_exported_markdown(), "version": version}
+            )
         else:
-            return json_response({"text": par.get_markdown()})
+            return json_response({"text": par.get_markdown(), "version": version})

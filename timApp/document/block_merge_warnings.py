@@ -92,7 +92,7 @@ def content_conflict_message(conflict_type: str, block: str, sides: MergeSides) 
             _(
                 "TODO: Conflict: the block %(block)s was changed on both sides. "
                 "It now has the version of %(here)s; the version of %(there)s "
-                "is below. Combine them and delete this note."
+                "is below. Combine them, or keep one of them, and delete this note."
             ),
             block=block,
             here=here,

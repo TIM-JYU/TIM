@@ -74,7 +74,13 @@ import type {
     IParResponse,
     ITags,
 } from "tim/document/editing/edittypes";
-import {EditType, extraDataForServer} from "tim/document/editing/edittypes";
+import {
+    EditType,
+    extraDataForServer,
+    isParNotSaved,
+} from "tim/document/editing/edittypes";
+import type {IParNotSavedResponse} from "tim/document/editing/edittypes";
+import {showConfirm} from "tim/ui/showConfirmDialog";
 import type {ICreateItemDialogParams} from "tim/item/showCreateItemDialog";
 import {showCreateItem} from "tim/item/showCreateItemDialog";
 import {Users} from "tim/user/userService";
@@ -539,6 +545,8 @@ export class EditingHandler {
             const r = await this.getBlock(ctx, ctx.forceIds);
             if (r.ok) {
                 initialText = r.result.data.text;
+                extraData.version = r.result.data.version;
+                extraData.opened_version = r.result.data.version;
             } else {
                 await showMessageDialog(
                     `Failed to open editor: ${r.result.data.error}`
@@ -639,17 +647,53 @@ This will delete the whole ${
                 ) {
                     text = text + this.getEditButtonsText();
                 }
-                const r = await to(
-                    $http.post<IParResponse>(url, {
+                let r = await to(
+                    $http.post<IParResponse | IParNotSavedResponse>(url, {
                         text,
                         ...extraDataForServer(data),
                         view: getViewName(),
                     })
                 );
+                if (r.ok && isParNotSaved(r.result.data)) {
+                    const notSaved = r.result.data;
+                    // The next save is based on the current version.
+                    data.version = notSaved.version;
+                    extraData.version = notSaved.version;
+                    if (notSaved.conflicts) {
+                        return {
+                            error: $localize`:@@parEditorMergedConflicts:Someone else changed these blocks after you opened the editor. Nothing was saved yet: the editor now has both changes, and the conflicts have red notes. Resolve them, delete the notes and save again.`,
+                            text: notSaved.editor_text ?? undefined,
+                        };
+                    }
+                    if (
+                        !notSaved.confirm_delete ||
+                        !(await showConfirm(
+                            $localize`:@@parEditorConfirmDeleteTitle:Delete blocks added by others?`,
+                            $localize`:@@parEditorConfirmDelete:You are deleting blocks that someone else added or moved to this area while you were editing: ${notSaved.confirm_delete.join(
+                                ", "
+                            )}:blocks:. Delete them?`
+                        ))
+                    ) {
+                        return {keepOpen: true};
+                    }
+                    r = await to(
+                        $http.post<IParResponse | IParNotSavedResponse>(url, {
+                            text,
+                            ...extraDataForServer(data),
+                            confirm_delete: true,
+                            view: getViewName(),
+                        })
+                    );
+                    if (r.ok && isParNotSaved(r.result.data)) {
+                        return {
+                            error: $localize`:@@parEditorChangedAgain:The blocks were changed again; try saving again.`,
+                        };
+                    }
+                }
                 if (!r.ok) {
                     return {error: r.result.data.error};
                 } else {
-                    const saveData = r.result.data;
+                    const saveData = r.result.data as IParResponse;
                     if (
                         saveData.duplicates &&
                         saveData.duplicates.length > 0 &&
@@ -675,6 +719,11 @@ This will delete the whole ${
                         const chs = "Changes made:<br>\n" + saveData.warnings;
                         await showMessageDialog(chs);
                     }
+                    if (saveData.merged) {
+                        await showMessageDialog(
+                            $localize`:@@parEditorMerged:Someone else changed these blocks after you opened the editor. Your changes were merged with theirs.`
+                        );
+                    }
                 }
                 return {};
             },
@@ -692,7 +741,7 @@ This will delete the whole ${
 
     private async getBlock(sel: ParSelection, forceIds: boolean = false) {
         return await to(
-            $http.get<{text: string}>(
+            $http.get<{text: string; version: [number, number]}>(
                 `/getBlock/${this.viewctrl.docId}/${sel.start.originalPar.id}`,
                 {
                     params:

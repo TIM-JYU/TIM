@@ -14,6 +14,30 @@ export interface IParResponse {
     original_par?: {md: string; attrs: unknown};
     new_par_ids?: string[];
     warnings?: string;
+    // Whether the save was merged with changes saved after the editor opened.
+    merged?: boolean;
+}
+
+/**
+ * Response to a block editor save that was not done, because others saved
+ * changes to the same blocks meanwhile.
+ */
+export interface IParNotSavedResponse {
+    saved: false;
+    // The merge marked conflicts; editor_text has them for the user to resolve.
+    conflicts?: boolean;
+    // Descriptions of blocks that others added to the edited area and that
+    // the save would delete; the user must confirm.
+    confirm_delete?: string[];
+    editor_text?: string | null;
+    // Current document version, the base of the next save.
+    version: [number, number];
+}
+
+export function isParNotSaved(
+    r: IParResponse | IParNotSavedResponse
+): r is IParNotSavedResponse {
+    return "saved" in r && !r.saved;
 }
 
 export interface IManageResponse {
@@ -49,6 +73,11 @@ export interface IExtraData extends IParInfo {
     forced_classes?: string[];
     access?: string;
     tags: ITags;
+    // Document version that the editor text is based on, and the version
+    // when the editor was opened; see merge_block_editor_save on the server.
+    version?: [number, number];
+    opened_version?: [number, number];
+    confirm_delete?: boolean;
 }
 
 export type Duplicate = [string, string] | [string, string, "hasAnswers"];

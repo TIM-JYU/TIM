@@ -12318,6 +12318,50 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
           <context context-type="linenumber">656,653</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="parEditorMergedConflicts" datatype="html">
+        <source>Someone else changed these blocks after you opened the editor. Nothing was saved yet: the editor now has both changes, and the conflicts have red notes. Resolve them, delete the notes and save again.</source>
+        <target state="translated">Joku muu muutti näitä lohkoja sen jälkeen, kun avasit editorin. Mitään ei vielä tallennettu: editorissa on nyt molemmat muutokset, ja ristiriidoissa on punaiset huomautukset. Ratkaise ne, poista huomautukset ja tallenna uudelleen.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/editing.ts</context>
+          <context context-type="linenumber">664,663</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="parEditorConfirmDeleteTitle" datatype="html">
+        <source>Delete blocks added by others?</source>
+        <target state="translated">Poistetaanko muiden lisäämät lohkot?</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/editing.ts</context>
+          <context context-type="linenumber">671,670</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="parEditorConfirmDelete" datatype="html">
+        <source>You are deleting blocks that someone else added or moved to this area while you were editing: <x id="blocks" equiv-text="notSaved.confirm_delete.join(
+                                &quot;, &quot;
+                            )"/>. Delete them?</source>
+        <target state="translated">Poistat lohkoja, jotka joku muu lisäsi tai siirsi tälle alueelle editoinnin aikana: <x id="blocks" equiv-text="notSaved.confirm_delete.join(
+                                &quot;, &quot;
+                            )"/>. Poistetaanko ne?</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/editing.ts</context>
+          <context context-type="linenumber">672,670</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="parEditorChangedAgain" datatype="html">
+        <source>The blocks were changed again; try saving again.</source>
+        <target state="translated">Lohkoja muutettiin taas; yritä tallentaa uudelleen.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/editing.ts</context>
+          <context context-type="linenumber">689</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="parEditorMerged" datatype="html">
+        <source>Someone else changed these blocks after you opened the editor. Your changes were merged with theirs.</source>
+        <target state="translated">Joku muu muutti näitä lohkoja sen jälkeen, kun avasit editorin. Muutoksesi yhdistettiin hänen muutoksiinsa.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/editing.ts</context>
+          <context context-type="linenumber">724,723</context>
+        </context-group>
+      </trans-unit>
     </body>
   </file>
 </xliff>

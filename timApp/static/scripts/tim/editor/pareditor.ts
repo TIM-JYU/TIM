@@ -111,7 +111,12 @@ export interface IEditorParams {
         text: string,
         proofread: boolean
     ) => Promise<IPluginInfoResponse>;
-    saveCb: (text: string, data: IExtraData) => Promise<{error?: string}>;
+    // A result with text replaces the editor text, and keepOpen keeps the
+    // editor open without a message.
+    saveCb: (
+        text: string,
+        data: IExtraData
+    ) => Promise<{error?: string; text?: string; keepOpen?: boolean}>;
     deleteCb: () => Promise<{error?: string}>;
     unreadCb: () => Promise<void>;
 }
@@ -2091,8 +2096,14 @@ ${backTicks}
             text,
             this.getExtraData()
         );
+        if (result.text !== undefined) {
+            this.editor!.setEditorText(result.text);
+        }
         if (result.error) {
             await showMessageDialog(result.error);
+            this.saving = false;
+            return;
+        } else if (result.keepOpen) {
             this.saving = false;
             return;
         } else {
