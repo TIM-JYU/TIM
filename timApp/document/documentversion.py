@@ -21,23 +21,27 @@ class DocumentVersion(Document):
         self.does_exist = None
         self.settings = None
         self.version = doc_ver
-        self.index = None
+        self.index: dict[str, str] | None = None
         self.pars = None
         self.dict = None
         self.indexlen = 0
 
-    def cache_index(self):
-        if self.index is None:
-            self.index = {}
-            with open(self.get_version_path(self.version)) as f:
-                while True:
-                    line = f.readline()
-                    if line == "":
-                        self.indexlen = len(self.index)
-                        return
-                    entry = line.rstrip("\n").split("/")
-                    if len(entry) > 1:
-                        self.index[entry[0]] = entry[1]
+    def cache_index(self) -> dict[str, str]:
+        """Read the paragraph IDs and hashes of this version, once.
+
+        :return: Paragraph hashes by paragraph ID.
+        """
+        if self.index is not None:
+            return self.index
+        index: dict[str, str] = {}
+        with open(self.get_version_path(self.version)) as f:
+            for line in f:
+                entry = line.rstrip("\n").split("/")
+                if len(entry) > 1:
+                    index[entry[0]] = entry[1]
+        self.index = index
+        self.indexlen = len(index)
+        return index
 
     def __len__(self) -> int:
         self.cache_index()
@@ -65,12 +69,10 @@ class DocumentVersion(Document):
         :return: Boolean.
 
         """
-        self.cache_index()
-        return par_id in self.index
+        return par_id in self.cache_index()
 
     def get_paragraph(self, par_id: str) -> DocParagraph:
-        self.cache_index()
-        par_hash = self.index.get(par_id, None)
+        par_hash = self.cache_index().get(par_id, None)
         if par_hash is not None:
             return DocParagraph.get(self, par_id, par_hash)
         else:

@@ -62,7 +62,9 @@ class TestMergeIncomingParagraphs(unittest.TestCase):
                 {"id": "b2", "md": "Delete me"},
             ],
             [],
-            MagicMock(content_conflicts=[], order_conflicts=[], entries=[], accepted=[]),
+            MagicMock(
+                content_conflicts=[], order_conflicts=[], entries=[], accepted=[]
+            ),
         )
 
         with (

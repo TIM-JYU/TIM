@@ -531,9 +531,7 @@ def _merge_incoming_paragraphs(
     # Order warning blocks are already placed inside final_blocks.
     content = DocumentWriter(merged_blocks).get_text()  # type: ignore[no-untyped-call]
     has_issues = bool(
-        warning_blocks
-        or merge_result.content_conflicts
-        or merge_result.order_conflicts
+        warning_blocks or merge_result.content_conflicts or merge_result.order_conflicts
     )
     return content, has_issues, summarize_merge(merge_result)
 
@@ -587,7 +585,9 @@ def _delete_items_missing_from_zip(
         if rel in keep or inside_deleted(rel):
             continue
         if not user.has_ownership(doc):
-            skipped.append({"path": rel, "reason": "Missing owner access; not deleted."})
+            skipped.append(
+                {"path": rel, "reason": "Missing owner access; not deleted."}
+            )
             continue
         delete_document_to_trash(doc)
         db.session.commit()

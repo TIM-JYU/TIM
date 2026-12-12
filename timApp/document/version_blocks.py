@@ -153,11 +153,11 @@ def get_base_blocks(
     if not doc_ver.exists():
         return []
 
-    doc_ver.cache_index()
+    index = doc_ver.cache_index()
     requested_ids = set(par_ids) if par_ids is not None else None
 
     blocks: list[dict[str, Any]] = []
-    for par_id, expected_hash in doc_ver.index.items():
+    for par_id, expected_hash in index.items():
         if requested_ids is not None and par_id not in requested_ids:
             continue
         par = doc_ver.get_paragraph(par_id)

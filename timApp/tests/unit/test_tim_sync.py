@@ -124,9 +124,7 @@ class TimSyncTest(unittest.TestCase):
         ).encode("utf-8")
         self.assertEqual(({"a"}, {"b"}), tim_sync.not_fully_pushed_paths(raw))
         self.assertEqual((set(), set()), tim_sync.not_fully_pushed_paths(b"[]"))
-        self.assertEqual(
-            (set(), set()), tim_sync.not_fully_pushed_paths(b"not json")
-        )
+        self.assertEqual((set(), set()), tim_sync.not_fully_pushed_paths(b"not json"))
 
     def test_extract_pull_zip_backs_up_partially_pushed_files(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -216,7 +214,8 @@ class TimSyncTest(unittest.TestCase):
         self.assertIn(b'filename="transfer.zip"', body)
         self.assertIn(b"PK\x03\x04", body)
 
-    def _push_output(self, data, config=None) -> str:
+    @staticmethod
+    def _push_output(data, config=None) -> str:
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             tim_sync.print_push_result(json.dumps(data).encode("utf-8"), config)
@@ -259,8 +258,20 @@ class TimSyncTest(unittest.TestCase):
             {
                 "updated_documents": ["a", "b"],
                 "summary": {
-                    "b": {"changed": 0, "added": 0, "deleted": 0, "moved": 0, "conflicts": 0},
-                    "a": {"changed": 1, "added": 2, "deleted": 0, "moved": 1, "conflicts": 1},
+                    "b": {
+                        "changed": 0,
+                        "added": 0,
+                        "deleted": 0,
+                        "moved": 0,
+                        "conflicts": 0,
+                    },
+                    "a": {
+                        "changed": 1,
+                        "added": 2,
+                        "deleted": 0,
+                        "moved": 1,
+                        "conflicts": 1,
+                    },
                 },
             }
         )
@@ -276,7 +287,9 @@ class TimSyncTest(unittest.TestCase):
     def test_split_urls_normalizes_and_drops_duplicates(self):
         self.assertEqual(
             ["https://a.example", "https://b.example"],
-            tim_sync.split_urls(" https://a.example/, https://b.example ,,https://a.example"),
+            tim_sync.split_urls(
+                " https://a.example/, https://b.example ,,https://a.example"
+            ),
         )
 
     def test_get_source_config_with_several_urls(self):
@@ -289,6 +302,7 @@ class TimSyncTest(unittest.TestCase):
                 }
             }
         )
+        assert cfg is not None
         self.assertEqual("https://a.example,https://b.example", cfg["url"])
 
     def test_do_push_sends_force_only_when_given(self):
@@ -336,7 +350,8 @@ class TimSyncForcePullTest(unittest.TestCase):
                 root, raw, protected={"changed"}, force=True
             )
             removed = tim_sync.remove_local_only_files(
-                root, {n.rstrip("/") for n in zipfile.ZipFile(io.BytesIO(raw)).namelist()}
+                root,
+                {n.rstrip("/") for n in zipfile.ZipFile(io.BytesIO(raw)).namelist()},
             )
 
             self.assertEqual(["changed", "sub/new"], updated)
@@ -346,7 +361,9 @@ class TimSyncForcePullTest(unittest.TestCase):
             local = root / tim_sync.LOCAL_BACKUP_DIR
             self.assertEqual("local", (local / "changed").read_text(encoding="utf-8"))
             self.assertEqual("mine", (local / "local-only").read_text(encoding="utf-8"))
-            self.assertEqual("x", (local / "gone" / "inner").read_text(encoding="utf-8"))
+            self.assertEqual(
+                "x", (local / "gone" / "inner").read_text(encoding="utf-8")
+            )
             self.assertFalse((root / "local-only").exists())
             self.assertFalse((root / "gone").exists())
             self.assertTrue((root / "sub").is_dir())
@@ -358,18 +375,15 @@ class TimSyncForcePullTest(unittest.TestCase):
 class TimSyncMainTest(unittest.TestCase):
     """Tests for the rules of main: which targets are pushed and when to pull."""
 
-    def run_main(self, args, url="https://a.example", answer="y"):
+    @staticmethod
+    def run_main(args, url="https://a.example", answer="y"):
         metadata = {"source": {"url": url, "folder": "f", "user": "u"}}
         out = io.StringIO()
         with (
             mock.patch("sys.argv", ["tim_sync.py", *args]),
             mock.patch.object(tim_sync, "read_metadata", return_value=metadata),
-            mock.patch.object(
-                tim_sync, "get_credentials", return_value=("k", "p")
-            ),
-            mock.patch.object(
-                tim_sync, "do_push", return_value=(set(), set())
-            ) as push,
+            mock.patch.object(tim_sync, "get_credentials", return_value=("k", "p")),
+            mock.patch.object(tim_sync, "do_push", return_value=(set(), set())) as push,
             mock.patch.object(tim_sync, "do_pull") as pull,
             mock.patch("builtins.input", return_value=answer) as ask,
             contextlib.redirect_stdout(out),
@@ -381,7 +395,8 @@ class TimSyncMainTest(unittest.TestCase):
                 error = str(e)
         return push, pull, ask, error, out.getvalue()
 
-    def pushed_urls(self, push):
+    @staticmethod
+    def pushed_urls(push):
         return [c.args[1]["url"] for c in push.call_args_list]
 
     def test_one_url_pushes_and_pulls(self):
@@ -406,6 +421,7 @@ class TimSyncMainTest(unittest.TestCase):
         push, pull, _, error, _ = self.run_main(
             ["--pull"], url="https://a.example,https://b.example"
         )
+        assert error is not None
         self.assertIn("only with one TIM URL", error)
         push.assert_not_called()
         pull.assert_not_called()
@@ -421,6 +437,7 @@ class TimSyncMainTest(unittest.TestCase):
         _, pull, _, error, _ = self.run_main(
             ["--pull", "--force"], url="https://a.example,https://b.example"
         )
+        assert error is not None
         self.assertIn("only with one TIM URL", error)
         pull.assert_not_called()
 
@@ -443,7 +460,7 @@ class TimSyncMainTest(unittest.TestCase):
         push.assert_called_once()
 
     def test_failed_target_does_not_stop_others(self):
-        def push_side_effect(root, config, key, pin, force):
+        def push_side_effect(_root, config, *_args):
             if config["url"] == "https://a.example":
                 raise OSError("connection refused")
             return set(), set()

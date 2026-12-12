@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from enum import Enum
 from itertools import accumulate
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from flask import current_app
 from sqlalchemy import tuple_, func, select
@@ -44,8 +44,9 @@ class ItemVisibility(Enum):
 class ItemBase:
     """An item that can be assigned permissions."""
 
-    # A relationship in the mapped subclasses; may be unset on new objects.
-    _block: Block
+    # Mapped[Block] in the mapped subclasses and a Block in UploadedFile; may be
+    # unset on new objects. Any, because those types are not compatible.
+    _block: Any
 
     @property
     def owners(self):

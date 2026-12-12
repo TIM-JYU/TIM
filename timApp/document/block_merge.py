@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from enum import IntEnum
-from typing import Any
+from typing import Any, TypeAlias
 from dataclasses import dataclass, field
 from timApp.document.block_order_compare import (
     OrderConflict,
@@ -14,10 +14,10 @@ from timApp.document.block_merge_warnings import (
     insert_conflict_markers,
 )
 
-type Block = dict[str, Any]
-type BlockIndexMap = dict[str, int]
-type BlockMap = dict[str, Block]
-type StateTriple = tuple[int, int, int]
+Block: TypeAlias = dict[str, Any]
+BlockIndexMap: TypeAlias = dict[str, int]
+BlockMap: TypeAlias = dict[str, Block]
+StateTriple: TypeAlias = tuple[int, int, int]
 
 try:
     from flask_babel import gettext as _
@@ -123,7 +123,7 @@ class MergeResult:
     delete_from_tim: bool = False
 
 
-type MergeHandler = Callable[[MergeContext], MergeResult]
+MergeHandler: TypeAlias = Callable[[MergeContext], MergeResult]
 
 
 def _normalize_attrs(attrs: Any) -> dict[str, str]:
@@ -576,14 +576,18 @@ def summarize_merge(merge_result: BlockMergeResult) -> dict[str, int]:
     :return: Counts of blocks changed, added and deleted by Incoming, blocks
         moved to their Incoming position, and content and order conflicts.
     """
-    actions = [(e.get("action"), tuple(e.get("triple") or ())) for e in merge_result.entries]
+    actions = [
+        (e.get("action"), tuple(e.get("triple") or ())) for e in merge_result.entries
+    ]
     return {
         "changed": sum(
             1 for a, t in actions if a == "apply_incoming" and t == (1, 1, 2)
         ),
         "added": sum(1 for a, t in actions if a == "apply_incoming" and t == (0, 0, 2)),
         "deleted": sum(1 for a, _ in actions if a == "delete_from_tim"),
-        "moved": sum(1 for a in merge_result.accepted if a.get("type") == "incoming_move"),
+        "moved": sum(
+            1 for a in merge_result.accepted if a.get("type") == "incoming_move"
+        ),
         "conflicts": len(merge_result.content_conflicts)
         + len(merge_result.order_conflicts),
     }
