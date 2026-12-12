@@ -4,6 +4,7 @@ import ipaddress
 import json
 import socket
 import ssl
+from datetime import datetime
 from urllib.parse import urlsplit
 
 import urllib3
@@ -153,6 +154,7 @@ def send_zip_push(
     allow_http: bool,
     allowed_networks: list[str],
     force: bool = False,
+    base_time: datetime | None = None,
 ) -> dict:
     """Send an archive and validate the remote import result.
 
@@ -166,6 +168,8 @@ def send_zip_push(
     :param allowed_networks: Additional allowed destination networks.
     :param force: Make the remote folder exactly like the archive: no merge,
         and remote items missing from the archive are moved to the trash.
+    :param base_time: Time on the remote TIM's clock whose document versions
+        the remote TIM uses as the Base of its merge, or None.
     :return: Validated import result from the remote TIM.
     :raises RouteException: If the transfer or remote response is invalid.
     """
@@ -179,6 +183,7 @@ def send_zip_push(
         allow_http,
         allowed_networks,
         force=force,
+        base_time=base_time,
     )
     try:
         result = json.loads(data)
@@ -228,6 +233,7 @@ def transfer_zip(
     allowed_networks: list[str],
     max_size: int = MAX_REMOTE_RESPONSE,
     force: bool = False,
+    base_time: datetime | None = None,
 ) -> bytes:
     """POST a ZIP transfer request over a policy-checked, IP-pinned connection.
 
@@ -243,6 +249,7 @@ def transfer_zip(
     :param allowed_networks: Additional allowed destination networks.
     :param max_size: Maximum response size in bytes.
     :param force: Ask the remote TIM to import a pushed archive in force mode.
+    :param base_time: Base time for the remote import of a pushed archive.
     :return: Raw response body.
     :raises RouteException: If policy, connection, status or size checks fail.
     """
@@ -259,6 +266,8 @@ def transfer_zip(
         fields["file"] = ("transfer.zip", archive, "application/zip")
         if force:
             fields["force"] = "true"
+        if base_time is not None:
+            fields["base_time"] = base_time.isoformat()
     body, content_type = encode_multipart_formdata(fields)
     pool: urllib3.HTTPConnectionPool
     if scheme == "https":

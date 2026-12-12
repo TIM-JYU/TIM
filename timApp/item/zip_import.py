@@ -45,7 +45,7 @@ from timApp.user.user import User
 from timApp.user.usergroup import UserGroup
 from timApp.util.flask.requesthelper import RouteException
 from timApp.util.flask.responsehelper import json_response
-from timApp.util.utils import join_location, local_timezone
+from timApp.util.utils import get_current_time, join_location, local_timezone
 
 try:
     from flask_babel import gettext as _
@@ -487,8 +487,28 @@ def import_zip(folder_id: int) -> Response:
             raise RouteException(f"Invalid {name} option.")
         options[name] = value == "true"
     return import_zip_stream(
-        folder_id, file.stream, options["delete_missing"], options["force"]
+        folder_id,
+        file.stream,
+        options["delete_missing"],
+        options["force"],
+        parse_base_time(request.form.get("base_time")),
     )
+
+
+def parse_base_time(value: str | None) -> datetime | None:
+    """Parse the optional base_time field of a ZIP import request.
+
+    :param value: ISO 8601 time, or None or empty if the field was not given.
+    :return: Timezone-aware time, or None.
+    :raises RouteException: If the value is not a valid time.
+    """
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as e:
+        raise RouteException("Invalid base_time option.") from e
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
 
 
 def _merge_incoming_paragraphs(
@@ -598,11 +618,29 @@ def _delete_items_missing_from_zip(
     return deleted
 
 
+def _earliest_export_time(metadata: dict[str, dict[str, Any]]) -> str | None:
+    """Return the earliest export time in the ZIP metadata.
+
+    The earliest time is used because a document exported later in the same
+    ZIP can only be newer, so the folder had at least this content then.
+
+    :param metadata: Metadata items by path, with exported_at as datetime.
+    :return: ISO 8601 time, or None if the metadata has no export times.
+    """
+    times = [
+        item["exported_at"]
+        for item in metadata.values()
+        if isinstance(item.get("exported_at"), datetime)
+    ]
+    return min(times).isoformat() if times else None
+
+
 def import_zip_stream(
     folder_id: int,
     stream: IO[bytes],
     delete_missing: bool = False,
     force: bool = False,
+    base_time: datetime | None = None,
 ) -> Response:
     """Import a seekable ZIP stream and return the result as a JSON response.
 
@@ -610,7 +648,9 @@ def import_zip_stream(
 
     :return: JSON response with import results and source owners.
     """
-    return json_response(import_zip_result(folder_id, stream, delete_missing, force))
+    return json_response(
+        import_zip_result(folder_id, stream, delete_missing, force, base_time)
+    )
 
 
 def import_zip_result(
@@ -618,6 +658,7 @@ def import_zip_result(
     stream: IO[bytes],
     delete_missing: bool = False,
     force: bool = False,
+    base_time: datetime | None = None,
 ) -> dict[str, Any]:
     """Import a seekable ZIP stream using the current user's permissions.
 
@@ -629,7 +670,12 @@ def import_zip_result(
     :param force: Make the folder exactly like the ZIP: documents get the ZIP
         content without merging, and documents and folders not in the ZIP are
         moved to the trash.
-    :return: Import results and source owners.
+    :param base_time: Use the version of each existing document at this time
+        as the Base of the 3-way merge, instead of the Base identified by the
+        ZIP metadata. A document without a version at that time has no Base.
+    :return: Import results and source owners, the earliest export time in
+        the ZIP metadata as exported_at (or None), and the time when the
+        import ended as imported_at, both as ISO 8601 text.
     :raises RouteException: If the archive is invalid.
     :raises AccessDenied: If the user lacks required access to the root.
     """
@@ -758,11 +804,12 @@ def import_zip_result(
             old_modified = doc.block.modified or doc.block.created
             if old_modified.tzinfo is None:
                 old_modified = old_modified.replace(tzinfo=timezone.utc)
-            base_blocks = (
-                None
-                if is_new or force
-                else get_zip_base_blocks(doc, metadata.get(path, {}))
-            )
+            if is_new or force:
+                base_blocks = None
+            elif base_time is not None:
+                base_blocks = get_base_blocks(doc.id, base_time) or None
+            else:
+                base_blocks = get_zip_base_blocks(doc, metadata.get(path, {}))
             older = (
                 base_blocks is None
                 and not force
@@ -894,4 +941,6 @@ def import_zip_result(
         "partial": partial,
         "rights_issues": rights_issues,
         "source_owners": owners,
+        "exported_at": _earliest_export_time(metadata),
+        "imported_at": get_current_time().isoformat(),
     }

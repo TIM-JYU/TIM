@@ -49,6 +49,7 @@ from timApp.item.block import Block
 from timApp.item.blockassociation import BlockAssociation
 from timApp.item.blockrelevance import BlockRelevance
 from timApp.item.tag import Tag
+from timApp.item.zip_sync_state import ZipSyncState
 from timApp.item.taskblock import TaskBlock
 from timApp.lecture.askedjson import AskedJson
 from timApp.lecture.askedquestion import AskedQuestion

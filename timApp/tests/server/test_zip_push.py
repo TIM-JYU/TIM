@@ -447,3 +447,80 @@ class ZipPushTest(TimRouteTest):
             server.shutdown()
             thread.join()
             server.server_close()
+
+    def test_sync_uses_last_sync_as_base(self):
+        """A block deleted locally stays deleted, and a remote change comes back.
+
+        Without a Base, the remote kept the deleted block with a TODO note and
+        the pull brought it back.
+        """
+        self.login_test1()
+        local = self.get_personal_item_path("base-local")
+        remote = self.get_personal_item_path("base-remote")
+        doc = self.try_create_doc(f"{local}/doc")
+        a, b, c = (doc.document.add_paragraph(t) for t in ("a", "b", "c"))
+        self.create_folder(remote)
+        folder = Folder.find_by_path(local)
+        folder_id = folder.id
+        created = self.json_post(
+            "/settings/personalApiKeys", {"name": "base", "pin": "test"}
+        )
+        server = make_server("127.0.0.1", 0, app, threaded=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        data = {
+            "url": f"http://127.0.0.1:{server.server_port}",
+            "folder": remote,
+            "username": "testuser1",
+            "key": created["key"],
+            "pin": "test",
+        }
+        try:
+            with self.temp_config(
+                {
+                    "ZIP_PUSH_ALLOW_HTTP": True,
+                    "ZIP_PUSH_ALLOWED_NETWORKS": ["127.0.0.1"],
+                }
+            ):
+                result = self.json_post(
+                    f"/manage/zip-push/{folder_id}", {**data, "force": True}
+                )
+                self.assertTrue(result["sync_state_saved"])
+
+                DocEntry.try_find_by_path(f"{local}/doc").document.delete_paragraph(
+                    b.id
+                )
+                DocEntry.try_find_by_path(f"{remote}/doc").document.modify_paragraph(
+                    c.id, "c remote"
+                )
+
+                result = self.json_post(f"/manage/zip-push/{folder_id}/sync", data)
+            self.assertEqual([], result["push"]["marked"])
+            self.assertEqual([], result["pull"]["marked"])
+            self.assertTrue(result["pull"]["sync_state_saved"])
+            for path in (local, remote):
+                pars = DocEntry.try_find_by_path(
+                    f"{path}/doc"
+                ).document.get_paragraphs()
+                self.assertEqual(
+                    [(a.id, "a"), (c.id, "c remote")],
+                    [(p.id, p.get_markdown()) for p in pars],
+                    path,
+                )
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
+    def test_import_rejects_invalid_base_time(self):
+        self.login_test1()
+        root = self.get_personal_item_path("bad-base-time")
+        self.try_create_doc(f"{root}/doc")
+        folder = Folder.find_by_path(root)
+        archive = self.json_post(f"/zip/{folder.id}", {"exclude": ""})
+        self.post(
+            f"/unzip/{folder.id}",
+            data={"file": (BytesIO(archive), "z.zip"), "base_time": "yesterday"},
+            expect_status=400,
+            expect_content={"error": "Invalid base_time option."},
+        )

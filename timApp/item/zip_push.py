@@ -1,6 +1,7 @@
 """Explicit ZIP transfer endpoints."""
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from io import BytesIO
 from typing import Any
 
@@ -18,11 +19,13 @@ from timApp.folder.folder import Folder
 from timApp.item.zip_export import build_folder_zip
 from timApp.item.zip_import import import_zip, import_zip_result
 from timApp.item.zip_push_network import pull_zip, send_zip_push
+from timApp.item.zip_sync_state import find_sync_state, save_sync_state
 from timApp.tim_app import csrf
 from timApp.timdb.sqa import db
 from timApp.user.user import User
 from timApp.util.flask.requesthelper import NotExist, RouteException
 from timApp.util.flask.responsehelper import json_response
+from timApp.util.utils import get_current_time
 
 zip_push = Blueprint("zip_push", __name__)
 
@@ -89,8 +92,51 @@ def read_transfer_request(name: str) -> TransferRequest:
     )
 
 
+def _parse_time(value: object) -> datetime | None:
+    """Parse an ISO 8601 time from an import result, or return None."""
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
+
+
+def _record_sync(
+    folder: Folder,
+    req: TransferRequest,
+    result: dict[str, Any],
+    local_time: datetime | None,
+    remote_time: datetime | None,
+) -> None:
+    """Save when the folders were the same, if the transfer made them so.
+
+    The state is not saved if an item was skipped, because the folders are
+    then not the same and a later merge would treat the difference as a
+    change. The result gets sync_state_saved telling which happened.
+
+    :param folder: Local folder.
+    :param req: Validated transfer request.
+    :param result: Import result to which sync_state_saved is added.
+    :param local_time: The time on the local clock, or None if unknown.
+    :param remote_time: The time on the remote clock, or None if unknown.
+    """
+    saved = (
+        local_time is not None and remote_time is not None and not result.get("skipped")
+    )
+    if saved:
+        assert local_time is not None and remote_time is not None
+        save_sync_state(folder.id, req.url, req.folder, local_time, remote_time)
+    result["sync_state_saved"] = saved
+
+
 def push_to_remote(source: Folder, req: TransferRequest, force: bool) -> dict:
     """Export a local folder and push it to the remote TIM of the request.
+
+    Without force, the remote TIM merges against its version from the last
+    time the folders were the same. After a force push they are the same
+    again, so that time is saved.
 
     :param source: Local source folder; the caller checks manage access.
     :param req: Validated transfer request.
@@ -98,8 +144,11 @@ def push_to_remote(source: Folder, req: TransferRequest, force: bool) -> dict:
     :return: Validated remote import result.
     :raises RouteException: If the transfer fails.
     """
+    state = find_sync_state(source.id, req.url, req.folder)
+    base_time = None if force or state is None else state.remote_synced_at
+    exported_at = get_current_time()
     archive = build_folder_zip(source).getvalue()
-    return send_zip_push(
+    result = send_zip_push(
         req.url,
         req.username,
         req.key,
@@ -109,20 +158,33 @@ def push_to_remote(source: Folder, req: TransferRequest, force: bool) -> dict:
         current_app.config["ZIP_PUSH_ALLOW_HTTP"],
         current_app.config["ZIP_PUSH_ALLOWED_NETWORKS"],
         force=force,
+        base_time=base_time,
     )
+    if force:
+        _record_sync(
+            source, req, result, exported_at, _parse_time(result.get("imported_at"))
+        )
+    return result
 
 
 def pull_from_remote(
-    destination: Folder, req: TransferRequest, force: bool
+    destination: Folder, req: TransferRequest, force: bool, record: bool
 ) -> dict[str, Any]:
     """Pull the remote folder of the request and import it into a local folder.
+
+    Without force, the import merges against the local version from the last
+    time the folders were the same.
 
     :param destination: Local destination folder; the caller checks access.
     :param req: Validated transfer request.
     :param force: Make the local folder exactly like the remote one.
+    :param record: Save the time when the folders were the same after the
+        import; true after force and after a sync.
     :return: Local import result.
     :raises RouteException: If the transfer or import fails.
     """
+    state = find_sync_state(destination.id, req.url, req.folder)
+    base_time = None if force or state is None else state.local_synced_at
     archive = pull_zip(
         req.url,
         req.username,
@@ -133,7 +195,18 @@ def pull_from_remote(
         current_app.config["ZIP_PUSH_ALLOWED_NETWORKS"],
         current_app.config["MAX_CONTENT_LENGTH"] or 50 * 1024 * 1024,
     )
-    return import_zip_result(destination.id, BytesIO(archive), force=force)
+    result = import_zip_result(
+        destination.id, BytesIO(archive), force=force, base_time=base_time
+    )
+    if record:
+        _record_sync(
+            destination,
+            req,
+            result,
+            _parse_time(result.get("imported_at")),
+            _parse_time(result.get("exported_at")),
+        )
+    return result
 
 
 @zip_push.post("/manage/zip-push/<int:folder_id>")
@@ -169,7 +242,7 @@ def pull_folder(folder_id: int) -> Response:
     req = read_transfer_request("pull")
     destination = get_folder_or_abort(folder_id)
     verify_view_access(destination)
-    return json_response(pull_from_remote(destination, req, req.force))
+    return json_response(pull_from_remote(destination, req, req.force, req.force))
 
 
 @zip_push.post("/manage/zip-push/<int:folder_id>/sync")
@@ -191,7 +264,7 @@ def sync_folder(folder_id: int) -> Response:
     folder = get_folder_or_abort(folder_id)
     verify_manage_access(folder)
     pushed = push_to_remote(folder, req, False)
-    pulled = pull_from_remote(folder, req, False)
+    pulled = pull_from_remote(folder, req, False, True)
     return json_response({"push": pushed, "pull": pulled})
 
 
