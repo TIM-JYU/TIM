@@ -59,37 +59,31 @@ interface RemoteConnection {
 @Component({
     selector: "tim-import-folder",
     template: `
-        <tim-alert severity="warning" i18n>
-            ZIP import does not merge changes. Importing can overwrite changes
-            to existing paragraphs without warning. Use this only for one-way
-            transfers, not simultaneous editing.
+        <tim-alert severity="info" i18n>
+            Changes are merged block by block. A ZIP exported from this TIM, a
+            sync with another TIM, and tim_sync use the previous version as the
+            common base. Conflicts are marked in the documents with red TODO
+            notes. A ZIP without a common base can only add blocks; blocks
+            missing from it are kept and marked.
         </tim-alert>
         <details class="import-instructions">
             <summary i18n>Instructions and limitations</summary>
             <ol>
-                <li i18n>Choose one TIM instance as the source for editing.
-                    Before editing on another instance, import the latest ZIP
-                    there and stop editing on the previous source.</li>
-                <li i18n>Create a fresh ZIP after editing and import it into the
-                    destination folder. Do not edit the destination documents
-                    while newer versions may still be imported there.</li>
-                <li i18n>Check the import result and resolve skipped items before
-                    treating the destination as up to date. Keep a backup before
-                    importing over existing documents.</li>
-                <li i18n>After every import, if you intend to edit and import the
-                    files again, first resolve any conflicts and missing-block
-                    TODOs in the destination TIM. Then export a fresh ZIP from
-                    that TIM and use its files as the new editing base instead
-                    of the old files. This is especially important when blocks
-                    were added or deleted: new blocks receive IDs during import,
-                    and missing blocks may have been retained.</li>
+                <li i18n>Use “Sync with remote TIM” (or tim_sync) when both sides are edited. Then
+                    resolve the red TODO notes, delete them and sync again.</li>
+                <li i18n>Force push and force pull make the destination exactly
+                    like the source: changes in the destination are overwritten,
+                    and items missing from the source are moved to the trash.</li>
+                <li i18n>In a sync, a document deleted on one side is deleted on
+                    the other side too, unless it was changed there after the
+                    last sync. Folders are not deleted.</li>
+                <li i18n>A ZIP upload on this page does not delete documents or
+                    folders.</li>
             </ol>
             <ul>
                 <li i18n>For an older ZIP document, only new blocks with IDs are
                     imported; existing blocks and settings are not changed.
                     Timestamps alone cannot reliably detect conflicting edits.</li>
-                <li i18n>Documents and folders missing from the ZIP are not deleted
-                    from the destination.</li>
                 <li i18n>By default, paragraphs missing from the ZIP are retained
                     and marked with a TODO. Selecting the delete option removes
                     them instead, except for settings paragraphs, which are kept.</li>

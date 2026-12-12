@@ -11626,14 +11626,6 @@ Separate multiple addresses with commas or write each address on a new line.</so
           <context context-type="linenumber">98,99</context>
         </context-group>
       </trans-unit>
-      <trans-unit id="8824815842319224671" datatype="html">
-        <source> ZIP import does not merge changes. Importing can overwrite changes to existing paragraphs without warning. Use this only for one-way transfers, not simultaneous editing. </source>
-        <target state="translated"> L'importazione ZIP non unisce le modifiche. Può sovrascrivere senza avviso le modifiche ai paragrafi esistenti. Usala solo per trasferimenti unidirezionali, non per modifiche simultanee. </target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
-          <context context-type="linenumber">24,26</context>
-        </context-group>
-      </trans-unit>
       <trans-unit id="3246195011465705583" datatype="html">
         <source>Instructions and limitations</source>
         <target state="translated">Istruzioni e limitazioni</target>
@@ -11642,52 +11634,12 @@ Separate multiple addresses with commas or write each address on a new line.</so
           <context context-type="linenumber">29,30</context>
         </context-group>
       </trans-unit>
-      <trans-unit id="4997285237098859785" datatype="html">
-        <source>Choose one TIM instance as the source for editing. Before editing on another instance, import the latest ZIP there and stop editing on the previous source.</source>
-        <target state="translated">Scegli un'istanza TIM come origine delle modifiche. Prima di modificare in un'altra istanza, importa lì lo ZIP più recente e interrompi le modifiche nell'origine precedente.</target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
-          <context context-type="linenumber">31,33</context>
-        </context-group>
-      </trans-unit>
-      <trans-unit id="637138431172201680" datatype="html">
-        <source>Create a fresh ZIP after editing and import it into the destination folder. Do not edit the destination documents while newer versions may still be imported there.</source>
-        <target state="translated">Crea un nuovo ZIP dopo le modifiche e importalo nella cartella di destinazione. Non modificare i documenti di destinazione se potrebbero esservi importate versioni più recenti.</target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
-          <context context-type="linenumber">34,36</context>
-        </context-group>
-      </trans-unit>
-      <trans-unit id="4484057383589457261" datatype="html">
-        <source>Check the import result and resolve skipped items before treating the destination as up to date. Keep a backup before importing over existing documents.</source>
-        <target state="translated">Controlla il risultato e risolvi gli elementi saltati prima di considerare aggiornata la destinazione. Conserva una copia di sicurezza prima di importare sopra documenti esistenti.</target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
-          <context context-type="linenumber">37,39</context>
-        </context-group>
-      </trans-unit>
-      <trans-unit id="5858121195481445249" datatype="html">
-        <source>After every import, if you intend to edit and import the files again, first resolve any conflicts and missing-block TODOs in the destination TIM. Then export a fresh ZIP from that TIM and use its files as the new editing base instead of the old files. This is especially important when blocks were added or deleted: new blocks receive IDs during import, and missing blocks may have been retained.</source>
-        <target state="translated">Se dopo un'importazione intendi modificare e importare nuovamente i file, risolvi prima eventuali conflitti e TODO relativi ai blocchi mancanti nel TIM di destinazione. Esporta quindi un nuovo ZIP da quel TIM e usa i suoi file come nuova base di modifica al posto dei vecchi. È particolarmente importante quando sono stati aggiunti o eliminati blocchi: quelli nuovi ricevono un ID durante l'importazione e quelli mancanti potrebbero essere stati conservati.</target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
-          <context context-type="linenumber">40,45</context>
-        </context-group>
-      </trans-unit>
       <trans-unit id="3272209707862269115" datatype="html">
         <source>For an older ZIP document, only new blocks with IDs are imported; existing blocks and settings are not changed. Timestamps alone cannot reliably detect conflicting edits.</source>
         <target state="translated">Da un documento ZIP più vecchio vengono importati solo i nuovi blocchi con ID; i blocchi e le impostazioni esistenti non vengono modificati. Le sole date non rilevano in modo affidabile le modifiche in conflitto.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">49,51</context>
-        </context-group>
-      </trans-unit>
-      <trans-unit id="7420176038719849554" datatype="html">
-        <source>Documents and folders missing from the ZIP are not deleted from the destination.</source>
-        <target state="translated">I documenti e le cartelle assenti dallo ZIP non vengono eliminati dalla destinazione.</target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
-          <context context-type="linenumber">52,53</context>
         </context-group>
       </trans-unit>
       <trans-unit id="570348644266638705" datatype="html">
@@ -12223,6 +12175,46 @@ Separate multiple addresses with commas or write each address on a new line.</so
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">284,285</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="1260840864534494501" datatype="html">
+        <source> Changes are merged block by block. A ZIP exported from this TIM, a sync with another TIM, and tim_sync use the previous version as the common base. Conflicts are marked in the documents with red TODO notes. A ZIP without a common base can only add blocks; blocks missing from it are kept and marked. </source>
+        <target state="new"> Changes are merged block by block. A ZIP exported from this TIM, a sync with another TIM, and tim_sync use the previous version as the common base. Conflicts are marked in the documents with red TODO notes. A ZIP without a common base can only add blocks; blocks missing from it are kept and marked. </target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">63,67</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="2827076464150310892" datatype="html">
+        <source>Force push and force pull make the destination exactly like the source: changes in the destination are overwritten, and items missing from the source are moved to the trash.</source>
+        <target state="new">Force push and force pull make the destination exactly like the source: changes in the destination are overwritten, and items missing from the source are moved to the trash.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">74,76</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="2648417550282449860" datatype="html">
+        <source>In a sync, a document deleted on one side is deleted on the other side too, unless it was changed there after the last sync. Folders are not deleted.</source>
+        <target state="new">In a sync, a document deleted on one side is deleted on the other side too, unless it was changed there after the last sync. Folders are not deleted.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">77,79</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="641233474900009194" datatype="html">
+        <source>A ZIP upload on this page does not delete documents or folders.</source>
+        <target state="new">A ZIP upload on this page does not delete documents or folders.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">80,81</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="16833500333024155" datatype="html">
+        <source>Use “Sync with remote TIM” (or tim_sync) when both sides are edited. Then resolve the red TODO notes, delete them and sync again.</source>
+        <target state="new">Use “Sync with remote TIM” (or tim_sync) when both sides are edited. Then resolve the red TODO notes, delete them and sync again.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">72,73</context>
         </context-group>
       </trans-unit>
     </body>

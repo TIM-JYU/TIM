@@ -11603,14 +11603,6 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
           <context context-type="linenumber">98,99</context>
         </context-group>
       </trans-unit>
-      <trans-unit id="8824815842319224671" datatype="html">
-        <source> ZIP import does not merge changes. Importing can overwrite changes to existing paragraphs without warning. Use this only for one-way transfers, not simultaneous editing. </source>
-        <target state="translated"> ZIP-tuonti ei yhdistä muutoksia. Tuonti voi ylikirjoittaa olemassa olevien lohkojen muutoksia varoittamatta. Käytä tätä vain yksisuuntaisiin siirtoihin, ei samanaikaiseen muokkaukseen. </target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
-          <context context-type="linenumber">24,26</context>
-        </context-group>
-      </trans-unit>
       <trans-unit id="3246195011465705583" datatype="html">
         <source>Instructions and limitations</source>
         <target state="translated">Ohjeet ja rajoitukset</target>
@@ -11619,52 +11611,12 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
           <context context-type="linenumber">29,30</context>
         </context-group>
       </trans-unit>
-      <trans-unit id="4997285237098859785" datatype="html">
-        <source>Choose one TIM instance as the source for editing. Before editing on another instance, import the latest ZIP there and stop editing on the previous source.</source>
-        <target state="translated">Valitse muokkausten lähteeksi yksi TIM-esiintymä. Ennen kuin muokkaat toisessa esiintymässä, tuo sinne uusin ZIP ja lopeta muokkaus aiemmassa lähteessä.</target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
-          <context context-type="linenumber">31,33</context>
-        </context-group>
-      </trans-unit>
-      <trans-unit id="637138431172201680" datatype="html">
-        <source>Create a fresh ZIP after editing and import it into the destination folder. Do not edit the destination documents while newer versions may still be imported there.</source>
-        <target state="translated">Luo muokkausten jälkeen uusi ZIP ja tuo se kohdehakemistoon. Älä muokkaa kohteen dokumentteja, jos sinne saatetaan vielä tuoda uudempia versioita.</target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
-          <context context-type="linenumber">34,36</context>
-        </context-group>
-      </trans-unit>
-      <trans-unit id="4484057383589457261" datatype="html">
-        <source>Check the import result and resolve skipped items before treating the destination as up to date. Keep a backup before importing over existing documents.</source>
-        <target state="translated">Tarkista tuonnin tulos ja selvitä ohitetut kohteet ennen kuin toteat kohteen olevan ajan tasalla. Säilytä varmuuskopio ennen tuontia olemassa olevien dokumenttien päälle.</target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
-          <context context-type="linenumber">37,39</context>
-        </context-group>
-      </trans-unit>
-      <trans-unit id="5858121195481445249" datatype="html">
-        <source>After every import, if you intend to edit and import the files again, first resolve any conflicts and missing-block TODOs in the destination TIM. Then export a fresh ZIP from that TIM and use its files as the new editing base instead of the old files. This is especially important when blocks were added or deleted: new blocks receive IDs during import, and missing blocks may have been retained.</source>
-        <target state="translated">Jos aiot tuonnin jälkeen jatkaa tiedostojen muokkaamista ja tuoda ne uudelleen, ratkaise ensin kohde-TIMissä mahdolliset ristiriidat ja puuttuvien lohkojen TODO-merkinnät. Vie sitten kyseisestä TIMistä uusi ZIP ja käytä sen tiedostoja vanhojen sijaan muokkauksen pohjana. Tee näin jokaisen tuonnin jälkeen. Tämä on erityisen tärkeää, kun lohkoja on lisätty tai poistettu: uudet lohkot saavat tuonnissa tunnukset, ja puuttuvia lohkoja on saatettu säilyttää.</target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
-          <context context-type="linenumber">40,45</context>
-        </context-group>
-      </trans-unit>
       <trans-unit id="3272209707862269115" datatype="html">
         <source>For an older ZIP document, only new blocks with IDs are imported; existing blocks and settings are not changed. Timestamps alone cannot reliably detect conflicting edits.</source>
         <target state="translated">Vanhemmasta ZIP-dokumentista tuodaan vain uudet lohkot, joilla on tunnus; olemassa olevia lohkoja ja asetuksia ei muuteta. Pelkät aikaleimat eivät tunnista ristiriitaisia muokkauksia luotettavasti.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">49,51</context>
-        </context-group>
-      </trans-unit>
-      <trans-unit id="7420176038719849554" datatype="html">
-        <source>Documents and folders missing from the ZIP are not deleted from the destination.</source>
-        <target state="translated">ZIPistä puuttuvia dokumentteja ja hakemistoja ei poisteta kohteesta.</target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
-          <context context-type="linenumber">52,53</context>
         </context-group>
       </trans-unit>
       <trans-unit id="570348644266638705" datatype="html">
@@ -12200,6 +12152,46 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">284,285</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="1260840864534494501" datatype="html">
+        <source> Changes are merged block by block. A ZIP exported from this TIM, a sync with another TIM, and tim_sync use the previous version as the common base. Conflicts are marked in the documents with red TODO notes. A ZIP without a common base can only add blocks; blocks missing from it are kept and marked. </source>
+        <target state="translated">Muutokset yhdistetään lohko kerrallaan. Tästä TIMistä viety ZIP, synkronointi toisen TIMin kanssa ja tim_sync käyttävät edellistä versiota yhteisenä pohjana. Ristiriidat merkitään dokumentteihin punaisilla TODO-huomautuksilla. ZIP, jolla ei ole yhteistä pohjaa, voi vain lisätä lohkoja; siitä puuttuvat lohkot säilytetään ja merkitään.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">63,67</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="2827076464150310892" datatype="html">
+        <source>Force push and force pull make the destination exactly like the source: changes in the destination are overwritten, and items missing from the source are moved to the trash.</source>
+        <target state="translated">Pakotettu push ja pakotettu pull tekevät kohteesta täsmälleen lähteen kaltaisen: kohteen muutokset korvataan, ja lähteestä puuttuvat kohteet siirretään roskakoriin.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">74,76</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="2648417550282449860" datatype="html">
+        <source>In a sync, a document deleted on one side is deleted on the other side too, unless it was changed there after the last sync. Folders are not deleted.</source>
+        <target state="translated">Synkronoinnissa toisella puolella poistettu dokumentti poistetaan myös toiselta puolelta, ellei sitä ole muutettu siellä viimeisen synkronoinnin jälkeen. Kansioita ei poisteta.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">77,79</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="641233474900009194" datatype="html">
+        <source>A ZIP upload on this page does not delete documents or folders.</source>
+        <target state="translated">Tämän sivun ZIP-tuonti ei poista dokumentteja eikä kansioita.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">80,81</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="16833500333024155" datatype="html">
+        <source>Use “Sync with remote TIM” (or tim_sync) when both sides are edited. Then resolve the red TODO notes, delete them and sync again.</source>
+        <target state="translated">Käytä painiketta ”Synkronoi etä-TIMin kanssa” (tai tim_syncia), kun kumpaakin puolta muokataan. Ratkaise sitten punaiset TODO-huomautukset, poista ne ja synkronoi uudelleen.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">72,73</context>
         </context-group>
       </trans-unit>
     </body>
