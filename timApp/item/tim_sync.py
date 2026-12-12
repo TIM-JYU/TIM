@@ -928,6 +928,11 @@ def print_status(root: Path, metadata: dict) -> int:
 
     if config:
         urls = split_urls(config["url"])
+        if len(urls) > 1:
+            print(
+                "  Several URLs: push is always forced; select one with --url "
+                "to merge with it."
+            )
         for url in urls:
             label = f" ({url})" if len(urls) > 1 else ""
             creds = load_credentials(url, config["username"])
@@ -940,6 +945,26 @@ def print_status(root: Path, metadata: dict) -> int:
             else:
                 print(f"  Keyring{label}: not found for this URL and username")
     return 0
+
+
+def select_url(urls: list[str], wanted: str) -> str:
+    """Return the configured URL that --url names.
+
+    :param urls: Configured TIM URLs.
+    :param wanted: Full URL, or a part of one that matches only one URL,
+        such as a host name.
+    :return: The selected URL.
+    :raises SystemExit: If no URL or several URLs match.
+    """
+    normalized = wanted.strip().rstrip("/").lower()
+    exact = [u for u in urls if u.lower() == normalized]
+    matches = exact or [u for u in urls if normalized and normalized in u.lower()]
+    if len(matches) == 1:
+        return matches[0]
+    configured = ", ".join(urls)
+    if not matches:
+        raise SystemExit(f"--url {wanted} matches none of: {configured}")
+    raise SystemExit(f"--url {wanted} matches several of: {', '.join(matches)}")
 
 
 def confirm_force(config: dict[str, str], urls: list[str], pull: bool = False) -> bool:
@@ -978,7 +1003,9 @@ def main() -> None:
     """Run local TIM folder synchronization.
 
     Without options, pushes the local folder and then pulls from TIM. With
-    several TIM URLs, or with --force, only pushes.
+    several TIM URLs, force pushes to all of them, because the metadata gives
+    a common base only with the TIM the files were pulled from. --url
+    selects one of them for a normal push and pull.
     """
     parser = argparse.ArgumentParser(
         description="Synchronize a local or extracted TIM folder."
@@ -1004,7 +1031,16 @@ def main() -> None:
         "trash; never pulls. With --pull: make the local folder exactly like "
         f"TIM, moving local changes to {LOCAL_BACKUP_DIR}/",
     )
-    parser.add_argument("--yes", action="store_true", help="Do not ask before --force")
+    parser.add_argument(
+        "--url",
+        help="Use only this one of several configured TIM URLs (or a unique part "
+        "of it, such as the host name), with normal merging",
+    )
+    parser.add_argument(
+        "--yes",
+        action="store_true",
+        help="Do not ask before a force push or pull",
+    )
     try:
         args = parser.parse_args()
 
@@ -1031,12 +1067,23 @@ def main() -> None:
                     return
 
         urls = split_urls(config["url"])
+        if args.url:
+            urls = [select_url(urls, args.url)]
+            config = dict(config, url=urls[0])
         several = len(urls) > 1
         if args.pull and several:
             raise SystemExit(
                 "--pull works only with one TIM URL; this folder has "
-                f"{len(urls)}: {', '.join(urls)}"
+                f"{len(urls)}: {', '.join(urls)}. Select one with --url."
             )
+        if several and not args.force:
+            # Only the TIM the files were pulled from shares a base with
+            # them, so a merge would mostly add TODO notes to the others.
+            print(
+                "This folder has several TIM URLs, so the push is forced. To "
+                "merge with one of them instead, select it with --url."
+            )
+            args.force = True
         if (
             args.force
             and not args.yes

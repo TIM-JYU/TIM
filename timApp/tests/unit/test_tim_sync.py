@@ -444,16 +444,49 @@ class TimSyncMainTest(unittest.TestCase):
         pull.assert_called_once()
         ask.assert_not_called()
 
-    def test_several_urls_push_to_all_without_pull(self):
-        push, pull, _, error, out = self.run_main(
+    def test_several_urls_force_push_to_all_without_pull(self):
+        """Only the pulled-from TIM shares a base, so the others get a force push."""
+        push, pull, ask, error, out = self.run_main(
             [], url="https://a.example,https://b.example"
         )
         self.assertIsNone(error)
         self.assertEqual(
             ["https://a.example", "https://b.example"], self.pushed_urls(push)
         )
+        self.assertTrue(all(c.args[4] for c in push.call_args_list))
+        ask.assert_called_once()
         pull.assert_not_called()
+        self.assertIn("the push is forced", out)
         self.assertIn("== https://b.example ==", out)
+
+    def test_several_urls_force_push_can_be_cancelled(self):
+        push, _, _, error, _ = self.run_main(
+            ["--push"], url="https://a.example,https://b.example", answer="n"
+        )
+        self.assertEqual("Cancelled.", error)
+        push.assert_not_called()
+
+    def test_url_selects_one_for_a_normal_sync(self):
+        for wanted in ("https://b.example/", "b.example"):
+            push, pull, ask, error, _ = self.run_main(
+                ["--url", wanted], url="https://a.example,https://b.example"
+            )
+            self.assertIsNone(error)
+            self.assertEqual(["https://b.example"], self.pushed_urls(push))
+            # A normal sync: do_push is called without force.
+            self.assertEqual(4, len(push.call_args.args))
+            pull.assert_called_once()
+            self.assertEqual("https://b.example", pull.call_args.args[1]["url"])
+            ask.assert_not_called()
+
+    def test_url_must_match_one(self):
+        urls = "https://tentti1.example,https://tentti2.example"
+        _, _, _, error, _ = self.run_main(["--url", "other"], url=urls)
+        assert error is not None
+        self.assertIn("matches none", error)
+        _, _, _, error, _ = self.run_main(["--url", "tentti"], url=urls)
+        assert error is not None
+        self.assertIn("matches several", error)
 
     def test_pull_with_several_urls_is_an_error(self):
         push, pull, _, error, _ = self.run_main(
@@ -461,6 +494,7 @@ class TimSyncMainTest(unittest.TestCase):
         )
         assert error is not None
         self.assertIn("only with one TIM URL", error)
+        self.assertIn("--url", error)
         push.assert_not_called()
         pull.assert_not_called()
 
@@ -511,7 +545,7 @@ class TimSyncMainTest(unittest.TestCase):
             }
         }
         with (
-            mock.patch("sys.argv", ["tim_sync.py"]),
+            mock.patch("sys.argv", ["tim_sync.py", "--yes"]),
             mock.patch.object(tim_sync, "read_metadata", return_value=metadata),
             mock.patch.object(tim_sync, "get_credentials", return_value=("k", "p")),
             mock.patch.object(
