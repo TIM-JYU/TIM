@@ -327,7 +327,7 @@ class FolderCopyTest(TimRouteTest):
         self.assertEqual(
             1,
             imported.document.export_markdown().count(
-                "is missing from the ZIP. Delete it and this note"
+                "is missing from the ZIP. If it should be deleted, delete it and this note"
             ),
         )
 
@@ -347,7 +347,7 @@ class FolderCopyTest(TimRouteTest):
         self.assertIn("newer source", imported.document.export_markdown())
         self.assertIn("local change", imported.document.export_markdown())
         self.assertIn(
-            "is missing from the ZIP. Delete it and this note",
+            "is missing from the ZIP. If it should be deleted, delete it and this note",
             imported.document.export_markdown(),
         )
         self.assertEqual(["sub/doc"], result["marked"])

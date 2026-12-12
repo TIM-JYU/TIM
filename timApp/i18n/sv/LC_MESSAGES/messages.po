@@ -168,3 +168,94 @@ msgstr "totalt antal uppgifter"
 #: templates/partials/task_summary.jinja2:23
 msgid "Refresh (F5) to recount"
 msgstr "Uppdatera resultaten genom att trycka på F5-tangenten"
+
+msgid "Unexpected 3-way merge state combination (this should not occur). Inspect the details below and remove this red block."
+msgstr ""
+
+msgid "TIM"
+msgstr ""
+
+msgid "the ZIP"
+msgstr ""
+
+#, python-format
+msgid "TODO: Conflict: the block %(block)s was changed on both sides. It now has the version of %(here)s; the version of %(there)s is below. Combine them and delete this note."
+msgstr ""
+
+#, python-format
+msgid "TODO: Conflict: the block %(block)s was deleted in %(here)s but changed in %(there)s, so it was restored. If it should be deleted, delete it and this note."
+msgstr ""
+
+#, python-format
+msgid "TODO: Conflict: the block %(block)s was deleted in %(there)s but changed in %(here)s, so it was kept. If it should be deleted, delete it and this note."
+msgstr ""
+
+#, python-format
+msgid "plugin %(plugin)s, task %(task)s"
+msgstr ""
+
+#, python-format
+msgid "plugin %(plugin)s"
+msgstr ""
+
+msgid "settings"
+msgstr ""
+
+msgid "go to block"
+msgstr ""
+
+#, python-format
+msgid "TODO: The block %(block)s is missing from %(there)s. If it should be deleted, delete it and this note."
+msgstr ""
+
+#, python-format
+msgid "after the block %(block)s"
+msgstr ""
+
+msgid "at the beginning of the document"
+msgstr ""
+
+#, python-format
+msgid "TODO: Conflict: the block %(block)s was moved on both sides. It is now where it is in %(here)s; in %(there)s it was %(position)s. Move it if needed and delete this note."
+msgstr ""
+
+msgid "ZIP has no rights for this item."
+msgstr ""
+
+#, python-format
+msgid "Group not found: %(group)s"
+msgstr ""
+
+#, python-format
+msgid "Cannot grant %(access)s to %(group)s."
+msgstr ""
+
+msgid "Missing owner access; not deleted."
+msgstr ""
+
+msgid "Deleted on the other side but changed here after the last sync; not deleted."
+msgstr ""
+
+msgid "Parent folder was skipped."
+msgstr ""
+
+msgid "Missing view access to folder."
+msgstr ""
+
+msgid "Missing edit access to parent folder."
+msgstr ""
+
+msgid "A document exists at this path."
+msgstr ""
+
+msgid "Missing edit access to document."
+msgstr ""
+
+msgid "A folder exists at this path."
+msgstr ""
+
+msgid "ZIP is older and contains blocks without IDs; cannot safely import additions."
+msgstr ""
+
+msgid "ZIP is older; only new blocks were imported. Existing blocks were not modified or removed."
+msgstr ""

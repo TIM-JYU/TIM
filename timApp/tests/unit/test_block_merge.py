@@ -576,7 +576,7 @@ class TestContentConflictBlocks(unittest.TestCase):
             m["attrs"][CONFLICT_TYPE_ATTR]: m["md"] for m in self._markers(final_blocks)
         }
         self.assertIn(
-            "the block “A TIM” ([go to block](#a)) was changed both",
+            "the block “A TIM” ([go to block](#a)) was changed on both sides",
             texts["both_changed"],
         )
         self.assertIn(

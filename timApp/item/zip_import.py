@@ -1,6 +1,7 @@
 """Import documents and folders from a ZIP archive."""
 
 import json
+import re
 import stat
 import struct
 import zipfile
@@ -53,7 +54,7 @@ except ImportError:  # pragma: no cover
     from gettext import gettext as _
 
 from timApp.document.block_merge import build_merged_blocks, summarize_merge
-from timApp.document.block_merge_warnings import missing_block_message
+from timApp.document.block_merge_warnings import MergeSides, missing_block_message
 from timApp.document.version_blocks import get_base_blocks, is_unchanged_since
 
 
@@ -110,6 +111,29 @@ def parse_zip_right(right: dict[str, Any]) -> dict[str, Any]:
         return result
     except (KeyError, TypeError, ValueError, OverflowError) as e:
         raise RouteException(f"Invalid ZIP right: {e}") from e
+
+
+MAX_SOURCE_NAME_LENGTH = 500
+
+
+def folder_display_name(folder_path: str) -> str:
+    """Return a folder of this TIM as host/path, for naming it in marker texts.
+
+    :param folder_path: Folder path.
+    :return: Name such as tim.jyu.fi/users/me/folder.
+    """
+    return display_location(get_tim_origin(), folder_path)
+
+
+def display_location(url: str, folder_path: str) -> str:
+    """Return a TIM folder as host/path without the scheme.
+
+    :param url: TIM address.
+    :param folder_path: Folder path.
+    :return: Name such as tim.jyu.fi/users/me/folder.
+    """
+    host = re.sub(r"^[a-z][a-z0-9+.-]*://", "", url.strip(), flags=re.I).rstrip("/")
+    return f"{host}/{folder_path.strip('/')}" if host else folder_path.strip("/")
 
 
 def get_tim_origin() -> str:
@@ -314,12 +338,14 @@ def preserve_missing_paragraphs(
     incoming: list[dict[str, Any]],
     existing: list[DocParagraph],
     delete_missing: bool,
+    sides: MergeSides = MergeSides(),
 ) -> tuple[str, bool]:
     """Keep missing paragraphs and mark them unless deletion is requested.
 
     :param incoming: Parsed ZIP paragraphs with IDs.
     :param existing: Current document paragraphs in document order.
     :param delete_missing: Whether missing non-settings paragraphs may be deleted.
+    :param sides: Names of the sides, for marker texts.
     :return: Merged editor text and whether missing paragraphs were marked.
     """
     incoming_ids = {p["id"] for p in incoming}
@@ -358,7 +384,7 @@ def preserve_missing_paragraphs(
                 {
                     "id": random_id(),
                     "attrs": {MISSING_PAR_ATTR: par_id},
-                    "md": missing_block_message(par.dict(), par_id),
+                    "md": missing_block_message(par.dict(), par_id, sides),
                 }
             )
         pending.append(par.dict())
@@ -373,12 +399,15 @@ def preserve_missing_paragraphs(
 
 
 def add_new_paragraphs(
-    incoming: list[dict[str, Any]], existing: list[DocParagraph]
+    incoming: list[dict[str, Any]],
+    existing: list[DocParagraph],
+    sides: MergeSides = MergeSides(),
 ) -> tuple[str, bool]:
     """Insert ZIP-only paragraphs without modifying or moving existing paragraphs.
 
     :param incoming: Parsed ZIP paragraphs with stable IDs.
     :param existing: Current paragraphs in document order.
+    :param sides: Names of the sides, for marker texts.
     :return: Editor text and whether missing paragraphs were marked.
     """
     existing_ids = {p.get_id() for p in existing}
@@ -408,7 +437,7 @@ def add_new_paragraphs(
                     {
                         "id": random_id(),
                         "attrs": {MISSING_PAR_ATTR: par_id},
-                        "md": missing_block_message(old_par.dict(), par_id),
+                        "md": missing_block_message(old_par.dict(), par_id, sides),
                     }
                 )
         merged.append(old_par.dict())
@@ -431,13 +460,20 @@ def restore_zip_rights(
     rights = metadata.get(path, {}).get("rights")
     if rights is None:
         if path in metadata:
-            issues.append({"path": path, "reason": "ZIP has no rights for this item."})
+            issues.append(
+                {"path": path, "reason": _("ZIP has no rights for this item.")}
+            )
         return issues
     for right in rights:
         group_name = right["group"]
         group = UserGroup.get_by_name(group_name)
         if group is None:
-            issues.append({"path": path, "reason": f"Group not found: {group_name}"})
+            issues.append(
+                {
+                    "path": path,
+                    "reason": _("Group not found: %(group)s") % {"group": group_name},
+                }
+            )
             continue
         access_type = right["type"]
         if access_type == AccessType.owner:
@@ -448,7 +484,8 @@ def restore_zip_rights(
             issues.append(
                 {
                     "path": path,
-                    "reason": f"Cannot grant {access_type.name} to {group_name}.",
+                    "reason": _("Cannot grant %(access)s to %(group)s.")
+                    % {"access": access_type.name, "group": group_name},
                 }
             )
             continue
@@ -483,6 +520,9 @@ def import_zip(folder_id: int) -> Response:
     file = request.files.get("file")
     if not file or not file.filename:
         raise RouteException("ZIP file missing.")
+    source_name = request.form.get("source_name") or None
+    if source_name is not None and len(source_name) > MAX_SOURCE_NAME_LENGTH:
+        raise RouteException("Invalid source_name option.")
     options = {}
     for name in ("delete_missing", "force"):
         value = request.form.get(name, "false")
@@ -495,6 +535,7 @@ def import_zip(folder_id: int) -> Response:
         options["delete_missing"],
         options["force"],
         parse_base_time(request.form.get("base_time")),
+        source_name,
     )
 
 
@@ -519,6 +560,7 @@ def _merge_incoming_paragraphs(
     existing_pars: list[DocParagraph],
     delete_missing: bool,
     base_blocks: list[dict[str, Any]] | None = None,
+    sides: MergeSides = MergeSides(),
 ) -> tuple[str, bool, dict[str, int]]:
     """Merge incoming ZIP blocks with existing document paragraphs.
 
@@ -530,6 +572,7 @@ def _merge_incoming_paragraphs(
     :param existing_pars: Current document paragraphs in document order.
     :param delete_missing: Whether blocks absent from incoming may be dropped.
     :param base_blocks: Blocks of the version the ZIP was exported from.
+    :param sides: Names of the sides, for marker texts.
     :return: Tuple of serialized editor text, whether warnings/conflicts
         occurred, and counts of the changes (see summarize_merge).
     """
@@ -541,6 +584,7 @@ def _merge_incoming_paragraphs(
         base_blocks=base_blocks,
         tim_blocks=tim_blocks,
         incoming_blocks=incoming_blocks,
+        sides=sides,
     )
 
     merged_blocks = list(final_blocks)
@@ -606,7 +650,7 @@ def _delete_items_missing_from_zip(
             continue
         if not user.has_ownership(folder):
             skipped.append(
-                {"path": rel + "/", "reason": "Missing owner access; not deleted."}
+                {"path": rel + "/", "reason": _("Missing owner access; not deleted.")}
             )
             continue
         try:
@@ -627,15 +671,17 @@ def _delete_items_missing_from_zip(
                 skipped.append(
                     {
                         "path": rel,
-                        "reason": "Deleted on the other side but changed here "
-                        "after the last sync; not deleted.",
+                        "reason": _(
+                            "Deleted on the other side but changed here "
+                            "after the last sync; not deleted."
+                        ),
                         "url": doc.url_relative,
                     }
                 )
             continue
         if not user.has_ownership(doc):
             skipped.append(
-                {"path": rel, "reason": "Missing owner access; not deleted."}
+                {"path": rel, "reason": _("Missing owner access; not deleted.")}
             )
             continue
         delete_document_to_trash(doc)
@@ -667,6 +713,7 @@ def import_zip_stream(
     delete_missing: bool = False,
     force: bool = False,
     base_time: datetime | None = None,
+    source_name: str | None = None,
 ) -> Response:
     """Import a seekable ZIP stream and return the result as a JSON response.
 
@@ -675,7 +722,9 @@ def import_zip_stream(
     :return: JSON response with import results and source owners.
     """
     return json_response(
-        import_zip_result(folder_id, stream, delete_missing, force, base_time)
+        import_zip_result(
+            folder_id, stream, delete_missing, force, base_time, source_name
+        )
     )
 
 
@@ -685,6 +734,7 @@ def import_zip_result(
     delete_missing: bool = False,
     force: bool = False,
     base_time: datetime | None = None,
+    source_name: str | None = None,
 ) -> dict[str, Any]:
     """Import a seekable ZIP stream using the current user's permissions.
 
@@ -704,6 +754,9 @@ def import_zip_result(
         missing here that the ZIP marks unchanged_since_base are not created
         again, because this side deleted them; they are listed in
         not_recreated.
+    :param source_name: Name of the folder the ZIP came from, such as
+        tim.jyu.fi/users/me/folder. If given, marker texts name both folders
+        instead of calling them TIM and the ZIP.
     :return: Import results and source owners, the earliest export time in
         the ZIP metadata as exported_at (or None), and the time when the
         import ended as imported_at, both as ISO 8601 text.
@@ -712,6 +765,11 @@ def import_zip_result(
     """
     root = get_folder_or_abort(folder_id)
     verify_view_access(root)
+    sides = (
+        MergeSides(folder_display_name(root.path), source_name)
+        if source_name
+        else MergeSides()
+    )
     try:
         entries, metadata = read_zip(stream)
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError) as e:
@@ -746,7 +804,7 @@ def import_zip_result(
     blocked: set[str] = set()
     for path in sorted(dirs, key=lambda p: (p.count("/"), p)):
         if any(path.startswith(p + "/") for p in blocked):
-            skipped.append({"path": path, "reason": "Parent folder was skipped."})
+            skipped.append({"path": path, "reason": _("Parent folder was skipped.")})
             blocked.add(path)
             continue
         target = join_location(root.path, path)
@@ -755,20 +813,20 @@ def import_zip_result(
         if existing:
             if not user.has_view_access(existing):
                 skipped.append(
-                    {"path": path, "reason": "Missing view access to folder."}
+                    {"path": path, "reason": _("Missing view access to folder.")}
                 )
                 blocked.add(path)
                 continue
         else:
             if parent is None or not user.can_write_to_folder(parent):
                 skipped.append(
-                    {"path": path, "reason": "Missing edit access to parent folder."}
+                    {"path": path, "reason": _("Missing edit access to parent folder.")}
                 )
                 blocked.add(path)
                 continue
             if DocEntry.find_by_path(target):
                 skipped.append(
-                    {"path": path, "reason": "A document exists at this path."}
+                    {"path": path, "reason": _("A document exists at this path.")}
                 )
                 blocked.add(path)
                 continue
@@ -795,14 +853,14 @@ def import_zip_result(
     for entry in docs:
         path = entry.path
         if any(path.startswith(p + "/") for p in blocked):
-            skipped.append({"path": path, "reason": "Parent folder was skipped."})
+            skipped.append({"path": path, "reason": _("Parent folder was skipped.")})
             continue
         target = join_location(root.path, path)
         parent = Folder.find_by_path(target.rsplit("/", 1)[0])
         doc = DocEntry.find_by_path(target)
         if doc is None and (parent is None or not user.can_write_to_folder(parent)):
             skipped.append(
-                {"path": path, "reason": "Missing edit access to parent folder."}
+                {"path": path, "reason": _("Missing edit access to parent folder.")}
             )
             continue
         if (
@@ -816,10 +874,12 @@ def import_zip_result(
             not_recreated.append(path)
             continue
         if doc is not None and not user.has_edit_access(doc):
-            skipped.append({"path": path, "reason": "Missing edit access to document."})
+            skipped.append(
+                {"path": path, "reason": _("Missing edit access to document.")}
+            )
             continue
         if doc is None and Folder.find_by_path(target):
-            skipped.append({"path": path, "reason": "A folder exists at this path."})
+            skipped.append({"path": path, "reason": _("A folder exists at this path.")})
             continue
         assert entry.content is not None and entry.modified is not None
         try:
@@ -863,7 +923,9 @@ def import_zip_result(
                 skipped.append(
                     {
                         "path": path,
-                        "reason": "ZIP is older and contains blocks without IDs; cannot safely import additions.",
+                        "reason": _(
+                            "ZIP is older and contains blocks without IDs; cannot safely import additions."
+                        ),
                         "url": doc.url_relative,
                     }
                 )
@@ -896,12 +958,14 @@ def import_zip_result(
                         content,
                         has_merge_issues,
                         merge_summary,
-                    ) = _merge_incoming_paragraphs(blocks, old_pars, False, base_blocks)
+                    ) = _merge_incoming_paragraphs(
+                        blocks, old_pars, False, base_blocks, sides
+                    )
                 elif older:
-                    content, _ = add_new_paragraphs(blocks, old_pars)
+                    content, _marked = add_new_paragraphs(blocks, old_pars, sides)
                 else:
-                    content, _ = preserve_missing_paragraphs(
-                        blocks, old_pars, delete_missing
+                    content, _marked = preserve_missing_paragraphs(
+                        blocks, old_pars, delete_missing, sides
                     )
                 merged_parser = DocumentParser(content)
                 merged_parser.validate_structure().raise_if_has_any_issues()  # type: ignore[no-untyped-call]
@@ -915,7 +979,7 @@ def import_zip_result(
             db.session.rollback()
             skipped.append({"path": path, "reason": str(e)})
             continue
-        _, _, result = document.update(content, original, True)
+        _old, _new, result = document.update(content, original, True)
         check_and_rename_pluginnamehere(pars, document)
         synchronize_translations(doc, result)
         title = metadata.get(path, {}).get("title")
@@ -938,7 +1002,9 @@ def import_zip_result(
                 {
                     "path": path,
                     "url": doc.url_relative,
-                    "reason": "ZIP is older; only new blocks were imported. Existing blocks were not modified or removed.",
+                    "reason": _(
+                        "ZIP is older; only new blocks were imported. Existing blocks were not modified or removed."
+                    ),
                 }
             )
         if is_new:

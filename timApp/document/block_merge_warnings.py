@@ -9,11 +9,17 @@ ZIP>. The merged blocks themselves are never modified.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import Any
 
 from timApp.document.block_order_compare import OrderConflict
 from timApp.document.documentwriter import DocumentWriter
 from timApp.document.randutils import random_id
+
+try:
+    from flask_babel import gettext as _
+except ImportError:  # pragma: no cover
+    from gettext import gettext as _
 
 _BACKTICKS_RE = re.compile(r"`{3,}")
 _MD_PUNCTUATION_RE = re.compile(r"""([!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])""")
@@ -23,32 +29,91 @@ CONFLICT_ATTR = "zip_conflict"
 CONFLICT_TYPE_ATTR = "zip_conflict_type"
 CONFLICT_AFTER_ATTR = "zip_conflict_after"
 
-# {block} is the description and link of the block the conflict concerns.
-# It is named instead of called "the block above", because other blocks may
-# later be added between the block and its marker.
-CONTENT_CONFLICT_MESSAGES = {
-    "both_changed": (
-        "TODO: Conflict: the block {block} was changed both in TIM and in the ZIP. "
-        "The TIM version was kept and the ZIP version is shown below. "
-        "Combine the changes and delete this note."
-    ),
-    "deleted_in_tim": (
-        "TODO: Conflict: the block {block} was deleted in TIM but changed in the "
-        "ZIP, so the ZIP version was restored. Delete it and this note if the "
-        "removal was intended."
-    ),
-    "deleted_in_zip": (
-        "TODO: Conflict: the block {block} was deleted in the ZIP but changed in "
-        "TIM, so the TIM version was kept. Delete it and this note if the removal "
-        "was intended."
-    ),
-}
 
-ORDER_CONFLICT_MESSAGE = (
-    "TODO: Conflict: the block {block} was moved both in TIM and in the ZIP. "
-    "The TIM position was kept; in the ZIP it was {position}. "
-    "Move the block if needed and delete this note."
-)
+@dataclass(frozen=True)
+class MergeSides:
+    """Names of the two sides of a merge, for marker texts.
+
+    The names are written into the document, and a sync copies the markers to
+    both folders. So the sides are named, when known, instead of being called
+    "TIM" and "the ZIP", which would mean a different folder on each side.
+
+    :param here: The importing side, or None for "TIM".
+    :param there: The side the ZIP came from, or None for "the ZIP".
+    """
+
+    here: str | None = None
+    there: str | None = None
+
+    def here_name(self) -> str:
+        """Return the Markdown name of the importing side."""
+        return _code(self.here) if self.here else _("TIM")
+
+    def there_name(self) -> str:
+        """Return the Markdown name of the side the ZIP came from."""
+        return _code(self.there) if self.there else _("the ZIP")
+
+
+def _code(name: str) -> str:
+    """Show a folder name as inline code, which needs no escaping inside."""
+    return "`" + name.replace("`", "").replace("\n", " ") + "`"
+
+
+def _t(message: str, **values: str) -> str:
+    """Fill the %(name)s placeholders of an already translated message."""
+    return message % values
+
+
+# The messages are translated when a marker is built, in the language of the
+# importing user. %(block)s is the description and link of the block the
+# conflict concerns. It is named instead of called "the block above", because
+# other blocks may later be added between the block and its marker.
+def content_conflict_message(conflict_type: str, block: str, sides: MergeSides) -> str:
+    """Return the text of a content conflict marker.
+
+    :param conflict_type: both_changed, deleted_in_tim or deleted_in_zip.
+    :param block: Description and link of the block.
+    :param sides: Names of the sides.
+    :return: Translated Markdown text.
+    """
+    here, there = sides.here_name(), sides.there_name()
+    if conflict_type == "both_changed":
+        return _t(
+            _(
+                "TODO: Conflict: the block %(block)s was changed on both sides. "
+                "It now has the version of %(here)s; the version of %(there)s "
+                "is below. Combine them and delete this note."
+            ),
+            block=block,
+            here=here,
+            there=there,
+        )
+    if conflict_type == "deleted_in_tim":
+        return _t(
+            _(
+                "TODO: Conflict: the block %(block)s was deleted in %(here)s but "
+                "changed in %(there)s, so it was restored. If it should be "
+                "deleted, delete it and this note."
+            ),
+            block=block,
+            here=here,
+            there=there,
+        )
+    if conflict_type == "deleted_in_zip":
+        return _t(
+            _(
+                "TODO: Conflict: the block %(block)s was deleted in %(there)s but "
+                "changed in %(here)s, so it was kept. If it should be deleted, "
+                "delete it and this note."
+            ),
+            block=block,
+            here=here,
+            there=there,
+        )
+    raise ValueError(f"Unknown conflict type {conflict_type!r}")
+
+
+CONTENT_CONFLICT_TYPES = ("both_changed", "deleted_in_tim", "deleted_in_zip")
 
 
 def _fence(text: str) -> str:
@@ -92,12 +157,17 @@ def describe_block(block: dict[str, Any] | None, block_id: str) -> str:
     attrs = (block or {}).get("attrs")
     attrs = attrs if isinstance(attrs, dict) else {}
     if attrs.get("plugin"):
-        text = f"plugin {attrs['plugin']}"
         if attrs.get("taskId"):
-            text += f", task {attrs['taskId']}"
+            text = _t(
+                _("plugin %(plugin)s, task %(task)s"),
+                plugin=str(attrs["plugin"]),
+                task=str(attrs["taskId"]),
+            )
+        else:
+            text = _t(_("plugin %(plugin)s"), plugin=str(attrs["plugin"]))
         return _escape_md(text)
     if "settings" in attrs:
-        return "settings"
+        return _("settings")
     md = str((block or {}).get("md") or "")
     line = next((row.strip() for row in md.splitlines() if row.strip()), "")
     line = line.lstrip("#").strip()
@@ -118,10 +188,12 @@ def block_reference(block: dict[str, Any] | None, block_id: str) -> str:
     :param block_id: ID of the block.
     :return: Markdown text such as “Intro” ([go to block](#id)).
     """
-    return f"{describe_block(block, block_id)} ([go to block](#{block_id}))"
+    return f"{describe_block(block, block_id)} ([{_('go to block')}](#{block_id}))"
 
 
-def missing_block_message(block: dict[str, Any] | None, block_id: str) -> str:
+def missing_block_message(
+    block: dict[str, Any] | None, block_id: str, sides: MergeSides = MergeSides()
+) -> str:
     """Return the red TODO text for a block that is missing from the ZIP.
 
     The note is placed before the block, but other blocks may later be added
@@ -130,12 +202,18 @@ def missing_block_message(block: dict[str, Any] | None, block_id: str) -> str:
 
     :param block: The missing block, used for its description.
     :param block_id: ID of the missing block.
+    :param sides: Names of the sides.
     :return: Markdown text of the note.
     """
-    return (
-        f"[TODO: The block {block_reference(block, block_id)} is missing from the ZIP. "
-        "Delete it and this note if the removal was intended.]{.red}"
+    message = _t(
+        _(
+            "TODO: The block %(block)s is missing from %(there)s. If it should "
+            "be deleted, delete it and this note."
+        ),
+        block=block_reference(block, block_id),
+        there=sides.there_name(),
     )
+    return f"[{message}]{{.red}}"
 
 
 def build_content_conflict_block(
@@ -143,17 +221,19 @@ def build_content_conflict_block(
     block_id: str,
     incoming: dict[str, Any] | None = None,
     block: dict[str, Any] | None = None,
+    sides: MergeSides = MergeSides(),
 ) -> dict[str, Any]:
     """Build a red TODO block that is placed after a block with a content conflict.
 
-    :param conflict_type: Key of CONTENT_CONFLICT_MESSAGES.
+    :param conflict_type: One of CONTENT_CONFLICT_TYPES.
     :param block_id: ID of the block the conflict concerns.
     :param incoming: Incoming block whose Markdown and attributes are shown, if any.
     :param block: The block kept in TIM, used for its description.
+    :param sides: Names of the sides.
     :return: Block dictionary with a new ID and conflict marker attributes.
     """
-    message = CONTENT_CONFLICT_MESSAGES[conflict_type].format(
-        block=block_reference(block, block_id)
+    message = content_conflict_message(
+        conflict_type, block_reference(block, block_id), sides
     )
     md = f"[{message}]{{.red}}"
     if incoming is not None:
@@ -167,6 +247,7 @@ def build_order_conflict_block(
     incoming_prev: str | None,
     prev_block: dict[str, Any] | None = None,
     block: dict[str, Any] | None = None,
+    sides: MergeSides = MergeSides(),
 ) -> dict[str, Any]:
     """Build a red TODO block that is placed after a block with an order conflict.
 
@@ -178,14 +259,26 @@ def build_order_conflict_block(
     :param incoming_prev: ID of the block before it in the ZIP, or None if it was first.
     :param prev_block: The block with ID incoming_prev, used for its description.
     :param block: The moved block, used for its description.
+    :param sides: Names of the sides.
     :return: Block dictionary with a new ID and conflict marker attributes.
     """
     if incoming_prev:
-        position = f"after the block {block_reference(prev_block, incoming_prev)}"
+        position = _t(
+            _("after the block %(block)s"),
+            block=block_reference(prev_block, incoming_prev),
+        )
     else:
-        position = "at the beginning of the document"
-    message = ORDER_CONFLICT_MESSAGE.format(
-        block=block_reference(block, block_id), position=position
+        position = _("at the beginning of the document")
+    message = _t(
+        _(
+            "TODO: Conflict: the block %(block)s was moved on both sides. It is "
+            "now where it is in %(here)s; in %(there)s it was %(position)s. Move "
+            "it if needed and delete this note."
+        ),
+        block=block_reference(block, block_id),
+        here=sides.here_name(),
+        there=sides.there_name(),
+        position=position,
     )
     md = f"[{message}]{{.red}}"
     return _marker(block_id, "order", md, **{CONFLICT_AFTER_ATTR: incoming_prev or ""})
@@ -195,7 +288,7 @@ def content_conflict_type(entry: dict[str, Any]) -> str | None:
     """Return which conflict marker a merge entry needs, or None if it needs none.
 
     :param entry: Entry from BlockMergeResult.entries.
-    :return: Key of CONTENT_CONFLICT_MESSAGES or None.
+    :return: One of CONTENT_CONFLICT_TYPES or None.
     """
     if not entry.get("conflict") or entry.get("block") is None:
         return None
@@ -213,11 +306,13 @@ def content_conflict_type(entry: dict[str, Any]) -> str | None:
 def build_content_conflict_blocks(
     entries: list[dict[str, Any]],
     incoming_by_id: dict[str, dict[str, Any]],
+    sides: MergeSides = MergeSides(),
 ) -> list[dict[str, Any]]:
     """Build marker blocks for all content conflicts of a merge.
 
     :param entries: Entries from BlockMergeResult.entries.
     :param incoming_by_id: Incoming blocks by ID.
+    :param sides: Names of the sides.
     :return: Marker blocks.
     """
     markers = []
@@ -231,7 +326,7 @@ def build_content_conflict_blocks(
         )
         markers.append(
             build_content_conflict_block(
-                conflict_type, block_id, incoming, entry.get("block")
+                conflict_type, block_id, incoming, entry.get("block"), sides
             )
         )
     return markers
@@ -240,12 +335,14 @@ def build_content_conflict_blocks(
 def build_order_conflict_blocks(
     order_conflicts: list[OrderConflict],
     blocks_by_id: dict[str, dict[str, Any]] | None = None,
+    sides: MergeSides = MergeSides(),
 ) -> list[dict[str, Any]]:
     """Build marker blocks for all order conflicts of a merge.
 
     :param order_conflicts: Conflicts from merge_block_order.
     :param blocks_by_id: Merged blocks by ID, used to describe the moved block
         and its ZIP position.
+    :param sides: Names of the sides.
     :return: Marker blocks.
     """
     blocks_by_id = blocks_by_id or {}
@@ -258,6 +355,7 @@ def build_order_conflict_blocks(
                 prev,
                 blocks_by_id.get(prev) if prev else None,
                 blocks_by_id.get(c["id"]),
+                sides,
             )
         )
     return markers

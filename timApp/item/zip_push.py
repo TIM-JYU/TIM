@@ -17,7 +17,13 @@ from timApp.auth.accesshelper import (
 from timApp.auth.api_key import ZIP_PUSH_SCOPE, verify_api_key
 from timApp.folder.folder import Folder
 from timApp.item.zip_export import build_folder_zip
-from timApp.item.zip_import import import_zip, import_zip_result, parse_base_time
+from timApp.item.zip_import import (
+    display_location,
+    folder_display_name,
+    import_zip,
+    import_zip_result,
+    parse_base_time,
+)
 from timApp.item.zip_push_network import pull_zip, send_zip_push
 from timApp.item.zip_sync_state import find_sync_state, save_sync_state
 from timApp.tim_app import csrf
@@ -164,6 +170,7 @@ def push_to_remote(
         current_app.config["ZIP_PUSH_ALLOWED_NETWORKS"],
         force=force,
         base_time=state.remote_synced_at if state else None,
+        source_name=folder_display_name(source.path),
     )
     if force:
         _record_sync(
@@ -210,7 +217,11 @@ def pull_from_remote(
         base_time=state.remote_synced_at if state else None,
     )
     result = import_zip_result(
-        destination.id, BytesIO(archive), force=force, base_time=base_time
+        destination.id,
+        BytesIO(archive),
+        force=force,
+        base_time=base_time,
+        source_name=display_location(req.url, req.folder),
     )
     if record:
         _record_sync(

@@ -156,6 +156,7 @@ def send_zip_push(
     allowed_networks: list[str],
     force: bool = False,
     base_time: datetime | None = None,
+    source_name: str | None = None,
 ) -> dict:
     """Send an archive and validate the remote import result.
 
@@ -171,6 +172,7 @@ def send_zip_push(
         and remote items missing from the archive are moved to the trash.
     :param base_time: Time on the remote TIM's clock whose document versions
         the remote TIM uses as the Base of its merge, or None.
+    :param source_name: Name of the pushed folder for the remote marker texts.
     :return: Validated import result from the remote TIM.
     :raises RouteException: If the transfer or remote response is invalid.
     """
@@ -185,6 +187,7 @@ def send_zip_push(
         allowed_networks,
         force=force,
         base_time=base_time,
+        source_name=source_name,
     )
     try:
         result = json.loads(data)
@@ -247,6 +250,7 @@ def transfer_zip(
     max_size: int = MAX_REMOTE_RESPONSE,
     force: bool = False,
     base_time: datetime | None = None,
+    source_name: str | None = None,
 ) -> bytes:
     """POST a ZIP transfer request over a policy-checked, IP-pinned connection.
 
@@ -264,6 +268,7 @@ def transfer_zip(
     :param force: Ask the remote TIM to import a pushed archive in force mode.
     :param base_time: Base time for the remote import of a pushed archive, or
         for marking unchanged documents in a pulled archive.
+    :param source_name: Name of a pushed folder for the remote marker texts.
     :return: Raw response body.
     :raises RouteException: If policy, connection, status or size checks fail.
     """
@@ -280,6 +285,8 @@ def transfer_zip(
         fields["file"] = ("transfer.zip", archive, "application/zip")
         if force:
             fields["force"] = "true"
+        if source_name:
+            fields["source_name"] = source_name
     if base_time is not None:
         fields["base_time"] = base_time.isoformat()
     body, content_type = encode_multipart_formdata(fields)

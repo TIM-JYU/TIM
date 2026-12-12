@@ -169,3 +169,94 @@ msgstr "tehtyjä tehtäviä"
 #: templates/partials/task_summary.jinja2:23
 msgid "Refresh (F5) to recount"
 msgstr "Virkistä laskenta painamalla F5-näppäintä"
+
+msgid "Unexpected 3-way merge state combination (this should not occur). Inspect the details below and remove this red block."
+msgstr "Odottamaton 3-way-yhdistämisen tilojen yhdistelmä (tätä ei pitäisi tapahtua). Tarkista alla olevat tiedot ja poista tämä punainen lohko."
+
+msgid "TIM"
+msgstr "TIM"
+
+msgid "the ZIP"
+msgstr "ZIP"
+
+#, python-format
+msgid "TODO: Conflict: the block %(block)s was changed on both sides. It now has the version of %(here)s; the version of %(there)s is below. Combine them and delete this note."
+msgstr "TODO: Ristiriita: lohkoa %(block)s muutettiin molemmilla puolilla. Siinä on nyt kohteen %(here)s versio, ja alla on kohteen %(there)s versio. Yhdistä muutokset ja poista tämä huomautus."
+
+#, python-format
+msgid "TODO: Conflict: the block %(block)s was deleted in %(here)s but changed in %(there)s, so it was restored. If it should be deleted, delete it and this note."
+msgstr "TODO: Ristiriita: lohko %(block)s poistettiin kohteessa %(here)s, mutta sitä muutettiin kohteessa %(there)s, joten se palautettiin. Jos se pitää poistaa, poista se ja tämä huomautus."
+
+#, python-format
+msgid "TODO: Conflict: the block %(block)s was deleted in %(there)s but changed in %(here)s, so it was kept. If it should be deleted, delete it and this note."
+msgstr "TODO: Ristiriita: lohko %(block)s poistettiin kohteessa %(there)s, mutta sitä muutettiin kohteessa %(here)s, joten se säilytettiin. Jos se pitää poistaa, poista se ja tämä huomautus."
+
+#, python-format
+msgid "plugin %(plugin)s, task %(task)s"
+msgstr "plugin %(plugin)s, tehtävä %(task)s"
+
+#, python-format
+msgid "plugin %(plugin)s"
+msgstr "plugin %(plugin)s"
+
+msgid "settings"
+msgstr "asetukset"
+
+msgid "go to block"
+msgstr "siirry lohkoon"
+
+#, python-format
+msgid "TODO: The block %(block)s is missing from %(there)s. If it should be deleted, delete it and this note."
+msgstr "TODO: Lohko %(block)s puuttuu kohteesta %(there)s. Jos se pitää poistaa, poista se ja tämä huomautus."
+
+#, python-format
+msgid "after the block %(block)s"
+msgstr "lohkon %(block)s jälkeen"
+
+msgid "at the beginning of the document"
+msgstr "dokumentin alussa"
+
+#, python-format
+msgid "TODO: Conflict: the block %(block)s was moved on both sides. It is now where it is in %(here)s; in %(there)s it was %(position)s. Move it if needed and delete this note."
+msgstr "TODO: Ristiriita: lohkoa %(block)s siirrettiin molemmilla puolilla. Se on nyt samassa kohdassa kuin kohteessa %(here)s; kohteessa %(there)s se oli %(position)s. Siirrä sitä tarvittaessa ja poista tämä huomautus."
+
+msgid "ZIP has no rights for this item."
+msgstr "ZIPissä ei ole oikeuksia tälle kohteelle."
+
+#, python-format
+msgid "Group not found: %(group)s"
+msgstr "Ryhmää ei löydy: %(group)s"
+
+#, python-format
+msgid "Cannot grant %(access)s to %(group)s."
+msgstr "Oikeutta %(access)s ei voi antaa ryhmälle %(group)s."
+
+msgid "Missing owner access; not deleted."
+msgstr "Ei omistajan oikeutta; ei poistettu."
+
+msgid "Deleted on the other side but changed here after the last sync; not deleted."
+msgstr "Poistettu toisella puolella, mutta muutettu täällä viimeisen synkronoinnin jälkeen; ei poistettu."
+
+msgid "Parent folder was skipped."
+msgstr "Yläkansio ohitettiin."
+
+msgid "Missing view access to folder."
+msgstr "Ei katseluoikeutta kansioon."
+
+msgid "Missing edit access to parent folder."
+msgstr "Ei muokkausoikeutta yläkansioon."
+
+msgid "A document exists at this path."
+msgstr "Tässä polussa on jo dokumentti."
+
+msgid "Missing edit access to document."
+msgstr "Ei muokkausoikeutta dokumenttiin."
+
+msgid "A folder exists at this path."
+msgstr "Tässä polussa on jo kansio."
+
+msgid "ZIP is older and contains blocks without IDs; cannot safely import additions."
+msgstr "ZIP on vanhempi ja sisältää lohkoja ilman tunnisteita; lisäyksiä ei voi tuoda turvallisesti."
+
+msgid "ZIP is older; only new blocks were imported. Existing blocks were not modified or removed."
+msgstr "ZIP on vanhempi; vain uudet lohkot tuotiin. Olemassa olevia lohkoja ei muutettu eikä poistettu."

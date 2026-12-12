@@ -9,6 +9,7 @@ from timApp.document.block_order_compare import (
     merge_block_order,
 )
 from timApp.document.block_merge_warnings import (
+    MergeSides,
     build_content_conflict_blocks,
     build_order_conflict_blocks,
     insert_conflict_markers,
@@ -541,6 +542,7 @@ def build_merged_blocks(
     base_blocks: list[dict[str, Any]],
     tim_blocks: list[dict[str, Any]],
     incoming_blocks: list[dict[str, Any]],
+    sides: MergeSides = MergeSides(),
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], BlockMergeResult]:
     """Merge blocks with MERGE_TABLE, order them and add conflict marker blocks.
 
@@ -553,6 +555,7 @@ def build_merged_blocks(
     :param base_blocks: Common base block list from 3-way merge.
     :param tim_blocks: Current TIM block list.
     :param incoming_blocks: Incoming block list to merge into TIM.
+    :param sides: Names of the sides, for marker texts.
     :return: Tuple of (final_blocks, new_marker_blocks, merge_result).
     """
     merge_result = merge_blocks(base_blocks, tim_blocks, incoming_blocks)
@@ -563,8 +566,8 @@ def build_merged_blocks(
 
     _, incoming_by_id = _build_id_index_map(incoming_blocks)
     markers = build_content_conflict_blocks(
-        merge_result.entries, incoming_by_id
-    ) + build_order_conflict_blocks(merge_result.order_conflicts, chosen)
+        merge_result.entries, incoming_by_id, sides
+    ) + build_order_conflict_blocks(merge_result.order_conflicts, chosen, sides)
     final_blocks, new_markers = insert_conflict_markers(ordered_blocks, markers)
     return final_blocks, new_markers, merge_result
 

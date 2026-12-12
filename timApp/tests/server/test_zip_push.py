@@ -661,6 +661,9 @@ class ZipPushTest(TimRouteTest):
         self.assertEqual("## remote title", texts[local][0])
         self.assertEqual(2, len(texts[local]))
         self.assertIn("local title", texts[local][1])
+        # The marker names both folders, so it reads right in both of them.
+        self.assertIn(f"the version of `localhost/{remote}`", texts[local][1])
+        self.assertIn(f"the version of `localhost/{local}` is below", texts[local][1])
 
     def test_pull_does_not_recreate_document_deleted_here(self):
         self.login_test1()
@@ -691,3 +694,49 @@ class ZipPushTest(TimRouteTest):
         self.assertEqual(["doc"], result["not_recreated"])
         self.assertIsNone(DocEntry.find_by_path(f"{local}/doc"))
         self.assertIsNotNone(DocEntry.find_by_path(f"{remote}/doc"))
+
+    def test_markers_use_the_language_of_the_importing_user(self):
+        """The remote TIM writes markers in the API key owner's language."""
+        self.login_test1()
+        prefs = self.test_user_1.get_prefs()
+        prefs.language = "fi"
+        self.test_user_1.set_prefs(prefs)
+        db.session.commit()
+        local = self.get_personal_item_path("fi-local")
+        remote = self.get_personal_item_path("fi-remote")
+        doc = self.try_create_doc(f"{local}/doc")
+        p1 = doc.document.add_paragraph("## title")
+        self.create_folder(remote)
+        folder_id = Folder.find_by_path(local).id
+        key = self.json_post(
+            "/settings/personalApiKeys", {"name": "fi", "pin": "test"}
+        )["key"]
+        data = {
+            "url": f"http://127.0.0.1:{self.http_sync_server()}",
+            "folder": remote,
+            "username": "testuser1",
+            "key": key,
+            "pin": "test",
+        }
+        with self.temp_config(
+            {"ZIP_PUSH_ALLOW_HTTP": True, "ZIP_PUSH_ALLOWED_NETWORKS": ["127.0.0.1"]}
+        ):
+            self.json_post(f"/manage/zip-push/{folder_id}", {**data, "force": True})
+            DocEntry.try_find_by_path(f"{local}/doc").document.modify_paragraph(
+                p1.id, "## local title"
+            )
+            DocEntry.try_find_by_path(f"{remote}/doc").document.modify_paragraph(
+                p1.id, "## remote title"
+            )
+            self.json_post(f"/manage/zip-push/{folder_id}", data)
+            # Another push in English does not add a second marker.
+            prefs.language = "en-US"
+            self.test_user_1.set_prefs(prefs)
+            db.session.commit()
+            self.json_post(f"/manage/zip-push/{folder_id}", data)
+
+        md = DocEntry.try_find_by_path(f"{remote}/doc").document.export_markdown()
+        self.assertIn("TODO: Ristiriita: lohkoa", md)
+        self.assertIn("[siirry lohkoon]", md)
+        self.assertIn(f"alla on kohteen `localhost/{local}`", md)
+        self.assertEqual(1, md.count("zip_conflict_type"))
