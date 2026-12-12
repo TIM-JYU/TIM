@@ -94,6 +94,8 @@ jobs:
         run: ./tim js --target ${{ matrix.test_module }}
       - name: Install TIM Rust library
         run: ./tim rust
+      - name: Compile server translations
+        run: ./tim i18n compile
       - name: Run tests
         run: ./tim test --dc-up --chunk=${{ matrix.chunk || '' }} ${{ matrix.test_module }}
         timeout-minutes: 40
