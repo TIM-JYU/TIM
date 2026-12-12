@@ -121,6 +121,21 @@
 .personal-key-name {
   padding: 0;
   text-align: left;
+  // Long names wrap on narrow screens instead of pushing the buttons out.
+  white-space: normal;
+}
+
+// One row per key; the buttons of all keys line up in their own columns.
+.personal-key-list {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) max-content max-content;
+  gap: 0.25em 0.5em;
+  align-items: center;
+  margin-bottom: 0.5em;
+}
+
+.personal-key-import {
+  margin-top: 1.5em;
 }
 
 .button-panel {

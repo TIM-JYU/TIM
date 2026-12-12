@@ -12194,6 +12194,70 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
           <context context-type="linenumber">72,73</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="personalApiKeysExport" datatype="html">
+        <source>Copy to another TIM</source>
+        <target state="translated">Kopioi toiseen TIMiin</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/user/settings.component.ts</context>
+          <context context-type="linenumber">660,661</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysExportHelp" datatype="html">
+        <source>On the other TIM, paste this text in Settings, Personal TIM API keys, Add a key from another TIM. The key then works there with the same PIN. The text does not contain the key itself, but keep it to yourself.</source>
+        <target state="translated">Liitä tämä teksti toisessa TIMissä kohtaan Asetukset, Henkilökohtaiset TIMin API-avaimet, Lisää avain toisesta TIMistä. Avain toimii sen jälkeen siellä samalla PIN-koodilla. Teksti ei sisällä itse avainta, mutta pidä se silti itselläsi.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/user/settings.component.ts</context>
+          <context context-type="linenumber">667,668</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysExportCopied" datatype="html">
+        <source>The text was copied to the clipboard.</source>
+        <target state="translated">Teksti kopioitiin leikepöydälle.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/user/settings.component.ts</context>
+          <context context-type="linenumber">668,669</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysExportClose" datatype="html">
+        <source>Close</source>
+        <target state="translated">Sulje</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/user/settings.component.ts</context>
+          <context context-type="linenumber">672,674</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysImport" datatype="html">
+        <source>Add a key from another TIM</source>
+        <target state="translated">Lisää avain toisesta TIMistä</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/user/settings.component.ts</context>
+          <context context-type="linenumber">712,713</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysImportHelp" datatype="html">
+        <source>Paste the text from Copy to another TIM. The key name above is used if given; otherwise the copied name.</source>
+        <target state="translated">Liitä teksti, jonka sait painikkeella Kopioi toiseen TIMiin. Avaimen nimenä käytetään yllä annettua nimeä, tai jos sitä ei ole, kopioidun avaimen nimeä.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/user/settings.component.ts</context>
+          <context context-type="linenumber">716,717</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysImportButton" datatype="html">
+        <source>Add key</source>
+        <target state="translated">Lisää avain</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/user/settings.component.ts</context>
+          <context context-type="linenumber">720,721</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysExportTitle" datatype="html">
+        <source>Copy to another TIM: gives a text that adds the same key to another TIM</source>
+        <target state="translated">Kopioi toiseen TIMiin: antaa tekstin, jolla sama avain lisätään toiseen TIMiin</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/user/settings.component.ts</context>
+          <context context-type="linenumber">663,664</context>
+        </context-group>
+      </trans-unit>
     </body>
   </file>
 </xliff>

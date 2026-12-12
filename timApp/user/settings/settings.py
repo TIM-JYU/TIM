@@ -20,9 +20,12 @@ from timApp.auth.accesshelper import (
 from timApp.auth.api_key import (
     MAX_KEY_NAME_LENGTH,
     MAX_PIN_LENGTH,
-    MIN_PIN_LENGTH,
     PersonalApiKey,
     create_api_key,
+    export_api_key,
+    import_api_key,
+    min_pin_length,
+    parse_exported_api_key,
 )
 from timApp.auth.get_user_rights_for_item import get_user_rights_for_item
 from timApp.auth.sessioninfo import get_current_user_object, clear_session
@@ -87,10 +90,15 @@ def list_personal_api_keys() -> Response:
     return json_response(
         {
             "keys": [
-                {"id": k.id, "name": k.name, "created": k.created.isoformat()}
+                {
+                    "id": k.id,
+                    "name": k.name,
+                    "prefix": k.prefix,
+                    "created": k.created.isoformat(),
+                }
                 for k in keys
             ],
-            "minPinLength": MIN_PIN_LENGTH,
+            "minPinLength": min_pin_length(),
             "maxPinLength": MAX_PIN_LENGTH,
             "maxNameLength": MAX_KEY_NAME_LENGTH,
         }
@@ -107,11 +115,12 @@ def add_personal_api_key(name: str, pin: str) -> Response:
     :raises RouteException: If the name or PIN is invalid.
     """
     name = validate_personal_api_key_name(name)
-    if not MIN_PIN_LENGTH <= len(pin) <= MAX_PIN_LENGTH:
+    min_length = min_pin_length()
+    if not min_length <= len(pin) <= MAX_PIN_LENGTH:
         raise RouteException(
-            f"PIN must be between {MIN_PIN_LENGTH} and {MAX_PIN_LENGTH} characters"
+            f"PIN must be between {min_length} and {MAX_PIN_LENGTH} characters"
         )
-    key, secret = create_api_key(get_current_user_object().id, name, pin)
+    key, secret = create_api_key(get_current_user_object(), name, pin)
     db.session.commit()
     response = json_response(
         {
@@ -159,6 +168,56 @@ def rename_personal_api_key(key_id: int, name: str) -> Response:
     key.name = name
     db.session.commit()
     return json_response({"name": key.name})
+
+
+@settings_page.get("/personalApiKeys/<int:key_id>/export")
+def export_personal_api_key(key_id: int) -> Response:
+    """Return the text that adds the same key to another TIM.
+
+    :param key_id: Key ID.
+    :return: JSON with the text, in a non-cacheable response.
+    :raises NotExist: If the user does not own the key or it does not exist.
+    """
+    key = db.session.scalar(
+        select(PersonalApiKey).filter_by(
+            id=key_id, user_id=get_current_user_object().id
+        )
+    )
+    if key is None:
+        raise NotExist()
+    response = json_response(
+        {"text": export_api_key(key, get_current_user_object().name)}
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@settings_page.post("/personalApiKeys/import")
+def import_personal_api_key(text: str, name: str = "") -> Response:
+    """Add a key copied from another TIM for the current user.
+
+    The key works here with the same secret and PIN as on the other TIM.
+
+    :param text: Text from export_personal_api_key.
+    :param name: Display name, or empty to use the copied name.
+    :return: Key metadata.
+    :raises RouteException: If the text or name is invalid or the key exists.
+    """
+    try:
+        data = parse_exported_api_key(text)
+        name = validate_personal_api_key_name(name or data["name"])
+        key = import_api_key(get_current_user_object(), name, data)
+    except ValueError as e:
+        raise RouteException(str(e)) from e
+    db.session.commit()
+    return json_response(
+        {
+            "id": key.id,
+            "name": key.name,
+            "prefix": key.prefix,
+            "created": key.created.isoformat(),
+        }
+    )
 
 
 @settings_page.delete("/personalApiKeys/<int:key_id>")

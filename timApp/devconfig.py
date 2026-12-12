@@ -44,4 +44,5 @@ if os.environ.get("RUN_MAILMAN_DEV", "0") == "1":
     )
 
 ZIP_PUSH_ALLOW_HTTP = True
+API_KEY_MIN_PIN_LENGTH = 4
 ZIP_PUSH_ALLOWED_NETWORKS = ["127.0.0.1/32", "::1/128", "192.168.59.4/32"]

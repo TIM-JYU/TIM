@@ -12217,6 +12217,70 @@ Separate multiple addresses with commas or write each address on a new line.</so
           <context context-type="linenumber">72,73</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="personalApiKeysExport" datatype="html">
+        <source>Copy to another TIM</source>
+        <target state="new">Copy to another TIM</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/user/settings.component.ts</context>
+          <context context-type="linenumber">660,661</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysExportHelp" datatype="html">
+        <source>On the other TIM, paste this text in Settings, Personal TIM API keys, Add a key from another TIM. The key then works there with the same PIN. The text does not contain the key itself, but keep it to yourself.</source>
+        <target state="new">On the other TIM, paste this text in Settings, Personal TIM API keys, Add a key from another TIM. The key then works there with the same PIN. The text does not contain the key itself, but keep it to yourself.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/user/settings.component.ts</context>
+          <context context-type="linenumber">667,668</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysExportCopied" datatype="html">
+        <source>The text was copied to the clipboard.</source>
+        <target state="new">The text was copied to the clipboard.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/user/settings.component.ts</context>
+          <context context-type="linenumber">668,669</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysExportClose" datatype="html">
+        <source>Close</source>
+        <target state="new">Close</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/user/settings.component.ts</context>
+          <context context-type="linenumber">672,674</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysImport" datatype="html">
+        <source>Add a key from another TIM</source>
+        <target state="new">Add a key from another TIM</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/user/settings.component.ts</context>
+          <context context-type="linenumber">712,713</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysImportHelp" datatype="html">
+        <source>Paste the text from Copy to another TIM. The key name above is used if given; otherwise the copied name.</source>
+        <target state="new">Paste the text from Copy to another TIM. The key name above is used if given; otherwise the copied name.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/user/settings.component.ts</context>
+          <context context-type="linenumber">716,717</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysImportButton" datatype="html">
+        <source>Add key</source>
+        <target state="new">Add key</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/user/settings.component.ts</context>
+          <context context-type="linenumber">720,721</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysExportTitle" datatype="html">
+        <source>Copy to another TIM: gives a text that adds the same key to another TIM</source>
+        <target state="new">Copy to another TIM: gives a text that adds the same key to another TIM</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/user/settings.component.ts</context>
+          <context context-type="linenumber">663,664</context>
+        </context-group>
+      </trans-unit>
     </body>
   </file>
 </xliff>

@@ -108,6 +108,7 @@ type SettingsWithStylePath = ISettings & {style_path?: string};
 interface PersonalApiKey {
     id: number;
     name: string;
+    prefix: string;
     created: string;
 }
 
@@ -651,14 +652,29 @@ type StyleSelectionType =
                 <ng-container *ngIf="personalKeys as keyInfo">
                     <p *ngIf="keyInfo.keys.length === 0" i18n="@@personalApiKeysEmpty">You have no personal TIM API keys.</p>
                     <p *ngIf="keyInfo.keys.length && !createdPersonalKey" i18n="@@personalApiKeysRenameHelp">Select a key to edit its name.</p>
-                    <div *ngFor="let key of keyInfo.keys">
-                        <button class="btn btn-link personal-key-name" type="button"
-                                [disabled]="personalKeyBusy || !!createdPersonalKey"
-                                (click)="editPersonalKey(key)">{{key.id}} - {{key.name}} ({{key.created | date:'short'}})</button>
-                        <button class="btn btn-danger btn-xs" type="button" [disabled]="personalKeyBusy"
-                                (click)="deletePersonalKey(key)" aria-label="Delete"
-                                i18n-aria-label="@@personalApiKeysDelete" title="Delete"
-                                i18n-title="@@personalApiKeysDelete"><i class="glyphicon glyphicon-trash"></i></button>
+                    <div class="personal-key-list" *ngIf="keyInfo.keys.length">
+                        <ng-container *ngFor="let key of keyInfo.keys">
+                            <button class="btn btn-link personal-key-name" type="button"
+                                    [disabled]="personalKeyBusy || !!createdPersonalKey"
+                                    (click)="editPersonalKey(key)">{{key.id}} - {{key.name}} ({{key.prefix}}…, {{key.created | date:'short'}})</button>
+                            <button class="btn btn-default btn-xs" type="button" [disabled]="personalKeyBusy"
+                                    (click)="exportPersonalKey(key)"
+                                    aria-label="Copy to another TIM" i18n-aria-label="@@personalApiKeysExport"
+                                    title="Copy to another TIM: gives a text that adds the same key to another TIM"
+                                    i18n-title="@@personalApiKeysExportTitle"><i class="glyphicon glyphicon-duplicate"></i></button>
+                            <button class="btn btn-danger btn-xs" type="button" [disabled]="personalKeyBusy"
+                                    (click)="deletePersonalKey(key)" aria-label="Delete"
+                                    i18n-aria-label="@@personalApiKeysDelete" title="Delete"
+                                    i18n-title="@@personalApiKeysDelete"><i class="glyphicon glyphicon-trash"></i></button>
+                        </ng-container>
+                    </div>
+                    <div *ngIf="exportedPersonalKey" class="alert alert-info">
+                        <p i18n="@@personalApiKeysExportHelp">On the other TIM, paste this text in Settings, Personal TIM API keys, Add a key from another TIM. The key then works there with the same PIN. The text does not contain the key itself, but keep it to yourself.</p>
+                        <p *ngIf="exportedPersonalKeyCopied" i18n="@@personalApiKeysExportCopied">The text was copied to the clipboard.</p>
+                        <textarea class="form-control" readonly rows="3">{{exportedPersonalKey}}</textarea>
+                        <button class="timButton" type="button"
+                                (click)="closeExportedPersonalKey()"
+                                i18n="@@personalApiKeysExportClose">Close</button>
                     </div>
                     <div *ngIf="createdPersonalKey" class="alert alert-warning">
                         <p i18n="@@personalApiKeysCopy">Copy this key now. It cannot be shown again. Keep your PIN separately.</p>
@@ -667,7 +683,7 @@ type StyleSelectionType =
                         <button class="timButton" type="button" [disabled]="personalKeyBusy"
                                 (click)="copyPersonalKey()" i18n="@@personalApiKeysCopyButton">Copy and close</button>
                         <button *ngIf="personalKeyCopyError" class="timButton" type="button"
-                                (click)="createdPersonalKey = undefined; personalKeyCopyError = false"
+                                (click)="closeCreatedPersonalKey()"
                                 i18n="@@personalApiKeysDone">Done</button>
                     </div>
                     <div *ngIf="!createdPersonalKey">
@@ -697,6 +713,18 @@ type StyleSelectionType =
                         <button *ngIf="!editingPersonalKey" class="timButton" type="button" (click)="createPersonalKey()"
                                 [disabled]="personalKeyBusy || !personalKeyName.trim() || personalKeyPin.length < keyInfo.minPinLength"
                                 i18n="@@personalApiKeysCreate">Create key</button>
+                        <div class="form-group personal-key-import" *ngIf="!editingPersonalKey">
+                            <label for="personal-api-key-import" i18n="@@personalApiKeysImport">Add a key from another TIM</label>
+                            <textarea id="personal-api-key-import" class="form-control" rows="2"
+                                      [ngModel]="importedPersonalKey" (ngModelChange)="updateImportedPersonalKey($event)" name="keyImport"
+                                      placeholder="name:eyJ…"></textarea>
+                            <small i18n="@@personalApiKeysImportHelp">Paste the text from Copy to another TIM. The key name above is used if given; otherwise the copied name.</small>
+                            <div>
+                                <button class="timButton" type="button" (click)="importPersonalKey()"
+                                        [disabled]="personalKeyBusy || !importedPersonalKey.trim()"
+                                        i18n="@@personalApiKeysImportButton">Add key</button>
+                            </div>
+                        </div>
                     </div>
                 </ng-container>
             </bootstrap-form-panel>
@@ -747,6 +775,9 @@ export class SettingsComponent implements DoCheck, AfterViewInit {
     private personalKeyDraftName = "";
     createdPersonalKey?: string;
     personalKeyCopyError = false;
+    exportedPersonalKey?: string;
+    exportedPersonalKeyCopied = false;
+    importedPersonalKey = "";
     userEmailContacts: IUserContact[] = [];
     canRemoveCustomContacts = true;
     primaryEmail!: IUserContact;
@@ -899,6 +930,75 @@ export class SettingsComponent implements DoCheck, AfterViewInit {
             this.personalKeyBusy = false;
             this.cdr.detectChanges();
         }
+    }
+
+    updateImportedPersonalKey(text: string) {
+        this.importedPersonalKey = text;
+        this.cdr.detectChanges();
+    }
+
+    closeExportedPersonalKey() {
+        this.exportedPersonalKey = undefined;
+        this.cdr.detectChanges();
+    }
+
+    closeCreatedPersonalKey() {
+        this.createdPersonalKey = undefined;
+        this.personalKeyCopyError = false;
+        this.cdr.detectChanges();
+    }
+
+    async exportPersonalKey(key: PersonalApiKey) {
+        if (this.personalKeyBusy) {
+            return;
+        }
+        this.personalKeyBusy = true;
+        const r = await toPromise(
+            this.http.get<{text: string}>(
+                `/settings/personalApiKeys/${key.id}/export`
+            )
+        );
+        this.personalKeyBusy = false;
+        if (!r.ok) {
+            await showMessageDialog(r.result.error.error);
+            this.cdr.detectChanges();
+            return;
+        }
+        this.exportedPersonalKey = r.result.text;
+        this.exportedPersonalKeyCopied = false;
+        try {
+            await navigator.clipboard.writeText(r.result.text);
+            this.exportedPersonalKeyCopied = true;
+        } catch {
+            // The text is shown for copying by hand.
+        }
+        this.cdr.detectChanges();
+    }
+
+    async importPersonalKey() {
+        if (
+            !this.personalKeys ||
+            this.personalKeyBusy ||
+            !this.importedPersonalKey.trim()
+        ) {
+            return;
+        }
+        this.personalKeyBusy = true;
+        const r = await toPromise(
+            this.http.post<PersonalApiKey>("/settings/personalApiKeys/import", {
+                text: this.importedPersonalKey,
+                name: this.personalKeyName,
+            })
+        );
+        this.personalKeyBusy = false;
+        if (r.ok) {
+            this.personalKeys.keys.push(r.result);
+            this.importedPersonalKey = "";
+            this.personalKeyName = "";
+        } else {
+            await showMessageDialog(r.result.error.error);
+        }
+        this.cdr.detectChanges();
     }
 
     async createPersonalKey() {

@@ -1,12 +1,15 @@
+import base64
 import hashlib
+import json
 from datetime import timedelta
 
 from timApp.auth.api_key import (
     MAX_KEY_NAME_LENGTH,
     MAX_PIN_LENGTH,
-    MIN_PIN_LENGTH,
     PersonalApiKey,
     ZIP_PUSH_SCOPE,
+    create_api_key,
+    parse_exported_api_key,
     verify_api_key,
 )
 from timApp.tests.server.timroutetest import TimRouteTest
@@ -62,7 +65,8 @@ class PersonalApiKeyTest(TimRouteTest):
         self.login_test1()
         data = self.get("/settings/personalApiKeys")
         self.assertEqual(data["keys"], [])
-        self.assertEqual(data["minPinLength"], MIN_PIN_LENGTH)
+        # testconfig.py sets API_KEY_MIN_PIN_LENGTH; the default is 6.
+        self.assertEqual(data["minPinLength"], 4)
         self.json_post(
             "/settings/personalApiKeys",
             {"name": " ", "pin": "1234"},
@@ -93,20 +97,27 @@ class PersonalApiKeyTest(TimRouteTest):
         self.assertEqual(stored.prefix, secret[:5])
         self.assertTrue(
             check_password_hash(
-                hashlib.sha256(f"{secret}:kissa".encode()).hexdigest(),
+                hashlib.sha256(f"testuser1:{secret}:kissa".encode()).hexdigest(),
                 stored.secret_hash,
             )
         )
         self.assertNotIn(secret, stored.secret_hash)
         self.assertFalse(
             check_password_hash(
-                hashlib.sha256(f"{secret}:wrong".encode()).hexdigest(),
+                hashlib.sha256(f"testuser1:{secret}:wrong".encode()).hexdigest(),
                 stored.secret_hash,
             )
         )
         self.assertEqual(
             self.get("/settings/personalApiKeys")["keys"],
-            [{"id": key_id, "name": "Test", "created": created["created"]}],
+            [
+                {
+                    "id": key_id,
+                    "name": "Test",
+                    "prefix": secret[:5],
+                    "created": created["created"],
+                }
+            ],
         )
         original_hash = stored.secret_hash
         self.json_put(
@@ -133,10 +144,127 @@ class PersonalApiKeyTest(TimRouteTest):
         )
         self.assertEqual(
             self.get("/settings/personalApiKeys")["keys"],
-            [{"id": key_id, "name": "Renamed", "created": created["created"]}],
+            [
+                {
+                    "id": key_id,
+                    "name": "Renamed",
+                    "prefix": secret[:5],
+                    "created": created["created"],
+                }
+            ],
         )
         stored = db.session.get(PersonalApiKey, key_id)
         self.assertEqual(stored.secret_hash, original_hash)
         self.assertEqual(stored.prefix, secret[:5])
         self.delete(f"/settings/personalApiKeys/{key_id}")
         self.assertEqual(self.get("/settings/personalApiKeys")["keys"], [])
+
+    def test_copy_key_to_another_tim(self):
+        """A copied key works with the same secret and PIN but another ID."""
+        self.login_test1()
+        created = self.json_post(
+            "/settings/personalApiKeys", {"name": "Exam", "pin": "kissa"}
+        )
+        key, key_id = created["key"], created["id"]
+        response = self.get(
+            f"/settings/personalApiKeys/{key_id}/export", as_response=True
+        )
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        text = response.get_json()["text"]
+        self.assertTrue(text.startswith("Exam:"))
+        self.assertNotIn(key.split("_", 1)[1], text)
+
+        self.login_test2()
+        self.get(f"/settings/personalApiKeys/{key_id}/export", expect_status=404)
+        self.json_post(
+            "/settings/personalApiKeys/import",
+            {"text": text[:-4]},
+            expect_status=400,
+        )
+        self.json_post(
+            "/settings/personalApiKeys/import",
+            {"text": "something else"},
+            expect_status=400,
+        )
+        # Another user cannot add the key ...
+        self.json_post(
+            "/settings/personalApiKeys/import",
+            {"text": text},
+            expect_status=400,
+            expect_content={
+                "error": "This key belongs to the user testuser1; log in as that "
+                "user to add it."
+            },
+        )
+        # ... and an edited copy is accepted but does not work for them,
+        # because the hash is bound to the owner's username.
+        label, encoded = text.split(":", 1)
+        data = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+        data["owner"] = "testuser2"
+        forged = (
+            label
+            + ":"
+            + base64.urlsafe_b64encode(json.dumps(data).encode()).decode().rstrip("=")
+        )
+        stolen = self.json_post("/settings/personalApiKeys/import", {"text": forged})
+        self.assertIsNone(verify_api_key("testuser2", key, "kissa", ZIP_PUSH_SCOPE))
+        self.delete(f"/settings/personalApiKeys/{stolen['id']}")
+
+        # Another TIM is simulated by deleting the key and adding the copy.
+        self.login_test1()
+        self.delete(f"/settings/personalApiKeys/{key_id}")
+        imported = self.json_post(
+            "/settings/personalApiKeys/import", {"text": f" {text}\n"}
+        )
+        self.assertEqual("Exam", imported["name"])
+        self.assertEqual(key.split("_", 1)[1][:5], imported["prefix"])
+        self.assertNotEqual(key_id, imported["id"])
+        self.json_post(
+            "/settings/personalApiKeys/import", {"text": text}, expect_status=400
+        )
+        self.assertEqual(
+            self.test_user_1.id,
+            verify_api_key("testuser1", key, "kissa", ZIP_PUSH_SCOPE),
+        )
+        self.delete(f"/settings/personalApiKeys/{imported['id']}")
+        self.assertIsNone(verify_api_key("testuser1", key, "kissa", ZIP_PUSH_SCOPE))
+
+        # The label is only for the user; the name comes from the encoded part.
+        relabeled = self.json_post(
+            "/settings/personalApiKeys/import",
+            {"text": "anything" + text[len("Exam") :]},
+        )
+        self.assertEqual("Exam", relabeled["name"])
+        self.delete(f"/settings/personalApiKeys/{relabeled['id']}")
+        renamed = self.json_post(
+            "/settings/personalApiKeys/import", {"text": text, "name": " Copy "}
+        )
+        self.assertEqual("Copy", renamed["name"])
+        self.delete(f"/settings/personalApiKeys/{renamed['id']}")
+
+    def test_keys_with_the_same_prefix_are_all_checked(self):
+        self.login_test1()
+        user_id = self.test_user_1.id
+        first, first_key = create_api_key(self.test_user_1, "first", "kissa")
+        second, _ = create_api_key(self.test_user_1, "second", "koira")
+        second.prefix = first.prefix
+        db.session.commit()
+        self.assertEqual(
+            user_id, verify_api_key("testuser1", first_key, "kissa", ZIP_PUSH_SCOPE)
+        )
+        self.assertIsNone(
+            verify_api_key("testuser1", first_key, "koira", ZIP_PUSH_SCOPE)
+        )
+        for key in (first, second):
+            db.session.delete(key)
+        db.session.commit()
+
+    def test_export_label_is_one_word(self):
+        self.login_test1()
+        key, _ = create_api_key(self.test_user_1, "my exam: room 2", "kissa")
+        db.session.commit()
+        text = self.get(f"/settings/personalApiKeys/{key.id}/export")["text"]
+        self.assertTrue(text.startswith("my_exam_room_2:"), text)
+        self.assertEqual("my exam: room 2", parse_exported_api_key(text)["name"])
+        db.session.delete(key)
+        db.session.commit()
