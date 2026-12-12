@@ -67,9 +67,10 @@ def valid_import_result(result: object) -> bool:
         ):
             return False
     # Fields that older TIM versions do not return are checked only if present.
-    deleted = result.get("deleted", [])
-    if not isinstance(deleted, list) or not all(isinstance(v, str) for v in deleted):
-        return False
+    for name in ("deleted", "not_recreated"):
+        values = result.get(name, [])
+        if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+            return False
     summary = result.get("summary", {})
     if not isinstance(summary, dict) or not all(
         isinstance(path, str)
@@ -203,6 +204,7 @@ def pull_zip(
     allow_http: bool,
     allowed_networks: list[str],
     max_size: int,
+    base_time: datetime | None = None,
 ) -> bytes:
     """Fetch a remote folder archive using the key owner's credentials.
 
@@ -214,11 +216,22 @@ def pull_zip(
     :param allow_http: Whether HTTP destinations are allowed.
     :param allowed_networks: Additional allowed destination networks.
     :param max_size: Maximum accepted response size in bytes.
+    :param base_time: Time of the last sync on the remote clock; the remote
+        marks the documents unchanged since then in the ZIP metadata.
     :return: Remote ZIP data, to be validated by the importer.
     :raises RouteException: If the transfer fails or exceeds the size limit.
     """
     return transfer_zip(
-        url, username, key, pin, folder, None, allow_http, allowed_networks, max_size
+        url,
+        username,
+        key,
+        pin,
+        folder,
+        None,
+        allow_http,
+        allowed_networks,
+        max_size,
+        base_time=base_time,
     )
 
 
@@ -249,7 +262,8 @@ def transfer_zip(
     :param allowed_networks: Additional allowed destination networks.
     :param max_size: Maximum response size in bytes.
     :param force: Ask the remote TIM to import a pushed archive in force mode.
-    :param base_time: Base time for the remote import of a pushed archive.
+    :param base_time: Base time for the remote import of a pushed archive, or
+        for marking unchanged documents in a pulled archive.
     :return: Raw response body.
     :raises RouteException: If policy, connection, status or size checks fail.
     """
@@ -266,8 +280,8 @@ def transfer_zip(
         fields["file"] = ("transfer.zip", archive, "application/zip")
         if force:
             fields["force"] = "true"
-        if base_time is not None:
-            fields["base_time"] = base_time.isoformat()
+    if base_time is not None:
+        fields["base_time"] = base_time.isoformat()
     body, content_type = encode_multipart_formdata(fields)
     pool: urllib3.HTTPConnectionPool
     if scheme == "https":

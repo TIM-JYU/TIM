@@ -134,6 +134,9 @@ def parse_zip_base_info(item: dict[str, Any]) -> None:
     origin = item.get("origin")
     if origin is not None and not isinstance(origin, str):
         raise RouteException("Invalid ZIP metadata origin.")
+    unchanged = item.get("unchanged_since_base")
+    if unchanged is not None and not isinstance(unchanged, bool):
+        raise RouteException("Invalid ZIP metadata unchanged_since_base.")
     exported_at = item.get("exported_at")
     if exported_at is None:
         return
@@ -697,7 +700,10 @@ def import_zip_result(
         as the Base of the 3-way merge, instead of the Base identified by the
         ZIP metadata. A document without a version at that time has no Base.
         Documents missing from the ZIP that are unchanged since base_time are
-        moved to the trash, because the ZIP side deleted them.
+        moved to the trash, because the ZIP side deleted them. Documents
+        missing here that the ZIP marks unchanged_since_base are not created
+        again, because this side deleted them; they are listed in
+        not_recreated.
     :return: Import results and source owners, the earliest export time in
         the ZIP metadata as exported_at (or None), and the time when the
         import ended as imported_at, both as ISO 8601 text.
@@ -736,6 +742,7 @@ def import_zip_result(
     summary: dict[str, dict[str, int]] = {}
     partial: list[dict[str, str]] = []
     rights_issues: list[dict[str, str]] = []
+    not_recreated: list[str] = []
     blocked: set[str] = set()
     for path in sorted(dirs, key=lambda p: (p.count("/"), p)):
         if any(path.startswith(p + "/") for p in blocked):
@@ -797,6 +804,16 @@ def import_zip_result(
             skipped.append(
                 {"path": path, "reason": "Missing edit access to parent folder."}
             )
+            continue
+        if (
+            doc is None
+            and base_time is not None
+            and not force
+            and metadata.get(path, {}).get("unchanged_since_base") is True
+        ):
+            # The ZIP side has not changed the document since the last sync,
+            # so it is missing here because it was deleted here.
+            not_recreated.append(path)
             continue
         if doc is not None and not user.has_edit_access(doc):
             skipped.append({"path": path, "reason": "Missing edit access to document."})
@@ -962,6 +979,7 @@ def import_zip_result(
         "unchanged_documents": unchanged_documents,
         "created_folders": created_folders,
         "deleted": deleted,
+        "not_recreated": not_recreated,
         "skipped": skipped,
         "marked": marked,
         "summary": summary,

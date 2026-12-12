@@ -10,6 +10,7 @@ from re import Pattern
 from flask import current_app
 
 from timApp.auth.sessioninfo import get_current_user_object
+from timApp.document.version_blocks import is_unchanged_since
 from timApp.folder.folder import Folder
 from timApp.item.item import Item
 from timApp.item.zip_import import ZIP_METADATA_NAME, get_tim_origin
@@ -41,7 +42,10 @@ def get_pattern(exclude: str | None) -> Pattern[str]:
 
 
 def build_folder_zip(
-    f: Folder, exclude: str | None = None, include_script: bool = False
+    f: Folder,
+    exclude: str | None = None,
+    include_script: bool = False,
+    base_time: datetime | None = None,
 ) -> BytesIO:
     """Build a folder ZIP with item metadata and permitted content.
 
@@ -51,6 +55,9 @@ def build_folder_zip(
     :param f: Source folder.
     :param exclude: Optional regular expression for excluded paths.
     :param include_script: Whether to include the local sync script in the archive.
+    :param base_time: Time of the last sync with the importing side, if any.
+        Documents unchanged since then get unchanged_since_base in the
+        metadata, so the importer can tell that it deleted them itself.
     :return: Seekable ZIP stream positioned at the beginning.
     :raises RouteException: If the exclusion pattern or an archive path is invalid.
     """
@@ -60,7 +67,7 @@ def build_folder_zip(
     with zipfile.ZipFile(memory_file, "w", zipfile.ZIP_DEFLATED) as zf:
         user = get_current_user_object()
         metadata_items = [zip_item_metadata(f, "", user)]
-        add_folder_to_zip(zf, f, compiled, user, metadata_items)
+        add_folder_to_zip(zf, f, compiled, user, metadata_items, base_time=base_time)
         host = (current_app.config.get("TIM_HOST") or "").rstrip("/")
         metadata = {
             "version": 1,
@@ -182,12 +189,15 @@ def zip_item_rights(item: Item, user: User) -> list[dict] | None:
     return rights
 
 
-def zip_item_metadata(item: Item, path: str, user: User) -> dict:
+def zip_item_metadata(
+    item: Item, path: str, user: User, base_time: datetime | None = None
+) -> dict:
     """Build metadata dictionary for a ZIP item, including last_modified for docs.
 
     :param item: Document or folder being exported.
     :param path: Relative path of the item inside the ZIP archive.
     :param user: User performing the export.
+    :param base_time: Time of the last sync with the importing side, if any.
     :return: Metadata dictionary stored in .tim-metadata.json.
     """
     meta: dict = {
@@ -203,6 +213,8 @@ def zip_item_metadata(item: Item, path: str, user: User) -> dict:
         meta["doc_id"] = item.id
         meta["exported_at"] = get_current_time().isoformat()
         meta["origin"] = get_tim_origin()
+        if base_time is not None and is_unchanged_since(item.id, base_time):
+            meta["unchanged_since_base"] = True
     return meta
 
 
@@ -213,6 +225,7 @@ def add_folder_to_zip(
     user: User,
     metadata_items: list[dict],
     base_path: str = "",
+    base_time: datetime | None = None,
 ) -> None:
     """Add folder contents recursively to ZIP while preserving folder structure.
 
@@ -222,6 +235,7 @@ def add_folder_to_zip(
     :param user: User performing the export (for access checks).
     :param metadata_items: Metadata entries for exported items.
     :param base_path: Parent path inside ZIP for current recursion level.
+    :param base_time: Time of the last sync with the importing side, if any.
     :return: None
     """
     import posixpath
@@ -244,7 +258,7 @@ def add_folder_to_zip(
             zip_item_info(doc, zip_path),
             doc.document.export_markdown().encode("utf-8"),
         )
-        metadata_items.append(zip_item_metadata(doc, zip_path, user))
+        metadata_items.append(zip_item_metadata(doc, zip_path, user, base_time))
 
     for subfolder in folder.get_all_folders():
         if exclude_re.search(subfolder.path):
@@ -258,4 +272,6 @@ def add_folder_to_zip(
         )
         if sub_path == ZIP_METADATA_NAME:
             raise RouteException(f"ZIP metadata name conflicts with {subfolder.path}")
-        add_folder_to_zip(zf, subfolder, exclude_re, user, metadata_items, sub_path)
+        add_folder_to_zip(
+            zf, subfolder, exclude_re, user, metadata_items, sub_path, base_time
+        )

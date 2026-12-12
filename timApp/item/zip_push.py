@@ -17,7 +17,7 @@ from timApp.auth.accesshelper import (
 from timApp.auth.api_key import ZIP_PUSH_SCOPE, verify_api_key
 from timApp.folder.folder import Folder
 from timApp.item.zip_export import build_folder_zip
-from timApp.item.zip_import import import_zip, import_zip_result
+from timApp.item.zip_import import import_zip, import_zip_result, parse_base_time
 from timApp.item.zip_push_network import pull_zip, send_zip_push
 from timApp.item.zip_sync_state import find_sync_state, save_sync_state
 from timApp.tim_app import csrf
@@ -131,23 +131,28 @@ def _record_sync(
     result["sync_state_saved"] = saved
 
 
-def push_to_remote(source: Folder, req: TransferRequest, force: bool) -> dict:
+def push_to_remote(
+    source: Folder, req: TransferRequest, force: bool
+) -> tuple[dict, datetime]:
     """Export a local folder and push it to the remote TIM of the request.
 
     Without force, the remote TIM merges against its version from the last
-    time the folders were the same. After a force push they are the same
+    time the folders were the same, and the ZIP marks the documents not
+    changed here since then. After a force push the folders are the same
     again, so that time is saved.
 
     :param source: Local source folder; the caller checks manage access.
     :param req: Validated transfer request.
     :param force: Whether the remote imports the archive in force mode.
-    :return: Validated remote import result.
+    :return: Validated remote import result and the local export time.
     :raises RouteException: If the transfer fails.
     """
-    state = find_sync_state(source.id, req.url, req.folder)
-    base_time = None if force or state is None else state.remote_synced_at
+    # Force ignores the last sync: the destination becomes like the source.
+    state = None if force else find_sync_state(source.id, req.url, req.folder)
     exported_at = get_current_time()
-    archive = build_folder_zip(source).getvalue()
+    archive = build_folder_zip(
+        source, base_time=state.local_synced_at if state else None
+    ).getvalue()
     result = send_zip_push(
         req.url,
         req.username,
@@ -158,33 +163,41 @@ def push_to_remote(source: Folder, req: TransferRequest, force: bool) -> dict:
         current_app.config["ZIP_PUSH_ALLOW_HTTP"],
         current_app.config["ZIP_PUSH_ALLOWED_NETWORKS"],
         force=force,
-        base_time=base_time,
+        base_time=state.remote_synced_at if state else None,
     )
     if force:
         _record_sync(
             source, req, result, exported_at, _parse_time(result.get("imported_at"))
         )
-    return result
+    return result, exported_at
 
 
 def pull_from_remote(
-    destination: Folder, req: TransferRequest, force: bool, record: bool
+    destination: Folder,
+    req: TransferRequest,
+    force: bool,
+    record: bool,
+    local_base_time: datetime | None = None,
 ) -> dict[str, Any]:
     """Pull the remote folder of the request and import it into a local folder.
 
     Without force, the import merges against the local version from the last
-    time the folders were the same.
+    time the folders were the same, and the remote ZIP marks the documents
+    not changed there since then.
 
     :param destination: Local destination folder; the caller checks access.
     :param req: Validated transfer request.
     :param force: Make the local folder exactly like the remote one.
     :param record: Save the time when the folders were the same after the
         import; true after force and after a sync.
+    :param local_base_time: Local Base time to use instead of the last sync.
+        In a sync it is the time of the push, because the remote result
+        already contains the local content of that time.
     :return: Local import result.
     :raises RouteException: If the transfer or import fails.
     """
-    state = find_sync_state(destination.id, req.url, req.folder)
-    base_time = None if force or state is None else state.local_synced_at
+    state = None if force else find_sync_state(destination.id, req.url, req.folder)
+    base_time = (local_base_time or state.local_synced_at) if state else None
     archive = pull_zip(
         req.url,
         req.username,
@@ -194,6 +207,7 @@ def pull_from_remote(
         current_app.config["ZIP_PUSH_ALLOW_HTTP"],
         current_app.config["ZIP_PUSH_ALLOWED_NETWORKS"],
         current_app.config["MAX_CONTENT_LENGTH"] or 50 * 1024 * 1024,
+        base_time=state.remote_synced_at if state else None,
     )
     result = import_zip_result(
         destination.id, BytesIO(archive), force=force, base_time=base_time
@@ -224,7 +238,7 @@ def send_folder(folder_id: int) -> Response:
     req = read_transfer_request("push")
     source = get_folder_or_abort(folder_id)
     verify_manage_access(source)
-    return json_response(push_to_remote(source, req, req.force))
+    return json_response(push_to_remote(source, req, req.force)[0])
 
 
 @zip_push.post("/manage/zip-push/<int:folder_id>/pull")
@@ -263,8 +277,8 @@ def sync_folder(folder_id: int) -> Response:
         raise RouteException("Force is not allowed in sync; use push or pull.")
     folder = get_folder_or_abort(folder_id)
     verify_manage_access(folder)
-    pushed = push_to_remote(folder, req, False)
-    pulled = pull_from_remote(folder, req, False, True)
+    pushed, pushed_at = push_to_remote(folder, req, False)
+    pulled = pull_from_remote(folder, req, False, True, pushed_at)
     return json_response({"push": pushed, "pull": pulled})
 
 
@@ -327,7 +341,9 @@ def export_folder() -> Response:
     folder = get_remote_folder()
     verify_manage_access(folder)
     return send_file(
-        build_folder_zip(folder),
+        build_folder_zip(
+            folder, base_time=parse_base_time(request.form.get("base_time"))
+        ),
         mimetype="application/zip",
         as_attachment=True,
         download_name="transfer.zip",

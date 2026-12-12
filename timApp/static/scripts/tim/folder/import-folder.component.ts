@@ -23,6 +23,7 @@ interface ImportResult {
     created_folders: string[];
     // Older remote TIM versions do not return deleted and summary.
     deleted?: string[];
+    not_recreated?: string[];
     skipped: {path: string; reason: string; url?: string}[];
     marked: string[];
     summary?: Record<string, MergeSummary>;
@@ -278,6 +279,10 @@ interface RemoteConnection {
                 <div *ngIf="t.result.deleted?.length">
                     <p i18n="@@zipTransferDeleted">Moved to the trash:</p>
                     <ul><li *ngFor="let path of t.result.deleted">{{path}}</li></ul>
+                </div>
+                <div *ngIf="t.result.not_recreated?.length">
+                    <p i18n="@@zipTransferNotRecreated">Not created again, because they were deleted here after the last sync:</p>
+                    <ul><li *ngFor="let path of t.result.not_recreated">{{path}}</li></ul>
                 </div>
                 <p *ngIf="t.result.skipped.length || t.result.partial.length || t.result.marked.length || t.result.rights_issues.length" i18n="@@zipTransferIssues">Review these import warnings in the destination folder:</p>
                 <ul>

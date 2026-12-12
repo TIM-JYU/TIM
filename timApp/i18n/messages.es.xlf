@@ -12202,6 +12202,14 @@ Separate multiple addresses with commas or write each address on a new line.</so
           <context context-type="linenumber">274,275</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="zipTransferNotRecreated" datatype="html">
+        <source>Not created again, because they were deleted here after the last sync:</source>
+        <target state="new">Not created again, because they were deleted here after the last sync:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">284,285</context>
+        </context-group>
+      </trans-unit>
     </body>
   </file>
 </xliff>
