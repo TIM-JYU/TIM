@@ -18,6 +18,7 @@ from timApp.document.block_merge_warnings import (
     SNIPPET_LENGTH,
     build_order_conflict_block,
     describe_block,
+    missing_block_message,
 )
 
 
@@ -494,11 +495,24 @@ class TestOrderMarkerDescription(unittest.TestCase):
         self.assertEqual("abc", describe_block(None, "abc"))
 
     def test_marker_describes_and_links_zip_predecessor(self) -> None:
-        marker = build_order_conflict_block("b", "d", {"id": "d", "md": "dd4"})
+        marker = build_order_conflict_block(
+            "b", "d", {"id": "d", "md": "dd4"}, {"id": "b", "md": "bb2"}
+        )
+        self.assertIn("the block “bb2” ([go to block](#b)) was moved", marker["md"])
         self.assertIn("after the block “dd4” ([go to block](#d))", marker["md"])
         self.assertEqual("d", marker["attrs"][CONFLICT_AFTER_ATTR])
         first = build_order_conflict_block("b", None)
         self.assertIn("at the beginning of the document", first["md"])
+
+    def test_missing_block_note_describes_and_links_block(self) -> None:
+        """The note does not rely on being right before the missing block."""
+        text = missing_block_message({"md": "Ohjeet\nlisää"}, "p1")
+        self.assertIn("The block “Ohjeet” ([go to block](#p1)) is missing", text)
+        plugin = {"md": "stem: x", "attrs": {"plugin": "csPlugin", "taskId": "t1"}}
+        self.assertIn(
+            "The block plugin csPlugin\\, task t1 ([go to block](#p2))",
+            missing_block_message(plugin, "p2"),
+        )
 
     def test_changed_predecessor_text_does_not_duplicate_marker(self) -> None:
         """Order markers are matched by predecessor ID, not by their text."""
@@ -549,6 +563,47 @@ class TestContentConflictBlocks(unittest.TestCase):
         self.assertNotIn('id="a"', marker["md"])
         self.assertIn("````\n", marker["md"])  # fence longer than the inner ```
         self.assertEqual([marker], warning_blocks)
+
+    def test_markers_name_and_link_their_block(self) -> None:
+        """Markers do not rely on being right after the block they concern."""
+        base = [{"id": "a", "md": "A"}, {"id": "b", "md": "B"}]
+        tim = [{"id": "a", "md": "A TIM"}, {"id": "b", "md": "B TIM"}]
+        incoming = [{"id": "a", "md": "A ZIP"}]
+
+        final_blocks, _, _ = build_merged_blocks(base, tim, incoming)
+
+        texts = {
+            m["attrs"][CONFLICT_TYPE_ATTR]: m["md"] for m in self._markers(final_blocks)
+        }
+        self.assertIn(
+            "the block “A TIM” ([go to block](#a)) was changed both",
+            texts["both_changed"],
+        )
+        self.assertIn(
+            "the block “B TIM” ([go to block](#b)) was deleted in the ZIP",
+            texts["deleted_in_zip"],
+        )
+        self.assertNotIn("above", texts["both_changed"])
+
+    def test_editing_described_block_does_not_duplicate_marker(self) -> None:
+        """Content markers are matched by the ZIP version, not by the description."""
+        base = [{"id": "a", "md": "A"}]
+        tim = [{"id": "a", "md": "A TIM"}]
+        incoming = [{"id": "a", "md": "A ZIP"}]
+        first, markers, _ = build_merged_blocks(base, tim, incoming)
+        self.assertEqual(1, len(markers))
+
+        edited = [dict(b, md="A TIM edited") if b["id"] == "a" else b for b in first]
+        second, new_markers, _ = build_merged_blocks(base, edited, incoming)
+
+        self.assertEqual([], new_markers)
+        self.assertEqual(1, len(self._markers(second)))
+
+        # A different ZIP version is a new conflict and gets its own marker.
+        _, other_markers, _ = build_merged_blocks(
+            base, edited, [{"id": "a", "md": "A ZIP 2"}]
+        )
+        self.assertEqual(1, len(other_markers))
 
     def test_delete_conflicts_get_markers(self) -> None:
         """Mark (1,0,2) as restored from the ZIP and (1,2,0) as kept from TIM."""

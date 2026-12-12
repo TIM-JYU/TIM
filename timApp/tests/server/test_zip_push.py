@@ -7,6 +7,7 @@ from werkzeug.serving import make_server
 from timApp.auth.api_key import PersonalApiKey
 from timApp.document.docentry import DocEntry
 from timApp.folder.folder import Folder
+from timApp.item.zip_push_network import valid_import_result
 from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.timdb.sqa import db
 from timApp.tim_app import app
@@ -276,3 +277,173 @@ class ZipPushTest(TimRouteTest):
                 expect_status=403,
             )
             pull.assert_not_called()
+
+    def transfer_data(self, **extra) -> dict:
+        return {
+            "url": "https://example.com",
+            "folder": "some/destination",
+            "username": "remote",
+            "key": "key",
+            "pin": "secret",
+            **extra,
+        }
+
+    def test_force_is_forwarded_to_remote_push(self):
+        self.login_test1()
+        source = self.get_personal_item_path("force-push-origin")
+        self.try_create_doc(f"{source}/doc", initial_par="contents")
+        folder = Folder.find_by_path(source)
+        with patch(
+            "timApp.item.zip_push.send_zip_push",
+            return_value={"created_documents": [], "deleted": ["extra"]},
+        ) as send:
+            self.json_post(f"/manage/zip-push/{folder.id}", self.transfer_data())
+            self.assertFalse(send.call_args.kwargs["force"])
+            response = self.json_post(
+                f"/manage/zip-push/{folder.id}", self.transfer_data(force=True)
+            )
+            self.assertTrue(send.call_args.kwargs["force"])
+            self.assertEqual(["extra"], response["deleted"])
+            self.json_post(
+                f"/manage/zip-push/{folder.id}",
+                self.transfer_data(force="yes"),
+                expect_status=400,
+            )
+            self.assertEqual(2, send.call_count)
+
+    def test_force_pull_makes_local_folder_like_remote(self):
+        self.login_test1()
+        remote = self.get_personal_item_path("force-pull-remote")
+        local = self.get_personal_item_path("force-pull-local")
+        self.try_create_doc(f"{remote}/doc", initial_par="remote text")
+        self.try_create_doc(f"{local}/doc", initial_par="local text")
+        self.try_create_doc(f"{local}/only-local")
+        remote_folder = Folder.find_by_path(remote)
+        local_folder = Folder.find_by_path(local)
+        archive = self.json_post(f"/zip/{remote_folder.id}", {"exclude": ""})
+
+        with patch("timApp.item.zip_push.pull_zip", return_value=archive):
+            result = self.json_post(
+                f"/manage/zip-push/{local_folder.id}/pull",
+                self.transfer_data(force=True),
+            )
+
+        self.assertEqual(["only-local"], result["deleted"])
+        self.assertIsNone(DocEntry.find_by_path(f"{local}/only-local"))
+        self.assertEqual(
+            ["remote text"],
+            [
+                p.get_markdown()
+                for p in DocEntry.try_find_by_path(
+                    f"{local}/doc"
+                ).document.get_paragraphs()
+            ],
+        )
+
+    def test_sync_pushes_then_pulls(self):
+        self.login_test1()
+        local = self.get_personal_item_path("sync-local")
+        self.try_create_doc(f"{local}/doc", initial_par="local text")
+        folder = Folder.find_by_path(local)
+        archive = self.json_post(f"/zip/{folder.id}", {"exclude": ""})
+        calls = []
+
+        def send(*args, **kwargs):
+            calls.append(("push", kwargs["force"]))
+            return {"created_documents": ["doc"]}
+
+        def pull(*args, **kwargs):
+            calls.append(("pull", None))
+            return archive
+
+        with (
+            patch("timApp.item.zip_push.send_zip_push", side_effect=send),
+            patch("timApp.item.zip_push.pull_zip", side_effect=pull),
+        ):
+            result = self.json_post(
+                f"/manage/zip-push/{folder.id}/sync", self.transfer_data()
+            )
+            self.assertEqual([("push", False), ("pull", None)], calls)
+            self.assertEqual({"created_documents": ["doc"]}, result["push"])
+            self.assertEqual(["doc"], result["pull"]["unchanged_documents"])
+
+            self.json_post(
+                f"/manage/zip-push/{folder.id}/sync",
+                self.transfer_data(force=True),
+                expect_status=400,
+            )
+            self.login_test2()
+            self.json_post(
+                f"/manage/zip-push/{folder.id}/sync",
+                self.transfer_data(),
+                expect_status=403,
+            )
+            self.assertEqual(2, len(calls))
+
+    def test_remote_result_fields_are_validated(self):
+        base = {
+            name: []
+            for name in (
+                "created_documents",
+                "updated_documents",
+                "unchanged_documents",
+                "created_folders",
+                "marked",
+                "skipped",
+                "partial",
+                "rights_issues",
+                "source_owners",
+            )
+        }
+        self.assertTrue(valid_import_result(base))
+        self.assertTrue(
+            valid_import_result(
+                {**base, "deleted": ["a"], "summary": {"doc": {"changed": 1}}}
+            )
+        )
+        self.assertFalse(valid_import_result({**base, "deleted": [1]}))
+        self.assertFalse(
+            valid_import_result({**base, "summary": {"doc": {"changed": "1"}}})
+        )
+        self.assertFalse(valid_import_result({**base, "summary": []}))
+
+    def test_local_http_force_push_trashes_remote_extras(self):
+        """Force reaches the remote TIM over HTTP and trashes items not pushed."""
+        self.login_test1()
+        source = self.get_personal_item_path("http-force-source")
+        dest = self.get_personal_item_path("http-force-destination")
+        self.try_create_doc(f"{source}/doc", initial_par="pushed")
+        self.try_create_doc(f"{dest}/extra")
+        folder = Folder.find_by_path(source)
+        created = self.json_post(
+            "/settings/personalApiKeys", {"name": "force", "pin": "test"}
+        )
+        server = make_server("127.0.0.1", 0, app, threaded=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with self.temp_config(
+                {
+                    "ZIP_PUSH_ALLOW_HTTP": True,
+                    "ZIP_PUSH_ALLOWED_NETWORKS": ["127.0.0.1"],
+                }
+            ):
+                result = self.json_post(
+                    f"/manage/zip-push/{folder.id}",
+                    {
+                        "url": f"http://127.0.0.1:{server.server_port}",
+                        "folder": dest,
+                        "username": "testuser1",
+                        "key": created["key"],
+                        "pin": "test",
+                        "force": True,
+                    },
+                )
+            self.assertEqual(["doc"], result["created_documents"])
+            self.assertEqual(["extra"], result["deleted"])
+            self.assertIsNone(DocEntry.find_by_path(f"{dest}/extra"))
+            self.assertIsNotNone(DocEntry.find_by_path(f"{dest}/doc"))
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()

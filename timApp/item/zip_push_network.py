@@ -65,6 +65,21 @@ def valid_import_result(result: object) -> bool:
             for v in values
         ):
             return False
+    # Fields that older TIM versions do not return are checked only if present.
+    deleted = result.get("deleted", [])
+    if not isinstance(deleted, list) or not all(isinstance(v, str) for v in deleted):
+        return False
+    summary = result.get("summary", {})
+    if not isinstance(summary, dict) or not all(
+        isinstance(path, str)
+        and isinstance(counts, dict)
+        and all(
+            isinstance(name, str) and type(count) is int
+            for name, count in counts.items()
+        )
+        for path, counts in summary.items()
+    ):
+        return False
     owners = result.get("source_owners")
     return isinstance(owners, list) and all(
         isinstance(v, dict)
@@ -137,6 +152,7 @@ def send_zip_push(
     archive: bytes,
     allow_http: bool,
     allowed_networks: list[str],
+    force: bool = False,
 ) -> dict:
     """Send an archive and validate the remote import result.
 
@@ -148,11 +164,21 @@ def send_zip_push(
     :param archive: ZIP data to import.
     :param allow_http: Whether HTTP destinations are allowed.
     :param allowed_networks: Additional allowed destination networks.
+    :param force: Make the remote folder exactly like the archive: no merge,
+        and remote items missing from the archive are moved to the trash.
     :return: Validated import result from the remote TIM.
     :raises RouteException: If the transfer or remote response is invalid.
     """
     data = transfer_zip(
-        url, username, key, pin, folder, archive, allow_http, allowed_networks
+        url,
+        username,
+        key,
+        pin,
+        folder,
+        archive,
+        allow_http,
+        allowed_networks,
+        force=force,
     )
     try:
         result = json.loads(data)
@@ -201,6 +227,7 @@ def transfer_zip(
     allow_http: bool,
     allowed_networks: list[str],
     max_size: int = MAX_REMOTE_RESPONSE,
+    force: bool = False,
 ) -> bytes:
     """POST a ZIP transfer request over a policy-checked, IP-pinned connection.
 
@@ -215,6 +242,7 @@ def transfer_zip(
     :param allow_http: Whether HTTP destinations are allowed.
     :param allowed_networks: Additional allowed destination networks.
     :param max_size: Maximum response size in bytes.
+    :param force: Ask the remote TIM to import a pushed archive in force mode.
     :return: Raw response body.
     :raises RouteException: If policy, connection, status or size checks fail.
     """
@@ -229,6 +257,8 @@ def transfer_zip(
     }
     if archive is not None:
         fields["file"] = ("transfer.zip", archive, "application/zip")
+        if force:
+            fields["force"] = "true"
     body, content_type = encode_multipart_formdata(fields)
     pool: urllib3.HTTPConnectionPool
     if scheme == "https":

@@ -53,6 +53,7 @@ except ImportError:  # pragma: no cover
     from gettext import gettext as _
 
 from timApp.document.block_merge import build_merged_blocks, summarize_merge
+from timApp.document.block_merge_warnings import missing_block_message
 from timApp.document.version_blocks import get_base_blocks
 
 
@@ -354,8 +355,7 @@ def preserve_missing_paragraphs(
                 {
                     "id": random_id(),
                     "attrs": {MISSING_PAR_ATTR: par_id},
-                    "md": "[TODO: This block is missing from the ZIP. "
-                    "Delete it if the removal was intended.]{.red}",
+                    "md": missing_block_message(par.dict(), par_id),
                 }
             )
         pending.append(par.dict())
@@ -405,8 +405,7 @@ def add_new_paragraphs(
                     {
                         "id": random_id(),
                         "attrs": {MISSING_PAR_ATTR: par_id},
-                        "md": "[TODO: This block is missing from the ZIP. "
-                        "Delete it if the removal was intended.]{.red}",
+                        "md": missing_block_message(old_par.dict(), par_id),
                     }
                 )
         merged.append(old_par.dict())
@@ -605,6 +604,21 @@ def import_zip_stream(
     delete_missing: bool = False,
     force: bool = False,
 ) -> Response:
+    """Import a seekable ZIP stream and return the result as a JSON response.
+
+    See import_zip_result for the parameters.
+
+    :return: JSON response with import results and source owners.
+    """
+    return json_response(import_zip_result(folder_id, stream, delete_missing, force))
+
+
+def import_zip_result(
+    folder_id: int,
+    stream: IO[bytes],
+    delete_missing: bool = False,
+    force: bool = False,
+) -> dict[str, Any]:
     """Import a seekable ZIP stream using the current user's permissions.
 
     Existing items are checked individually and imports may be partial.
@@ -615,7 +629,7 @@ def import_zip_stream(
     :param force: Make the folder exactly like the ZIP: documents get the ZIP
         content without merging, and documents and folders not in the ZIP are
         moved to the trash.
-    :return: JSON response with import results and source owners.
+    :return: Import results and source owners.
     :raises RouteException: If the archive is invalid.
     :raises AccessDenied: If the user lacks required access to the root.
     """
@@ -867,19 +881,17 @@ def import_zip_stream(
         for path, item in metadata.items()
         if item.get("rights") is not None
     ]
-    return json_response(
-        {
-            "imported": imported,
-            "created_documents": created_documents,
-            "updated_documents": updated_documents,
-            "unchanged_documents": unchanged_documents,
-            "created_folders": created_folders,
-            "deleted": deleted,
-            "skipped": skipped,
-            "marked": marked,
-            "summary": summary,
-            "partial": partial,
-            "rights_issues": rights_issues,
-            "source_owners": owners,
-        }
-    )
+    return {
+        "imported": imported,
+        "created_documents": created_documents,
+        "updated_documents": updated_documents,
+        "unchanged_documents": unchanged_documents,
+        "created_folders": created_folders,
+        "deleted": deleted,
+        "skipped": skipped,
+        "marked": marked,
+        "summary": summary,
+        "partial": partial,
+        "rights_issues": rights_issues,
+        "source_owners": owners,
+    }

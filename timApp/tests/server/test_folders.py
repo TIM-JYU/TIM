@@ -325,7 +325,10 @@ class FolderCopyTest(TimRouteTest):
             1, imported.document.export_markdown().count("older ZIP addition")
         )
         self.assertEqual(
-            1, imported.document.export_markdown().count("TODO: This block is missing")
+            1,
+            imported.document.export_markdown().count(
+                "is missing from the ZIP. Delete it and this note"
+            ),
         )
 
         source = DocEntry.try_find_by_path(f"{source_path}/sub/doc")
@@ -344,7 +347,8 @@ class FolderCopyTest(TimRouteTest):
         self.assertIn("newer source", imported.document.export_markdown())
         self.assertIn("local change", imported.document.export_markdown())
         self.assertIn(
-            "TODO: This block is missing", imported.document.export_markdown()
+            "is missing from the ZIP. Delete it and this note",
+            imported.document.export_markdown(),
         )
         self.assertEqual(["sub/doc"], result["marked"])
         self.assertEqual("Updated title", imported.title)

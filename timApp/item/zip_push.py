@@ -1,6 +1,8 @@
 """Explicit ZIP transfer endpoints."""
 
+from dataclasses import dataclass
 from io import BytesIO
+from typing import Any
 
 from flask import Blueprint, Response, current_app, g, request, send_file
 
@@ -14,7 +16,7 @@ from timApp.auth.accesshelper import (
 from timApp.auth.api_key import ZIP_PUSH_SCOPE, verify_api_key
 from timApp.folder.folder import Folder
 from timApp.item.zip_export import build_folder_zip
-from timApp.item.zip_import import import_zip, import_zip_stream
+from timApp.item.zip_import import import_zip, import_zip_result
 from timApp.item.zip_push_network import pull_zip, send_zip_push
 from timApp.tim_app import csrf
 from timApp.timdb.sqa import db
@@ -52,10 +54,93 @@ def folder_path(value: object) -> str:
     return path
 
 
-# noinspection DuplicatedCode
+@dataclass
+class TransferRequest:
+    """A validated push, pull or sync request from the manage page."""
+
+    url: str
+    folder: str
+    username: str
+    key: str
+    pin: str
+    force: bool
+
+
+def read_transfer_request(name: str) -> TransferRequest:
+    """Read and validate the JSON body of a manage page transfer request.
+
+    :param name: Request name used in the error message, such as "push".
+    :return: The validated request.
+    :raises RouteException: If the request or a field is invalid.
+    """
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        raise RouteException(f"Invalid {name} request.")
+    force = data.get("force", False)
+    if not isinstance(force, bool):
+        raise RouteException("Invalid force option.")
+    return TransferRequest(
+        url=required_text(data.get("url"), "address", 2048),
+        folder=folder_path(data.get("folder")),
+        username=required_text(data.get("username"), "username", 256),
+        key=required_text(data.get("key"), "key", 80),
+        pin=required_text(data.get("pin"), "PIN", 128),
+        force=force,
+    )
+
+
+def push_to_remote(source: Folder, req: TransferRequest, force: bool) -> dict:
+    """Export a local folder and push it to the remote TIM of the request.
+
+    :param source: Local source folder; the caller checks manage access.
+    :param req: Validated transfer request.
+    :param force: Whether the remote imports the archive in force mode.
+    :return: Validated remote import result.
+    :raises RouteException: If the transfer fails.
+    """
+    archive = build_folder_zip(source).getvalue()
+    return send_zip_push(
+        req.url,
+        req.username,
+        req.key,
+        req.pin,
+        req.folder,
+        archive,
+        current_app.config["ZIP_PUSH_ALLOW_HTTP"],
+        current_app.config["ZIP_PUSH_ALLOWED_NETWORKS"],
+        force=force,
+    )
+
+
+def pull_from_remote(
+    destination: Folder, req: TransferRequest, force: bool
+) -> dict[str, Any]:
+    """Pull the remote folder of the request and import it into a local folder.
+
+    :param destination: Local destination folder; the caller checks access.
+    :param req: Validated transfer request.
+    :param force: Make the local folder exactly like the remote one.
+    :return: Local import result.
+    :raises RouteException: If the transfer or import fails.
+    """
+    archive = pull_zip(
+        req.url,
+        req.username,
+        req.key,
+        req.pin,
+        req.folder,
+        current_app.config["ZIP_PUSH_ALLOW_HTTP"],
+        current_app.config["ZIP_PUSH_ALLOWED_NETWORKS"],
+        current_app.config["MAX_CONTENT_LENGTH"] or 50 * 1024 * 1024,
+    )
+    return import_zip_result(destination.id, BytesIO(archive), force=force)
+
+
 @zip_push.post("/manage/zip-push/<int:folder_id>")
 def send_folder(folder_id: int) -> Response:
     """Export a managed local folder and push it to a remote TIM.
+
+    With force, the remote folder is made exactly like the local one.
 
     :param folder_id: Local source folder ID.
     :return: Remote ZIP import result.
@@ -63,34 +148,17 @@ def send_folder(folder_id: int) -> Response:
     :raises RouteException: If the request or transfer fails.
     """
     verify_logged_in()
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        raise RouteException("Invalid push request.")
-    url = required_text(data.get("url"), "address", 2048)
-    folder = folder_path(data.get("folder"))
-    username = required_text(data.get("username"), "username", 256)
-    key = required_text(data.get("key"), "key", 80)
-    pin = required_text(data.get("pin"), "PIN", 128)
+    req = read_transfer_request("push")
     source = get_folder_or_abort(folder_id)
     verify_manage_access(source)
-    archive = build_folder_zip(source).getvalue()
-    result = send_zip_push(
-        url,
-        username,
-        key,
-        pin,
-        folder,
-        archive,
-        current_app.config["ZIP_PUSH_ALLOW_HTTP"],
-        current_app.config["ZIP_PUSH_ALLOWED_NETWORKS"],
-    )
-    return json_response(result)
+    return json_response(push_to_remote(source, req, req.force))
 
 
-# noinspection DuplicatedCode
 @zip_push.post("/manage/zip-push/<int:folder_id>/pull")
 def pull_folder(folder_id: int) -> Response:
     """Pull a remote folder ZIP and import it as the current local user.
+
+    With force, the local folder is made exactly like the remote one.
 
     :param folder_id: Existing local destination folder ID.
     :return: Local ZIP import result.
@@ -98,27 +166,33 @@ def pull_folder(folder_id: int) -> Response:
     :raises RouteException: If the request, transfer or import fails.
     """
     verify_logged_in()
-    data = request.get_json(silent=True)
-    if not isinstance(data, dict):
-        raise RouteException("Invalid pull request.")
-    url = required_text(data.get("url"), "address", 2048)
-    folder = folder_path(data.get("folder"))
-    username = required_text(data.get("username"), "username", 256)
-    key = required_text(data.get("key"), "key", 80)
-    pin = required_text(data.get("pin"), "PIN", 128)
+    req = read_transfer_request("pull")
     destination = get_folder_or_abort(folder_id)
     verify_view_access(destination)
-    archive = pull_zip(
-        url,
-        username,
-        key,
-        pin,
-        folder,
-        current_app.config["ZIP_PUSH_ALLOW_HTTP"],
-        current_app.config["ZIP_PUSH_ALLOWED_NETWORKS"],
-        current_app.config["MAX_CONTENT_LENGTH"] or 50 * 1024 * 1024,
-    )
-    return import_zip_stream(destination.id, BytesIO(archive))
+    return json_response(pull_from_remote(destination, req, req.force))
+
+
+@zip_push.post("/manage/zip-push/<int:folder_id>/sync")
+def sync_folder(folder_id: int) -> Response:
+    """Push a local folder to a remote TIM and then pull the merged result back.
+
+    Like tim_sync, force is not allowed here: use push or pull with force.
+
+    :param folder_id: Local folder ID.
+    :return: JSON with the remote import result as push and the local import
+        result as pull.
+    :raises AccessDenied: If the user lacks required access.
+    :raises RouteException: If the request or a transfer fails.
+    """
+    verify_logged_in()
+    req = read_transfer_request("sync")
+    if req.force:
+        raise RouteException("Force is not allowed in sync; use push or pull.")
+    folder = get_folder_or_abort(folder_id)
+    verify_manage_access(folder)
+    pushed = push_to_remote(folder, req, False)
+    pulled = pull_from_remote(folder, req, False)
+    return json_response({"push": pushed, "pull": pulled})
 
 
 def authenticate_transfer() -> None:

@@ -6,17 +6,44 @@ import {itemglobals} from "tim/util/globals";
 import {toPromise} from "tim/util/utils";
 import type {AngularError} from "tim/util/utils";
 import {showMessageDialog} from "tim/ui/showMessageDialog";
+import {showConfirm} from "tim/ui/showConfirmDialog";
+
+interface MergeSummary {
+    changed: number;
+    added: number;
+    deleted: number;
+    moved: number;
+    conflicts: number;
+}
 
 interface ImportResult {
     created_documents: string[];
     updated_documents: string[];
     unchanged_documents: string[];
     created_folders: string[];
+    // Older remote TIM versions do not return deleted and summary.
+    deleted?: string[];
     skipped: {path: string; reason: string; url?: string}[];
     marked: string[];
+    summary?: Record<string, MergeSummary>;
     partial: {path: string; reason: string; url: string}[];
     rights_issues: {path: string; reason: string}[];
     source_owners: {path: string; owners: string[]}[];
+}
+
+interface SyncResult {
+    push: ImportResult;
+    pull: ImportResult;
+}
+
+type TransferDirection = "push" | "pull" | "sync";
+
+interface TransferResult {
+    title: string;
+    result: ImportResult;
+    // Where the result's documents are: the remote TIM for push, this TIM for pull.
+    origin: string;
+    folder: string;
 }
 
 interface RemoteConnection {
@@ -191,14 +218,28 @@ interface RemoteConnection {
                 <input id="remote-tim-pin" type="password" class="form-control"
                        autocomplete="new-password" [(ngModel)]="remotePin">
             </div>
+            <div class="checkbox">
+                <label>
+                    <input type="checkbox" [(ngModel)]="remoteForce" [disabled]="pushing"
+                           aria-describedby="remote-tim-force-help">
+                    <ng-container i18n="@@zipTransferForce">Force: make the destination exactly like the source</ng-container>
+                </label>
+                <span id="remote-tim-force-help" class="help-block" i18n="@@zipTransferForceHelp">Force does not merge. Documents get the source content, and documents and folders missing from the source are moved to the trash in the destination. Sync cannot be forced.</span>
+            </div>
+            <div class="transfer-buttons">
             <button type="button" class="timButton" (click)="saveRemote()" i18n>Save connection</button>
+            <button type="button" class="timButton" (click)="transferRemote('sync')"
+                    [disabled]="!canTransfer() || remoteForce"
+                    i18n="@@zipSyncButton">Sync with remote TIM</button>
             <button type="button" class="timButton" (click)="transferRemote('push')"
-                    [disabled]="pushing || !remote.url.trim() || !remote.folder.trim() || !remote.username.trim() || !remote.keyPrefix.trim() || !remotePin"
+                    [disabled]="!canTransfer()"
                     i18n="@@zipPushButton">Push to remote TIM</button>
             <button type="button" class="timButton" (click)="transferRemote('pull')"
-                    [disabled]="pushing || !remote.url.trim() || !remote.folder.trim() || !remote.username.trim() || !remote.keyPrefix.trim() || !remotePin"
+                    [disabled]="!canTransfer()"
                     i18n="@@zipPullButton">Pull from remote TIM</button>
             <span *ngIf="pushing" i18n="@@zipTransferWorking">Transferring...</span>
+            </div>
+            <p class="help-block" i18n="@@zipSyncHelp">Sync pushes this folder to the remote TIM and then pulls the merged result back, so both folders end up the same.</p>
             <p *ngIf="remoteSaved" role="status" i18n>
                 Connection saved in this browser; the PIN was not saved.
             </p>
@@ -208,14 +249,43 @@ interface RemoteConnection {
             <p *ngIf="remoteStorageError" role="alert" i18n>
                 Could not access the saved connection in this browser.
             </p>
-            <div *ngIf="pushResult as r">
-                <p i18n="@@zipPushResult">Documents created: {{r.created_documents.length}}; updated: {{r.updated_documents.length}}; unchanged: {{r.unchanged_documents.length}}. Folders created: {{r.created_folders.length}}.</p>
-                <p *ngIf="r.skipped.length || r.partial.length || r.marked.length || r.rights_issues.length" i18n="@@zipTransferIssues">Review these import warnings in the destination folder:</p>
+            <div *ngFor="let t of transferResults">
+                <h5>{{t.title}}</h5>
+                <p i18n="@@zipPushResult">Documents created: {{t.result.created_documents.length}}; updated: {{t.result.updated_documents.length}}; unchanged: {{t.result.unchanged_documents.length}}. Folders created: {{t.result.created_folders.length}}.</p>
+                <details *ngIf="t.result.created_documents.length || t.result.updated_documents.length">
+                    <summary i18n="@@zipTransferChangedDocs">Created and updated documents</summary>
+                    <ul>
+                        <li *ngFor="let path of t.result.created_documents.concat(t.result.updated_documents)">
+                            <a [href]="transferUrl(t, path)" target="_blank" rel="noopener">{{path}}</a>
+                        </li>
+                    </ul>
+                </details>
+                <div *ngIf="summaryRows(t.result) as rows">
+                    <p *ngIf="rows.length" i18n="@@zipTransferSummary">Merged changes by document:</p>
+                    <ul>
+                        <li *ngFor="let row of rows">
+                            <a [href]="transferUrl(t, row.path)" target="_blank" rel="noopener">{{row.path}}</a>:
+                            <span i18n="@@zipTransferSummaryCounts">changed {{row.counts.changed}}, added {{row.counts.added}}, deleted {{row.counts.deleted}}, moved {{row.counts.moved}}, conflicts {{row.counts.conflicts}}</span>
+                        </li>
+                    </ul>
+                </div>
+                <div *ngIf="t.result.deleted?.length">
+                    <p i18n="@@zipTransferDeleted">Moved to the trash:</p>
+                    <ul><li *ngFor="let path of t.result.deleted">{{path}}</li></ul>
+                </div>
+                <p *ngIf="t.result.skipped.length || t.result.partial.length || t.result.marked.length || t.result.rights_issues.length" i18n="@@zipTransferIssues">Review these import warnings in the destination folder:</p>
                 <ul>
-                    <li *ngFor="let item of r.skipped">{{item.path}}: {{item.reason}}</li>
-                    <li *ngFor="let item of r.partial">{{item.path}}: {{item.reason}}</li>
-                    <li *ngFor="let path of r.marked">{{path}}: <span i18n="@@zipPushMissingBlocks">missing-block TODO</span></li>
-                    <li *ngFor="let item of r.rights_issues">{{item.path}}: {{item.reason}}</li>
+                    <li *ngFor="let item of t.result.skipped">
+                        <a [href]="transferUrl(t, item.path, item.url)" target="_blank" rel="noopener">{{item.path}}</a>: {{item.reason}}
+                    </li>
+                    <li *ngFor="let item of t.result.partial">
+                        <a [href]="transferUrl(t, item.path, item.url)" target="_blank" rel="noopener">{{item.path}}</a>: {{item.reason}}
+                    </li>
+                    <li *ngFor="let path of t.result.marked">
+                        <a [href]="transferUrl(t, path)" target="_blank" rel="noopener">{{path}}</a>:
+                        <span i18n="@@zipTransferMarked">contains conflict or missing-block markers</span>
+                    </li>
+                    <li *ngFor="let item of t.result.rights_issues">{{item.path}}: {{item.reason}}</li>
                 </ul>
             </div>
         </div>
@@ -239,6 +309,10 @@ interface RemoteConnection {
         .import-instructions[open] > summary::before {
             content: "-";
         }
+        /* Bottom margin keeps wrapped buttons apart on narrow screens. */
+        .transfer-buttons .timButton {
+            margin: 0 0.5em 0.5em 0;
+        }
     `,
     ],
 })
@@ -257,8 +331,9 @@ export class ImportFolderComponent {
     remoteSaved = false;
     remoteCleared = false;
     remoteStorageError = false;
+    remoteForce = false;
     pushing = false;
-    pushResult?: ImportResult;
+    transferResults: TransferResult[] = [];
 
     private readonly remoteStorageKey = `tim.remote-connection.${
         itemglobals().current_user.id
@@ -502,30 +577,61 @@ export class ImportFolderComponent {
         }
     }
 
-    async transferRemote(direction: "push" | "pull") {
-        if (
-            this.pushing ||
-            !this.remote.url.trim() ||
-            !this.remote.folder.trim() ||
-            !this.remote.username.trim() ||
-            !this.remote.keyPrefix.trim() ||
-            !this.remotePin
-        ) {
+    canTransfer(): boolean {
+        return (
+            !this.pushing &&
+            !!this.remote.url.trim() &&
+            !!this.remote.folder.trim() &&
+            !!this.remote.username.trim() &&
+            !!this.remote.keyPrefix.trim() &&
+            !!this.remotePin
+        );
+    }
+
+    summaryRows(result: ImportResult) {
+        return Object.entries(result.summary ?? {}).map(([path, counts]) => ({
+            path,
+            counts,
+        }));
+    }
+
+    private async confirmForce(direction: "push" | "pull"): Promise<boolean> {
+        const message =
+            direction === "push"
+                ? $localize`:@@zipForcePushConfirm:Make the remote folder exactly like this folder? Changes made only in the remote folder are lost, and remote documents and folders that are not in this folder are moved to the trash.`
+                : $localize`:@@zipForcePullConfirm:Make this folder exactly like the remote folder? Changes made only in this folder are lost, and documents and folders that are not in the remote folder are moved to the trash.`;
+        return showConfirm(
+            $localize`:@@zipForceConfirmTitle:Force transfer`,
+            message
+        );
+    }
+
+    async transferRemote(direction: TransferDirection) {
+        if (!this.canTransfer()) {
+            return;
+        }
+        const force = direction !== "sync" && this.remoteForce;
+        if (force && !(await this.confirmForce(direction))) {
             return;
         }
         this.pushing = true;
-        this.pushResult = undefined;
-        const response = await toPromise<ImportResult, AngularError>(
-            this.http.post<ImportResult>(
-                `/manage/zip-push/${itemglobals().curr_item.id}${
-                    direction === "pull" ? "/pull" : ""
-                }`,
+        this.transferResults = [];
+        const remoteUrl = this.remote.url.trim();
+        const remoteFolder = this.remote.folder.trim();
+        const suffix = direction === "push" ? "" : `/${direction}`;
+        const response = await toPromise<
+            ImportResult | SyncResult,
+            AngularError
+        >(
+            this.http.post<ImportResult | SyncResult>(
+                `/manage/zip-push/${itemglobals().curr_item.id}${suffix}`,
                 {
-                    url: this.remote.url.trim(),
-                    folder: this.remote.folder.trim(),
+                    url: remoteUrl,
+                    folder: remoteFolder,
                     username: this.remote.username.trim(),
                     key: this.remote.keyPrefix.trim(),
                     pin: this.remotePin,
+                    force: force,
                 }
             )
         );
@@ -543,7 +649,45 @@ export class ImportFolderComponent {
             await showMessageDialog(message);
             return;
         }
-        this.pushResult = response.result;
+        const pushed = (result: ImportResult): TransferResult => ({
+            title: $localize`:@@zipPushResultTitle:Push: remote TIM`,
+            result,
+            origin: remoteUrl,
+            folder: remoteFolder,
+        });
+        const pulled = (result: ImportResult): TransferResult => ({
+            title: $localize`:@@zipPullResultTitle:Pull: this TIM`,
+            result,
+            origin: "",
+            folder: itemglobals().curr_item.path,
+        });
+        const result = response.result;
+        if (direction === "sync") {
+            const sync = result as SyncResult;
+            this.transferResults = [pushed(sync.push), pulled(sync.pull)];
+        } else if (direction === "push") {
+            this.transferResults = [pushed(result as ImportResult)];
+        } else {
+            this.transferResults = [pulled(result as ImportResult)];
+        }
+    }
+
+    /**
+     * Return the link to an item of a transfer result, in the TIM that imported it.
+     *
+     * @param t Transfer result; its origin is empty for this TIM.
+     * @param path Item path relative to the transferred folder.
+     * @param url Item URL relative to the importing TIM, if the result has one.
+     */
+    transferUrl(t: TransferResult, path: string, url?: string): string {
+        if (url?.startsWith("/")) {
+            return t.origin + url;
+        }
+        return `${t.origin}/view/${[t.folder, path]
+            .flatMap((part) => part.split("/"))
+            .filter((part) => part)
+            .map(encodeURIComponent)
+            .join("/")}`;
     }
 
     selectFile(event: Event) {

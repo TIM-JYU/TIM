@@ -23,28 +23,31 @@ CONFLICT_ATTR = "zip_conflict"
 CONFLICT_TYPE_ATTR = "zip_conflict_type"
 CONFLICT_AFTER_ATTR = "zip_conflict_after"
 
+# {block} is the description and link of the block the conflict concerns.
+# It is named instead of called "the block above", because other blocks may
+# later be added between the block and its marker.
 CONTENT_CONFLICT_MESSAGES = {
     "both_changed": (
-        "TODO: Conflict: the block above was changed both in TIM and in the ZIP. "
-        "The block above is the TIM version and the ZIP version is shown below. "
-        "Combine the changes and delete this block."
+        "TODO: Conflict: the block {block} was changed both in TIM and in the ZIP. "
+        "The TIM version was kept and the ZIP version is shown below. "
+        "Combine the changes and delete this note."
     ),
     "deleted_in_tim": (
-        "TODO: Conflict: the block above was deleted in TIM but changed in the ZIP, "
-        "so the ZIP version was restored. Delete it and this block if the removal "
-        "was intended."
+        "TODO: Conflict: the block {block} was deleted in TIM but changed in the "
+        "ZIP, so the ZIP version was restored. Delete it and this note if the "
+        "removal was intended."
     ),
     "deleted_in_zip": (
-        "TODO: Conflict: the block above was deleted in the ZIP but changed in TIM, "
-        "so the TIM version was kept. Delete it and this block if the removal "
+        "TODO: Conflict: the block {block} was deleted in the ZIP but changed in "
+        "TIM, so the TIM version was kept. Delete it and this note if the removal "
         "was intended."
     ),
 }
 
 ORDER_CONFLICT_MESSAGE = (
-    "TODO: Conflict: the block above was moved both in TIM and in the ZIP. "
+    "TODO: Conflict: the block {block} was moved both in TIM and in the ZIP. "
     "The TIM position was kept; in the ZIP it was {position}. "
-    "Move the block if needed and delete this block."
+    "Move the block if needed and delete this note."
 )
 
 
@@ -105,19 +108,54 @@ def describe_block(block: dict[str, Any] | None, block_id: str) -> str:
     return f"\u201c{_escape_md(line)}\u201d"
 
 
+def block_reference(block: dict[str, Any] | None, block_id: str) -> str:
+    """Return the description of a block followed by a link to it.
+
+    The link uses the paragraph ID, which TIM renders as the element ID, so
+    the block it points to does not need to be modified.
+
+    :param block: Block dictionary, or None if unknown.
+    :param block_id: ID of the block.
+    :return: Markdown text such as “Intro” ([go to block](#id)).
+    """
+    return f"{describe_block(block, block_id)} ([go to block](#{block_id}))"
+
+
+def missing_block_message(block: dict[str, Any] | None, block_id: str) -> str:
+    """Return the red TODO text for a block that is missing from the ZIP.
+
+    The note is placed before the block, but other blocks may later be added
+    between them. So the block is described and linked by its ID instead of
+    being called the next block.
+
+    :param block: The missing block, used for its description.
+    :param block_id: ID of the missing block.
+    :return: Markdown text of the note.
+    """
+    return (
+        f"[TODO: The block {block_reference(block, block_id)} is missing from the ZIP. "
+        "Delete it and this note if the removal was intended.]{.red}"
+    )
+
+
 def build_content_conflict_block(
     conflict_type: str,
     block_id: str,
     incoming: dict[str, Any] | None = None,
+    block: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a red TODO block that is placed after a block with a content conflict.
 
     :param conflict_type: Key of CONTENT_CONFLICT_MESSAGES.
     :param block_id: ID of the block the conflict concerns.
     :param incoming: Incoming block whose Markdown and attributes are shown, if any.
+    :param block: The block kept in TIM, used for its description.
     :return: Block dictionary with a new ID and conflict marker attributes.
     """
-    md = f"[{CONTENT_CONFLICT_MESSAGES[conflict_type]}]{{.red}}"
+    message = CONTENT_CONFLICT_MESSAGES[conflict_type].format(
+        block=block_reference(block, block_id)
+    )
+    md = f"[{message}]{{.red}}"
     if incoming is not None:
         source = DocumentWriter([incoming], export_ids=False).get_text()  # type: ignore[no-untyped-call]
         md += "\n\n" + _fence(source.strip("\n"))
@@ -128,27 +166,28 @@ def build_order_conflict_block(
     block_id: str,
     incoming_prev: str | None,
     prev_block: dict[str, Any] | None = None,
+    block: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a red TODO block that is placed after a block with an order conflict.
 
-    The text describes the block that was before it in the ZIP, so the place
-    can be found even when the link does not scroll in a short document. The
-    link uses the paragraph ID, which TIM renders as the element ID, so the
-    block it points to does not need to be modified.
+    The text describes the moved block and the block that was before it in the
+    ZIP, so both can be found even when a link does not scroll in a short
+    document.
 
     :param block_id: ID of the block whose TIM position was kept.
     :param incoming_prev: ID of the block before it in the ZIP, or None if it was first.
     :param prev_block: The block with ID incoming_prev, used for its description.
+    :param block: The moved block, used for its description.
     :return: Block dictionary with a new ID and conflict marker attributes.
     """
     if incoming_prev:
-        position = (
-            f"after the block {describe_block(prev_block, incoming_prev)} "
-            f"([go to block](#{incoming_prev}))"
-        )
+        position = f"after the block {block_reference(prev_block, incoming_prev)}"
     else:
         position = "at the beginning of the document"
-    md = f"[{ORDER_CONFLICT_MESSAGE.format(position=position)}]{{.red}}"
+    message = ORDER_CONFLICT_MESSAGE.format(
+        block=block_reference(block, block_id), position=position
+    )
+    md = f"[{message}]{{.red}}"
     return _marker(block_id, "order", md, **{CONFLICT_AFTER_ATTR: incoming_prev or ""})
 
 
@@ -190,7 +229,11 @@ def build_content_conflict_blocks(
         incoming = (
             incoming_by_id.get(block_id) if conflict_type == "both_changed" else None
         )
-        markers.append(build_content_conflict_block(conflict_type, block_id, incoming))
+        markers.append(
+            build_content_conflict_block(
+                conflict_type, block_id, incoming, entry.get("block")
+            )
+        )
     return markers
 
 
@@ -201,7 +244,8 @@ def build_order_conflict_blocks(
     """Build marker blocks for all order conflicts of a merge.
 
     :param order_conflicts: Conflicts from merge_block_order.
-    :param blocks_by_id: Merged blocks by ID, used to describe the ZIP position.
+    :param blocks_by_id: Merged blocks by ID, used to describe the moved block
+        and its ZIP position.
     :return: Marker blocks.
     """
     blocks_by_id = blocks_by_id or {}
@@ -210,7 +254,10 @@ def build_order_conflict_blocks(
         prev = c["incoming_prev"]
         markers.append(
             build_order_conflict_block(
-                c["id"], prev, blocks_by_id.get(prev) if prev else None
+                c["id"],
+                prev,
+                blocks_by_id.get(prev) if prev else None,
+                blocks_by_id.get(c["id"]),
             )
         )
     return markers
@@ -219,22 +266,24 @@ def build_order_conflict_blocks(
 def _marker_key(block: dict[str, Any]) -> tuple[str, str, str] | None:
     """Return the identity of a marker block, or None if it is not a marker.
 
-    Order markers are identified by the block and its ZIP predecessor, so a
-    changed description of the predecessor does not create a new marker.
-    Content markers are identified by their text, which shows the ZIP version.
+    Order markers are identified by the block and its ZIP predecessor, and
+    content markers by the ZIP version they show (empty if they show none).
+    The descriptions of the blocks in the text are not part of the identity,
+    so editing a described block does not create a new marker.
 
     :param block: Block dictionary.
-    :return: Tuple of (block ID, conflict type, predecessor ID or Markdown).
+    :return: Tuple of (block ID, conflict type, predecessor ID or ZIP version).
     """
     attrs = block.get("attrs")
     if not isinstance(attrs, dict) or not attrs.get(CONFLICT_ATTR):
         return None
     conflict_type = str(attrs.get(CONFLICT_TYPE_ATTR) or "")
-    detail = (
-        str(attrs.get(CONFLICT_AFTER_ATTR) or "")
-        if conflict_type == "order"
-        else str(block.get("md") or "").strip()
-    )
+    if conflict_type == "order":
+        detail = str(attrs.get(CONFLICT_AFTER_ATTR) or "")
+    else:
+        # The ZIP version is the code fence after the message paragraph.
+        md = str(block.get("md") or "").strip()
+        detail = md.split("\n\n", 1)[1] if "\n\n" in md else ""
     return str(attrs[CONFLICT_ATTR]), conflict_type, detail
 
 

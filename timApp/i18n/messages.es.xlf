@@ -12027,12 +12027,12 @@ Separate multiple addresses with commas or write each address on a new line.</so
         <target state="translated">Enviar al TIM remoto</target>
       </trans-unit>
       <trans-unit id="zipPushResult" datatype="html">
-        <source>Documents created: <x id="INTERPOLATION" equiv-text="{{r.created_documents.length}}"/>; updated: <x id="INTERPOLATION_1" equiv-text="{{r.updated_documents.length}}"/>; unchanged: <x id="INTERPOLATION_2" equiv-text="{{r.unchanged_documents.length}}"/>. Folders created: <x id="INTERPOLATION_3" equiv-text="{{r.created_folders.length}}"/>.</source>
-        <target state="translated">Documentos creados: <x id="INTERPOLATION" equiv-text="{{r.created_documents.length}}"/>; actualizados: <x id="INTERPOLATION_1" equiv-text="{{r.updated_documents.length}}"/>; sin cambios: <x id="INTERPOLATION_2" equiv-text="{{r.unchanged_documents.length}}"/>. Carpetas creadas: <x id="INTERPOLATION_3" equiv-text="{{r.created_folders.length}}"/>.</target>
-      </trans-unit>
-      <trans-unit id="zipPushMissingBlocks" datatype="html">
-        <source>missing-block TODO</source>
-        <target state="translated">TODO de párrafo ausente</target>
+        <source>Documents created: <x id="INTERPOLATION" equiv-text="{{t.result.created_documents.length}}"/>; updated: <x id="INTERPOLATION_1" equiv-text="{{t.result.updated_documents.length}}"/>; unchanged: <x id="INTERPOLATION_2" equiv-text="{{t.result.unchanged_documents.length}}"/>. Folders created: <x id="INTERPOLATION_3" equiv-text="{{t.result.created_folders.length}}"/>.</source>
+        <target state="translated">Documentos creados: <x id="INTERPOLATION" equiv-text="{{t.result.created_documents.length}}"/>; actualizados: <x id="INTERPOLATION_1" equiv-text="{{t.result.updated_documents.length}}"/>; sin cambios: <x id="INTERPOLATION_2" equiv-text="{{t.result.unchanged_documents.length}}"/>. Carpetas creadas: <x id="INTERPOLATION_3" equiv-text="{{t.result.created_folders.length}}"/>.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">249,250</context>
+        </context-group>
       </trans-unit>
       <trans-unit id="zipPushStorageHelp" datatype="html">
         <source>Saving stores the address, folder, username, and API key in this browser for this user and source folder. The PIN is not saved. The key is accessible to scripts on this TIM site and to other users of this browser profile.</source>
@@ -12080,6 +12080,118 @@ Separate multiple addresses with commas or write each address on a new line.</so
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
           <context context-type="linenumber">97,98</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferForce" datatype="html">
+        <source>Force: make the destination exactly like the source</source>
+        <target state="new">Force: make the destination exactly like the source</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">222,223</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferForceHelp" datatype="html">
+        <source>Force does not merge. Documents get the source content, and documents and folders missing from the source are moved to the trash in the destination. Sync cannot be forced.</source>
+        <target state="new">Force does not merge. Documents get the source content, and documents and folders missing from the source are moved to the trash in the destination. Sync cannot be forced.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">224,226</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipSyncButton" datatype="html">
+        <source>Sync with remote TIM</source>
+        <target state="new">Sync with remote TIM</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">229,230</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipSyncHelp" datatype="html">
+        <source>Sync pushes this folder to the remote TIM and then pulls the merged result back, so both folders end up the same.</source>
+        <target state="new">Sync pushes this folder to the remote TIM and then pulls the merged result back, so both folders end up the same.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">237,238</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferSummary" datatype="html">
+        <source>Merged changes by document:</source>
+        <target state="new">Merged changes by document:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">251,253</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferDeleted" datatype="html">
+        <source>Moved to the trash:</source>
+        <target state="new">Moved to the trash:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">257,258</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipForcePushConfirm" datatype="html">
+        <source>Make the remote folder exactly like this folder? Changes made only in the remote folder are lost, and remote documents and folders that are not in this folder are moved to the trash.</source>
+        <target state="new">Make the remote folder exactly like this folder? Changes made only in the remote folder are lost, and remote documents and folders that are not in this folder are moved to the trash.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">574,573</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipForcePullConfirm" datatype="html">
+        <source>Make this folder exactly like the remote folder? Changes made only in this folder are lost, and documents and folders that are not in the remote folder are moved to the trash.</source>
+        <target state="new">Make this folder exactly like the remote folder? Changes made only in this folder are lost, and documents and folders that are not in the remote folder are moved to the trash.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">575,572</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipForceConfirmTitle" datatype="html">
+        <source>Force transfer</source>
+        <target state="new">Force transfer</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">577,576</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipPushResultTitle" datatype="html">
+        <source>Push: remote TIM</source>
+        <target state="new">Push: remote TIM</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">623</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipPullResultTitle" datatype="html">
+        <source>Pull: this TIM</source>
+        <target state="new">Pull: this TIM</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">624</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferChangedDocs" datatype="html">
+        <source>Created and updated documents</source>
+        <target state="new">Created and updated documents</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">254,256</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferSummaryCounts" datatype="html">
+        <source>changed <x id="INTERPOLATION" equiv-text="{{row.counts.changed}}"/>, added <x id="INTERPOLATION_1" equiv-text="{{row.counts.added}}"/>, deleted <x id="INTERPOLATION_2" equiv-text="{{row.counts.deleted}}"/>, moved <x id="INTERPOLATION_3" equiv-text="{{row.counts.moved}}"/>, conflicts <x id="INTERPOLATION_4" equiv-text="{{row.counts.conflicts}}"/></source>
+        <target state="new">changed <x id="INTERPOLATION" equiv-text="{{row.counts.changed}}"/>, added <x id="INTERPOLATION_1" equiv-text="{{row.counts.added}}"/>, deleted <x id="INTERPOLATION_2" equiv-text="{{row.counts.deleted}}"/>, moved <x id="INTERPOLATION_3" equiv-text="{{row.counts.moved}}"/>, conflicts <x id="INTERPOLATION_4" equiv-text="{{row.counts.conflicts}}"/></target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">266,267</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferMarked" datatype="html">
+        <source>contains conflict or missing-block markers</source>
+        <target state="new">contains conflict or missing-block markers</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">284,285</context>
         </context-group>
       </trans-unit>
     </body>
