@@ -187,8 +187,8 @@ interface RemoteConnection {
                 <label for="remote-tim-url" i18n>Remote TIM address</label>
                 <span id="remote-tim-url-help" i18n="@@zipPushAddressHelp"> — Server address including https://, without a document path; trailing slash optional.</span>
                 <input id="remote-tim-url" type="url" class="form-control"
-                       [ngModel]="remote.url"
-                       (ngModelChange)="onRemoteUrlChange($event)"
+                       [(ngModel)]="remote.url"
+                       (blur)="onRemoteUrlChange(remote.url)"
                        (paste)="onRemoteUrlPaste($event)"
                        placeholder="https://example.tim.education"
                        aria-describedby="remote-tim-url-help">
@@ -199,8 +199,8 @@ interface RemoteConnection {
                 <span id="remote-tim-folder-help" i18n> — TIM folder path without
                     /manage/ or /view/ and without leading or trailing slashes.</span>
                 <input id="remote-tim-folder" type="text" class="form-control"
-                       [ngModel]="remote.folder"
-                       (ngModelChange)="onRemoteFolderChange($event)"
+                       [(ngModel)]="remote.folder"
+                       (blur)="onRemoteFolderChange(remote.folder)"
                        (paste)="onRemoteFolderPaste($event)"
                        placeholder="users/username/folder"
                        aria-describedby="remote-tim-folder-help">
@@ -217,8 +217,11 @@ interface RemoteConnection {
             </div>
             <div class="form-group">
                 <label for="remote-tim-pin" i18n="@@zipPushPin">PIN (not saved)</label>
+                <!-- one-time-code and the ignore attributes keep password
+                     managers from suggesting saved passwords over the buttons. -->
                 <input id="remote-tim-pin" type="password" class="form-control"
-                       autocomplete="new-password" [(ngModel)]="remotePin">
+                       autocomplete="one-time-code" data-lpignore="true" data-1p-ignore
+                       data-bwignore [(ngModel)]="remotePin">
             </div>
             <div class="checkbox">
                 <label>
@@ -559,6 +562,7 @@ export class ImportFolderComponent {
     }
 
     saveRemote() {
+        this.normalizeRemoteFields();
         this.remoteSaved = false;
         this.remoteCleared = false;
         this.remoteStorageError = false;
@@ -609,7 +613,18 @@ export class ImportFolderComponent {
         );
     }
 
+    /**
+     * Normalize the address and folder fields. They are normalized only when
+     * the user leaves them or uses them, so that typing is not disturbed:
+     * for example, a partly typed IP address would be completed by URL parsing.
+     */
+    private normalizeRemoteFields() {
+        this.onRemoteUrlChange(this.remote.url);
+        this.onRemoteFolderChange(this.remote.folder);
+    }
+
     async transferRemote(direction: TransferDirection) {
+        this.normalizeRemoteFields();
         if (!this.canTransfer()) {
             return;
         }
