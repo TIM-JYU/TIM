@@ -12258,6 +12258,50 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
           <context context-type="linenumber">663,664</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="zipPushAddressesHelp" datatype="html">
+        <source> Several addresses, such as exam machines, can be separated by commas; they get a force push.</source>
+        <target state="translated"> Useita osoitteita, kuten tenttikoneita, voi erottaa pilkuilla; niihin tehdään pakotettu push.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">184,185</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipPushSeveralHelp" datatype="html">
+        <source>This connection has <x id="INTERPOLATION" equiv-text="{{remoteUrls().length}}"/> addresses, so only a force push to each of them is possible: the files would share a common base with at most one of them. To sync or pull, use one address.</source>
+        <target state="translated">Tässä yhteydessä on <x id="INTERPOLATION" equiv-text="{{remoteUrls().length}}"/> osoitetta, joten vain pakotettu push kuhunkin niistä on mahdollinen: tiedostoilla on yhteinen pohja enintään yhden niistä kanssa. Synkronoi tai tee pull yhdellä osoitteella.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">230,231</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipPushFailedTitle" datatype="html">
+        <source>Push failed: <x id="INTERPOLATION" equiv-text="{{failure.url}}"/></source>
+        <target state="translated">Push epäonnistui: <x id="INTERPOLATION" equiv-text="{{failure.url}}"/></target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">255,256</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipForcePushSeveral" datatype="html">
+        <source>This is done on each of: <x id="urls" equiv-text="urls.join(
+                    &quot;, &quot;
+                )"/>.</source>
+        <target state="translated">Tämä tehdään kaikkiin seuraaviin: <x id="urls" equiv-text="urls.join(
+                    &quot;, &quot;
+                )"/>.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">646,644</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipPushResultTitleUrl" datatype="html">
+        <source>Push: <x id="url" equiv-text="remoteUrl"/></source>
+        <target state="translated">Push: <x id="url" equiv-text="remoteUrl"/></target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">745,744</context>
+        </context-group>
+      </trans-unit>
     </body>
   </file>
 </xliff>

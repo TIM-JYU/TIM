@@ -181,14 +181,15 @@ interface RemoteConnection {
             <div class="form-group">
                 <label for="remote-tim-url" i18n>Remote TIM address</label>
                 <span id="remote-tim-url-help" i18n="@@zipPushAddressHelp"> — Server address including https://, without a document path; trailing slash optional.</span>
+                <span id="remote-tim-urls-help" i18n="@@zipPushAddressesHelp"> Several addresses, such as exam machines, can be separated by commas; they get a force push.</span>
                 <input id="remote-tim-url" type="url" class="form-control"
                        [(ngModel)]="remote.url"
                        (blur)="onRemoteUrlChange(remote.url)"
                        (paste)="onRemoteUrlPaste($event)"
                        placeholder="https://example.tim.education"
-                       aria-describedby="remote-tim-url-help">
+                       aria-describedby="remote-tim-url-help remote-tim-urls-help">
             </div>
-            <p *ngIf="remote.url.trim().toLowerCase().startsWith('http://')" role="alert" i18n="@@zipPushHttpWarning">HTTP is unencrypted: the key, PIN and ZIP may be visible on the network.</p>
+            <p *ngIf="usesHttp()" role="alert" i18n="@@zipPushHttpWarning">HTTP is unencrypted: the key, PIN and ZIP may be visible on the network.</p>
             <div class="form-group">
                 <label for="remote-tim-folder" i18n>Remote folder path</label>
                 <span id="remote-tim-folder-help" i18n> — TIM folder path without
@@ -226,16 +227,17 @@ interface RemoteConnection {
                 </label>
                 <span id="remote-tim-force-help" class="help-block" i18n="@@zipTransferForceHelp">Force does not merge. Documents get the source content, and documents and folders missing from the source are moved to the trash in the destination. Sync cannot be forced.</span>
             </div>
+            <p *ngIf="remoteUrls().length > 1" role="status" i18n="@@zipPushSeveralHelp">This connection has {{remoteUrls().length}} addresses, so only a force push to each of them is possible: the files would share a common base with at most one of them. To sync or pull, use one address.</p>
             <div class="transfer-buttons">
             <button type="button" class="timButton" (click)="saveRemote()" i18n>Save connection</button>
             <button type="button" class="timButton" (click)="transferRemote('sync')"
-                    [disabled]="!canTransfer() || remoteForce"
+                    [disabled]="!canTransfer() || remoteForce || remoteUrls().length > 1"
                     i18n="@@zipSyncButton">Sync with remote TIM</button>
             <button type="button" class="timButton" (click)="transferRemote('push')"
                     [disabled]="!canTransfer()"
                     i18n="@@zipPushButton">Push to remote TIM</button>
             <button type="button" class="timButton" (click)="transferRemote('pull')"
-                    [disabled]="!canTransfer()"
+                    [disabled]="!canTransfer() || remoteUrls().length > 1"
                     i18n="@@zipPullButton">Pull from remote TIM</button>
             <span *ngIf="pushing" i18n="@@zipTransferWorking">Transferring...</span>
             </div>
@@ -249,6 +251,10 @@ interface RemoteConnection {
             <p *ngIf="remoteStorageError" role="alert" i18n>
                 Could not access the saved connection in this browser.
             </p>
+            <div *ngFor="let failure of transferFailures" role="alert">
+                <h5 i18n="@@zipPushFailedTitle">Push failed: {{failure.url}}</h5>
+                <p>{{failure.message}}</p>
+            </div>
             <div *ngFor="let t of transferResults">
                 <h5>{{t.title}}</h5>
                 <p i18n="@@zipPushResult">Documents created: {{t.result.created_documents.length}}; updated: {{t.result.updated_documents.length}}; unchanged: {{t.result.unchanged_documents.length}}. Folders created: {{t.result.created_folders.length}}.</p>
@@ -339,6 +345,7 @@ export class ImportFolderComponent {
     remoteForce = false;
     pushing = false;
     transferResults: TransferResult[] = [];
+    transferFailures: {url: string; message: string}[] = [];
 
     private readonly remoteStorageKey = `tim.remote-connection.${
         itemglobals().current_user.id
@@ -481,7 +488,31 @@ export class ImportFolderComponent {
         this.applyFolderInput(pasted);
     }
 
+    /** Return the remote addresses: one, or several separated by commas. */
+    remoteUrls(): string[] {
+        return this.remote.url
+            .split(",")
+            .map((part) => this.parseRemoteUrl(part).url)
+            .filter((url) => url);
+    }
+
+    usesHttp(): boolean {
+        return this.remoteUrls().some((url) =>
+            url.toLowerCase().startsWith("http://")
+        );
+    }
+
     onRemoteUrlChange(value: string) {
+        if (value.includes(",")) {
+            // A folder in several pasted addresses is not used: it is the
+            // same for all of them and has its own field.
+            this.remote.url = value
+                .split(",")
+                .map((part) => this.parseRemoteUrl(part).url)
+                .filter((url) => url)
+                .join(", ");
+            return;
+        }
         const parsed = this.parseRemoteUrl(value);
         this.remote.url = parsed.url;
         if (parsed.folder !== undefined) {
@@ -496,7 +527,7 @@ export class ImportFolderComponent {
             return;
         }
         const parsed = this.parseRemoteUrl(pasted);
-        if (parsed.folder !== undefined) {
+        if (parsed.folder !== undefined && !pasted.includes(",")) {
             event.preventDefault();
             this.remote.url = parsed.url;
             this.remote.folder = parsed.folder;
@@ -601,11 +632,21 @@ export class ImportFolderComponent {
         }));
     }
 
-    private async confirmForce(direction: "push" | "pull"): Promise<boolean> {
-        const message =
+    private async confirmForce(
+        direction: "push" | "pull",
+        urls: string[]
+    ): Promise<boolean> {
+        let message =
             direction === "push"
                 ? $localize`:@@zipForcePushConfirm:Make the remote folder exactly like this folder? Changes made only in the remote folder are lost, and remote documents and folders that are not in this folder are moved to the trash.`
                 : $localize`:@@zipForcePullConfirm:Make this folder exactly like the remote folder? Changes made only in this folder are lost, and documents and folders that are not in the remote folder are moved to the trash.`;
+        if (urls.length > 1) {
+            message +=
+                " " +
+                $localize`:@@zipForcePushSeveral:This is done on each of: ${urls.join(
+                    ", "
+                )}:urls:.`;
+        }
         return showConfirm(
             $localize`:@@zipForceConfirmTitle:Force transfer`,
             message
@@ -627,13 +668,43 @@ export class ImportFolderComponent {
         if (!this.canTransfer()) {
             return;
         }
-        const force = direction !== "sync" && this.remoteForce;
-        if (force && !(await this.confirmForce(direction))) {
+        const urls = this.remoteUrls();
+        if (urls.length > 1 && direction !== "push") {
+            return;
+        }
+        const force =
+            direction !== "sync" && (this.remoteForce || urls.length > 1);
+        if (force && !(await this.confirmForce(direction, urls))) {
             return;
         }
         this.pushing = true;
         this.transferResults = [];
-        const remoteUrl = this.remote.url.trim();
+        this.transferFailures = [];
+        if (urls.length > 1) {
+            for (const url of urls) {
+                await this.transferOne(direction, url, force, urls.length > 1);
+            }
+        } else {
+            await this.transferOne(direction, urls[0], force, false);
+        }
+        this.pushing = false;
+    }
+
+    /**
+     * Run one transfer and add its result to the shown results.
+     *
+     * @param direction Transfer direction.
+     * @param remoteUrl Address of the remote TIM.
+     * @param force Whether the destination becomes exactly like the source.
+     * @param several Whether this is one of several pushes: then a failure is
+     * shown with the others instead of in a dialog.
+     */
+    private async transferOne(
+        direction: TransferDirection,
+        remoteUrl: string,
+        force: boolean,
+        several: boolean
+    ) {
         const remoteFolder = this.remote.folder.trim();
         const suffix = direction === "push" ? "" : `/${direction}`;
         const response = await toPromise<
@@ -652,7 +723,6 @@ export class ImportFolderComponent {
                 }
             )
         );
-        this.pushing = false;
         if (!response.ok) {
             const error: unknown = response.result?.error;
             const detail =
@@ -663,11 +733,17 @@ export class ImportFolderComponent {
                 typeof detail === "string"
                     ? detail
                     : $localize`:@@zipTransferFailed:Transfer failed. Check the connection and try again.`;
-            await showMessageDialog(message);
+            if (several) {
+                this.transferFailures.push({url: remoteUrl, message});
+            } else {
+                await showMessageDialog(message);
+            }
             return;
         }
         const pushed = (result: ImportResult): TransferResult => ({
-            title: $localize`:@@zipPushResultTitle:Push: remote TIM`,
+            title: several
+                ? $localize`:@@zipPushResultTitleUrl:Push: ${remoteUrl}:url:`
+                : $localize`:@@zipPushResultTitle:Push: remote TIM`,
             result,
             origin: remoteUrl,
             folder: remoteFolder,
@@ -681,11 +757,11 @@ export class ImportFolderComponent {
         const result = response.result;
         if (direction === "sync") {
             const sync = result as SyncResult;
-            this.transferResults = [pushed(sync.push), pulled(sync.pull)];
+            this.transferResults.push(pushed(sync.push), pulled(sync.pull));
         } else if (direction === "push") {
-            this.transferResults = [pushed(result as ImportResult)];
+            this.transferResults.push(pushed(result as ImportResult));
         } else {
-            this.transferResults = [pulled(result as ImportResult)];
+            this.transferResults.push(pulled(result as ImportResult));
         }
     }
 
