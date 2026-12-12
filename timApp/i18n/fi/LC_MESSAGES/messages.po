@@ -260,3 +260,9 @@ msgstr "ZIP on vanhempi ja sisältää lohkoja ilman tunnisteita; lisäyksiä ei
 
 msgid "ZIP is older; only new blocks were imported. Existing blocks were not modified or removed."
 msgstr "ZIP on vanhempi; vain uudet lohkot tuotiin. Olemassa olevia lohkoja ei muutettu eikä poistettu."
+
+msgid "Missing from the ZIP, but the ZIP was not exported from this document; not deleted."
+msgstr "Puuttuu ZIPistä, mutta ZIPiä ei ole viety tästä dokumentista; ei poistettu."
+
+msgid "Deleted in the ZIP but changed here after the export; not deleted."
+msgstr "Poistettu ZIPistä, mutta muutettu täällä viennin jälkeen; ei poistettu."

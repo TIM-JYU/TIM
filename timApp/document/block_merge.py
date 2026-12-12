@@ -149,6 +149,18 @@ def _block_content_key(block: Block) -> tuple[str, dict[str, str]]:
     return md, attrs
 
 
+def same_blocks(first: list[Block], second: list[Block]) -> bool:
+    """Return whether two block lists have the same IDs, content and order.
+
+    :param first: Block dictionaries.
+    :param second: Block dictionaries.
+    :return: True if the lists are equal by ID, Markdown and attributes.
+    """
+    return [(str(b.get("id")), _block_content_key(b)) for b in first] == [
+        (str(b.get("id")), _block_content_key(b)) for b in second
+    ]
+
+
 def _build_id_index_map(
     blocks: list[Block],
     allow_missing_id: bool = False,

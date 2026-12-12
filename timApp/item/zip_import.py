@@ -53,7 +53,11 @@ try:
 except ImportError:  # pragma: no cover
     from gettext import gettext as _
 
-from timApp.document.block_merge import build_merged_blocks, summarize_merge
+from timApp.document.block_merge import (
+    build_merged_blocks,
+    same_blocks,
+    summarize_merge,
+)
 from timApp.document.block_merge_warnings import MergeSides, missing_block_message
 from timApp.document.version_blocks import get_base_blocks, is_unchanged_since
 
@@ -195,6 +199,97 @@ def get_zip_base_blocks(
     ):
         return None
     return get_base_blocks(doc.id, exported_at) or None
+
+
+def _exported_from_here(meta: dict[str, Any]) -> tuple[int, datetime] | None:
+    """Return the document ID and export time if metadata names this TIM.
+
+    :param meta: Metadata item of a document from the ZIP.
+    :return: Tuple of (document ID, export time), or None.
+    """
+    doc_id, exported_at = meta.get("doc_id"), meta.get("exported_at")
+    if (
+        not isinstance(doc_id, int)
+        or not isinstance(exported_at, datetime)
+        or meta.get("origin") != get_tim_origin()
+    ):
+        return None
+    return doc_id, exported_at
+
+
+def deleted_here_unchanged_in_zip(meta: dict[str, Any], content: str) -> bool:
+    """Return whether a ZIP document is the unchanged export of a deleted document.
+
+    The caller has checked that no document is at the path. If the metadata
+    names a document of this TIM, and the ZIP content is the same as the
+    version that was exported, the document was deleted or moved here after
+    the export and the ZIP side did not change it.
+
+    :param meta: Metadata item of the document from the ZIP.
+    :param content: Document text in the ZIP.
+    :return: True if the document should not be created again.
+    """
+    exported = _exported_from_here(meta)
+    if exported is None:
+        return False
+    base = get_base_blocks(*exported)
+    incoming = cast(
+        list[dict[str, Any]], cast(object, DocumentParser(content).get_blocks())
+    )
+    return bool(base) and same_blocks(base, incoming)
+
+
+def delete_documents_deleted_in_zip(
+    root: Folder,
+    metadata: dict[str, dict[str, Any]],
+    in_zip: set[str],
+    user: User,
+    skipped: list[dict[str, str]],
+) -> list[str]:
+    """Move documents that the ZIP side deleted after exporting them to the trash.
+
+    The ZIP metadata lists the documents of the last export. A document that
+    is listed but has no file in the ZIP was deleted on the ZIP side. It is
+    moved to the trash only if it is the exported document of this TIM, has
+    not changed here since the export and the user owns it; otherwise it is
+    kept and reported in skipped.
+
+    :param root: Import destination folder.
+    :param metadata: ZIP metadata by relative path.
+    :param in_zip: Relative paths of the documents in the ZIP.
+    :param user: Importing user.
+    :param skipped: List to which kept documents are added.
+    :return: Relative paths of the deleted documents.
+    """
+    from timApp.item.manage import delete_document_to_trash
+
+    deleted: list[str] = []
+    for path, meta in sorted(metadata.items()):
+        if meta.get("type") != "document" or path in in_zip:
+            continue
+        doc = DocEntry.find_by_path(join_location(root.path, path))
+        if doc is None:
+            continue
+        exported = _exported_from_here(meta)
+        reason = None
+        if exported is None or exported[0] != doc.id:
+            reason = _(
+                "Missing from the ZIP, but the ZIP was not exported from this "
+                "document; not deleted."
+            )
+        elif not is_unchanged_since(doc.id, exported[1]):
+            reason = _(
+                "Deleted in the ZIP but changed here after the export; not deleted."
+            )
+        elif not user.has_ownership(doc):
+            reason = _("Missing owner access; not deleted.")
+        if reason is not None:
+            skipped.append({"path": path, "reason": reason, "url": doc.url_relative})
+            continue
+        delete_document_to_trash(doc)
+        db.session.commit()
+        deleted.append(path)
+    return deleted
 
 
 def zip_modified(info: zipfile.ZipInfo) -> datetime:
@@ -524,7 +619,7 @@ def import_zip(folder_id: int) -> Response:
     if source_name is not None and len(source_name) > MAX_SOURCE_NAME_LENGTH:
         raise RouteException("Invalid source_name option.")
     options = {}
-    for name in ("delete_missing", "force"):
+    for name in ("delete_missing", "force", "sync_deletions"):
         value = request.form.get(name, "false")
         if value not in ("true", "false"):
             raise RouteException(f"Invalid {name} option.")
@@ -536,6 +631,7 @@ def import_zip(folder_id: int) -> Response:
         options["force"],
         parse_base_time(request.form.get("base_time")),
         source_name,
+        options["sync_deletions"],
     )
 
 
@@ -714,6 +810,7 @@ def import_zip_stream(
     force: bool = False,
     base_time: datetime | None = None,
     source_name: str | None = None,
+    sync_deletions: bool = False,
 ) -> Response:
     """Import a seekable ZIP stream and return the result as a JSON response.
 
@@ -723,7 +820,13 @@ def import_zip_stream(
     """
     return json_response(
         import_zip_result(
-            folder_id, stream, delete_missing, force, base_time, source_name
+            folder_id,
+            stream,
+            delete_missing,
+            force,
+            base_time,
+            source_name,
+            sync_deletions,
         )
     )
 
@@ -735,6 +838,7 @@ def import_zip_result(
     force: bool = False,
     base_time: datetime | None = None,
     source_name: str | None = None,
+    sync_deletions: bool = False,
 ) -> dict[str, Any]:
     """Import a seekable ZIP stream using the current user's permissions.
 
@@ -757,6 +861,11 @@ def import_zip_result(
     :param source_name: Name of the folder the ZIP came from, such as
         tim.jyu.fi/users/me/folder. If given, marker texts name both folders
         instead of calling them TIM and the ZIP.
+    :param sync_deletions: Propagate document deletions with the per-document
+        Base of the ZIP metadata, as tim_sync asks: a document listed in the
+        metadata but missing from the ZIP is moved to the trash if unchanged
+        here since the export, and a document deleted here is not created
+        again if the ZIP has it unchanged (see not_recreated).
     :return: Import results and source owners, the earliest export time in
         the ZIP metadata as exported_at (or None), and the time when the
         import ended as imported_at, both as ISO 8601 text.
@@ -871,6 +980,15 @@ def import_zip_result(
         ):
             # The ZIP side has not changed the document since the last sync,
             # so it is missing here because it was deleted here.
+            not_recreated.append(path)
+            continue
+        if (
+            doc is None
+            and sync_deletions
+            and not force
+            and entry.content is not None
+            and deleted_here_unchanged_in_zip(metadata.get(path, {}), entry.content)
+        ):
             not_recreated.append(path)
             continue
         if doc is not None and not user.has_edit_access(doc):
@@ -1027,6 +1145,10 @@ def import_zip_result(
         keep = set(dirs) | {entry.path for entry in docs}
         deleted = _delete_items_missing_from_zip(
             root, keep, user, skipped, None if force else base_time
+        )
+    if sync_deletions and not force:
+        deleted += delete_documents_deleted_in_zip(
+            root, metadata, {entry.path for entry in docs}, user, skipped
         )
     owners = [
         {

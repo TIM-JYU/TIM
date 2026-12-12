@@ -551,6 +551,26 @@ def remove_local_only_files(root: Path, keep: set[str]) -> list[str]:
     return sorted(moved)
 
 
+def remove_local_files(root: Path, paths: set[str]) -> list[str]:
+    """Move the given local files under LOCAL_BACKUP_DIR.
+
+    :param root: Root directory of the local TIM folder.
+    :param paths: Relative file paths; missing files and paths outside root
+        are ignored.
+    :return: Relative paths of the moved files.
+    """
+    moved: list[str] = []
+    resolved_root = root.resolve()
+    for rel in sorted(paths):
+        path = (root / rel).resolve()
+        if resolved_root not in path.parents or not path.is_file():
+            continue
+        _back_up(root, rel, path.read_bytes())
+        path.unlink()
+        moved.append(rel)
+    return moved
+
+
 def extract_pull_zip(
     root: Path,
     zip_bytes: bytes,
@@ -685,6 +705,11 @@ def print_push_result(raw: bytes, config: dict[str, str] | None = None) -> None:
         print("Moved to the TIM trash (not in the local folder):")
         for path in deleted:
             print(f"  {path}")
+    not_recreated = _result_list(data, "not_recreated")
+    if not_recreated:
+        print("Not created again in TIM, because they were deleted there:")
+        for path in not_recreated:
+            print(f"  {path}")
     for label, key in (
         ("Skipped", "skipped"),
         ("Partial", "partial"),
@@ -737,9 +762,24 @@ def not_fully_pushed_paths(raw: bytes) -> tuple[set[str], set[str]]:
     return skipped, paths("partial") - skipped
 
 
+def deleted_in_tim_paths(raw: bytes) -> set[str]:
+    """Return the paths that a push did not create again because TIM deleted them.
+
+    :param raw: JSON response bytes from a push.
+    :return: Relative document paths.
+    """
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return set()
+    if not isinstance(data, dict):
+        return set()
+    return {p for p in _result_list(data, "not_recreated") if isinstance(p, str)}
+
+
 def do_push(
     root: Path, config: dict[str, str], key: str, pin: str, force: bool = False
-) -> tuple[set[str], set[str]]:
+) -> tuple[set[str], set[str], set[str]]:
     """Package and push the local folder to TIM.
 
     :param root: Root directory of the extracted TIM folder.
@@ -748,7 +788,12 @@ def do_push(
     :param pin: Key PIN.
     :param force: Make the TIM folder exactly like the local folder: no
         merging, and items missing locally are moved to the TIM trash.
-    :return: Tuple of (skipped paths, partially imported paths).
+        Without force, deletions are synchronized per document: a document
+        deleted locally is moved to the TIM trash if TIM has not changed it
+        since the last pull, and a document deleted in TIM is not created
+        again if its local file has not changed.
+    :return: Tuple of (skipped paths, partially imported paths, paths
+        deleted in TIM whose local files are unchanged).
     """
     archive = build_push_zip(root)
     fields = {
@@ -759,6 +804,8 @@ def do_push(
     }
     if force:
         fields["force"] = "true"
+    else:
+        fields["sync_deletions"] = "true"
     status, body = post_multipart(
         config["url"],
         "/api/zip-transfer/push",
@@ -770,7 +817,8 @@ def do_push(
             f"Push failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
         )
     print_push_result(body, config)
-    return not_fully_pushed_paths(body)
+    skipped, partial = not_fully_pushed_paths(body)
+    return skipped, partial, deleted_in_tim_paths(body)
 
 
 def do_pull(
@@ -781,6 +829,7 @@ def do_pull(
     protected: set[str] | None = None,
     backup: set[str] | None = None,
     force: bool = False,
+    deleted_in_tim: set[str] | None = None,
 ) -> None:
     """Pull the latest folder ZIP from TIM and extract it locally.
 
@@ -792,6 +841,8 @@ def do_pull(
     :param backup: Paths whose local files are backed up before updating.
     :param force: Make the local folder exactly like TIM. Differing and
         local-only files are moved under LOCAL_BACKUP_DIR.
+    :param deleted_in_tim: Paths that the push reported deleted in TIM; their
+        local files are moved under LOCAL_BACKUP_DIR if TIM still lacks them.
     """
     status, body = post_multipart(
         config["url"],
@@ -809,10 +860,12 @@ def do_pull(
         )
     updated, backed_up = extract_pull_zip(root, body, protected, backup, force)
     removed: list[str] = []
+    with zipfile.ZipFile(io.BytesIO(body), "r") as zf:
+        keep = {name.rstrip("/") for name in zf.namelist()}
     if force:
-        with zipfile.ZipFile(io.BytesIO(body), "r") as zf:
-            keep = {name.rstrip("/") for name in zf.namelist()}
         removed = remove_local_only_files(root, keep)
+    elif deleted_in_tim:
+        removed = remove_local_files(root, deleted_in_tim - keep)
     print(
         f"Pull completed: {len(updated)} "
         f"{'file' if len(updated) == 1 else 'files'} updated."
@@ -999,8 +1052,16 @@ def main() -> None:
         if not (args.push or args.force or several):
             target = dict(config, url=urls[0])
             key, pin = get_credentials(urls[0], config["username"], creds)
-            skipped, partial = do_push(root, target, key, pin)
-            do_pull(root, target, key, pin, skipped, partial)
+            skipped, partial, deleted_in_tim = do_push(root, target, key, pin)
+            do_pull(
+                root,
+                target,
+                key,
+                pin,
+                skipped,
+                partial,
+                deleted_in_tim=deleted_in_tim,
+            )
             return
 
         failed: list[str] = []

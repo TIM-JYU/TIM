@@ -1,6 +1,7 @@
 from datetime import timedelta
 from io import BytesIO
 import threading
+import zipfile
 from unittest.mock import patch
 
 from werkzeug.serving import make_server
@@ -740,3 +741,89 @@ class ZipPushTest(TimRouteTest):
         self.assertIn("[siirry lohkoon]", md)
         self.assertIn(f"alla on kohteen `localhost/{local}`", md)
         self.assertEqual(1, md.count("zip_conflict_type"))
+
+    def tim_sync_upload(self, folder_id, archive, drop=(), replace=None):
+        """Upload an exported ZIP as tim_sync pushes it after local edits.
+
+        :param drop: Files deleted locally; their metadata items stay.
+        :param replace: New contents of files edited locally.
+        """
+        replace = replace or {}
+        source = zipfile.ZipFile(BytesIO(archive))
+        out = BytesIO()
+        with zipfile.ZipFile(out, "w") as zf:
+            for info in source.infolist():
+                if info.filename in drop:
+                    continue
+                zf.writestr(info, replace.get(info.filename, source.read(info)))
+        return self.post(
+            f"/unzip/{folder_id}",
+            data={
+                "file": (BytesIO(out.getvalue()), "sync.zip"),
+                "sync_deletions": "true",
+            },
+        )
+
+    def test_tim_sync_deletes_documents_deleted_locally(self):
+        self.login_test1()
+        path = self.get_personal_item_path("sync-local-delete")
+        for name in ("keep", "gone", "changed"):
+            self.try_create_doc(f"{path}/{name}", initial_par=name)
+        folder_id = Folder.find_by_path(path).id
+        archive = self.json_post(f"/zip/{folder_id}", {"exclude": ""})
+        DocEntry.try_find_by_path(f"{path}/changed").document.add_paragraph(
+            "changed in TIM"
+        )
+
+        result = self.tim_sync_upload(folder_id, archive, drop=("gone", "changed"))
+
+        self.assertEqual(["gone"], result["deleted"])
+        self.assertEqual(["changed"], [item["path"] for item in result["skipped"]])
+        self.assertIsNone(DocEntry.find_by_path(f"{path}/gone"))
+        self.assertIsNotNone(DocEntry.find_by_path(f"{path}/changed"))
+        self.assertIsNotNone(DocEntry.find_by_path(f"{path}/keep"))
+
+    def test_zip_upload_without_sync_deletions_deletes_nothing(self):
+        self.login_test1()
+        path = self.get_personal_item_path("upload-no-delete")
+        self.try_create_doc(f"{path}/a", initial_par="a")
+        self.try_create_doc(f"{path}/b", initial_par="b")
+        folder_id = Folder.find_by_path(path).id
+        archive = zipfile.ZipFile(
+            BytesIO(self.json_post(f"/zip/{folder_id}", {"exclude": ""}))
+        )
+        out = BytesIO()
+        with zipfile.ZipFile(out, "w") as zf:
+            for info in archive.infolist():
+                if info.filename != "b":
+                    zf.writestr(info, archive.read(info))
+        result = self.post(
+            f"/unzip/{folder_id}", data={"file": (BytesIO(out.getvalue()), "x.zip")}
+        )
+        self.assertEqual([], result["deleted"])
+        self.assertIsNotNone(DocEntry.find_by_path(f"{path}/b"))
+
+    def test_tim_sync_does_not_recreate_documents_deleted_in_tim(self):
+        self.login_test1()
+        path = self.get_personal_item_path("sync-tim-delete")
+        for name in ("gone", "edited"):
+            self.try_create_doc(f"{path}/{name}", initial_par=name)
+        folder_id = Folder.find_by_path(path).id
+        archive = self.json_post(f"/zip/{folder_id}", {"exclude": ""})
+        for name in ("gone", "edited"):
+            self.json_delete(
+                f"/documents/{DocEntry.try_find_by_path(f'{path}/{name}').id}"
+            )
+        edited = zipfile.ZipFile(BytesIO(archive)).read("edited").decode()
+
+        result = self.tim_sync_upload(
+            folder_id,
+            archive,
+            replace={"edited": (edited + "\n#- \nedited locally\n").encode()},
+        )
+
+        self.assertEqual(["gone"], result["not_recreated"])
+        self.assertIsNone(DocEntry.find_by_path(f"{path}/gone"))
+        doc = DocEntry.find_by_path(f"{path}/edited")
+        assert doc is not None
+        self.assertIn("edited locally", doc.document.export_markdown())

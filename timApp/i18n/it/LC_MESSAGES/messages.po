@@ -258,3 +258,9 @@ msgstr ""
 
 msgid "ZIP is older; only new blocks were imported. Existing blocks were not modified or removed."
 msgstr ""
+
+msgid "Missing from the ZIP, but the ZIP was not exported from this document; not deleted."
+msgstr ""
+
+msgid "Deleted in the ZIP but changed here after the export; not deleted."
+msgstr ""

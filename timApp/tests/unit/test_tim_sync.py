@@ -316,6 +316,42 @@ class TimSyncTest(unittest.TestCase):
                 fields = post.call_args.args[2]
                 self.assertEqual(force, fields.get("force") == "true")
                 self.assertEqual(force, "force" in fields)
+                # Deletions follow the per-document Base only without force.
+                self.assertEqual(not force, fields.get("sync_deletions") == "true")
+
+    def test_do_push_returns_documents_deleted_in_tim(self):
+        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        body = json.dumps({"not_recreated": ["gone"], "skipped": []}).encode()
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(
+                tim_sync, "post_multipart", return_value=(200, body)
+            ), contextlib.redirect_stdout(io.StringIO()) as out:
+                _, _, deleted = tim_sync.do_push(Path(tmp), config, "k", "p")
+        self.assertEqual({"gone"}, deleted)
+        self.assertIn("Not created again in TIM", out.getvalue())
+
+    def test_pull_moves_files_deleted_in_tim_to_backup(self):
+        """Only the files the push reported, and only if TIM still lacks them."""
+        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("gone", "back", "other"):
+                (root / name).write_text(name, encoding="utf-8")
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr(".tim-metadata.json", '{"version": 1, "items": []}')
+                zf.writestr("back", "back")
+            with mock.patch.object(
+                tim_sync, "post_multipart", return_value=(200, buf.getvalue())
+            ), contextlib.redirect_stdout(io.StringIO()):
+                tim_sync.do_pull(
+                    root, config, "k", "p", deleted_in_tim={"gone", "back", "../x"}
+                )
+            self.assertFalse((root / "gone").exists())
+            backup = root / tim_sync.LOCAL_BACKUP_DIR / "gone"
+            self.assertEqual("gone", backup.read_text(encoding="utf-8"))
+            self.assertTrue((root / "back").exists())
+            self.assertTrue((root / "other").exists())
 
     def test_print_push_result_lists_deleted(self):
         output = self._push_output({"deleted": ["sub/", "old"]})
@@ -383,7 +419,9 @@ class TimSyncMainTest(unittest.TestCase):
             mock.patch("sys.argv", ["tim_sync.py", *args]),
             mock.patch.object(tim_sync, "read_metadata", return_value=metadata),
             mock.patch.object(tim_sync, "get_credentials", return_value=("k", "p")),
-            mock.patch.object(tim_sync, "do_push", return_value=(set(), set())) as push,
+            mock.patch.object(
+                tim_sync, "do_push", return_value=(set(), set(), set())
+            ) as push,
             mock.patch.object(tim_sync, "do_pull") as pull,
             mock.patch("builtins.input", return_value=answer) as ask,
             contextlib.redirect_stdout(out),
