@@ -121,6 +121,15 @@ class ParEditorMergeTest(TimRouteTest):
         self.assertIn("keep one of them", editor_text)
         self.assertIn("body by other", editor_text)
         self.assertIn("Title edited", editor_text)
+        # The editor version wins: it is the block, and the saved version is
+        # in the note after it.
+        self.assertLess(
+            editor_text.index("Title edited"), editor_text.index("zip_conflict")
+        )
+        self.assertLess(
+            editor_text.index("zip_conflict"), editor_text.index("body by other")
+        )
+        self.assertIn("It now has the version of your editor", editor_text)
 
     def test_area_changes_to_different_blocks_are_merged(self):
         self.login_test1()
