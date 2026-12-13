@@ -10,6 +10,7 @@ from re import Pattern
 from flask import current_app
 
 from timApp.auth.sessioninfo import get_current_user_object
+from timApp.document.version import Version
 from timApp.document.version_blocks import is_unchanged_since
 from timApp.folder.folder import Folder
 from timApp.item.item import Item
@@ -190,7 +191,11 @@ def zip_item_rights(item: Item, user: User) -> list[dict] | None:
 
 
 def zip_item_metadata(
-    item: Item, path: str, user: User, base_time: datetime | None = None
+    item: Item,
+    path: str,
+    user: User,
+    base_time: datetime | None = None,
+    version: Version | None = None,
 ) -> dict:
     """Build metadata dictionary for a ZIP item, including last_modified for docs.
 
@@ -198,6 +203,8 @@ def zip_item_metadata(
     :param path: Relative path of the item inside the ZIP archive.
     :param user: User performing the export.
     :param base_time: Time of the last sync with the importing side, if any.
+    :param version: Version of the document whose text was exported; read
+        before the text, so that it is never newer than the text.
     :return: Metadata dictionary stored in .tim-metadata.json.
     """
     meta: dict = {
@@ -209,10 +216,13 @@ def zip_item_metadata(
     if not isinstance(item, Folder):
         meta["last_modified"] = get_item_modified_utc(item).isoformat()
         # Identify the exported document version for a later 3-way merge:
-        # the version active at exported_at in document doc_id on origin is Base.
+        # version of document doc_id on origin is Base. Without version, as
+        # in older ZIPs, the version active at exported_at is Base.
         meta["doc_id"] = item.id
         meta["exported_at"] = get_current_time().isoformat()
         meta["origin"] = get_tim_origin()
+        if version is not None:
+            meta["version"] = list(version)
         if base_time is not None and is_unchanged_since(item.id, base_time):
             meta["unchanged_since_base"] = True
     return meta
@@ -254,11 +264,14 @@ def add_folder_to_zip(
         )
         if zip_path == ZIP_METADATA_NAME:
             raise RouteException(f"ZIP metadata name conflicts with {doc.path}")
+        version = doc.document.get_version()
         zf.writestr(
             zip_item_info(doc, zip_path),
             doc.document.export_markdown().encode("utf-8"),
         )
-        metadata_items.append(zip_item_metadata(doc, zip_path, user, base_time))
+        metadata_items.append(
+            zip_item_metadata(doc, zip_path, user, base_time, version)
+        )
 
     for subfolder in folder.get_all_folders():
         if exclude_re.search(subfolder.path):

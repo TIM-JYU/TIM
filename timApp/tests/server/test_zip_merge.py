@@ -110,6 +110,73 @@ class ZipMergeTest(TimRouteTest):
         self.assertEqual([p1.id, p2.id], [p.id for p in pars[:2]])
         self.assertNotIn(p3.id, [p.id for p in pars])
 
+    def test_base_is_the_exported_version_not_the_export_time(self):
+        """A change saved right after the export is not taken as reverted by the ZIP.
+
+        The metadata names the exported version. Even if the export time is
+        after the change, as when both happen within the same moment, Base
+        is the exported version.
+        """
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-merge-version")
+        doc = self.try_create_doc(f"{root_path}/doc")
+        p1 = doc.document.add_paragraph("one")
+        p2 = doc.document.add_paragraph("two")
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        root_id = root.id
+        exported_version = list(doc.document.get_version())
+
+        archive = self.json_post(f"/zip/{root_id}", {"exclude": ""})
+        assert isinstance(archive, bytes)
+        with zipfile.ZipFile(BytesIO(archive)) as zf:
+            metadata = json.loads(zf.read(ZIP_METADATA_NAME))
+        item = next(i for i in metadata["items"] if i["path"] == "doc")
+        self.assertEqual(exported_version, item["version"])
+
+        doc.document.modify_paragraph(p1.id, "one TIM")
+        # An export time after the TIM change would make that change Base.
+        item["exported_at"] = (get_current_time() + timedelta(minutes=1)).isoformat()
+        archive = replace_zip_entry(
+            archive, ZIP_METADATA_NAME, json.dumps(metadata, ensure_ascii=False)
+        )
+        zip_text = doc_zip_text([(p1.id, "one"), (p2.id, "two ZIP")])
+        result = self.post(
+            f"/unzip/{root_id}",
+            data={
+                "file": (
+                    BytesIO(replace_zip_entry(archive, "doc", zip_text)),
+                    "test.zip",
+                )
+            },
+        )
+        self.assertEqual([], result["marked"])
+        doc = DocEntry.try_find_by_path(f"{root_path}/doc")
+        self.assertEqual(
+            ["one TIM", "two ZIP"],
+            [p.get_markdown() for p in doc.document.get_paragraphs()],
+        )
+
+    def test_invalid_version_in_metadata_is_refused(self):
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-merge-bad-version")
+        doc = self.try_create_doc(f"{root_path}/doc")
+        doc.document.add_paragraph("one")
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        archive = self.json_post(f"/zip/{root.id}", {"exclude": ""})
+        assert isinstance(archive, bytes)
+        with zipfile.ZipFile(BytesIO(archive)) as zf:
+            metadata = json.loads(zf.read(ZIP_METADATA_NAME))
+        next(i for i in metadata["items"] if i["path"] == "doc")["version"] = "1.0"
+        archive = replace_zip_entry(archive, ZIP_METADATA_NAME, json.dumps(metadata))
+        self.post(
+            f"/unzip/{root.id}",
+            data={"file": (BytesIO(archive), "test.zip")},
+            expect_status=400,
+            expect_contains="Invalid ZIP metadata version.",
+        )
+
     def test_content_conflict_is_marked_once(self):
         """A block changed in TIM and in the ZIP keeps TIM's text and gets one marker."""
         self.login_test1()

@@ -59,7 +59,12 @@ from timApp.document.block_merge import (
     summarize_merge,
 )
 from timApp.document.block_merge_warnings import MergeSides, missing_block_message
-from timApp.document.version_blocks import get_base_blocks, is_unchanged_since
+from timApp.document.version import Version
+from timApp.document.version_blocks import (
+    get_base_blocks,
+    get_version_blocks,
+    is_unchanged_since,
+)
 
 
 ZIP_METADATA_NAME = ".tim-metadata.json"
@@ -162,6 +167,15 @@ def parse_zip_base_info(item: dict[str, Any]) -> None:
     origin = item.get("origin")
     if origin is not None and not isinstance(origin, str):
         raise RouteException("Invalid ZIP metadata origin.")
+    version = item.get("version")
+    if version is not None:
+        if not (
+            isinstance(version, list)
+            and len(version) == 2
+            and all(type(v) is int for v in version)
+        ):
+            raise RouteException("Invalid ZIP metadata version.")
+        item["version"] = (version[0], version[1])
     unchanged = item.get("unchanged_since_base")
     if unchanged is not None and not isinstance(unchanged, bool):
         raise RouteException("Invalid ZIP metadata unchanged_since_base.")
@@ -191,30 +205,58 @@ def get_zip_base_blocks(
     :param meta: Metadata item of the document from the ZIP.
     :return: Base block dictionaries, or None when no usable Base exists.
     """
-    exported_at = meta.get("exported_at")
-    if (
-        meta.get("doc_id") != doc.id
-        or not isinstance(exported_at, datetime)
-        or meta.get("origin") != get_tim_origin()
-    ):
+    exported = _exported_from_here(meta)
+    if exported is None or exported.doc_id != doc.id:
         return None
-    return get_base_blocks(doc.id, exported_at) or None
+    return exported.base_blocks() or None
 
 
-def _exported_from_here(meta: dict[str, Any]) -> tuple[int, datetime] | None:
-    """Return the document ID and export time if metadata names this TIM.
+@dataclass(frozen=True)
+class ExportedVersion:
+    """The version of a document of this TIM that a ZIP was exported from.
+
+    The version is exact; ZIPs from before it was saved have only the export
+    time, and then the version active at that time is used.
+    """
+
+    doc_id: int
+    version: Version | None
+    exported_at: datetime | None
+
+    def base_blocks(self) -> list[dict[str, Any]]:
+        """Return the blocks of the exported version, or [] if unknown."""
+        if self.version is not None:
+            return get_version_blocks(self.doc_id, self.version)
+        return get_base_blocks(self.doc_id, self.exported_at)
+
+    def unchanged_since(self) -> bool:
+        """Return whether the document has not changed since the export."""
+        if self.version is not None:
+            doc = Document(self.doc_id)
+            return doc.exists() and doc.get_version() == self.version
+        assert self.exported_at is not None
+        return is_unchanged_since(self.doc_id, self.exported_at)
+
+
+def _exported_from_here(meta: dict[str, Any]) -> ExportedVersion | None:
+    """Return the exported document version if metadata names this TIM.
 
     :param meta: Metadata item of a document from the ZIP.
-    :return: Tuple of (document ID, export time), or None.
+    :return: The exported version, or None.
     """
     doc_id, exported_at = meta.get("doc_id"), meta.get("exported_at")
+    version = meta.get("version")
+    if not isinstance(exported_at, datetime):
+        exported_at = None
+    if not isinstance(version, tuple):
+        version = None
     if (
         not isinstance(doc_id, int)
-        or not isinstance(exported_at, datetime)
+        or (exported_at is None and version is None)
         or meta.get("origin") != get_tim_origin()
     ):
         return None
-    return doc_id, exported_at
+    return ExportedVersion(doc_id, version, exported_at)
 
 
 def deleted_here_unchanged_in_zip(meta: dict[str, Any], content: str) -> bool:
@@ -232,7 +274,7 @@ def deleted_here_unchanged_in_zip(meta: dict[str, Any], content: str) -> bool:
     exported = _exported_from_here(meta)
     if exported is None:
         return False
-    base = get_base_blocks(*exported)
+    base = exported.base_blocks()
     incoming = cast(
         list[dict[str, Any]], cast(object, DocumentParser(content).get_blocks())
     )
@@ -272,12 +314,12 @@ def delete_documents_deleted_in_zip(
             continue
         exported = _exported_from_here(meta)
         reason = None
-        if exported is None or exported[0] != doc.id:
+        if exported is None or exported.doc_id != doc.id:
             reason = _(
                 "Missing from the ZIP, but the ZIP was not exported from this "
                 "document; not deleted."
             )
-        elif not is_unchanged_since(doc.id, exported[1]):
+        elif not exported.unchanged_since():
             reason = _(
                 "Deleted in the ZIP but changed here after the export; not deleted."
             )
