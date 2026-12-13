@@ -15,6 +15,10 @@ class OrderConflict(TypedDict):
     type: str
     id: str
     incoming_prev: str | None
+    # The blocks before it in TIM and in Base, of the blocks in both TIM and
+    # Incoming; None if it was first.
+    tim_prev: str | None
+    base_prev: str | None
 
 
 @dataclass
@@ -172,7 +176,7 @@ def merge_block_order(
     :param tim_ids: Kept block IDs in TIM order.
     :param incoming_ids: Kept block IDs in Incoming order.
     :return: Merged order, accepted placements and order conflicts. Each
-        conflict has "id" and "incoming_prev", the block before it in Incoming.
+        conflict has "id" and the blocks before it in Incoming, TIM and Base.
     """
     tim_set, inc_set = set(tim_ids), set(incoming_ids)
     common = [b for b in tim_ids if b in inc_set]
@@ -206,6 +210,12 @@ def merge_block_order(
             "type": "order",
             "id": common[k],
             "incoming_prev": _previous_common(common_inc, common[k], common_set),
+            "tim_prev": _previous_common(common, common[k], common_set),
+            "base_prev": (
+                _previous_common(base_ids, common[k], common_set)
+                if common[k] in base_ids
+                else None
+            ),
         }
         for k in sorted(conflict_idx)
     ]

@@ -177,6 +177,50 @@ class ZipMergeTest(TimRouteTest):
             expect_contains="Invalid ZIP metadata version.",
         )
 
+    def block_version(self, doc_id: int, par_id: str, marker, version: str) -> str:
+        """Return the text of a version that a conflict marker names by hash."""
+        par_hash = marker.get_attr(f"zip_conflict_{version}")
+        self.assertTrue(par_hash)
+        return self.get(
+            "/getBlock",
+            query_string={
+                "doc_id": doc_id,
+                "par_id": par_id,
+                "par_hash": par_hash,
+                "use_exported": "false",
+            },
+            json_key="text",
+        )
+
+    def test_deleted_on_one_side_marker_names_base(self):
+        """A block deleted in the ZIP but changed in TIM names its Base version."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-merge-deleted-base")
+        doc = self.try_create_doc(f"{root_path}/doc")
+        p1 = doc.document.add_paragraph("one")
+        p2 = doc.document.add_paragraph("two")
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        archive = self.json_post(f"/zip/{root.id}", {"exclude": ""})
+        assert isinstance(archive, bytes)
+        doc.document.modify_paragraph(p2.id, "two TIM")
+        zip_text = doc_zip_text([(p1.id, "one")])
+        result = self.post(
+            f"/unzip/{root.id}",
+            data={
+                "file": (
+                    BytesIO(replace_zip_entry(archive, "doc", zip_text)),
+                    "test.zip",
+                )
+            },
+        )
+        self.assertEqual(["doc"], result["marked"])
+        pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
+        marker = pars[2]
+        self.assertEqual("deleted_in_zip", marker.get_attr(CONFLICT_TYPE_ATTR))
+        self.assertEqual("two", self.block_version(doc.id, p2.id, marker, "base"))
+        self.assertEqual("two TIM", self.block_version(doc.id, p2.id, marker, "kept"))
+
     def test_content_conflict_is_marked_once(self):
         """A block changed in TIM and in the ZIP keeps TIM's text and gets one marker."""
         self.login_test1()
@@ -216,6 +260,9 @@ class ZipMergeTest(TimRouteTest):
         self.assertIn("one ZIP", pars[1].get_markdown())
         self.assertEqual(p2.id, pars[2].id)
         self.assertEqual(3, len(pars))
+        # Base and the kept version can be fetched from TIM's history.
+        self.assertEqual("one", self.block_version(doc.id, p1.id, pars[1], "base"))
+        self.assertEqual("one TIM", self.block_version(doc.id, p1.id, pars[1], "kept"))
 
         result = upload()
         self.assertEqual(["doc"], result["marked"])

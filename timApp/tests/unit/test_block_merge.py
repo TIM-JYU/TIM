@@ -14,6 +14,8 @@ from timApp.document.block_order_compare import merge_block_order
 from timApp.document.block_merge_warnings import (
     CONFLICT_AFTER_ATTR,
     CONFLICT_ATTR,
+    CONFLICT_BASE_AFTER_ATTR,
+    CONFLICT_HERE_AFTER_ATTR,
     CONFLICT_TYPE_ATTR,
     SNIPPET_LENGTH,
     build_order_conflict_block,
@@ -216,7 +218,16 @@ class TestMergeBlockOrder(unittest.TestCase):
         )
         self.assertEqual(["b", "a", "c", "d"], res.ordered_ids)
         self.assertEqual(
-            [{"type": "order", "id": "b", "incoming_prev": "d"}], res.conflicts
+            [
+                {
+                    "type": "order",
+                    "id": "b",
+                    "incoming_prev": "d",
+                    "tim_prev": None,
+                    "base_prev": "a",
+                }
+            ],
+            res.conflicts,
         )
 
     def test_opposite_moves_keep_other_zip_moves(self) -> None:
@@ -405,13 +416,27 @@ class TestBuildMergedBlocks(unittest.TestCase):
         )
 
         self.assertEqual(
-            [{"type": "order", "id": "b", "incoming_prev": "d"}],
+            [
+                {
+                    "type": "order",
+                    "id": "b",
+                    "incoming_prev": "d",
+                    "tim_prev": None,
+                    "base_prev": "a",
+                }
+            ],
             merge_result.order_conflicts,
         )
         self.assertEqual(1, len(warning_blocks))
         marker = warning_blocks[0]
         self.assertEqual(
-            {CONFLICT_ATTR: "b", CONFLICT_TYPE_ATTR: "order", CONFLICT_AFTER_ATTR: "d"},
+            {
+                CONFLICT_ATTR: "b",
+                CONFLICT_TYPE_ATTR: "order",
+                CONFLICT_AFTER_ATTR: "d",
+                CONFLICT_HERE_AFTER_ATTR: "",
+                CONFLICT_BASE_AFTER_ATTR: "a",
+            },
             marker["attrs"],
         )
         self.assertIn("(#d)", marker["md"])

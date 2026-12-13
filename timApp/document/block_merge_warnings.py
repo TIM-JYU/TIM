@@ -1,9 +1,16 @@
 """Red TODO marker blocks for conflicts found while merging ZIP content into TIM.
 
 A marker is a separate block placed right after the block it concerns. It
-has the attributes zip_conflict=<block id> and zip_conflict_type=<type>;
-order markers also have zip_conflict_after=<id of the block before it in the
-ZIP>. The merged blocks themselves are never modified.
+has the attributes zip_conflict=<block id> and zip_conflict_type=<type>.
+
+So that a conflict can be resolved later with all versions at hand, content
+markers also have the hashes of the versions in TIM's paragraph history:
+zip_conflict_base=<Base version> when there was one, and
+zip_conflict_kept=<version placed in the document by the merge>. The other
+version of a block changed on both sides is in the marker text. Order
+markers have zip_conflict_after, zip_conflict_here_after and
+zip_conflict_base_after: the block before it in the ZIP, in TIM and in Base
+("" if it was first). The merged blocks themselves are never modified.
 """
 
 from __future__ import annotations
@@ -28,6 +35,10 @@ SNIPPET_LENGTH = 60
 CONFLICT_ATTR = "zip_conflict"
 CONFLICT_TYPE_ATTR = "zip_conflict_type"
 CONFLICT_AFTER_ATTR = "zip_conflict_after"
+CONFLICT_HERE_AFTER_ATTR = "zip_conflict_here_after"
+CONFLICT_BASE_AFTER_ATTR = "zip_conflict_base_after"
+CONFLICT_BASE_ATTR = "zip_conflict_base"
+CONFLICT_KEPT_ATTR = "zip_conflict_kept"
 
 
 @dataclass(frozen=True)
@@ -232,14 +243,17 @@ def build_content_conflict_block(
     incoming: dict[str, Any] | None = None,
     block: dict[str, Any] | None = None,
     sides: MergeSides = MergeSides(),
+    base: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build a red TODO block that is placed after a block with a content conflict.
 
     :param conflict_type: One of CONTENT_CONFLICT_TYPES.
     :param block_id: ID of the block the conflict concerns.
     :param incoming: Incoming block whose Markdown and attributes are shown, if any.
-    :param block: The block kept in TIM, used for its description.
+    :param block: The block placed in the document, used for its description
+        and hash.
     :param sides: Names of the sides.
+    :param base: The Base version of the block, for its hash.
     :return: Block dictionary with a new ID and conflict marker attributes.
     """
     message = content_conflict_message(
@@ -249,7 +263,12 @@ def build_content_conflict_block(
     if incoming is not None:
         source = DocumentWriter([incoming], export_ids=False).get_text()  # type: ignore[no-untyped-call]
         md += "\n\n" + _fence(source.strip("\n"))
-    return _marker(block_id, conflict_type, md)
+    versions = {
+        attr: str(version["t"])
+        for attr, version in ((CONFLICT_BASE_ATTR, base), (CONFLICT_KEPT_ATTR, block))
+        if version is not None and version.get("t")
+    }
+    return _marker(block_id, conflict_type, md, **versions)
 
 
 def build_order_conflict_block(
@@ -258,6 +277,8 @@ def build_order_conflict_block(
     prev_block: dict[str, Any] | None = None,
     block: dict[str, Any] | None = None,
     sides: MergeSides = MergeSides(),
+    here_prev: str | None = None,
+    base_prev: str | None = None,
 ) -> dict[str, Any]:
     """Build a red TODO block that is placed after a block with an order conflict.
 
@@ -270,6 +291,8 @@ def build_order_conflict_block(
     :param prev_block: The block with ID incoming_prev, used for its description.
     :param block: The moved block, used for its description.
     :param sides: Names of the sides.
+    :param here_prev: ID of the block before it in TIM, or None if first.
+    :param base_prev: ID of the block before it in Base, or None if first.
     :return: Block dictionary with a new ID and conflict marker attributes.
     """
     if incoming_prev:
@@ -291,7 +314,16 @@ def build_order_conflict_block(
         position=position,
     )
     md = f"[{message}]{{.red}}"
-    return _marker(block_id, "order", md, **{CONFLICT_AFTER_ATTR: incoming_prev or ""})
+    return _marker(
+        block_id,
+        "order",
+        md,
+        **{
+            CONFLICT_AFTER_ATTR: incoming_prev or "",
+            CONFLICT_HERE_AFTER_ATTR: here_prev or "",
+            CONFLICT_BASE_AFTER_ATTR: base_prev or "",
+        },
+    )
 
 
 def content_conflict_type(entry: dict[str, Any]) -> str | None:
@@ -334,9 +366,10 @@ def build_content_conflict_blocks(
         incoming = (
             incoming_by_id.get(block_id) if conflict_type == "both_changed" else None
         )
+        base = (entry.get("blocks") or {}).get("base")
         markers.append(
             build_content_conflict_block(
-                conflict_type, block_id, incoming, entry.get("block"), sides
+                conflict_type, block_id, incoming, entry.get("block"), sides, base
             )
         )
     return markers
@@ -366,6 +399,8 @@ def build_order_conflict_blocks(
                 blocks_by_id.get(prev) if prev else None,
                 blocks_by_id.get(c["id"]),
                 sides,
+                c.get("tim_prev"),
+                c.get("base_prev"),
             )
         )
     return markers

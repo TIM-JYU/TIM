@@ -503,6 +503,8 @@ def merge_blocks(
             "triple": triple,
             "action": result.reason,
             "block": result.block,
+            # Base, TIM and Incoming versions, for conflict markers.
+            "blocks": ctx.blocks,
             "delete_from_tim": result.delete_from_tim,
             "conflict": result.conflict,
         }

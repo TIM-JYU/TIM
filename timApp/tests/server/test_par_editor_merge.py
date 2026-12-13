@@ -116,6 +116,8 @@ class ParEditorMergeTest(TimRouteTest):
         self.assertTrue(result["conflicts"])
         editor_text = result["editor_text"]
         self.assertIn('zip_conflict_type="both_changed"', editor_text)
+        self.assertIn("zip_conflict_base=", editor_text)
+        self.assertIn("zip_conflict_kept=", editor_text)
         self.assertIn("the saved document", editor_text)
         self.assertIn("your editor", editor_text)
         self.assertIn("keep one of them", editor_text)
