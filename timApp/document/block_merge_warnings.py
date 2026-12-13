@@ -261,7 +261,8 @@ def build_content_conflict_block(
     )
     md = f"[{message}]{{.red}}"
     if incoming is not None:
-        source = DocumentWriter([incoming], export_ids=False).get_text()  # type: ignore[no-untyped-call]
+        # With its ID, so that keeping this version keeps the block ID.
+        source = DocumentWriter([incoming]).get_text()  # type: ignore[no-untyped-call]
         md += "\n\n" + _fence(source.strip("\n"))
     versions = {
         attr: str(version["t"])

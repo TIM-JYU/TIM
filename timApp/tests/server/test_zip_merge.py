@@ -258,6 +258,8 @@ class ZipMergeTest(TimRouteTest):
         self.assertEqual(p1.id, pars[1].get_attr(CONFLICT_ATTR))
         self.assertEqual("both_changed", pars[1].get_attr(CONFLICT_TYPE_ATTR))
         self.assertIn("one ZIP", pars[1].get_markdown())
+        # The other version keeps the block ID, if someone keeps it.
+        self.assertIn(f'#- {{id="{p1.id}"}}\none ZIP', pars[1].get_markdown())
         self.assertEqual(p2.id, pars[2].id)
         self.assertEqual(3, len(pars))
         # Base and the kept version can be fetched from TIM's history.
@@ -269,6 +271,33 @@ class ZipMergeTest(TimRouteTest):
         self.assertEqual(["doc"], result["unchanged_documents"])
         pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
         self.assertEqual(3, len(pars))
+
+    def test_changes_on_different_lines_are_merged(self):
+        """A block changed in TIM and in the ZIP on different lines is merged."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-merge-lines")
+        doc = self.try_create_doc(f"{root_path}/doc")
+        p1 = doc.document.add_paragraph("- 1\n- a\n- 2", attrs={"note": "x"})
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        archive = self.json_post(f"/zip/{root.id}", {"exclude": ""})
+        assert isinstance(archive, bytes)
+
+        doc.document.modify_paragraph(p1.id, "- 1\n- a\n- b\n- 2", {"note": "x"})
+        zip_text = DocumentWriter(
+            [{"id": p1.id, "md": "- 1 ZIP\n- a\n- 2", "attrs": {"note": "y"}}]
+        ).get_text()
+        changed = replace_zip_entry(archive, "doc", zip_text)
+        result = self.post(
+            f"/unzip/{root.id}",
+            data={"file": (BytesIO(changed), "test.zip")},
+        )
+        self.assertEqual([], result["marked"])
+        pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
+        self.assertEqual(1, len(pars))
+        self.assertEqual(p1.id, pars[0].id)
+        self.assertEqual("- 1 ZIP\n- a\n- b\n- 2", pars[0].get_markdown())
+        self.assertEqual("y", pars[0].get_attr("note"))
 
     def test_block_order_merge(self):
         """Apply a move made only in the ZIP and mark a block moved on both sides."""

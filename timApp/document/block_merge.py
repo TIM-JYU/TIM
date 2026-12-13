@@ -14,6 +14,7 @@ from timApp.document.block_merge_warnings import (
     build_order_conflict_blocks,
     insert_conflict_markers,
 )
+from timApp.document.line_merge import merge3_attrs, merge3_text
 
 Block: TypeAlias = dict[str, Any]
 BlockIndexMap: TypeAlias = dict[str, int]
@@ -317,8 +318,12 @@ def _handle_delete(ctx: MergeContext) -> MergeResult:
 def _handle_both_changed(ctx: MergeContext) -> MergeResult:
     """Resolve blocks changed from Base on both TIM and Incoming sides.
 
+    Changes on different lines and in different attributes are merged; only
+    overlapping changes are a conflict.
+
     :param ctx: Merge context for the current block.
-    :return: MergeResult keeping identical changes or flagging a conflict.
+    :return: MergeResult keeping identical changes, merging changes that do
+        not overlap or flagging a conflict.
     """
     tim_block = ctx.blocks["tim"]
     incoming_block = ctx.blocks["incoming"]
@@ -328,7 +333,37 @@ def _handle_both_changed(ctx: MergeContext) -> MergeResult:
         and _block_content_key(tim_block) == _block_content_key(incoming_block)
     ):
         return MergeResult(block=tim_block, conflict=False, reason="identical_change")
+    merged = _merge_block_lines(ctx.blocks["base"], tim_block, incoming_block)
+    if merged is not None:
+        return MergeResult(block=merged, conflict=False, reason="merge_lines")
     return MergeResult(block=tim_block, conflict=True, reason="conflict_both_changed")
+
+
+def _merge_block_lines(
+    base: Block | None, tim: Block | None, incoming: Block | None
+) -> Block | None:
+    """Merge a block changed on both sides line by line, if possible.
+
+    :param base: Base version of the block.
+    :param tim: TIM version of the block.
+    :param incoming: Incoming version of the block.
+    :return: TIM block with the merged text and attributes, or None if
+        there is no Base or the changes overlap.
+    """
+    if base is None or tim is None or incoming is None:
+        return None
+    attrs = merge3_attrs(
+        *(b.get("attrs") or {} for b in (base, tim, incoming)),
+    )
+    if attrs is None:
+        return None
+    md = merge3_text(*(str(b.get("md") or "") for b in (base, tim, incoming)))
+    if md is None:
+        return None
+    merged = {k: v for k, v in tim.items() if k != "t"}
+    merged["md"] = md
+    merged["attrs"] = attrs
+    return merged
 
 
 def _handle_conflict(ctx: MergeContext) -> MergeResult:
@@ -598,7 +633,9 @@ def summarize_merge(merge_result: BlockMergeResult) -> dict[str, int]:
     ]
     return {
         "changed": sum(
-            1 for a, t in actions if a == "apply_incoming" and t == (1, 1, 2)
+            1
+            for a, t in actions
+            if (a == "apply_incoming" and t == (1, 1, 2)) or a == "merge_lines"
         ),
         "added": sum(1 for a, t in actions if a == "apply_incoming" and t == (0, 0, 2)),
         "deleted": sum(1 for a, _ in actions if a == "delete_from_tim"),

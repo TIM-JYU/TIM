@@ -585,7 +585,8 @@ class TestContentConflictBlocks(unittest.TestCase):
         self.assertIn("{.red}", marker["md"])
         self.assertIn("A ZIP", marker["md"])
         self.assertIn(".x", marker["md"])
-        self.assertNotIn('id="a"', marker["md"])
+        # With the ID, so that keeping the ZIP version keeps the block ID.
+        self.assertIn('id="a"', marker["md"])
         self.assertIn("````\n", marker["md"])  # fence longer than the inner ```
         self.assertEqual([marker], warning_blocks)
 
