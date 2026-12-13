@@ -652,10 +652,12 @@ export class PermCtrl implements IController {
         }
         if (data.saved === false && data.editor_text !== undefined) {
             // The saved text becomes the base of the next save, and the
-            // editor gets the merged text with conflict notes.
+            // editor gets the merged text, with notes on any conflicts.
             this.fulltext = data.editor_text.trim();
             await showMessageDialog(
-                $localize`:@@manageMergedConflicts:The document was changed by someone else after you opened it, partly in the same blocks. Nothing was saved yet: the editor now has both changes, and the conflicts have red notes. Resolve them, delete the notes and save again.`
+                data.conflicts
+                    ? $localize`:@@manageMergedConflicts:The document was changed by someone else after you opened it, partly in the same blocks. Nothing was saved yet: the editor now has both changes, and the conflicts have red notes. Resolve them, delete the notes and save again.`
+                    : $localize`:@@manageMergedReview:The document was changed by someone else after you opened it. Nothing was saved yet: the editor now has your changes merged with theirs. Check the text and save again.`
             );
             return;
         }

@@ -162,6 +162,21 @@ def same_blocks(first: list[Block], second: list[Block]) -> bool:
     ]
 
 
+def same_contents(first: list[Block], second: list[Block]) -> bool:
+    """Return whether two block lists have the same content, ignoring IDs.
+
+    New blocks of an editor text get their IDs only when merged, so IDs
+    must not count when a merge is compared with the editor text.
+
+    :param first: Block dictionaries.
+    :param second: Block dictionaries.
+    :return: True if the lists are equal by Markdown and attributes.
+    """
+    return [_block_content_key(b) for b in first] == [
+        _block_content_key(b) for b in second
+    ]
+
+
 def _build_id_index_map(
     blocks: list[Block],
     allow_missing_id: bool = False,

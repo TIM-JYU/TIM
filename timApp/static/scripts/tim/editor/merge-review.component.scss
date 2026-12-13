@@ -1,0 +1,69 @@
+.merge-review-message {
+    margin: 0.5em;
+}
+
+.merge-review-legend {
+    margin: 0 0.5em 0.5em;
+
+    span {
+        padding: 0 0.3em;
+        margin-right: 1em;
+    }
+}
+
+.merge-review-diff {
+    margin: 0;
+    max-height: 60vh;
+    white-space: pre-wrap;
+    word-break: break-word;
+    // The theme's colors instead of Bootstrap's fixed colors of pre.
+    background: inherit;
+    color: inherit;
+
+    // A long line wraps within its text column, not under the sign.
+    > div {
+        display: flex;
+    }
+
+    .merge-review-text {
+        flex: 1;
+        min-width: 0;
+    }
+
+    // A column of its own, so that "-" is not read as a Markdown list.
+    .merge-review-sign {
+        flex: none;
+        width: 1.5em;
+        margin-right: 0.5em;
+        border-right: 1px solid currentColor;
+        opacity: 0.6;
+        user-select: none;
+    }
+}
+
+// The diff and its legend.
+.merge-review-diff,
+.merge-review-legend {
+    // The colors come from variables.scss as CSS properties, so that
+    // themes can change them.
+    .del,
+    .ins {
+        color: var(--merge-diff-changed-color);
+    }
+
+    .del {
+        background: var(--merge-diff-del-bg);
+
+        .changed {
+            background: var(--merge-diff-del-changed-bg);
+        }
+    }
+
+    .ins {
+        background: var(--merge-diff-ins-bg);
+
+        .changed {
+            background: var(--merge-diff-ins-changed-bg);
+        }
+    }
+}

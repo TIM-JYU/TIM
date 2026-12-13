@@ -25,6 +25,33 @@ class ManageMergeTest(TimRouteTest):
         text, version = self.load(d)
         self.save(d, text.replace(old, new), text, version)
 
+    def review_and_save(
+        self, d: DocInfo, text: str, original: str, version: dict
+    ) -> dict:
+        """Save, check that the merge is returned for review, and save it."""
+        saved_before = self.load(d)[0]
+        result = self.save(d, text, original, version)
+        self.assertTrue(result["merged"])
+        self.assertFalse(result["conflicts"])
+        self.assertFalse(result["saved"])
+        self.assertEqual(saved_before, self.load(d)[0])
+        self.assertEqual(saved_before, result["fulltext"])
+        result = self.save(
+            d, result["editor_text"], result["fulltext"], result["versions"][0]
+        )
+        self.assertTrue(result["saved"])
+        self.assertFalse(result["merged"])
+        return result
+
+    def test_same_change_by_both_is_saved_without_review(self):
+        self.login_test1()
+        d = self.create_doc(initial_par=["first", "second"])
+        text, version = self.load(d)
+        self.edit_elsewhere(d, "first", "first edited")
+        result = self.save(d, text.replace("first", "first edited"), text, version)
+        self.assertTrue(result["merged"])
+        self.assertTrue(result["saved"])
+
     def test_unchanged_document_is_not_merged(self):
         self.login_test1()
         d = self.create_doc(initial_par=["first", "second"])
@@ -38,9 +65,9 @@ class ManageMergeTest(TimRouteTest):
         d = self.create_doc(initial_par=["first", "second"])
         text, version = self.load(d)
         self.edit_elsewhere(d, "second", "second by other")
-        result = self.save(d, text.replace("first", "first edited"), text, version)
-        self.assertTrue(result["merged"])
-        self.assertFalse(result["conflicts"])
+        result = self.review_and_save(
+            d, text.replace("first", "first edited"), text, version
+        )
         self.assertIn("first edited", result["fulltext"])
         self.assertIn("second by other", result["fulltext"])
         self.assertNotIn("zip_conflict", result["fulltext"])
@@ -90,9 +117,9 @@ class ManageMergeTest(TimRouteTest):
         text, version = self.load(d)
         other_text, other_version = self.load(d)
         self.save(d, other_text + "\n#-\nadded by other\n", other_text, other_version)
-        result = self.save(d, text.replace("second", "second edited"), text, version)
-        self.assertTrue(result["merged"])
-        self.assertFalse(result["conflicts"])
+        result = self.review_and_save(
+            d, text.replace("second", "second edited"), text, version
+        )
         self.assertIn("added by other", result["fulltext"])
         self.assertIn("second edited", result["fulltext"])
 

@@ -12362,6 +12362,46 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
           <context context-type="linenumber">724,723</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="parEditorMergedReview" datatype="html">
+        <source>Someone else changed these blocks after you opened the editor. Nothing was saved yet: the editor now has your changes merged with theirs, and the difference shows what they changed. Check the text and save again.</source>
+        <target state="translated">Joku muu muutti näitä lohkoja sen jälkeen, kun avasit editorin. Mitään ei vielä tallennettu: editorissa on nyt sinun ja hänen muutoksensa yhdistettyinä, ja erotus näyttää, mitä hän muutti. Tarkista teksti ja tallenna uudelleen.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/editing.ts</context>
+          <context context-type="linenumber">670,669</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="parEditorMergeDiffCaption" datatype="html">
+        <source>Changes saved by others meanwhile</source>
+        <target state="translated">Muiden välillä tallentamat muutokset</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/pareditor.ts</context>
+          <context context-type="linenumber">293</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="manageMergedReview" datatype="html">
+        <source>The document was changed by someone else after you opened it. Nothing was saved yet: the editor now has your changes merged with theirs. Check the text and save again.</source>
+        <target state="translated">Joku muu muutti dokumenttia sen jälkeen, kun avasit sen. Mitään ei vielä tallennettu: editorissa on nyt sinun ja hänen muutoksensa yhdistettyinä. Tarkista teksti ja tallenna uudelleen.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/item/manageCtrl.ts</context>
+          <context context-type="linenumber">660,657</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewYours" datatype="html">
+        <source>- your view</source>
+        <target state="translated">- sinun näkymäsi</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">36</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewSaved" datatype="html">
+        <source>+ saved from others&apos; changes</source>
+        <target state="translated">+ tallentuu muiden muutoksista</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">37</context>
+        </context-group>
+      </trans-unit>
     </body>
   </file>
 </xliff>

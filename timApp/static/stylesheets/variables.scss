@@ -12,6 +12,15 @@ $button-toggle-color: black !default;
 $answer-color: blue !default;
 $editline-bg-color: $basic-color !default;
 $warning-bg-color: #ffdddd !default;
+// Removed and added lines, and their changed characters, in the diff that
+// the block editor shows when a save is merged with changes saved meanwhile.
+// Orange and blue, not red and green, which are hard to tell apart for many
+// and suggest wrong and right.
+$merge-diff-del-bg: #fff0e0 !default;
+$merge-diff-ins-bg: #e8f1ff !default;
+$merge-diff-del-changed-bg: #ffc980 !default;
+$merge-diff-ins-changed-bg: #a6c8ff !default;
+$merge-diff-changed-color: black !default;
 $areacollapse-color: $basic-color !default;
 $tab-bg-color: $basic-color !default;
 $csrundiv-color: $basic-color !default;

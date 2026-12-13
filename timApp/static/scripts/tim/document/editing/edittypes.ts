@@ -26,10 +26,14 @@ export interface IParNotSavedResponse {
     saved: false;
     // The merge marked conflicts; editor_text has them for the user to resolve.
     conflicts?: boolean;
+    // The merge had no conflicts; editor_text has it for the user to review.
+    merged?: boolean;
     // Descriptions of blocks that others added to the edited area and that
     // the save would delete; the user must confirm.
     confirm_delete?: string[];
     editor_text?: string | null;
+    // editor_text without its conflict notes, for showing what others changed.
+    review_text?: string;
     // Current document version, the base of the next save.
     version: [number, number];
 }
@@ -48,8 +52,9 @@ export interface IManageResponse {
     // the document, and whether the merge marked conflicts.
     merged?: boolean;
     conflicts?: boolean;
-    // False when conflicts kept the save from being done: then fulltext is
-    // the saved document and editor_text the merged text to resolve.
+    // False when a merge was not saved, so that the user resolves its
+    // conflicts or reviews it: then fulltext is the saved document and
+    // editor_text the merged text.
     saved?: boolean;
     editor_text?: string;
 }

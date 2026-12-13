@@ -194,9 +194,30 @@
                     beside the editor </label>
             </div>
             <div class="diff border">
+                <!-- TODO: semantic-diff compiles the diff with AngularJS, so {{ }}
+                     in the texts is evaluated; add skipAngularCompilingOnDiff: true. -->
                 <pre semantic-diff left-obj="$ctrl.trdiff.old" right-obj="$ctrl.trdiff.new" options="{ interLineDiff: true, ignoreTrailingNewLines: true }"></pre>
                 <a href="{{ $ctrl.getSourceDocumentLink() }}"><i class="glyphicon glyphicon-link"></i></a>
             </div>
+        </div>
+    </div>
+</div>
+<div ng-if="$ctrl.mergeReview"
+     class="halfsize"
+     tim-draggable-fixed
+     detachable="true"
+     can-minimize="true"
+     force-maximized="true"
+     caption="{{$ctrl.mergeDiffCaption}}"
+     save="{{$ctrl.getOptions().localSaveTag}}MergeReview"
+     id="mergereview">
+    <div class="draggable-content">
+        <!-- The theme's background, as in the previews. -->
+        <div class="border background">
+            <tim-merge-review [message]="$ctrl.mergeReview.message"
+                              [saved]="$ctrl.mergeReview.saved"
+                              [merged]="$ctrl.mergeReview.merged">
+            </tim-merge-review>
         </div>
     </div>
 </div>

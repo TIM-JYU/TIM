@@ -55,12 +55,16 @@ class MergeSides:
         None; default "TIM".
     :param there_text: Plain text name of the incoming side when there is
         None, such as "your editor"; default "the ZIP".
+    :param hidden_id: ID of a block that the incoming side does not show,
+        such as the block of a one-block editor; notes leave it out of the
+        incoming version of that block.
     """
 
     here: str | None = None
     there: str | None = None
     here_text: str | None = None
     there_text: str | None = None
+    hidden_id: str | None = None
 
     def here_name(self) -> str:
         """Return the Markdown name of the importing side."""
@@ -262,6 +266,8 @@ def build_content_conflict_block(
     md = f"[{message}]{{.red}}"
     if incoming is not None:
         # With its ID, so that keeping this version keeps the block ID.
+        if sides.hidden_id is not None and incoming.get("id") == sides.hidden_id:
+            incoming = {k: v for k, v in incoming.items() if k != "id"}
         source = DocumentWriter([incoming]).get_text()  # type: ignore[no-untyped-call]
         md += "\n\n" + _fence(source.strip("\n"))
     versions = {

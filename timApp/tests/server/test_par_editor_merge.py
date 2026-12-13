@@ -75,6 +75,38 @@ class ParEditorMergeTest(TimRouteTest):
         d.document.clear_mem_cache()
         return [(p.get_id(), p.get_markdown()) for p in d.document.get_paragraphs()]
 
+    def review_and_save(
+        self,
+        d: DocInfo,
+        result: dict,
+        par_id: str | None,
+        area: list[str] | None = None,
+        opened_version: list | None = None,
+    ) -> None:
+        """Check that a merge is returned for review, and save it as such."""
+        before = self.doc_text(d)
+        self.assertFalse(result["saved"])
+        self.assertTrue(result["merged"])
+        self.assertNotIn("conflicts", result)
+        self.assertNotIn("zip_conflict", result["editor_text"])
+        self.assertEqual(before, self.doc_text(d))
+        if area is None:
+            assert par_id is not None
+            saved = self.save_block(
+                d, par_id, result["editor_text"], {"version": result["version"]}
+            )
+        else:
+            saved = self.save_area(
+                d,
+                area[0],
+                area[-1],
+                result["editor_text"],
+                result["version"],
+                opened_version or result["version"],
+            )
+        self.assertNotIn("saved", saved)
+        self.assertNotIn("merged", saved)
+
     def test_change_elsewhere_does_not_affect_the_save(self):
         self.login_test1()
         d, ids = self.make_doc()
@@ -117,9 +149,29 @@ class ParEditorMergeTest(TimRouteTest):
         opened = self.open_block(d, par_id)
         self.edit_whole_doc(d, "body", "body by other")
         result = self.save_block(d, par_id, "# Title edited\n\nbody", opened)
-        self.assertTrue(result["merged"])
+        # The editor of one block does not show its ID.
+        self.assertEqual("# Title edited\n\nbody by other", result["editor_text"])
+        self.review_and_save(d, result, par_id)
         pars = self.doc_text_pars(d)
         self.assertEqual([(par_id, "# Title edited\n\nbody by other")], pars)
+
+    def test_block_with_two_headings_stays_one_block(self):
+        """The merge is returned in the form the editor opened it in."""
+        self.login_test1()
+        d = self.create_doc(initial_par="## One\n\n#### Two\n\nbody\n\nend")
+        pars = d.document.get_paragraphs()
+        self.assertEqual(1, len(pars))
+        par_id = pars[0].get_id()
+        opened = self.open_block(d, par_id)
+        self.assertNotIn("atom", opened["text"])
+        self.edit_whole_doc(d, "body", "body by other")
+        result = self.save_block(
+            d, par_id, opened["text"].replace("end", "end edited"), opened
+        )
+        text = "## One\n\n#### Two\n\nbody by other\n\nend edited"
+        self.assertEqual(text, result["editor_text"])
+        self.review_and_save(d, result, par_id)
+        self.assertEqual([(par_id, text)], self.doc_text_pars(d))
 
     def test_same_line_conflict_note_names_the_versions(self):
         self.login_test1()
@@ -130,6 +182,9 @@ class ParEditorMergeTest(TimRouteTest):
         result = self.save_block(d, par_id, "# Title\n\nbody edited", opened)
         self.assertTrue(result["conflicts"])
         editor_text = result["editor_text"]
+        self.assertTrue(editor_text.startswith("# Title\n\nbody by other\n"))
+        # What others changed is shown without the notes.
+        self.assertEqual("# Title\n\nbody by other", result["review_text"])
         self.assertIn('zip_conflict_type="both_changed"', editor_text)
         self.assertIn("zip_conflict_base=", editor_text)
         self.assertIn("zip_conflict_kept=", editor_text)
@@ -138,8 +193,9 @@ class ParEditorMergeTest(TimRouteTest):
         self.assertIn("keep one of them", editor_text)
         self.assertIn("body by other", editor_text)
         self.assertIn("body edited", editor_text)
-        # The heading of the other version keeps the block ID.
-        self.assertIn(f'# Title {{id="{par_id}"}}\n\nbody edited', editor_text)
+        # The editor of one block does not show its ID, not even in notes.
+        self.assertIn("```\n# Title\n\nbody edited\n```", editor_text)
+        self.assertNotIn(f'id="{par_id}"', editor_text)
 
     def test_area_changes_to_different_blocks_are_merged(self):
         self.login_test1()
@@ -154,7 +210,7 @@ class ParEditorMergeTest(TimRouteTest):
             opened["version"],
             opened["version"],
         )
-        self.assertTrue(result["merged"])
+        self.review_and_save(d, result, None, ids, opened["version"])
         text = self.doc_text(d)
         self.assertIn("first edited", text)
         self.assertIn("third by other", text)
@@ -165,7 +221,7 @@ class ParEditorMergeTest(TimRouteTest):
         d, ids = self.make_doc()
         opened = self.open_area(d, ids[0], ids[2])
         self.edit_whole_doc(d, "second\n", "second\n\n#-\nadded by other\n")
-        self.save_area(
+        result = self.save_area(
             d,
             ids[0],
             ids[2],
@@ -173,6 +229,7 @@ class ParEditorMergeTest(TimRouteTest):
             opened["version"],
             opened["version"],
         )
+        self.review_and_save(d, result, None, ids, opened["version"])
         text = self.doc_text(d)
         self.assertIn("first edited", text)
         self.assertIn("added by other", text)

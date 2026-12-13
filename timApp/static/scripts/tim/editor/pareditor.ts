@@ -111,12 +111,21 @@ export interface IEditorParams {
         text: string,
         proofread: boolean
     ) => Promise<IPluginInfoResponse>;
-    // A result with text replaces the editor text, and keepOpen keeps the
-    // editor open without a message.
+    // A result with text replaces the editor text and keeps the editor open,
+    // with a panel that shows the error or message and the difference. Without
+    // text, an error or a message is shown in a dialog and keeps the editor
+    // open, and so does keepOpen.
     saveCb: (
         text: string,
         data: IExtraData
-    ) => Promise<{error?: string; text?: string; keepOpen?: boolean}>;
+    ) => Promise<{
+        error?: string;
+        message?: string;
+        text?: string;
+        // The text to compare with, if not text.
+        reviewText?: string;
+        keepOpen?: boolean;
+    }>;
     deleteCb: () => Promise<{error?: string}>;
     unreadCb: () => Promise<void>;
 }
@@ -282,6 +291,10 @@ export class PareditorController extends DialogController<
     private lastTab?: string;
     private tabs: IEditorTab[];
     private trdiff?: {old: string; new: string};
+    // The text the user saved and the text merged with changes saved
+    // meanwhile, shown as a difference while the editor stays open.
+    mergeReview?: {message: string; saved: string; merged: string};
+    mergeDiffCaption = $localize`:@@parEditorMergeDiffCaption:Changes saved by others meanwhile`;
     private activeAttachments?: IAttachmentData[]; // Attachments (with stamps) currently in the editor.
     private liiteMacroStringBegin = "%%liite("; // Attachment macro with stamping.
     private liiteMacroStringEnd = ")%%"; // TODO: May be confused with other macro endings.
@@ -2096,19 +2109,62 @@ ${backTicks}
             text,
             this.getExtraData()
         );
+        const message = result.error ?? result.message;
         if (result.text !== undefined) {
+            // The save was returned to the editor: the panel tells why and
+            // shows the difference, so no dialog needs to be closed.
             this.editor!.setEditorText(result.text);
+            await this.showMergeReview(
+                message ?? "",
+                text,
+                result.reviewText ?? result.text
+            );
+            this.stopSaving();
+            return;
         }
-        if (result.error) {
-            await showMessageDialog(result.error);
-            this.saving = false;
+        if (message) {
+            await showMessageDialog(message);
+            this.stopSaving();
             return;
         } else if (result.keepOpen) {
-            this.saving = false;
+            this.stopSaving();
             return;
         } else {
             this.close({type: "save", text});
         }
+    }
+
+    /**
+     * Shows why a save was returned to the editor and how a merge changed
+     * the text that the user saved.
+     *
+     * @param message Why the save was returned.
+     * @param saved Text that the user saved.
+     * @param merged Text merged with changes saved meanwhile.
+     */
+    private async showMergeReview(
+        message: string,
+        saved: string,
+        merged: string
+    ) {
+        $injector.loadNewModules([
+            (await import("./merge-review.component")).mergeReviewModule.name,
+        ]);
+        // A new panel, so that it is not minimized even if an earlier one was.
+        this.mergeReview = undefined;
+        this.scope.$applyAsync();
+        await $timeout();
+        this.mergeReview = {message, saved, merged};
+        this.scope.$applyAsync();
+    }
+
+    /**
+     * Enables the buttons again after a save that kept the editor open.
+     * The view must be updated, because typing in Ace does not update it.
+     */
+    private stopSaving() {
+        this.saving = false;
+        this.scope.$applyAsync();
     }
 
     isAce(): AceParEditor | undefined {
