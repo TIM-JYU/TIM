@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from io import BytesIO
+from pathlib import Path
 from typing import Any
 
 from flask import Blueprint, Response, current_app, g, request, send_file
@@ -337,6 +338,33 @@ def receive_folder() -> Response:
     authenticate_transfer()
     folder = get_remote_folder()
     return import_zip(folder.id)
+
+
+@zip_push.post("/api/zip-transfer/script")
+@csrf.exempt
+def sync_script() -> Response:
+    """Return the version of tim_sync.py and, if newer than the caller's, the script.
+
+    No credentials are needed: the script is the same for everyone, and the
+    check is made before tim_sync asks for them.
+
+    :return: JSON with the version, and the script text or None.
+    """
+    from timApp.item import tim_sync
+
+    try:
+        caller = int(request.form.get("version", ""))
+    except ValueError:
+        caller = 0
+    newer = tim_sync.SCRIPT_VERSION > caller
+    return json_response(
+        {
+            "version": tim_sync.SCRIPT_VERSION,
+            "script": (
+                Path(tim_sync.__file__).read_text(encoding="utf-8") if newer else None
+            ),
+        }
+    )
 
 
 @zip_push.post("/api/zip-transfer/pull")

@@ -408,6 +408,78 @@ class TimSyncForcePullTest(unittest.TestCase):
             self.assertFalse((root / tim_sync.REMOTE_COPY_DIR).exists())
 
 
+class TimSyncSelfUpdateTest(unittest.TestCase):
+    """Tests for replacing the script with a newer version from TIM."""
+
+    def run_update(self, response, old_text="old script"):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "tim_sync.py"
+            script.write_text(old_text, encoding="utf-8")
+            with (
+                mock.patch.object(tim_sync, "__file__", str(script)),
+                mock.patch.object(tim_sync, "post_multipart", **response) as post,
+                contextlib.redirect_stdout(io.StringIO()) as out,
+            ):
+                updated = tim_sync.update_script("https://tim.example")
+            old = script.with_name("tim_sync.py.old")
+            return (
+                updated,
+                script.read_text(encoding="utf-8"),
+                old.read_text(encoding="utf-8") if old.exists() else None,
+                post,
+                out.getvalue(),
+            )
+
+    @staticmethod
+    def reply(version, script):
+        body = json.dumps({"version": version, "script": script}).encode()
+        return {"return_value": (200, body)}
+
+    def test_newer_script_replaces_the_running_one(self):
+        version = tim_sync.SCRIPT_VERSION + 1
+        updated, text, old, post, _ = self.run_update(self.reply(version, "new"))
+        self.assertTrue(updated)
+        self.assertEqual("new", text)
+        self.assertEqual("old script", old)
+        self.assertEqual(
+            {"version": str(tim_sync.SCRIPT_VERSION)}, post.call_args.args[2]
+        )
+
+    def test_same_or_older_version_is_kept(self):
+        for version in (tim_sync.SCRIPT_VERSION, tim_sync.SCRIPT_VERSION - 1):
+            updated, text, old, _, _ = self.run_update(self.reply(version, "other"))
+            self.assertFalse(updated)
+            self.assertEqual("old script", text)
+            self.assertIsNone(old)
+
+    def test_failed_check_does_not_stop_the_sync(self):
+        for response in (
+            {"side_effect": OSError("no network")},
+            {"return_value": (404, b"Not found")},
+            {"return_value": (200, b"not json")},
+        ):
+            updated, text, _, _, out = self.run_update(response)
+            self.assertFalse(updated)
+            self.assertEqual("old script", text)
+            self.assertIn("Could not check for a newer tim_sync.py", out)
+
+    def test_main_reruns_the_updated_script(self):
+        metadata = {"source": {"url": "https://a.example", "folder": "f", "user": "u"}}
+        with (
+            mock.patch("sys.argv", ["tim_sync.py", "--pull"]),
+            mock.patch.object(tim_sync, "read_metadata", return_value=metadata),
+            mock.patch.object(tim_sync, "update_script", return_value=True),
+            mock.patch.object(tim_sync, "do_pull") as pull,
+            mock.patch.object(tim_sync.subprocess, "run") as run,
+        ):
+            run.return_value.returncode = 0
+            with self.assertRaises(SystemExit):
+                tim_sync.main()
+        pull.assert_not_called()
+        command = run.call_args.args[0]
+        self.assertEqual(["--pull", "--no-self-update"], command[2:])
+
+
 class TimSyncMainTest(unittest.TestCase):
     """Tests for the rules of main: which targets are pushed and when to pull."""
 
@@ -418,6 +490,7 @@ class TimSyncMainTest(unittest.TestCase):
         with (
             mock.patch("sys.argv", ["tim_sync.py", *args]),
             mock.patch.object(tim_sync, "read_metadata", return_value=metadata),
+            mock.patch.object(tim_sync, "update_script", return_value=False),
             mock.patch.object(tim_sync, "get_credentials", return_value=("k", "p")),
             mock.patch.object(
                 tim_sync, "do_push", return_value=(set(), set(), set())
@@ -547,6 +620,7 @@ class TimSyncMainTest(unittest.TestCase):
         with (
             mock.patch("sys.argv", ["tim_sync.py", "--yes"]),
             mock.patch.object(tim_sync, "read_metadata", return_value=metadata),
+            mock.patch.object(tim_sync, "update_script", return_value=False),
             mock.patch.object(tim_sync, "get_credentials", return_value=("k", "p")),
             mock.patch.object(
                 tim_sync, "do_push", side_effect=push_side_effect

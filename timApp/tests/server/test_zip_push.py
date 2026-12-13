@@ -16,6 +16,16 @@ from timApp.util.utils import get_current_time
 
 
 class ZipPushTest(TimRouteTest):
+    def test_sync_script_is_sent_only_to_older_versions(self):
+        from timApp.item import tim_sync
+
+        current = tim_sync.SCRIPT_VERSION
+        older = self.post("/api/zip-transfer/script", data={"version": current - 1})
+        self.assertEqual(current, older["version"])
+        self.assertIn("SCRIPT_VERSION = ", older["script"])
+        same = self.post("/api/zip-transfer/script", data={"version": current})
+        self.assertEqual({"version": current, "script": None}, same)
+
     def test_local_http_push_end_to_end(self):
         self.login_test1()
         source = self.get_personal_item_path("http-source")

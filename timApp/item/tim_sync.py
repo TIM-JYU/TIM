@@ -7,6 +7,8 @@ import http.client
 import io
 import json
 import os
+import subprocess
+import sys
 import urllib.parse
 import uuid
 import zipfile
@@ -19,6 +21,9 @@ try:
 except ImportError:
     keyring = None  # type: ignore[assignment]
 
+# Raise this whenever this script changes, so that TIM can update older
+# copies (see update_script).
+SCRIPT_VERSION = 1
 METADATA_FILE = ".tim-metadata.json"
 SCRIPT_FILE = Path(__file__).name
 IGNORED_TOP_NAMES = {
@@ -894,6 +899,50 @@ def do_pull(
             print(f"  {path}")
 
 
+def update_script(base_url: str) -> bool:
+    """Replace this script with a newer version from TIM, if there is one.
+
+    The running script is replaced wherever it is, also outside the synced
+    folder; its previous version is kept with the suffix ".old". A failed
+    check, such as with a TIM without the check, does not stop the sync.
+
+    :param base_url: Base URL of the TIM server.
+    :return: True if the script was replaced.
+    """
+    try:
+        status, body = post_multipart(
+            base_url, "/api/zip-transfer/script", {"version": str(SCRIPT_VERSION)}
+        )
+        if status != 200:
+            raise ValueError(f"HTTP {status}")
+        data = json.loads(body)
+    except (OSError, ValueError) as e:
+        print(f"Could not check for a newer {Path(__file__).name} ({e}); continuing.")
+        return False
+    version, text = data.get("version"), data.get("script")
+    if not isinstance(version, int) or version <= SCRIPT_VERSION:
+        return False
+    if not isinstance(text, str):
+        return False
+    script = Path(__file__).resolve()
+    new = script.with_name(script.name + ".new")
+    new.write_text(text, encoding="utf-8")
+    old = script.with_name(script.name + ".old")
+    old.write_bytes(script.read_bytes())
+    os.replace(new, script)
+    print(
+        f"{script.name} was updated from version {SCRIPT_VERSION} to {version}; "
+        f"the previous version is {old.name}."
+    )
+    return True
+
+
+def rerun_updated_script() -> None:
+    """Run the same command again with the updated script, and exit."""
+    command = [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]]
+    raise SystemExit(subprocess.run([*command, "--no-self-update"]).returncode)
+
+
 def print_status(root: Path, metadata: dict) -> int:
     """Print current sync target configuration and credential presence.
 
@@ -1041,6 +1090,16 @@ def main() -> None:
         action="store_true",
         help="Do not ask before a force push or pull",
     )
+    parser.add_argument(
+        "--no-self-update",
+        action="store_true",
+        help="Do not replace this script with a newer version from TIM",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {SCRIPT_VERSION}",
+    )
     try:
         args = parser.parse_args()
 
@@ -1058,6 +1117,15 @@ def main() -> None:
 
         config = get_source_config(metadata)
         creds: dict[str, tuple[str, str]] = {}
+
+        # Before anything else, so that the whole run, also a pull of
+        # metadata in a newer form, is done by the newest script.
+        if config is not None and not args.no_self_update:
+            check_url = split_urls(config["url"])[0]
+            if args.url:
+                check_url = select_url(split_urls(config["url"]), args.url)
+            if update_script(check_url):
+                rerun_updated_script()
 
         if config is None or args.setup:
             config, creds = setup_sync(root, metadata)
