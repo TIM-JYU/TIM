@@ -64,9 +64,7 @@ from timApp.document.translation.translation import Translation
 from timApp.document.validationresult import DoValidation, list_to_html
 from timApp.document.version import Version
 from timApp.document.version_blocks import get_version_blocks
-from timApp.document.block_merge import build_merged_blocks
 from timApp.document.block_merge_warnings import CONFLICT_ATTR, MergeSides
-from timApp.document.documentwriter import DocumentWriter
 from timApp.document.document import Document, MISSING_AREA_END_PAR_ID
 from timApp.document.documentparser import DocumentParser
 from timApp.document.viewcontext import ViewRoute, ViewContext, default_view_ctx
@@ -128,35 +126,9 @@ def parse_editor_version(value: Any) -> Version | None:
     return None
 
 
-def merge_editor_blocks(
-    base_blocks: list[dict[str, Any]],
-    saved_pars: list[DocParagraph],
-    editor_blocks: list[dict[str, Any]],
-) -> tuple[str, bool]:
-    """3-way merge an editor save with the saved document.
-
-    Unlike in ZIP import, the editor side wins: a block changed on both sides
-    gets the editor version, and the conflict note shows the saved version
-    below it. Before merging, the editor overwrote such changes silently,
-    and the user who saves is present to look at the note.
-
-    :param base_blocks: Blocks of the version that the editor loaded.
-    :param saved_pars: Blocks of the document now.
-    :param editor_blocks: Blocks of the editor text.
-    :return: Merged text and whether conflicts were marked.
-    """
-    final_blocks, notes, merge_result = build_merged_blocks(
-        base_blocks=base_blocks,
-        tim_blocks=editor_blocks,
-        incoming_blocks=[par.dict() for par in saved_pars],
-        sides=MergeSides(
-            here_text=_("your editor"), there_text=_("the saved document")
-        ),
-    )
-    has_conflicts = bool(
-        notes or merge_result.content_conflicts or merge_result.order_conflicts
-    )
-    return DocumentWriter(final_blocks).get_text(), has_conflicts  # type: ignore[no-untyped-call]
+def editor_sides() -> MergeSides:
+    """Return the side names of merges of editor saves, in the user's language."""
+    return MergeSides(here_text=_("the saved document"), there_text=_("your editor"))
 
 
 def merge_editor_text(
@@ -176,7 +148,7 @@ def merge_editor_text(
         With conflicts the caller does not save, but returns the merged text
         to the editor for the user to resolve.
     """
-    from timApp.item.zip_import import MAX_MERGE_ATTEMPTS
+    from timApp.item.zip_import import MAX_MERGE_ATTEMPTS, _merge_incoming_paragraphs
 
     base_blocks = get_version_blocks(doc.doc_id, base_version)
     if not base_blocks:
@@ -184,13 +156,14 @@ def merge_editor_text(
     parser = DocumentParser(content)
     blocks = parser.get_blocks()
     parser.add_missing_attributes()
+    sides = editor_sides()
     for attempt in range(MAX_MERGE_ATTEMPTS):
         if attempt:
             doc.clear_mem_cache()
         read_version = doc.get_version()
         saved = doc.export_markdown()
-        merged, has_issues = merge_editor_blocks(
-            base_blocks, doc.get_paragraphs(), blocks
+        merged, has_issues, _summary = _merge_incoming_paragraphs(
+            blocks, doc.get_paragraphs(), False, base_blocks, sides
         )
         if Document(doc.doc_id).get_version() == read_version:
             return merged, saved, has_issues
@@ -301,6 +274,8 @@ def merge_editor_section(
     :param opened_version: Version when the editor was opened.
     :return: The merge result.
     """
+    from timApp.item.zip_import import _merge_incoming_paragraphs
+
     result = SectionMerge()
     current = [_block_dict(p) for p in current_pars]
     final_ids = [p.get_id() for p in editor_pars]
@@ -312,8 +287,9 @@ def merge_editor_section(
             (b["id"], b["t"]) for b in current
         ]
         if base is not None and not same:
-            text, has_issues = merge_editor_blocks(
-                base, current_pars, [_block_dict(p) for p in editor_pars]
+            sides = editor_sides()
+            text, has_issues, _summary = _merge_incoming_paragraphs(
+                [_block_dict(p) for p in editor_pars], current_pars, False, base, sides
             )
             # A block moved out of the area is still elsewhere in the document,
             # so restoring it here would make a copy of it.
