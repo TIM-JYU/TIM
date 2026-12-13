@@ -1,6 +1,7 @@
 """Tests for 3-way merging when a ZIP exported from TIM is imported back."""
 
 import json
+import re
 import struct
 import zipfile
 from datetime import datetime, timedelta
@@ -9,6 +10,7 @@ from unittest.mock import patch
 
 from timApp.auth.accesstype import AccessType
 from timApp.document.block_merge_warnings import CONFLICT_ATTR, CONFLICT_TYPE_ATTR
+from timApp.document.conflict_notes import CONFLICT_CLASS, strip_conflict_notes
 from timApp.document.docentry import DocEntry
 from timApp.document.documentwriter import DocumentWriter
 from timApp.folder.folder import Folder
@@ -181,6 +183,10 @@ class ZipMergeTest(TimRouteTest):
         """Return the text of a version that a conflict marker names by hash."""
         par_hash = marker.get_attr(f"zip_conflict_{version}")
         self.assertTrue(par_hash)
+        return self.version_text(doc_id, par_id, par_hash)
+
+    def version_text(self, doc_id: int, par_id: str, par_hash: str) -> str:
+        """Return the text of a block version from TIM's history."""
         return self.get(
             "/getBlock",
             query_string={
@@ -253,24 +259,39 @@ class ZipMergeTest(TimRouteTest):
         self.assertEqual([], result["skipped"])
         self.assertEqual(["doc"], result["marked"])
         pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
+        self.assertEqual(2, len(pars))
+        # The conflict is marked inside the block, which keeps its ID.
         self.assertEqual(p1.id, pars[0].id)
-        self.assertEqual("one TIM", pars[0].get_markdown())
-        self.assertEqual(p1.id, pars[1].get_attr(CONFLICT_ATTR))
-        self.assertEqual("both_changed", pars[1].get_attr(CONFLICT_TYPE_ATTR))
-        self.assertIn("one ZIP", pars[1].get_markdown())
-        # The other version keeps the block ID, if someone keeps it.
-        self.assertIn(f'#- {{id="{p1.id}"}}\none ZIP', pars[1].get_markdown())
-        self.assertEqual(p2.id, pars[2].id)
-        self.assertEqual(3, len(pars))
-        # Base and the kept version can be fetched from TIM's history.
-        self.assertEqual("one", self.block_version(doc.id, p1.id, pars[1], "base"))
-        self.assertEqual("one TIM", self.block_version(doc.id, p1.id, pars[1], "kept"))
+        self.assertTrue(pars[0].has_class(CONFLICT_CLASS))
+        md = pars[0].get_markdown()
+        self.assertEqual("one TIM", strip_conflict_notes(md))
+        self.assertIn("\none ZIP\n", md)
+        self.assertEqual(p2.id, pars[1].id)
+        # Base can be fetched from TIM's history by the hash in the note.
+        base_hash = re.search(r"\[both_changed base=(\S+) lines=1\]", md)
+        assert base_hash is not None
+        self.assertEqual("one", self.version_text(doc.id, p1.id, base_hash[1]))
+        # The notes are not shown in the document.
+        html = self.get(f"/view/{root_path}/doc")
+        self.assertIn("one TIM", html)
+        self.assertNotIn("one ZIP", html)
+        self.assertNotIn("conflict!}", html)
 
         result = upload()
         self.assertEqual(["doc"], result["marked"])
         self.assertEqual(["doc"], result["unchanged_documents"])
         pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
-        self.assertEqual(3, len(pars))
+        self.assertEqual(2, len(pars))
+        self.assertEqual(md, pars[0].get_markdown())
+
+        # Deleting the notes resolves the conflict and drops the class.
+        doc.document.clear_mem_cache()
+        self.update_whole_doc(
+            doc, doc.document.export_markdown().replace(md, "one resolved")
+        )
+        pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
+        self.assertEqual("one resolved", pars[0].get_markdown())
+        self.assertFalse(pars[0].has_class(CONFLICT_CLASS))
 
     def test_changes_on_different_lines_are_merged(self):
         """A block changed in TIM and in the ZIP on different lines is merged."""
@@ -542,11 +563,11 @@ class ZipMergeTest(TimRouteTest):
                 (p3.id, "three C"),
                 (p4.id, "four B"),
             ],
-            [(p.id, p.get_markdown()) for p in pars if not p.get_attr(CONFLICT_ATTR)],
+            [(p.id, strip_conflict_notes(p.get_markdown())) for p in pars],
         )
-        markers = [p for p in pars if p.get_attr(CONFLICT_ATTR)]
-        self.assertEqual([p4.id], [m.get_attr(CONFLICT_ATTR) for m in markers])
-        self.assertIn("four C", markers[0].get_markdown())
+        # The conflict is marked inside the block.
+        self.assertEqual([p4.id], [p.id for p in pars if p.has_class(CONFLICT_CLASS)])
+        self.assertIn("\nfour C\n", pars[3].get_markdown())
 
     def test_push_during_other_write_loses_nothing(self):
         """A change saved while a push is being merged must not be lost silently.
@@ -578,14 +599,13 @@ class ZipMergeTest(TimRouteTest):
         self.assertEqual(["doc"], result["marked"])
         pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
         # The other write changed p1 only: it stays.
-        # Both changed p2: TIM's text stays and the ZIP text is in a marker.
+        # Both changed p2: TIM's text stays and the ZIP text is in a note.
         self.assertEqual(
             [(p1.id, "one other"), (p2.id, "two other"), (p3.id, "three")],
-            [(p.id, p.get_markdown()) for p in pars if not p.get_attr(CONFLICT_ATTR)],
+            [(p.id, strip_conflict_notes(p.get_markdown())) for p in pars],
         )
-        markers = [p for p in pars if p.get_attr(CONFLICT_ATTR)]
-        self.assertEqual([p2.id], [m.get_attr(CONFLICT_ATTR) for m in markers])
-        self.assertIn("two ZIP", markers[0].get_markdown())
+        self.assertEqual([p2.id], [p.id for p in pars if p.has_class(CONFLICT_CLASS)])
+        self.assertIn("\ntwo ZIP\n", pars[1].get_markdown())
 
     def test_push_skips_document_that_keeps_changing(self):
         """If the document changes during every merge attempt, it is skipped."""

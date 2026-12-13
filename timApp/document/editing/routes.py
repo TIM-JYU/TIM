@@ -65,6 +65,11 @@ from timApp.document.validationresult import DoValidation, list_to_html
 from timApp.document.version import Version
 from timApp.document.version_blocks import get_version_blocks
 from timApp.document.block_merge import same_contents
+from timApp.document.conflict_notes import has_conflict_notes, strip_conflict_notes
+from timApp.document.in_block_conflicts import (
+    without_conflict_class,
+    drop_resolved_conflict_classes,
+)
 from timApp.document.block_merge_warnings import CONFLICT_ATTR, MergeSides
 from timApp.document.document import Document, MISSING_AREA_END_PAR_ID
 from timApp.document.documentparseroptions import DocumentParserOptions
@@ -200,16 +205,19 @@ def without_merge_notes(text: str) -> str:
     """Remove conflict and missing-block notes from an editor text.
 
     :param text: Editor text.
-    :return: The text without its note blocks.
+    :return: The text without its note blocks and the notes inside blocks.
     """
     from timApp.item.zip_import import MISSING_PAR_ATTR
 
     blocks = [
-        b
+        dict(b, md=strip_conflict_notes(b["md"]))
         for b in DocumentParser(text).get_blocks()
         if not {CONFLICT_ATTR, MISSING_PAR_ATTR} & set(b.get("attrs") or {})
     ]
-    return DocumentWriter(blocks).get_text().strip("\n")
+    drop_resolved = [
+        dict(b, attrs=without_conflict_class(b.get("attrs") or {})) for b in blocks
+    ]
+    return DocumentWriter(drop_resolved).get_text().strip("\n")
 
 
 def same_editor_text(first: str, second: str) -> bool:
@@ -237,6 +245,9 @@ def abort_if_new_merge_notes(doc: Document, editor_pars: list[DocParagraph]) -> 
     from timApp.item.zip_import import MISSING_PAR_ATTR
 
     def note_target(par: DocParagraph) -> str | None:
+        if has_conflict_notes(par.md):
+            # Notes inside the block itself.
+            return par.get_id()
         return par.get_attr(CONFLICT_ATTR) or par.get_attr(MISSING_PAR_ATTR)
 
     saved_notes = {p.get_id() for p in doc.get_paragraphs() if note_target(p)}
@@ -445,6 +456,7 @@ def update_document(doc_id):
             verify_par_edit_access(p)
 
         _, _, edit_result = doc.update(content, original, strict_validation)
+        drop_resolved_conflict_classes(doc)
         check_and_rename_pluginnamehere(editor_pars, doc)
         """
         old_pars = doc.get_paragraphs()
@@ -792,11 +804,14 @@ def modify_paragraph_common(doc_id: int, md: str, par_id: str, par_next_id: str 
         )
     except ValidationException as e:
         raise RouteException(str(e))
-    abort_if_new_merge_notes(doc, editor_pars)
     if not editing_area and editor_pars:
         # The first block is the edited one, so that the merge compares it
-        # with the same block and not as a new one.
+        # with the same block and not as a new one, and its saved notes are
+        # known.
         editor_pars[0].set_id(par_id)
+    abort_if_new_merge_notes(doc, editor_pars)
+    # A block whose conflict notes were deleted is resolved.
+    drop_resolved_conflict_classes(None, editor_pars)
     (version_raw, opened_raw, confirm_delete) = verify_json_params(
         "version", "opened_version", "confirm_delete", require=False
     )

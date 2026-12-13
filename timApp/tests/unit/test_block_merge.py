@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 # noinspection protected-member
 from timApp.document.block_merge import (
@@ -22,6 +23,14 @@ from timApp.document.block_merge_warnings import (
     describe_block,
     missing_block_message,
 )
+
+
+def without_in_block_notes(test_class):
+    """Test the marker blocks, which are used where notes do not fit a block."""
+    return mock.patch(
+        "timApp.document.in_block_conflicts.apply_in_block_conflicts",
+        new=lambda *args: set(),
+    )(test_class)
 
 
 class TestBlockMerge(unittest.TestCase):
@@ -292,6 +301,7 @@ class TestMergeBlockOrder(unittest.TestCase):
 
 
 # noinspection DuplicatedCode
+@without_in_block_notes
 class TestBuildMergedBlocks(unittest.TestCase):
     """Unit tests for build_merged_blocks with and without order conflicts."""
 
@@ -557,6 +567,7 @@ class TestOrderMarkerDescription(unittest.TestCase):
         self.assertEqual([b["id"] for b in first], [b["id"] for b in second])
 
 
+@without_in_block_notes
 class TestContentConflictBlocks(unittest.TestCase):
     """Unit tests for visible red TODO blocks of content conflicts."""
 

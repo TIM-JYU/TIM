@@ -31,6 +31,7 @@ import {markAsUsed, TimStorage, to, to2} from "tim/util/utils";
 import {DialogController} from "tim/ui/dialogController";
 import {showRestampDialog} from "tim/editor/showRestampDialog";
 import {showMessageDialog} from "tim/ui/showMessageDialog";
+import {conflictVersions} from "tim/editor/conflictnotes";
 import {
     fullscreenSupported,
     getFullscreenElement,
@@ -293,8 +294,21 @@ export class PareditorController extends DialogController<
     private trdiff?: {old: string; new: string};
     // The text the user saved and the text merged with changes saved
     // meanwhile, shown as a difference while the editor stays open.
-    mergeReview?: {message: string; saved: string; merged: string};
-    mergeDiffCaption = $localize`:@@parEditorMergeDiffCaption:Changes saved by others meanwhile`;
+    mergeReview?: {
+        message: string;
+        saved: string;
+        merged: string;
+        // Shows the conflict notes of the text instead of a merge.
+        conflict?: boolean;
+    };
+    private mergeCaption = $localize`:@@parEditorMergeDiffCaption:Changes saved by others meanwhile`;
+    private conflictCaption = $localize`:@@parEditorConflictDiffCaption:Unresolved conflict`;
+
+    get mergeDiffCaption() {
+        return this.mergeReview?.conflict
+            ? this.conflictCaption
+            : this.mergeCaption;
+    }
     private activeAttachments?: IAttachmentData[]; // Attachments (with stamps) currently in the editor.
     private liiteMacroStringBegin = "%%liite("; // Attachment macro with stamping.
     private liiteMacroStringEnd = ")%%"; // TODO: May be confused with other macro endings.
@@ -2145,7 +2159,8 @@ ${backTicks}
     private async showMergeReview(
         message: string,
         saved: string,
-        merged: string
+        merged: string,
+        conflict = false
     ) {
         $injector.loadNewModules([
             (await import("./merge-review.component")).mergeReviewModule.name,
@@ -2154,8 +2169,26 @@ ${backTicks}
         this.mergeReview = undefined;
         this.scope.$applyAsync();
         await $timeout();
-        this.mergeReview = {message, saved, merged};
+        this.mergeReview = {message, saved, merged, conflict};
         this.scope.$applyAsync();
+    }
+
+    /**
+     * Shows the conflict that a merge left in the opened text, so that it is
+     * seen before editing.
+     */
+    private async showStoredConflict() {
+        const text = this.editor?.getEditorText();
+        const versions = text ? conflictVersions(text) : undefined;
+        if (!versions) {
+            return;
+        }
+        await this.showMergeReview(
+            $localize`:@@parEditorStoredConflict:The text has an unresolved conflict. The difference shows the other version in the conflict notes. Keep the lines you want or combine them, delete the notes and save. The text can also be saved with the notes.`,
+            versions.current,
+            versions.other,
+            true
+        );
     }
 
     /**
@@ -2717,6 +2750,7 @@ ${backTicks}
         }
         if (initialMode != null) {
             await this.setInitialText();
+            await this.showStoredConflict();
         } else if (this.editor && oldPosition) {
             this.editor.setPosition(oldPosition);
         }

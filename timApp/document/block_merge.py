@@ -622,15 +622,21 @@ def build_merged_blocks(
     :param sides: Names of the sides, for marker texts.
     :return: Tuple of (final_blocks, new_marker_blocks, merge_result).
     """
+    from timApp.document.in_block_conflicts import apply_in_block_conflicts
+
     merge_result = merge_blocks(base_blocks, tim_blocks, incoming_blocks)
     chosen = _chosen_blocks(merge_result)
+    # Line conflicts are marked inside their blocks where possible.
+    in_block = apply_in_block_conflicts(merge_result.entries, chosen, sides)
     ordered_blocks = [
         chosen[block_id] for block_id in merge_result.ordered_ids if block_id in chosen
     ]
 
     _, incoming_by_id = _build_id_index_map(incoming_blocks)
     markers = build_content_conflict_blocks(
-        merge_result.entries, incoming_by_id, sides
+        [e for e in merge_result.entries if str(e["id"]) not in in_block],
+        incoming_by_id,
+        sides,
     ) + build_order_conflict_blocks(merge_result.order_conflicts, chosen, sides)
     final_blocks, new_markers = insert_conflict_markers(ordered_blocks, markers)
     return final_blocks, new_markers, merge_result

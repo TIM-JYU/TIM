@@ -279,3 +279,22 @@ msgstr "Tekstissä on ratkaisemattomia huomautuksia lohkoista %(blocks)s. Yhdist
 
 msgid "the saved document"
 msgstr "”tallennettu dokumentti”"
+
+#, python-format
+msgid "CONFLICT: below is the version of %(here)s"
+msgstr "RISTIRIITA: alla on kohteen %(here)s versio"
+
+#, python-format
+msgid "CONFLICT: the lines above, from the start of the block, are the version of %(here)s. The version of %(there)s:"
+msgstr "RISTIRIITA: yllä olevat rivit lohkon alusta alkaen ovat kohteen %(here)s versio. Kohteen %(there)s versio:"
+
+#, python-format
+msgid "CONFLICT: the version of %(there)s of the lines above:"
+msgstr "RISTIRIITA: kohteen %(there)s versio yllä olevista riveistä:"
+
+#, python-format
+msgid "(%(there)s has no lines here.)"
+msgstr "(Kohteessa %(there)s ei ole tässä rivejä.)"
+
+msgid "Keep the lines you want or combine them, and delete these conflict notes."
+msgstr "Jätä haluamasi rivit tai yhdistä ne, ja poista nämä ristiriitamerkinnät."

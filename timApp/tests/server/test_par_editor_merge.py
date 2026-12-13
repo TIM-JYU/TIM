@@ -1,5 +1,6 @@
 """Tests for merging a block editor save with changes saved meanwhile."""
 
+from timApp.document.conflict_notes import CONFLICT_CLASS, strip_conflict_notes
 from timApp.document.docinfo import DocInfo
 from timApp.tests.server.timroutetest import TimRouteTest
 
@@ -182,20 +183,61 @@ class ParEditorMergeTest(TimRouteTest):
         result = self.save_block(d, par_id, "# Title\n\nbody edited", opened)
         self.assertTrue(result["conflicts"])
         editor_text = result["editor_text"]
-        self.assertTrue(editor_text.startswith("# Title\n\nbody by other\n"))
+        # The conflict is marked inside the block; the heading stays first,
+        # and the editor of one block does not show the block ID.
+        self.assertTrue(
+            editor_text.startswith("# Title {.tim-conflict}\n\n{!conflict< ")
+        )
+        self.assertIn("the saved document", editor_text)
+        self.assertIn("\nbody by other\n{!conflict| ", editor_text)
+        self.assertIn("your editor", editor_text)
+        self.assertIn("\nbody edited\n", editor_text)
+        self.assertNotIn(par_id, editor_text)
         # What others changed is shown without the notes.
         self.assertEqual("# Title\n\nbody by other", result["review_text"])
-        self.assertIn('zip_conflict_type="both_changed"', editor_text)
-        self.assertIn("zip_conflict_base=", editor_text)
-        self.assertIn("zip_conflict_kept=", editor_text)
-        self.assertIn("the saved document", editor_text)
-        self.assertIn("your editor", editor_text)
-        self.assertIn("keep one of them", editor_text)
-        self.assertIn("body by other", editor_text)
-        self.assertIn("body edited", editor_text)
-        # The editor of one block does not show its ID, not even in notes.
-        self.assertIn("```\n# Title\n\nbody edited\n```", editor_text)
-        self.assertNotIn(f'id="{par_id}"', editor_text)
+
+        # The notes cannot be saved as such.
+        self.save_block(
+            d,
+            par_id,
+            editor_text,
+            {"version": result["version"]},
+            expect_status=400,
+            expect_contains="unresolved notes",
+        )
+        # Deleting the notes resolves the conflict and drops the class.
+        self.save_block(
+            d,
+            par_id,
+            strip_conflict_notes(editor_text),
+            {"version": result["version"]},
+        )
+        self.assertEqual([(par_id, "# Title\n\nbody by other")], self.doc_text_pars(d))
+        self.assertFalse(d.document.get_paragraphs()[0].has_class(CONFLICT_CLASS))
+
+    def test_saved_conflict_notes_can_be_saved_again(self):
+        """Notes left by a ZIP import may stay while the block is edited."""
+        self.login_test1()
+        notes = (
+            "{!conflict< C conflict!}\nmine\n{!conflict| C:\ntheirs\nhelp\n"
+            "[both_changed base=x lines=1]\nconflict!}"
+        )
+        d = self.create_doc(initial_par="first")
+        par = d.document.get_paragraphs()[0]
+        d.document.modify_paragraph(
+            par.get_id(), f"start\n{notes}", {"classes": [CONFLICT_CLASS]}
+        )
+        par_id = par.get_id()
+        opened = self.open_block(d, par_id)
+        self.assertIn(notes, opened["text"])
+        result = self.save_block(
+            d, par_id, opened["text"].replace("start", "start edited"), opened
+        )
+        self.assertNotIn("error", result)
+        d.document.clear_mem_cache()
+        saved = d.document.get_paragraphs()[0]
+        self.assertEqual(f"start edited\n{notes}", saved.get_markdown())
+        self.assertTrue(saved.has_class(CONFLICT_CLASS))
 
     def test_area_changes_to_different_blocks_are_merged(self):
         self.login_test1()

@@ -53,6 +53,7 @@ try:
 except ImportError:  # pragma: no cover
     from gettext import gettext as _
 
+from timApp.document.in_block_conflicts import drop_resolved_conflict_classes
 from timApp.document.block_merge import (
     build_merged_blocks,
     same_blocks,
@@ -1140,6 +1141,7 @@ def import_zip_result(
             skipped.append({"path": path, "reason": str(e)})
             continue
         _old, _new, result = document.update(content, original, True)
+        drop_resolved_conflict_classes(document)
         check_and_rename_pluginnamehere(pars, document)
         synchronize_translations(doc, result)
         title = metadata.get(path, {}).get("title")

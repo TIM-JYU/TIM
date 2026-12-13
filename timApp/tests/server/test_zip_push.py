@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from werkzeug.serving import make_server
 from timApp.auth.api_key import PersonalApiKey
+from timApp.document.conflict_notes import strip_conflict_notes
 from timApp.document.docentry import DocEntry
 from timApp.folder.folder import Folder
 from timApp.item.zip_push_network import valid_import_result
@@ -669,12 +670,12 @@ class ZipPushTest(TimRouteTest):
             for path in (local, remote)
         }
         self.assertEqual(texts[remote], texts[local])
-        self.assertEqual("## remote title", texts[local][0])
-        self.assertEqual(2, len(texts[local]))
-        self.assertIn("local title", texts[local][1])
-        # The marker names both folders, so it reads right in both of them.
-        self.assertIn(f"the version of `localhost/{remote}`", texts[local][1])
-        self.assertIn(f"the version of `localhost/{local}` is below", texts[local][1])
+        self.assertEqual(1, len(texts[local]))
+        self.assertEqual("## remote title", strip_conflict_notes(texts[local][0]))
+        self.assertIn("\n## local title", texts[local][0])
+        # The note names both folders, so it reads right in both of them.
+        self.assertIn(f"the version of `localhost/{remote}`", texts[local][0])
+        self.assertIn(f"The version of `localhost/{local}`:", texts[local][0])
 
     def test_pull_does_not_recreate_document_deleted_here(self):
         self.login_test1()
@@ -747,10 +748,13 @@ class ZipPushTest(TimRouteTest):
             self.json_post(f"/manage/zip-push/{folder_id}", data)
 
         md = DocEntry.try_find_by_path(f"{remote}/doc").document.export_markdown()
-        self.assertIn("TODO: Ristiriita: lohkoa", md)
-        self.assertIn("[siirry lohkoon]", md)
-        self.assertIn(f"alla on kohteen `localhost/{local}`", md)
-        self.assertEqual(1, md.count("zip_conflict_type"))
+        self.assertIn(
+            "RISTIRIITA: yllä olevat rivit lohkon alusta alkaen ovat kohteen "
+            f"`localhost/{remote}`",
+            md,
+        )
+        self.assertIn(f"Kohteen `localhost/{local}`", md)
+        self.assertEqual(1, md.count("{!conflict| "))
 
     def tim_sync_upload(self, folder_id, archive, drop=(), replace=None):
         """Upload an exported ZIP as tim_sync pushes it after local edits.

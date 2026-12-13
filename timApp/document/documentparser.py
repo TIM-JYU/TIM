@@ -18,6 +18,7 @@ from timApp.document.validationresult import (
     IllegalId,
 )
 from timApp.util.utils import count_chars_from_beginning, is_valid_tim_indetifier
+from timApp.document.conflict_notes import note_end_line
 
 
 class DocReader:
@@ -422,6 +423,13 @@ class DocumentParser:
         """
         block_lines = []
         while doc.has_more_lines():
+            # A conflict note may contain headings and code fences of the
+            # other version; they do not start a new block.
+            end = note_end_line(doc.lines, doc.current_line)
+            if end is not None:
+                while doc.current_line <= end:
+                    block_lines.append(doc.get_line_and_advance())
+                continue
             if (
                 self.is_beginning_of_header_block(doc)
                 or self.is_beginning_of_code_block(doc)[0]

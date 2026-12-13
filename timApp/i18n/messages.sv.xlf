@@ -12308,6 +12308,38 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
           <context context-type="linenumber">37</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="mergeReviewCurrent" datatype="html">
+        <source>- in force now</source>
+        <target state="new">- in force now</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">41</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewOther" datatype="html">
+        <source>+ other version of the conflict</source>
+        <target state="new">+ other version of the conflict</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">42</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="parEditorConflictDiffCaption" datatype="html">
+        <source>Unresolved conflict</source>
+        <target state="new">Unresolved conflict</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/pareditor.ts</context>
+          <context context-type="linenumber">305</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="parEditorStoredConflict" datatype="html">
+        <source>The text has an unresolved conflict. The difference shows the other version in the conflict notes. Keep the lines you want or combine them, delete the notes and save. The text can also be saved with the notes.</source>
+        <target state="new">The text has an unresolved conflict. The difference shows the other version in the conflict notes. Keep the lines you want or combine them, delete the notes and save. The text can also be saved with the notes.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/pareditor.ts</context>
+          <context context-type="linenumber">2187,2186</context>
+        </context-group>
+      </trans-unit>
     </body>
   </file>
 </xliff>

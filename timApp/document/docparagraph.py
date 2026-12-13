@@ -17,6 +17,7 @@ import flask
 from commonmark.node import Node
 from jinja2.sandbox import SandboxedEnvironment
 
+from timApp.document.conflict_notes import CONFLICT_CLASS, strip_conflict_notes
 from timApp.document.documentparser import DocumentParser
 from timApp.document.documentparseroptions import DocumentParserOptions
 from timApp.document.documentwriter import DocumentWriter
@@ -633,6 +634,17 @@ class DocParagraph:
             return task_id
         return self.id
 
+    def get_markdown_without_conflict_notes(self) -> str:
+        """Return the Markdown without conflict notes, for rendering.
+
+        Only a block with the conflict class is searched for notes.
+
+        :return: The Markdown of this paragraph without its conflict notes.
+        """
+        if self.has_class(CONFLICT_CLASS):
+            return strip_conflict_notes(self.md)
+        return self.md
+
     def get_expanded_markdown(
         self,
         macroinfo: MacroInfo,
@@ -646,7 +658,7 @@ class DocParagraph:
         :return: The expanded Markdown.
 
         """
-        md = self.md
+        md = self.get_markdown_without_conflict_notes()
         if self.get_nomacros():
             return md
         settings = self.doc.get_settings()
@@ -1275,7 +1287,7 @@ class DocParagraph:
             heading_cache[self.get_id()] = []
             return prev_par_auto_values
 
-        md_expanded = prev_par.md
+        md_expanded = prev_par.get_markdown_without_conflict_notes()
         if not md_expanded and deref is not None:
             md_expanded = deref.md
         if not prev_par.get_nomacros():
