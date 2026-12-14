@@ -45,6 +45,8 @@ export interface IConflictChoice {
     lines: IChoiceLine[];
     // Whether the user has picked something.
     dirty: boolean;
+    // Whether the panel shows the lines; undefined for its default.
+    open?: boolean;
 }
 
 /** Lines or tokens between stable ones, or one stable line or token. */
@@ -316,6 +318,27 @@ export function pickLine(line: IChoiceLine, side: Side) {
             segment.picks = [side];
         }
     }
+}
+
+/**
+ * Tells which version the parts of a note are picked from: one side if
+ * every part is picked from it alone, otherwise "mixed".
+ */
+export function pickedSide(choice: IConflictChoice): Side | "mixed" {
+    const sides = new Set<string>();
+    for (const line of choice.lines) {
+        for (const segment of line.segments) {
+            if (segment.kind === "choice") {
+                sides.add(segment.picks.join(","));
+            }
+        }
+    }
+    const [only] = sides;
+    return sides.size === 1 && (only === "current" || only === "other")
+        ? only
+        : sides.size === 0
+        ? "current"
+        : "mixed";
 }
 
 /**

@@ -21,6 +21,7 @@ import {
     applyChoices,
     conflictChoices,
     lineResult,
+    pickedSide,
     pickLine,
     pickSegment,
 } from "tim/editor/conflictchoice";
@@ -50,10 +51,11 @@ export interface IConflictApply {
                 <button class="btn btn-default btn-xs" (click)="pickAll('current')">{{ allCurrentLabel }}</button>
                 <button class="btn btn-default btn-xs" (click)="pickAll('other')">{{ allOtherLabel }}</button>
                 <button class="timButton btn-xs" [disabled]="!anyDirty()" (click)="apply()">{{ applyLabel }}</button>
+                <button *ngIf="choices.length > defaultOpen" class="btn btn-default btn-xs" (click)="toggleAll()">{{ anyClosed() ? openAllLabel : closeAllLabel }}</button>
             </p>
             <div *ngFor="let choice of choices; let n = index" class="conflict">
-                <div class="conflict-title">{{ conflictTitle(n) }}</div>
-                <div class="merge-review-diff conflict-lines">
+                <button type="button" class="conflict-title" [attr.aria-expanded]="isOpen(choice, n)" (click)="toggle(choice, n)"><span class="conflict-toggle">{{ isOpen(choice, n) ? "▾" : "▸" }}</span> {{ conflictTitle(n) }} · {{ lineCount(choice) }} · {{ pickedLabel(choice) }}</button>
+                <div *ngIf="isOpen(choice, n)" class="merge-review-diff conflict-lines">
                     <ng-container *ngFor="let line of choice.lines">
                         <div *ngIf="isSame(line)"><span class="merge-review-sign"> </span><span class="merge-review-text">{{ sameText(line) }}</span></div>
                         <ng-container *ngIf="!isSame(line)">
@@ -110,6 +112,10 @@ export class MergeReviewComponent implements OnChanges {
     lineTitle = $localize`:@@mergeReviewLineTitle:Pick the whole line`;
     lineRemovedLabel = $localize`:@@mergeReviewLineRemoved:(the line is left out)`;
     resolvedLabel = $localize`:@@mergeReviewResolved:No conflict notes are left. Check the text and save it.`;
+    openAllLabel = $localize`:@@mergeReviewOpenAll:Open all`;
+    closeAllLabel = $localize`:@@mergeReviewCloseAll:Close all`;
+    // The number of the first notes that are open to begin with.
+    defaultOpen = 2;
 
     ngOnChanges() {
         this.lines = diffLines(this.saved, this.merged);
@@ -128,6 +134,44 @@ export class MergeReviewComponent implements OnChanges {
         return $localize`:@@mergeReviewConflictTitle:Conflict ${
             n + 1
         }:number: of ${total}:total:`;
+    }
+
+    lineCount(choice: IConflictChoice) {
+        const count = choice.lines.length;
+        return count === 1
+            ? $localize`:@@mergeReviewOneLine:1 line`
+            : $localize`:@@mergeReviewLines:${count}:count: lines`;
+    }
+
+    /** Tells which version is picked, so that a closed note shows it. */
+    pickedLabel(choice: IConflictChoice) {
+        switch (pickedSide(choice)) {
+            case "current":
+                return $localize`:@@mergeReviewPickedCurrent:picked: current`;
+            case "other":
+                return $localize`:@@mergeReviewPickedOther:picked: other`;
+            default:
+                return $localize`:@@mergeReviewPickedMixed:picked: mixed`;
+        }
+    }
+
+    isOpen(choice: IConflictChoice, n: number) {
+        return choice.open ?? n < this.defaultOpen;
+    }
+
+    toggle(choice: IConflictChoice, n: number) {
+        choice.open = !this.isOpen(choice, n);
+    }
+
+    anyClosed() {
+        return this.choices.some((c, n) => !this.isOpen(c, n));
+    }
+
+    toggleAll() {
+        const open = this.anyClosed();
+        for (const choice of this.choices) {
+            choice.open = open;
+        }
     }
 
     isSame(line: IChoiceLine) {

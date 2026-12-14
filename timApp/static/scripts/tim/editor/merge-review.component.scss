@@ -13,7 +13,9 @@
 
 .merge-review-diff {
     margin: 0;
-    max-height: 60vh;
+    // No height limit: the whole panel scrolls, see #mergereview in
+    // stylesheet.scss.
+    overflow: visible;
     white-space: pre-wrap;
     word-break: break-word;
     // The theme's colors instead of Bootstrap's fixed colors of pre.
@@ -86,8 +88,21 @@
 }
 
 .conflict-title {
-    margin: 0 0.5em;
+    // A button that looks like a heading.
+    display: block;
+    width: calc(100% - 1em);
+    margin: 0 0.5em 0.25em;
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+    text-align: left;
     font-weight: bold;
+}
+
+.conflict-toggle {
+    display: inline-block;
+    width: 1em;
 }
 
 // The conflicts are not in a pre, so that the template's white space is not

@@ -592,6 +592,25 @@ div.error {
 }
 
 
+// The merge and conflict panel of the editor scrolls by itself. Attached,
+// it is low enough to keep the editor in view below it; detached, it
+// follows the size that the user drags.
+#mergereview {
+    .draggable-content > .border {
+        overflow-y: auto;
+        max-height: 90vh;
+        height: inherit;
+    }
+
+    &.draggable-attached .draggable-content > .border {
+        max-height: 40vh;
+    }
+
+    &.draggable-detached > .draggable-content {
+        height: inherit;
+    }
+}
+
 // A block with an unresolved conflict; its notes are not rendered, see
 // timApp/document/conflict_notes.py.
 .tim-conflict {
