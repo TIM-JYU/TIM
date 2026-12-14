@@ -18,6 +18,10 @@ export interface IParResponse {
     merged?: boolean;
     // The saved blocks in order.
     par_ids?: string[];
+    // For a save merged with changes saved meanwhile, the blocks as the
+    // editor loaded them and as others saved them.
+    base_text?: string;
+    theirs_text?: string;
 }
 
 /**
@@ -34,8 +38,10 @@ export interface IParNotSavedResponse {
     // the save would delete; the user must confirm.
     confirm_delete?: string[];
     editor_text?: string | null;
-    // editor_text without its conflict notes, for showing what others changed.
-    review_text?: string;
+    // The blocks as the editor loaded them and as others saved them, for
+    // showing whose each line of editor_text is.
+    base_text?: string;
+    theirs_text?: string;
     // Descriptions of blocks that others moved out of the edited area; they
     // stay where they were moved, although the area no longer has them.
     moved_out?: string[];
@@ -62,6 +68,9 @@ export interface IManageResponse {
     // editor_text the merged text.
     saved?: boolean;
     editor_text?: string;
+    // The document as the editor loaded it, for showing whose each line of
+    // editor_text is.
+    base_text?: string;
 }
 
 export interface IParInfo {

@@ -65,10 +65,9 @@ from timApp.document.validationresult import DoValidation, list_to_html
 from timApp.document.version import Version
 from timApp.document.version_blocks import get_version_blocks
 from timApp.document.block_merge import same_contents
-from timApp.document.conflict_notes import has_conflict_notes, strip_conflict_notes
+from timApp.document.conflict_notes import has_conflict_notes
 from timApp.document.in_block_conflicts import (
     broken_notes_error,
-    without_conflict_class,
     drop_resolved_conflict_classes,
 )
 from timApp.document.block_merge_warnings import CONFLICT_ATTR, MergeSides
@@ -146,7 +145,7 @@ def editor_sides() -> MergeSides:
 
 def merge_editor_text(
     doc: Document, content: str, base_version: Version
-) -> tuple[str, str, bool] | None:
+) -> tuple[str, str, str, bool] | None:
     """Merge an editor's full text with changes saved after it was loaded.
 
     The 3-way merge is the same as in ZIP import: Base is the loaded version,
@@ -156,8 +155,9 @@ def merge_editor_text(
     :param doc: Document to save.
     :param content: Full text from the editor.
     :param base_version: Version that the editor loaded.
-    :return: Merged text, the saved text it was merged with, and whether
-        conflicts were marked; or None if the loaded version is not found.
+    :return: Merged text, the saved text it was merged with, the loaded
+        version's text and whether conflicts were marked; or None if the
+        loaded version is not found.
         With conflicts the caller does not save, but returns the merged text
         to the editor for the user to resolve.
     """
@@ -179,7 +179,7 @@ def merge_editor_text(
             blocks, doc.get_paragraphs(), False, base_blocks, sides
         )
         if Document(doc.doc_id).get_version() == read_version:
-            return merged, saved, has_issues
+            return merged, saved, blocks_text(base_blocks), has_issues
     raise RouteException(_("The document changed during the save; try again."))
 
 
@@ -206,23 +206,15 @@ def one_block_editor_text(text: str, par_id: str) -> str:
     return (first.strip("\n") + "\n" + rest).strip("\n")
 
 
-def without_merge_notes(text: str) -> str:
-    """Remove conflict and missing-block notes from an editor text.
+def blocks_text(blocks: list[dict[str, Any]]) -> str:
+    """Write blocks as an editor text, without their hashes.
 
-    :param text: Editor text.
-    :return: The text without its note blocks and the notes inside blocks.
+    :param blocks: Block dictionaries, as for merging.
+    :return: The text as the manage page shows a document.
     """
-    from timApp.item.zip_import import MISSING_PAR_ATTR
-
-    blocks = [
-        dict(b, md=strip_conflict_notes(b["md"]))
-        for b in DocumentParser(text).get_blocks()
-        if not {CONFLICT_ATTR, MISSING_PAR_ATTR} & set(b.get("attrs") or {})
-    ]
-    drop_resolved = [
-        dict(b, attrs=without_conflict_class(b.get("attrs") or {})) for b in blocks
-    ]
-    return DocumentWriter(drop_resolved).get_text().strip("\n")
+    return DocumentWriter(
+        [{k: v for k, v in b.items() if k not in ("t", "expected_t")} for b in blocks]
+    ).get_text()
 
 
 def same_editor_text(first: str, second: str) -> bool:
@@ -320,6 +312,19 @@ class SectionMerge:
     # Blocks that others moved out of the area; they stay where they were
     # moved, although the merged area no longer has them.
     moved_out: list[str] = dataclasses.field(default_factory=list)
+    # The area as the editor loaded it and as others saved it, for showing
+    # whose each line of the text is; None when nothing was merged.
+    base_text: str | None = None
+    theirs_text: str | None = None
+
+
+@dataclasses.dataclass
+class MergedBlocks:
+    """Blocks of a block editor save merged with changes saved meanwhile."""
+
+    pars: list[DocParagraph]
+    # The area as the editor loaded it and as others saved it.
+    review: dict[str, str]
 
 
 def merge_editor_section(
@@ -379,6 +384,8 @@ def merge_editor_section(
                 has_issues = True
             result.text = text
             result.has_conflicts = has_issues
+            result.base_text = blocks_text(base)
+            result.theirs_text = blocks_text(current)
             final_ids = [str(b.get("id")) for b in parsed]
     if opened_version is not None and opened_version != base_version:
         opened = _section_blocks(
@@ -441,7 +448,7 @@ def update_document(doc_id):
             # Someone else saved the document after the editor loaded it.
             merge = merge_editor_text(doc, content, base_version)
             if merge is not None:
-                merged_text, original, has_conflicts = merge
+                merged_text, original, base_text, has_conflicts = merge
                 merged = True
                 if has_conflicts or not same_editor_text(merged_text, content):
                     # A person is present, so they resolve the conflicts or
@@ -451,6 +458,8 @@ def update_document(doc_id):
                             "versions": doc.get_changelog(),
                             "fulltext": original,
                             "editor_text": merged_text,
+                            # For showing whose each line of the text is.
+                            "base_text": base_text,
                             "duplicates": [],
                             "merged": True,
                             "conflicts": has_conflicts,
@@ -837,11 +846,10 @@ def modify_paragraph_common(doc_id: int, md: str, par_id: str, par_next_id: str 
         parse_editor_version(opened_raw),
         bool(confirm_delete),
     )
-    if isinstance(merge_response, list):
-        editor_pars = merge_response
+    if isinstance(merge_response, MergedBlocks):
+        editor_pars = merge_response.pars
     elif merge_response is not None:
         return merge_response
-    merged = isinstance(merge_response, list)
 
     # editor_pars = check_and_rename_pluginnamehere(editor_pars, doc)
 
@@ -953,9 +961,10 @@ def modify_paragraph_common(doc_id: int, md: str, par_id: str, par_next_id: str 
         edit_request=edit_request,
         edit_result=edit_result,
     )
-    if merged:
+    if isinstance(merge_response, MergedBlocks):
         response_json = response.get_json()
         response_json["merged"] = True
+        response_json.update(merge_response.review)
         response.set_data(json.dumps(response_json))
     return response
 
@@ -969,7 +978,7 @@ def merge_block_editor_save(
     base_version: Version | None,
     opened_version: Version | None,
     confirm_delete: bool,
-) -> list[DocParagraph] | Response | None:
+) -> MergedBlocks | Response | None:
     """Merge a block editor save with changes saved after the editor opened.
 
     :param doc: Document to save.
@@ -982,7 +991,9 @@ def merge_block_editor_save(
     :param confirm_delete: Whether the user confirmed deleting blocks that
         others added to the area meanwhile.
     :return: None to save the editor blocks as such, merged blocks to save
-        instead, or a response that returns the merge to the editor.
+        instead, or a response that returns the merge to the editor. The
+        merged blocks and the response have the area as the editor loaded
+        it and as others saved it, for showing whose each line is.
     """
     if base_version is None:
         return None
@@ -1013,10 +1024,13 @@ def merge_block_editor_save(
     # the editor.
     merged_text = merge.text
     editor_text = merge.text
-    review_text = without_merge_notes(merge.text or "")
+    review = {
+        "base_text": merge.base_text or "",
+        "theirs_text": merge.theirs_text or "",
+    }
     if merge.text is not None and one_block:
         editor_text = one_block_editor_text(merge.text, par_id)
-        review_text = one_block_editor_text(review_text, par_id)
+        review = {k: one_block_editor_text(v, par_id) for k, v in review.items()}
     version = list(doc.get_version())
     if merge.has_conflicts:
         # A person is present, so conflicts are resolved in the editor.
@@ -1025,11 +1039,9 @@ def merge_block_editor_save(
                 "saved": False,
                 "conflicts": True,
                 "editor_text": editor_text,
-                # For showing what others changed; the notes would repeat
-                # the editor's own version.
-                "review_text": review_text,
                 "moved_out": merge.moved_out,
                 "version": version,
+                **review,
             }
         )
     if merge.unseen_deleted and not confirm_delete:
@@ -1040,6 +1052,7 @@ def merge_block_editor_save(
                 "editor_text": editor_text,
                 "moved_out": merge.moved_out,
                 "version": version,
+                **review,
             }
         )
     if merged_text is None:
@@ -1058,9 +1071,10 @@ def merge_block_editor_save(
                 "editor_text": editor_text,
                 "moved_out": merge.moved_out,
                 "version": version,
+                **review,
             }
         )
-    return pars
+    return MergedBlocks(pars, review)
 
 
 def mark_as_translated(p: DocParagraph):

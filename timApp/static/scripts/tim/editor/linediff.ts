@@ -1,5 +1,5 @@
 /**
- * A line diff of two texts for showing what a merge changed, with the
+ * Line and word comparisons for showing what a merge changed, with the
  * changed characters of a changed line marked.
  */
 
@@ -7,11 +7,6 @@ export interface IDiffPart {
     text: string;
     // Whether these characters differ from the paired line.
     changed: boolean;
-}
-
-export interface IDiffLine {
-    kind: "same" | "del" | "ins";
-    parts: IDiffPart[];
 }
 
 // Above this many line pairs the lines between the common start and end
@@ -64,48 +59,100 @@ export function commonLines(a: string[], b: string[]): Array<[number, number]> {
 // changed words of a changed line are marked, not whole runs between them.
 export const TOKEN = /[\p{L}\p{N}_]+|\s+|./gu;
 
-/**
- * Splits a changed line into parts that are common with the line it
- * replaces and parts that differ from it, by comparing words.
- *
- * @param line The line to split.
- * @param other The paired line.
- * @returns The parts of line, adjacent parts of the same kind joined.
- */
-function lineParts(line: string, other: string): IDiffPart[] {
-    const tokens = line.match(TOKEN) ?? [];
-    const common = new Set(
-        commonLines(tokens, other.match(TOKEN) ?? []).map(([i]) => i)
-    );
-    const parts: IDiffPart[] = [];
-    tokens.forEach((text, i) => {
-        const changed = !common.has(i);
-        const last = parts[parts.length - 1];
-        if (last?.changed === changed) {
-            last.text += text;
-        } else {
-            parts.push({text, changed});
-        }
-    });
-    return parts;
+// A word that changed in more runs of characters than this is marked
+// whole, as is one whose changed characters are more than its unchanged
+// ones: a single run is easy to see, more of them are not.
+const MAX_MARKED_RUNS = 1;
+// Above this many character pairs a changed word is marked whole.
+const MAX_LETTER_CELLS = 10_000;
+
+const WORD = /^[\p{L}\p{N}_]+$/u;
+
+/** Adds a part, joined to the last one if it is of the same kind. */
+function pushPart(parts: IDiffPart[], text: string, changed: boolean) {
+    const last = parts[parts.length - 1];
+    if (last?.changed === changed) {
+        last.text += text;
+    } else if (text !== "") {
+        parts.push({text, changed});
+    }
 }
 
 /**
- * Adds the removed and added lines between two common lines. A removed
- * line and the added line at the same place in the run are paired, so
- * that their changed characters are marked.
+ * Marks the changed characters of a word replaced by another, if they are
+ * one run in each word and fewer than the unchanged ones.
+ *
+ * @returns The parts of both words, or undefined if the words are to be
+ * marked whole.
  */
-function addChange(result: IDiffLine[], removed: string[], added: string[]) {
-    const paired = (lines: string[], others: string[], i: number) =>
-        i < others.length
-            ? lineParts(lines[i], others[i])
-            : [{text: lines[i], changed: false}];
-    removed.forEach((_, i) =>
-        result.push({kind: "del", parts: paired(removed, added, i)})
-    );
-    added.forEach((_, i) =>
-        result.push({kind: "ins", parts: paired(added, removed, i)})
-    );
+function letterParts(
+    a: string,
+    b: string
+): [IDiffPart[], IDiffPart[]] | undefined {
+    const ca = [...a];
+    const cb = [...b];
+    if (ca.length * cb.length > MAX_LETTER_CELLS) {
+        return undefined;
+    }
+    const common = commonLines(ca, cb);
+    if (2 * common.length < Math.max(ca.length, cb.length)) {
+        return undefined;
+    }
+    const sideParts = (chars: string[], kept: Set<number>) => {
+        const parts: IDiffPart[] = [];
+        chars.forEach((c, i) => pushPart(parts, c, !kept.has(i)));
+        return parts;
+    };
+    const pa = sideParts(ca, new Set(common.map(([i]) => i)));
+    const pb = sideParts(cb, new Set(common.map(([, j]) => j)));
+    const runs = (parts: IDiffPart[]) => parts.filter((p) => p.changed).length;
+    if (runs(pa) > MAX_MARKED_RUNS || runs(pb) > MAX_MARKED_RUNS) {
+        return undefined;
+    }
+    return [pa, pb];
+}
+
+/**
+ * Splits a changed text and the text it replaces into common parts and
+ * parts that differ, by comparing words. A word replaced by one word has
+ * only its changed characters marked, if they are one run.
+ *
+ * @param a The text before.
+ * @param b The text after.
+ * @returns The parts of a and of b, adjacent parts of the same kind joined.
+ */
+export function pairParts(a: string, b: string): [IDiffPart[], IDiffPart[]] {
+    const ta = a.match(TOKEN) ?? [];
+    const tb = b.match(TOKEN) ?? [];
+    const pa: IDiffPart[] = [];
+    const pb: IDiffPart[] = [];
+    let i = 0;
+    let j = 0;
+    for (const [ci, cj] of [...commonLines(ta, tb), [ta.length, tb.length]]) {
+        const removed = ta.slice(i, ci);
+        const added = tb.slice(j, cj);
+        const letters =
+            removed.length === 1 &&
+            added.length === 1 &&
+            WORD.test(removed[0]) &&
+            WORD.test(added[0])
+                ? letterParts(removed[0], added[0])
+                : undefined;
+        if (letters) {
+            letters[0].forEach((p) => pushPart(pa, p.text, p.changed));
+            letters[1].forEach((p) => pushPart(pb, p.text, p.changed));
+        } else {
+            removed.forEach((text) => pushPart(pa, text, true));
+            added.forEach((text) => pushPart(pb, text, true));
+        }
+        if (ci < ta.length) {
+            pushPart(pa, ta[ci], false);
+            pushPart(pb, tb[cj], false);
+        }
+        i = ci + 1;
+        j = cj + 1;
+    }
+    return [pa, pb];
 }
 
 /** A common line, or the lines removed and added between common lines. */
@@ -159,33 +206,6 @@ export function lineChanges(a: string[], b: string[]): LineChange[] {
         }
         i = ci + 1;
         j = cj + 1;
-    }
-    return result;
-}
-
-/**
- * Compares two texts line by line.
- *
- * @param oldText Text before.
- * @param newText Text after.
- * @returns The lines of both texts: common lines once, removed lines
- * before the added lines that replace them.
- */
-export function diffLines(oldText: string, newText: string): IDiffLine[] {
-    // Empty lines at the end, such as the editor's last newline, are not
-    // a difference worth showing.
-    const a = oldText.replace(/\n+$/, "").split("\n");
-    const b = newText.replace(/\n+$/, "").split("\n");
-    const result: IDiffLine[] = [];
-    for (const change of lineChanges(a, b)) {
-        if ("same" in change) {
-            result.push({
-                kind: "same",
-                parts: [{text: change.same, changed: false}],
-            });
-        } else {
-            addChange(result, change.removed, change.added);
-        }
     }
     return result;
 }

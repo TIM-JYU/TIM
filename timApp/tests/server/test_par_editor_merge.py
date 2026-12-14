@@ -94,6 +94,10 @@ class ParEditorMergeTest(TimRouteTest):
         self.assertTrue(result["merged"])
         self.assertNotIn("conflicts", result)
         self.assertNotIn("tim_conflict", result["editor_text"])
+        # The area as loaded and as others saved it, for showing whose each
+        # line is.
+        self.assertIn("base_text", result)
+        self.assertIn("theirs_text", result)
         self.assertEqual(before, self.doc_text(d))
         if area is None:
             assert par_id is not None
@@ -111,6 +115,17 @@ class ParEditorMergeTest(TimRouteTest):
             )
         self.assertNotIn("saved", saved)
         self.assertNotIn("merged", saved)
+
+    def test_merged_save_tells_whose_the_lines_are(self):
+        self.login_test1()
+        d, ids = self.make_doc()
+        opened = self.open_block(d, ids[0])
+        self.edit_whole_doc(d, "first", "first edited")
+        result = self.save_block(d, ids[0], "first edited", opened)
+        # Both made the same change, so it is saved as merged.
+        self.assertTrue(result["merged"])
+        self.assertEqual("first", result["base_text"])
+        self.assertEqual("first edited", result["theirs_text"])
 
     def test_change_elsewhere_does_not_affect_the_save(self):
         self.login_test1()
@@ -204,9 +219,10 @@ class ParEditorMergeTest(TimRouteTest):
             editor_text,
         )
         self.assertNotIn(par_id, editor_text)
-        # The difference shows only what was merged from others; the
-        # conflicting lines are for the user to resolve.
-        self.assertEqual("# Title\n\nbody edited", result["review_text"])
+        # The block as the editor loaded it and as others saved it, for
+        # showing whose each line is.
+        self.assertEqual("# Title\n\nbody", result["base_text"])
+        self.assertEqual("# Title\n\nbody by other", result["theirs_text"])
 
         # The notes cannot be saved as such.
         self.save_block(

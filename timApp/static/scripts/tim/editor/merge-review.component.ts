@@ -1,8 +1,9 @@
 /**
- * Shows in the block editor why a save was returned to it, and what a merge
- * with changes saved meanwhile changed in the text that the user saved. For
- * the conflict notes of the editor text, it lets the user pick the versions
- * word by word and puts the result in the editor.
+ * Shows in the block editor why a save was returned to it, and the text
+ * about to be saved after a merge with changes saved meanwhile, each line
+ * marked with whose change it is. For the conflict notes of the editor
+ * text, it lets the user pick the versions word by word and puts the
+ * result in the editor.
  */
 import type {ApplicationRef, DoBootstrap, OnChanges} from "@angular/core";
 import {
@@ -19,8 +20,14 @@ import {platformBrowserDynamic} from "@angular/platform-browser-dynamic";
 import {createDowngradedModule, doDowngrade} from "tim/downgrade";
 import type {INoteContext} from "tim/editor/conflictnotes";
 import {noteContexts} from "tim/editor/conflictnotes";
-import type {IDiffLine} from "tim/editor/linediff";
-import {diffLines} from "tim/editor/linediff";
+import type {IOriginGap, IOriginLine, LineOrigin} from "tim/editor/lineorigin";
+import {
+    lineOrigins,
+    markChangedParts,
+    withoutUnchanged,
+} from "tim/editor/lineorigin";
+import type {IDiffPart} from "tim/editor/linediff";
+import {pairParts} from "tim/editor/linediff";
 import type {
     IChoiceLine,
     IChoiceSegment,
@@ -43,6 +50,13 @@ const LONG_PRESS_MS = 500;
 export interface ILineRange {
     start: number;
     end: number;
+}
+
+/** A line of the text to be saved, or a gap for unchanged lines. */
+interface ISummaryRow {
+    parts: IDiffPart[];
+    sign: string;
+    classes: string;
 }
 
 export interface IConflictApply {
@@ -77,8 +91,8 @@ export interface IConflictApply {
                         <div *ngIf="isSame(line)"><span class="merge-review-sign"> </span><span class="merge-review-text">{{ sameText(line) }}</span></div>
                         <ng-container *ngIf="!isSame(line)">
                             <div *ngIf="!line.hasCurrent" class="del"><span class="merge-review-sign choice-sign" [title]="lineTitle" (click)="pickWholeLine(choice, line, 'current')">-</span><span class="merge-review-text"><span class="choice missing" tabindex="0" [class.picked]="isLinePicked(line, 'current')" (click)="pickWholeLine(choice, line, 'current')" (keydown.enter)="pickWholeLine(choice, line, 'current')">{{ noLineLabel }}</span></span></div>
-                            <div *ngIf="line.hasCurrent" class="del"><span class="merge-review-sign choice-sign" [title]="lineTitle" (click)="pickWholeLine(choice, line, 'current')">-</span><span class="merge-review-text"><ng-container *ngFor="let s of line.segments"><span *ngIf="s.kind === 'same'">{{ s.text }}</span><span *ngIf="s.kind === 'choice' && s.current !== ''" class="changed choice" tabindex="0" [class.picked]="isPicked(s, 'current')" [class.touched]="touched === s && touchedSide === 'current'" (pointerdown)="pressStart($event)" (click)="pick(choice, s, 'current', $event)" (keydown.enter)="pick(choice, s, 'current', $event)">{{ s.current }}<sup *ngIf="order(s, 'current')">{{ order(s, 'current') }}</sup></span></ng-container></span></div>
-                            <div *ngIf="line.hasOther" class="ins"><span class="merge-review-sign choice-sign" [title]="lineTitle" (click)="pickWholeLine(choice, line, 'other')">+</span><span class="merge-review-text"><ng-container *ngFor="let s of line.segments"><span *ngIf="s.kind === 'same'">{{ s.text }}</span><span *ngIf="s.kind === 'choice' && s.other !== ''" class="changed choice" tabindex="0" [class.picked]="isPicked(s, 'other')" [class.touched]="touched === s && touchedSide === 'other'" (pointerdown)="pressStart($event)" (click)="pick(choice, s, 'other', $event)" (keydown.enter)="pick(choice, s, 'other', $event)">{{ s.other }}<sup *ngIf="order(s, 'other')">{{ order(s, 'other') }}</sup></span></ng-container></span></div>
+                            <div *ngIf="line.hasCurrent" class="del"><span class="merge-review-sign choice-sign" [title]="lineTitle" (click)="pickWholeLine(choice, line, 'current')">-</span><span class="merge-review-text"><ng-container *ngFor="let s of line.segments"><span *ngIf="s.kind === 'same'">{{ s.text }}</span><span *ngIf="s.kind === 'choice' && s.current !== ''" class="choice" tabindex="0" [class.picked]="isPicked(s, 'current')" [class.touched]="touched === s && touchedSide === 'current'" (pointerdown)="pressStart($event)" (click)="pick(choice, s, 'current', $event)" (keydown.enter)="pick(choice, s, 'current', $event)"><span *ngFor="let part of segmentParts(s, 'current')" [class.changed]="part.changed">{{ part.text }}</span><sup *ngIf="order(s, 'current')">{{ order(s, 'current') }}</sup></span></ng-container></span></div>
+                            <div *ngIf="line.hasOther" class="ins"><span class="merge-review-sign choice-sign" [title]="lineTitle" (click)="pickWholeLine(choice, line, 'other')">+</span><span class="merge-review-text"><ng-container *ngFor="let s of line.segments"><span *ngIf="s.kind === 'same'">{{ s.text }}</span><span *ngIf="s.kind === 'choice' && s.other !== ''" class="choice" tabindex="0" [class.picked]="isPicked(s, 'other')" [class.touched]="touched === s && touchedSide === 'other'" (pointerdown)="pressStart($event)" (click)="pick(choice, s, 'other', $event)" (keydown.enter)="pick(choice, s, 'other', $event)"><span *ngFor="let part of segmentParts(s, 'other')" [class.changed]="part.changed">{{ part.text }}</span><sup *ngIf="order(s, 'other')">{{ order(s, 'other') }}</sup></span></ng-container></span></div>
                             <div *ngIf="!line.hasOther" class="ins"><span class="merge-review-sign choice-sign" [title]="lineTitle" (click)="pickWholeLine(choice, line, 'other')">+</span><span class="merge-review-text"><span class="choice missing" tabindex="0" [class.picked]="isLinePicked(line, 'other')" (click)="pickWholeLine(choice, line, 'other')" (keydown.enter)="pickWholeLine(choice, line, 'other')">{{ noLineLabel }}</span></span></div>
                             <div class="result"><span class="merge-review-sign">=</span><span class="merge-review-text">{{ resultText(line) }}</span></div>
                         </ng-container>
@@ -89,15 +103,16 @@ export interface IConflictApply {
             </div>
         </ng-container>
         <p *ngIf="resolved" class="merge-review-message">{{ resolvedLabel }}</p>
-        <p *ngIf="hasDiff && choices.length > 0" class="merge-review-diff-toggle">
-            <button type="button" class="btn btn-link btn-xs" (click)="diffOpen = !diffOpen">{{ diffOpen ? hideDiffLabel : showDiffLabel }}</button>
+        <p *ngIf="summary.length > 0 && choices.length > 0" class="merge-review-diff-toggle">
+            <button type="button" class="btn btn-link btn-xs" (click)="diffOpen = !diffOpen">{{ diffOpen ? hideSummaryLabel : showSummaryLabel }}</button>
         </p>
-        <ng-container *ngIf="hasDiff && (choices.length === 0 || diffOpen)">
+        <ng-container *ngIf="summary.length > 0 && (choices.length === 0 || diffOpen)">
             <p class="merge-review-legend">
-                <span class="del">{{ yoursLabel }}</span>
-                <span class="ins">{{ savedLabel }}</span>
+                {{ summaryCaption }}
+                <span *ngFor="let origin of legend" [ngClass]="'origin-' + origin">{{ originLabels[origin] }}</span>
+                <span *ngIf="anyRemoved" class="removed">{{ removedLabel }}</span>
             </p>
-            <pre class="merge-review-diff"><div *ngFor="let line of lines" [ngClass]="line.kind"><span class="merge-review-sign">{{ sign[line.kind] }}</span><span class="merge-review-text"><span *ngFor="let part of line.parts" [class.changed]="part.changed">{{ part.text }}</span></span></div></pre>
+            <pre class="merge-review-diff merge-review-summary"><div *ngFor="let row of summary" [ngClass]="row.classes"><span class="merge-review-sign">{{ row.sign }}</span><span class="merge-review-text"><span *ngFor="let part of row.parts" [class.changed]="part.changed">{{ part.text }}</span></span></div></pre>
         </ng-container>
     `,
     styleUrls: ["./merge-review.component.scss"],
@@ -105,11 +120,14 @@ export interface IConflictApply {
 export class MergeReviewComponent implements OnChanges {
     // Why the save was returned to the editor, or why the panel is shown.
     @Input() message = "";
-    // The text that the user saved.
-    @Input() saved = "";
-    // The merged text that is now in the editor.
-    @Input() merged = "";
-    // The editor text, whose conflict notes are shown for picking.
+    // The text that the user saved, as others saved it and as the editor
+    // loaded it, for telling whose each line of the editor text is; none
+    // when the panel is not for a merge.
+    @Input() mine?: string;
+    @Input() theirs?: string;
+    @Input() base?: string;
+    // The editor text, which is about to be saved and whose conflict notes
+    // are shown for picking.
     @Input() text?: string;
     // Whether the editor shows line numbers, so that the notes tell theirs.
     @Input() lineNumbers = false;
@@ -121,14 +139,16 @@ export class MergeReviewComponent implements OnChanges {
     @HostBinding("attr.tabindex") tabIndex = -1;
     // Asks the editor to replace its text with the picked versions.
     @Output() chosen = new EventEmitter<IConflictApply>();
-    lines: IDiffLine[] = [];
     choices: IConflictChoice[] = [];
-    // Whether the whole difference is shown under the conflicts, which
+    // The text to be saved, with the picks of the conflicts; empty if no
+    // line is changed.
+    summary: ISummaryRow[] = [];
+    // The origins that the summary shows, for its legend.
+    legend: LineOrigin[] = [];
+    anyRemoved = false;
+    // Whether the text to be saved is shown under the conflicts, which
     // already show what matters.
     diffOpen = false;
-    // Whether the difference has changed lines; texts that differ only in
-    // white space that the diff ignores show none.
-    hasDiff = false;
     // Where each note is in the text.
     contexts: INoteContext[] = [];
     // Whether the text had notes and has none left.
@@ -137,11 +157,16 @@ export class MergeReviewComponent implements OnChanges {
     touched?: IChoiceSegment;
     touchedSide?: Side;
     private pressedAt = 0;
-    sign = {same: " ", del: "-", ins: "+"};
     // The legend shows the line styles instead of naming colors, which
     // themes may change.
-    yoursLabel = $localize`:@@mergeReviewYours:- your view`;
-    savedLabel = $localize`:@@mergeReviewSaved:+ saved from others' changes`;
+    summaryCaption = $localize`:@@mergeReviewSummary:The text to be saved:`;
+    originLabels: Record<LineOrigin, string> = {
+        same: "",
+        mine: $localize`:@@mergeReviewOriginMine:your change`,
+        theirs: $localize`:@@mergeReviewOriginTheirs:change by others`,
+        edited: $localize`:@@mergeReviewOriginEdited:edited after the merge`,
+    };
+    removedLabel = $localize`:@@mergeReviewRemoved:struck out: removed`;
     currentLabel = $localize`:@@mergeReviewCurrent:- current version`;
     otherLabel = $localize`:@@mergeReviewOther:+ other version`;
     resultLabel = $localize`:@@mergeReviewResult:= result`;
@@ -156,27 +181,86 @@ export class MergeReviewComponent implements OnChanges {
     closeAllLabel = $localize`:@@mergeReviewCloseAll:Close all`;
     showInTextLabel = $localize`:@@mergeReviewShowInText:Show in the text`;
     noLineLabel = $localize`:@@mergeReviewNoLine:(no line)`;
-    showDiffLabel = $localize`:@@mergeReviewShowDiff:Show the whole difference`;
-    hideDiffLabel = $localize`:@@mergeReviewHideDiff:Hide the whole difference`;
+    showSummaryLabel = $localize`:@@mergeReviewShowSummary:Show the text to be saved`;
+    hideSummaryLabel = $localize`:@@mergeReviewHideSummary:Hide the text to be saved`;
+    // The marked parts of the versions of conflict parts, which do not
+    // change while the parts are shown.
+    private partCache = new WeakMap<
+        IChoiceSegment,
+        [IDiffPart[], IDiffPart[]]
+    >();
     // The number of the first notes that are open to begin with.
     defaultOpen = 2;
 
     ngOnChanges() {
-        this.lines = diffLines(this.saved, this.merged);
-        this.hasDiff = this.lines.some((line) => line.kind !== "same");
         if (this.text === undefined) {
             this.choices = [];
             this.contexts = [];
+        } else {
+            const hadNotes = this.choices.length > 0;
+            this.choices = conflictChoices(this.text, this.choices);
+            this.contexts = noteContexts(
+                this.text.split("\n"),
+                this.choices.map((c) => c.note)
+            );
+            this.resolved =
+                this.choices.length === 0 && (hadNotes || this.resolved);
+        }
+        this.updateSummary();
+    }
+
+    /**
+     * Shows the text that a save would send, the picks of the conflicts
+     * applied, with whose change each line is.
+     */
+    private updateSummary() {
+        if (
+            this.text === undefined ||
+            this.mine === undefined ||
+            this.theirs === undefined
+        ) {
+            this.summary = [];
             return;
         }
-        const hadNotes = this.choices.length > 0;
-        this.choices = conflictChoices(this.text, this.choices);
-        this.contexts = noteContexts(
-            this.text.split("\n"),
-            this.choices.map((c) => c.note)
+        const result =
+            this.choices.length > 0
+                ? applyChoices(this.text, this.choices)
+                : this.text;
+        const lines = lineOrigins(result, {
+            mine: this.mine,
+            theirs: this.theirs,
+            base: this.base,
+        });
+        if (lines.every((l) => !l.removed && l.origin === "same")) {
+            this.summary = [];
+            return;
+        }
+        const shown = new Set(lines.map((l) => l.origin));
+        this.legend = (["mine", "theirs", "edited"] as const).filter((o) =>
+            shown.has(o)
         );
-        this.resolved =
-            this.choices.length === 0 && (hadNotes || this.resolved);
+        this.anyRemoved = lines.some((l) => l.removed);
+        markChangedParts(lines);
+        this.summary = withoutUnchanged(lines).map((row) =>
+            this.summaryRow(row)
+        );
+    }
+
+    private summaryRow(row: IOriginLine | IOriginGap): ISummaryRow {
+        if ("skipped" in row) {
+            const count = row.skipped;
+            const text = $localize`:@@mergeReviewUnchanged:… ${count}:count: unchanged lines …`;
+            return {
+                parts: [{text, changed: false}],
+                sign: " ",
+                classes: "gap",
+            };
+        }
+        return {
+            parts: row.parts ?? [{text: row.text, changed: false}],
+            sign: row.removed ? "-" : row.origin === "same" ? " " : "+",
+            classes: `origin-${row.origin}${row.removed ? " removed" : ""}`,
+        };
     }
 
     conflictTitle(n: number) {
@@ -287,6 +371,19 @@ export class MergeReviewComponent implements OnChanges {
         return lineResult(line) ?? this.lineRemovedLabel;
     }
 
+    /**
+     * The parts of a version of a conflict part, the ones that differ from
+     * the other version marked, down to the characters of a word.
+     */
+    segmentParts(segment: IChoiceSegment, side: Side): IDiffPart[] {
+        let parts = this.partCache.get(segment);
+        if (!parts) {
+            parts = pairParts(segment.current, segment.other);
+            this.partCache.set(segment, parts);
+        }
+        return side === "current" ? parts[0] : parts[1];
+    }
+
     isPicked(segment: IChoiceSegment, side: Side) {
         return segment.picks.includes(side);
     }
@@ -327,16 +424,19 @@ export class MergeReviewComponent implements OnChanges {
         pickSegment(segment, side, add);
         this.touched = undefined;
         event.preventDefault();
+        this.updateSummary();
     }
 
     pickWholeLine(choice: IConflictChoice, line: IChoiceLine, side: Side) {
         pickLine(line, side);
+        this.updateSummary();
     }
 
     pickAll(side: Side) {
         for (const choice of this.choices) {
             choice.lines.forEach((line) => pickLine(line, side));
         }
+        this.updateSummary();
     }
 
     apply() {

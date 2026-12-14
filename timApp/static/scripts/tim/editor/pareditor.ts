@@ -32,6 +32,7 @@ import {DialogController} from "tim/ui/dialogController";
 import {showRestampDialog} from "tim/editor/showRestampDialog";
 import {showMessageDialog} from "tim/ui/showMessageDialog";
 import {conflictVersions, lineOffsets} from "tim/editor/conflictnotes";
+import type {IMergeTexts} from "tim/editor/lineorigin";
 import type {
     IConflictApply,
     ILineRange,
@@ -124,7 +125,8 @@ export interface IEditorParams {
     // open, and so does keepOpen.
     // With stayOpen, a save that is done returns savedText: the saved
     // blocks as the editor edits them next, with a message if the save was
-    // merged or changed.
+    // merged or changed. A merge comes with its texts, for showing whose
+    // each line of the text is.
     saveCb: (
         text: string,
         data: IExtraData,
@@ -134,8 +136,7 @@ export interface IEditorParams {
         error?: string;
         message?: string;
         text?: string;
-        // The text to compare with, if not text.
-        reviewText?: string;
+        merge?: IMergeTexts;
         keepOpen?: boolean;
     }>;
     deleteCb: () => Promise<{error?: string}>;
@@ -306,17 +307,15 @@ export class PareditorController extends DialogController<
     private lastTab?: string;
     private tabs: IEditorTab[];
     private trdiff?: {old: string; new: string};
-    // The text the user saved and the text merged with changes saved
-    // meanwhile, shown as a difference while the editor stays open.
+    // Why the merge panel is shown, the texts of a merge, for showing
+    // whose each line of the editor text is, and the editor text, which
+    // the panel follows.
     mergeReview?: {
         message: string;
-        saved: string;
-        merged: string;
+        merge?: IMergeTexts;
         // The panel was opened for the conflicts of the text, not for a save.
         conflict?: boolean;
-        // The editor text, whose conflict notes the panel lets the user pick
-        // from; undefined if it is not followed.
-        text?: string;
+        text: string;
     };
     private mergeCaption = $localize`:@@parEditorMergeDiffCaption:Changes saved by others meanwhile`;
     private conflictCaption = $localize`:@@parEditorConflictDiffCaption:Unresolved conflict`;
@@ -1645,8 +1644,8 @@ ${backTicks}
         if (text !== editor.getEditorText()) {
             return;
         }
-        if (this.mergeReview?.text !== undefined) {
-            // The panel follows the conflict notes of the text.
+        if (this.mergeReview) {
+            // The panel follows the text and its conflict notes.
             this.mergeReview = {...this.mergeReview, text};
         }
         const previewDiv = angular.element(".previewcontent");
@@ -2147,21 +2146,19 @@ ${backTicks}
         );
         const message = result.error ?? result.message;
         if (result.savedText !== undefined) {
-            await this.stayAfterSave(text, result.savedText, message);
+            await this.stayAfterSave(
+                text,
+                result.savedText,
+                message,
+                result.merge
+            );
             return;
         }
         if (result.text !== undefined) {
             // The save was returned to the editor: the panel tells why and
-            // shows the difference, so no dialog needs to be closed.
+            // shows whose each line is, so no dialog needs to be closed.
             this.editor!.setEditorText(result.text);
-            await this.showMergeReview(
-                message ?? "",
-                text,
-                result.reviewText ?? result.text,
-                false,
-                // Conflicts come with the text without notes.
-                result.reviewText !== undefined ? result.text : undefined
-            );
+            await this.showMergeReview(message ?? "", result.merge);
             this.stopSaving();
             return;
         }
@@ -2178,21 +2175,17 @@ ${backTicks}
     }
 
     /**
-     * Shows why a save was returned to the editor and how a merge changed
-     * the text that the user saved.
+     * Shows why a save was returned to the editor, and the editor text with
+     * whose each line is and its conflict notes to pick from.
      *
-     * @param message Why the save was returned.
-     * @param saved Text that the user saved.
-     * @param merged Text merged with changes saved meanwhile.
+     * @param message Why the panel is shown.
+     * @param merge The texts of a merge, if the save was merged.
      * @param conflict Whether the panel is for the conflicts of the text.
-     * @param text Editor text with conflict notes to pick from.
      */
     private async showMergeReview(
         message: string,
-        saved: string,
-        merged: string,
-        conflict = false,
-        text?: string
+        merge?: IMergeTexts,
+        conflict = false
     ) {
         $injector.loadNewModules([
             (await import("./merge-review.component")).mergeReviewModule.name,
@@ -2201,7 +2194,12 @@ ${backTicks}
         this.mergeReview = undefined;
         this.scope.$applyAsync();
         await $timeout();
-        this.mergeReview = {message, saved, merged, conflict, text};
+        this.mergeReview = {
+            message,
+            merge,
+            conflict,
+            text: this.editor?.getEditorText() ?? "",
+        };
         this.scope.$applyAsync();
     }
 
@@ -2216,10 +2214,8 @@ ${backTicks}
         }
         await this.showMergeReview(
             $localize`:@@parEditorStoredConflict:The text has an unresolved conflict. Pick the versions below, or edit the conflict lines in the editor, and save. The text can also be saved with the conflict lines.`,
-            "",
-            "",
-            true,
-            text
+            undefined,
+            true
         );
     }
 
@@ -2280,8 +2276,14 @@ ${backTicks}
      * @param sent Text that the user saved.
      * @param saved The saved blocks as the editor edits them next.
      * @param message Why the save was merged or changed, if it was.
+     * @param merge The texts of the merge, if the save was merged.
      */
-    private async stayAfterSave(sent: string, saved: string, message?: string) {
+    private async stayAfterSave(
+        sent: string,
+        saved: string,
+        message?: string,
+        merge?: IMergeTexts
+    ) {
         const editor = this.editor!;
         // The blocks exist now, so they can be deleted.
         this.getOptions().showDelete = true;
@@ -2297,10 +2299,8 @@ ${backTicks}
         }
         if (conflictVersions(saved)) {
             await this.showStoredConflict();
-        } else if (changed && message) {
-            await this.showMergeReview(message, sent, saved);
         } else if (message) {
-            await this.showMergeReview(message, "", "");
+            await this.showMergeReview(message, changed ? merge : undefined);
         } else {
             this.mergeReview = undefined;
         }

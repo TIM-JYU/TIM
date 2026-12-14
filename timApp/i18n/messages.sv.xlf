@@ -12276,22 +12276,6 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
           <context context-type="linenumber">660,657</context>
         </context-group>
       </trans-unit>
-      <trans-unit id="mergeReviewYours" datatype="html">
-        <source>- your view</source>
-        <target state="new">- your view</target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
-          <context context-type="linenumber">36</context>
-        </context-group>
-      </trans-unit>
-      <trans-unit id="mergeReviewSaved" datatype="html">
-        <source>+ saved from others&apos; changes</source>
-        <target state="new">+ saved from others&apos; changes</target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
-          <context context-type="linenumber">37</context>
-        </context-group>
-      </trans-unit>
       <trans-unit id="mergeReviewCurrent" datatype="html">
         <source>- current version</source>
         <target state="new">- current version</target>
@@ -12520,20 +12504,68 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
           <context context-type="linenumber">152</context>
         </context-group>
       </trans-unit>
-      <trans-unit id="mergeReviewShowDiff" datatype="html">
-        <source>Show the whole difference</source>
-        <target state="new">Show the whole difference</target>
+      <trans-unit id="mergeReviewSummary" datatype="html">
+        <source>The text to be saved:</source>
+        <target state="new">The text to be saved:</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
-          <context context-type="linenumber">153</context>
+          <context context-type="linenumber">156</context>
         </context-group>
       </trans-unit>
-      <trans-unit id="mergeReviewHideDiff" datatype="html">
-        <source>Hide the whole difference</source>
-        <target state="new">Hide the whole difference</target>
+      <trans-unit id="mergeReviewOriginMine" datatype="html">
+        <source>your change</source>
+        <target state="new">your change</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
-          <context context-type="linenumber">154</context>
+          <context context-type="linenumber">159</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewOriginTheirs" datatype="html">
+        <source>change by others</source>
+        <target state="new">change by others</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">160</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewOriginEdited" datatype="html">
+        <source>edited after the merge</source>
+        <target state="new">edited after the merge</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">161</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewRemoved" datatype="html">
+        <source>struck out: removed</source>
+        <target state="new">struck out: removed</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">163</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewShowSummary" datatype="html">
+        <source>Show the text to be saved</source>
+        <target state="new">Show the text to be saved</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">178</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewHideSummary" datatype="html">
+        <source>Hide the text to be saved</source>
+        <target state="new">Hide the text to be saved</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">179</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewUnchanged" datatype="html">
+        <source>… <x id="count" equiv-text="count"/> unchanged lines …</source>
+        <target state="new">… <x id="count" equiv-text="count"/> unchanged lines …</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">240</context>
         </context-group>
       </trans-unit>
     </body>

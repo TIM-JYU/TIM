@@ -15,6 +15,7 @@ import {
 } from "tim/document/languages";
 import type {IManageResponse} from "tim/document/editing/edittypes";
 import {conflictVersions, lineOffsets} from "tim/editor/conflictnotes";
+import type {IMergeTexts} from "tim/editor/lineorigin";
 import type {
     IConflictApply,
     ILineRange,
@@ -103,13 +104,12 @@ export class PermCtrl implements IController {
     private objName: string;
     private progress?: number;
     private result?: boolean;
-    // What the merge panel shows: why it is shown, the text that the user
-    // saved and the merged text as a difference, and the conflict notes of
-    // the editor text. As in the block editor.
+    // What the merge panel shows: why it is shown, the texts of a merge,
+    // for showing whose each line of the text is, and the text, which the
+    // panel follows. As in the block editor.
     private mergeReview?: {
         message: string;
-        saved: string;
-        merged: string;
+        merge?: IMergeTexts;
         conflict: boolean;
         text: string;
     };
@@ -695,15 +695,13 @@ export class PermCtrl implements IController {
                 data.conflicts
                     ? $localize`:@@manageMergedConflicts:The document was changed by someone else after you opened it, partly in the same blocks. Nothing was saved yet: the editor now has both changes, and the conflicts are marked in the text. Resolve them, delete the markings and save again.`
                     : $localize`:@@manageMergedReview:The document was changed by someone else after you opened it. Nothing was saved yet: the editor now has your changes merged with theirs. Check the text and save again.`,
-                sent.trim(),
-                this.fulltext
+                {mine: sent, theirs: data.fulltext, base: data.base_text}
             );
             return;
         }
+        // Both made the same changes, so the text is as the user saved it.
         await this.showMergeReview(
-            $localize`:@@manageMerged:The document was changed by someone else after you opened it. Your changes were merged with theirs.`,
-            sent.trim(),
-            this.fulltext ?? ""
+            $localize`:@@manageMerged:The document was changed by someone else after you opened it. Your changes were merged with theirs.`
         );
     }
 
@@ -712,14 +710,9 @@ export class PermCtrl implements IController {
      * so that the text stays in view.
      *
      * @param message Why the panel is shown.
-     * @param saved Text that the user saved.
-     * @param merged Text merged with changes saved meanwhile.
+     * @param merge The texts of a merge, if the save was merged.
      */
-    private async showMergeReview(
-        message: string,
-        saved: string,
-        merged: string
-    ) {
+    private async showMergeReview(message: string, merge?: IMergeTexts) {
         $injector.loadNewModules([
             (await import("tim/editor/merge-review.component"))
                 .mergeReviewModule.name,
@@ -744,8 +737,7 @@ export class PermCtrl implements IController {
         const text = this.fulltext ?? "";
         this.mergeReview = {
             message,
-            saved,
-            merged,
+            merge,
             conflict: conflictVersions(text) !== undefined,
             text,
         };
@@ -763,9 +755,7 @@ export class PermCtrl implements IController {
             return;
         }
         await this.showMergeReview(
-            $localize`:@@parEditorStoredConflict:The text has an unresolved conflict. Pick the versions below, or edit the conflict lines in the editor, and save. The text can also be saved with the conflict lines.`,
-            "",
-            ""
+            $localize`:@@parEditorStoredConflict:The text has an unresolved conflict. Pick the versions below, or edit the conflict lines in the editor, and save. The text can also be saved with the conflict lines.`
         );
     }
 

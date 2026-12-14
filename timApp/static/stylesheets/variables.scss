@@ -21,6 +21,13 @@ $merge-diff-ins-bg: #e8f1ff !default;
 $merge-diff-del-changed-bg: #ffc980 !default;
 $merge-diff-ins-changed-bg: #a6c8ff !default;
 $merge-diff-changed-color: black !default;
+// Lines edited after a merge, and the bars that tell whose change a line
+// is: the user's, others' or made after the merge.
+$merge-diff-edit-bg: #f3eaff !default;
+$merge-diff-edit-changed-bg: #d9c2ff !default;
+$merge-diff-mine-border: #e69500 !default;
+$merge-diff-theirs-border: #3b7fd9 !default;
+$merge-diff-edit-border: #8a5cd1 !default;
 // Border of a block with an unresolved conflict (class tim-conflict).
 $conflict-border-color: #e69500 !default;
 $areacollapse-color: $basic-color !default;

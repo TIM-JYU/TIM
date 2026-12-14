@@ -319,8 +319,9 @@
                         <div class="draggable-content">
                             <div class="border background">
                                 <tim-merge-review [message]="$ctrl.mergeReview.message"
-                                                  [saved]="$ctrl.mergeReview.saved"
-                                                  [merged]="$ctrl.mergeReview.merged"
+                                                  [mine]="$ctrl.mergeReview.merge.mine"
+                                                  [theirs]="$ctrl.mergeReview.merge.theirs"
+                                                  [base]="$ctrl.mergeReview.merge.base"
                                                   [text]="$ctrl.mergeReview.text"
                                                   (show)="$ctrl.showConflictInText($event)"
                                                   (save)="$ctrl.saveDocument()"

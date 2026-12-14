@@ -36,6 +36,8 @@ class ManageMergeTest(TimRouteTest):
         self.assertFalse(result["saved"])
         self.assertEqual(saved_before, self.load(d)[0])
         self.assertEqual(saved_before, result["fulltext"])
+        # The loaded text, for showing whose each line is.
+        self.assertEqual(original, result["base_text"])
         result = self.save(
             d, result["editor_text"], result["fulltext"], result["versions"][0]
         )

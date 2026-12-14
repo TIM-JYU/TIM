@@ -179,3 +179,66 @@
 .merge-review-diff-toggle {
     margin: 0 0.5em;
 }
+
+// The text to be saved: whose change each line is, by the same colors as
+// the versions of the conflicts, with a bar that shows also on a pale
+// screen. The fallbacks are for a theme generated before these variables.
+.merge-review-summary,
+.merge-review-legend,
+.conflict-lines {
+    .origin-mine,
+    .origin-theirs,
+    .origin-edited,
+    .del,
+    .ins {
+        color: var(--merge-diff-changed-color);
+        border-left: 4px solid transparent;
+        padding-left: 2px;
+    }
+
+    .origin-mine,
+    .del {
+        background: var(--merge-diff-del-bg);
+        border-left-color: var(--merge-diff-mine-border, #e69500);
+    }
+
+    .origin-theirs,
+    .ins {
+        background: var(--merge-diff-ins-bg);
+        border-left-color: var(--merge-diff-theirs-border, #3b7fd9);
+    }
+
+    .origin-edited {
+        background: var(--merge-diff-edit-bg, #f3eaff);
+        border-left-color: var(--merge-diff-edit-border, #8a5cd1);
+    }
+}
+
+.merge-review-summary {
+    // The changed parts of a line paired with the one it replaces.
+    .origin-mine .changed {
+        background: var(--merge-diff-del-changed-bg);
+    }
+
+    .origin-theirs .changed {
+        background: var(--merge-diff-ins-changed-bg);
+    }
+
+    .origin-edited .changed {
+        background: var(--merge-diff-edit-changed-bg, #d9c2ff);
+    }
+
+    .removed .merge-review-text {
+        text-decoration: line-through;
+        opacity: 0.7;
+    }
+
+    .gap {
+        opacity: 0.6;
+        font-style: italic;
+    }
+}
+
+.merge-review-legend .removed {
+    text-decoration: line-through;
+}

@@ -84,6 +84,23 @@ import {showConfirm} from "tim/ui/showConfirmDialog";
 import type {ICreateItemDialogParams} from "tim/item/showCreateItemDialog";
 import {showCreateItem} from "tim/item/showCreateItemDialog";
 import {Users} from "tim/user/userService";
+import type {IMergeTexts} from "tim/editor/lineorigin";
+
+/**
+ * Returns the texts of a merge of a save, for showing whose each line of
+ * the text is, or undefined if the save was not merged.
+ *
+ * @param mine The text that the user saved.
+ * @param r The response to the save.
+ */
+function mergeTexts(
+    mine: string,
+    r: {base_text?: string; theirs_text?: string}
+): IMergeTexts | undefined {
+    return r.theirs_text !== undefined
+        ? {mine, theirs: r.theirs_text, base: r.base_text}
+        : undefined;
+}
 
 export interface IParEditorOptions {
     forcedClasses?: string[];
@@ -684,7 +701,7 @@ This will delete the whole ${
                                 $localize`:@@parEditorMergedConflicts:Someone else changed these blocks after you opened the editor. Nothing was saved yet: the editor now has both changes, and the conflicts are marked in the text. Resolve them, delete the markings and save again.` +
                                 movedOut,
                             text: notSaved.editor_text ?? undefined,
-                            reviewText: notSaved.review_text,
+                            merge: mergeTexts(text, notSaved),
                         };
                     }
                     if (notSaved.merged) {
@@ -693,6 +710,7 @@ This will delete the whole ${
                                 $localize`:@@parEditorMergedReview:Someone else changed these blocks after you opened the editor. Nothing was saved yet: the editor now has your changes merged with theirs, and the difference shows what they changed. Check the text and save again.` +
                                 movedOut,
                             text: notSaved.editor_text ?? undefined,
+                            merge: mergeTexts(text, notSaved),
                         };
                     }
                     if (
@@ -761,6 +779,7 @@ This will delete the whole ${
                             : undefined;
                         return {
                             savedText: next.text,
+                            merge: mergeTexts(text, saveData),
                             message: [mergedMessage, warnings]
                                 .filter((m) => m)
                                 .join(" "),
