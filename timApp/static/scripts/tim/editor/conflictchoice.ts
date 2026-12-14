@@ -43,8 +43,6 @@ export interface IConflictChoice {
     // Identifies the note across changes of the text.
     key: string;
     lines: IChoiceLine[];
-    // Whether the user has picked something.
-    dirty: boolean;
     // Whether the panel shows the lines; undefined for its default.
     open?: boolean;
 }
@@ -230,7 +228,7 @@ function buildChoice(note: IConflictNote, key: string): IConflictChoice {
             lines.push(...pairedLines(current, other, base));
         }
     }
-    return {note, key, lines, dirty: false};
+    return {note, key, lines};
 }
 
 /**
@@ -342,7 +340,7 @@ export function pickedSide(choice: IConflictChoice): Side | "mixed" {
 }
 
 /**
- * Replaces the notes that the user has picked something of with the result.
+ * Replaces the notes with the versions picked, the preselected ones included.
  *
  * @param text Editor text that the choices were made of.
  * @param choices The choices of its notes.
@@ -351,9 +349,6 @@ export function pickedSide(choice: IConflictChoice): Side | "mixed" {
 export function applyChoices(text: string, choices: IConflictChoice[]): string {
     const lines = text.split("\n");
     for (const choice of [...choices].reverse()) {
-        if (!choice.dirty) {
-            continue;
-        }
         const result = choice.lines
             .map(lineResult)
             .filter((line): line is string => line !== undefined);

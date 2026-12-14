@@ -837,6 +837,9 @@ export class PermCtrl implements IController {
         }
         this.mergeReview = {...this.mergeReview, text: this.fulltext ?? ""};
         $rootScope.$applyAsync();
+        // The button that was clicked may go with the notes, and the text
+        // is checked and saved next.
+        document.getElementById("doctext")?.focus({preventScroll: true});
     }
 
     async saveDocumentWithWarnings() {

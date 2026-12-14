@@ -323,6 +323,7 @@
                                                   [merged]="$ctrl.mergeReview.merged"
                                                   [text]="$ctrl.mergeReview.text"
                                                   (show)="$ctrl.showConflictInText($event)"
+                                                  (save)="$ctrl.saveDocument()"
                                                   (chosen)="$ctrl.applyConflictChoices($event)">
                                 </tim-merge-review>
                                 <p class="merge-review-close">

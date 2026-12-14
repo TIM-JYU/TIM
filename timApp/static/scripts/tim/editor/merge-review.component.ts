@@ -5,7 +5,15 @@
  * word by word and puts the result in the editor.
  */
 import type {ApplicationRef, DoBootstrap, OnChanges} from "@angular/core";
-import {Component, EventEmitter, Input, NgModule, Output} from "@angular/core";
+import {
+    Component,
+    EventEmitter,
+    HostBinding,
+    HostListener,
+    Input,
+    NgModule,
+    Output,
+} from "@angular/core";
 import {BrowserModule} from "@angular/platform-browser";
 import {platformBrowserDynamic} from "@angular/platform-browser-dynamic";
 import {createDowngradedModule, doDowngrade} from "tim/downgrade";
@@ -58,28 +66,33 @@ export interface IConflictApply {
             <p class="conflict-buttons">
                 <button class="btn btn-default btn-xs" (click)="pickAll('current')">{{ allCurrentLabel }}</button>
                 <button class="btn btn-default btn-xs" (click)="pickAll('other')">{{ allOtherLabel }}</button>
-                <button class="timButton btn-xs" [disabled]="!anyDirty()" (click)="apply()">{{ applyLabel }}</button>
+                <button class="timButton btn-xs" (click)="apply()">{{ applyLabel }}</button>
                 <button *ngIf="choices.length > defaultOpen" class="btn btn-default btn-xs" (click)="toggleAll()">{{ anyClosed() ? openAllLabel : closeAllLabel }}</button>
             </p>
             <div *ngFor="let choice of choices; let n = index" class="conflict">
                 <button type="button" class="conflict-title" [attr.aria-expanded]="isOpen(choice, n)" (click)="toggle(choice, n)"><span class="conflict-toggle">{{ isOpen(choice, n) ? "▾" : "▸" }}</span> {{ conflictTitle(n) }}<ng-container *ngIf="lineNumbers"> · {{ lineLabel(choice) }}</ng-container><ng-container *ngIf="contexts[n]?.heading"> · {{ shortHeading(contexts[n].heading) }}</ng-container> · {{ lineCount(choice) }} · {{ pickedLabel(choice) }}</button>
                 <div *ngIf="isOpen(choice, n)" class="merge-review-diff conflict-lines">
-                    <div *ngFor="let line of contexts[n]?.before" class="context"><span class="merge-review-sign"> </span><span class="merge-review-text">{{ line }}</span></div>
+                    <div *ngFor="let line of contexts[n]?.before" class="context"><span class="merge-review-sign"> </span><span class="merge-review-text">{{ contextText(line) }}</span></div>
                     <ng-container *ngFor="let line of choice.lines">
                         <div *ngIf="isSame(line)"><span class="merge-review-sign"> </span><span class="merge-review-text">{{ sameText(line) }}</span></div>
                         <ng-container *ngIf="!isSame(line)">
+                            <div *ngIf="!line.hasCurrent" class="del"><span class="merge-review-sign choice-sign" [title]="lineTitle" (click)="pickWholeLine(choice, line, 'current')">-</span><span class="merge-review-text"><span class="choice missing" tabindex="0" [class.picked]="isLinePicked(line, 'current')" (click)="pickWholeLine(choice, line, 'current')" (keydown.enter)="pickWholeLine(choice, line, 'current')">{{ noLineLabel }}</span></span></div>
                             <div *ngIf="line.hasCurrent" class="del"><span class="merge-review-sign choice-sign" [title]="lineTitle" (click)="pickWholeLine(choice, line, 'current')">-</span><span class="merge-review-text"><ng-container *ngFor="let s of line.segments"><span *ngIf="s.kind === 'same'">{{ s.text }}</span><span *ngIf="s.kind === 'choice' && s.current !== ''" class="changed choice" tabindex="0" [class.picked]="isPicked(s, 'current')" [class.touched]="touched === s && touchedSide === 'current'" (pointerdown)="pressStart($event)" (click)="pick(choice, s, 'current', $event)" (keydown.enter)="pick(choice, s, 'current', $event)">{{ s.current }}<sup *ngIf="order(s, 'current')">{{ order(s, 'current') }}</sup></span></ng-container></span></div>
                             <div *ngIf="line.hasOther" class="ins"><span class="merge-review-sign choice-sign" [title]="lineTitle" (click)="pickWholeLine(choice, line, 'other')">+</span><span class="merge-review-text"><ng-container *ngFor="let s of line.segments"><span *ngIf="s.kind === 'same'">{{ s.text }}</span><span *ngIf="s.kind === 'choice' && s.other !== ''" class="changed choice" tabindex="0" [class.picked]="isPicked(s, 'other')" [class.touched]="touched === s && touchedSide === 'other'" (pointerdown)="pressStart($event)" (click)="pick(choice, s, 'other', $event)" (keydown.enter)="pick(choice, s, 'other', $event)">{{ s.other }}<sup *ngIf="order(s, 'other')">{{ order(s, 'other') }}</sup></span></ng-container></span></div>
+                            <div *ngIf="!line.hasOther" class="ins"><span class="merge-review-sign choice-sign" [title]="lineTitle" (click)="pickWholeLine(choice, line, 'other')">+</span><span class="merge-review-text"><span class="choice missing" tabindex="0" [class.picked]="isLinePicked(line, 'other')" (click)="pickWholeLine(choice, line, 'other')" (keydown.enter)="pickWholeLine(choice, line, 'other')">{{ noLineLabel }}</span></span></div>
                             <div class="result"><span class="merge-review-sign">=</span><span class="merge-review-text">{{ resultText(line) }}</span></div>
                         </ng-container>
                     </ng-container>
-                    <div *ngFor="let line of contexts[n]?.after" class="context"><span class="merge-review-sign"> </span><span class="merge-review-text">{{ line }}</span></div>
+                    <div *ngFor="let line of contexts[n]?.after" class="context"><span class="merge-review-sign"> </span><span class="merge-review-text">{{ contextText(line) }}</span></div>
                     <button type="button" class="btn btn-link btn-xs show-in-text" (click)="showInText(choice)">{{ showInTextLabel }}</button>
                 </div>
             </div>
         </ng-container>
         <p *ngIf="resolved" class="merge-review-message">{{ resolvedLabel }}</p>
-        <ng-container *ngIf="saved !== merged">
+        <p *ngIf="hasDiff && choices.length > 0" class="merge-review-diff-toggle">
+            <button type="button" class="btn btn-link btn-xs" (click)="diffOpen = !diffOpen">{{ diffOpen ? hideDiffLabel : showDiffLabel }}</button>
+        </p>
+        <ng-container *ngIf="hasDiff && (choices.length === 0 || diffOpen)">
             <p class="merge-review-legend">
                 <span class="del">{{ yoursLabel }}</span>
                 <span class="ins">{{ savedLabel }}</span>
@@ -102,10 +115,20 @@ export class MergeReviewComponent implements OnChanges {
     @Input() lineNumbers = false;
     // Asks the editor to show the lines of a note.
     @Output() show = new EventEmitter<ILineRange>();
+    // Asks the editor to save, for Ctrl+S in the panel.
+    @Output() save = new EventEmitter<void>();
+    // A click anywhere in the panel focuses it, so that Ctrl+S reaches it.
+    @HostBinding("attr.tabindex") tabIndex = -1;
     // Asks the editor to replace its text with the picked versions.
     @Output() chosen = new EventEmitter<IConflictApply>();
     lines: IDiffLine[] = [];
     choices: IConflictChoice[] = [];
+    // Whether the whole difference is shown under the conflicts, which
+    // already show what matters.
+    diffOpen = false;
+    // Whether the difference has changed lines; texts that differ only in
+    // white space that the diff ignores show none.
+    hasDiff = false;
     // Where each note is in the text.
     contexts: INoteContext[] = [];
     // Whether the text had notes and has none left.
@@ -132,11 +155,15 @@ export class MergeReviewComponent implements OnChanges {
     openAllLabel = $localize`:@@mergeReviewOpenAll:Open all`;
     closeAllLabel = $localize`:@@mergeReviewCloseAll:Close all`;
     showInTextLabel = $localize`:@@mergeReviewShowInText:Show in the text`;
+    noLineLabel = $localize`:@@mergeReviewNoLine:(no line)`;
+    showDiffLabel = $localize`:@@mergeReviewShowDiff:Show the whole difference`;
+    hideDiffLabel = $localize`:@@mergeReviewHideDiff:Hide the whole difference`;
     // The number of the first notes that are open to begin with.
     defaultOpen = 2;
 
     ngOnChanges() {
         this.lines = diffLines(this.saved, this.merged);
+        this.hasDiff = this.lines.some((line) => line.kind !== "same");
         if (this.text === undefined) {
             this.choices = [];
             this.contexts = [];
@@ -157,6 +184,40 @@ export class MergeReviewComponent implements OnChanges {
         return $localize`:@@mergeReviewConflictTitle:Conflict ${
             n + 1
         }:number: of ${total}:total:`;
+    }
+
+    /**
+     * Ctrl+S in the panel puts the picks in the editor and saves, as the
+     * picks are what the user works on here.
+     */
+    @HostListener("keydown", ["$event"])
+    saveKey(event: KeyboardEvent) {
+        if (
+            !(event.ctrlKey || event.metaKey) ||
+            event.key.toLowerCase() !== "s"
+        ) {
+            return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        if (this.choices.length > 0) {
+            this.apply();
+        }
+        this.save.emit();
+    }
+
+    /** A block line is shown without its attributes, which are noise here. */
+    contextText(line: string) {
+        return /^#-\s*\{.*\}\s*$/.test(line) ? "#- …" : line;
+    }
+
+    /** Whether every part of a line is picked from the version alone. */
+    isLinePicked(line: IChoiceLine, side: Side) {
+        return line.segments.every(
+            (s) =>
+                s.kind === "same" ||
+                (s.picks.length === 1 && s.picks[0] === side)
+        );
     }
 
     lineLabel(choice: IConflictChoice) {
@@ -264,25 +325,18 @@ export class MergeReviewComponent implements OnChanges {
         const keys = event as KeyboardEvent | MouseEvent;
         const add = keys.shiftKey || keys.ctrlKey || keys.metaKey || longPress;
         pickSegment(segment, side, add);
-        choice.dirty = true;
         this.touched = undefined;
         event.preventDefault();
     }
 
     pickWholeLine(choice: IConflictChoice, line: IChoiceLine, side: Side) {
         pickLine(line, side);
-        choice.dirty = true;
     }
 
     pickAll(side: Side) {
         for (const choice of this.choices) {
             choice.lines.forEach((line) => pickLine(line, side));
-            choice.dirty = true;
         }
-    }
-
-    anyDirty() {
-        return this.choices.some((c) => c.dirty);
     }
 
     apply() {

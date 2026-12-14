@@ -1,3 +1,9 @@
+// Focusable for Ctrl+S, without an outline of its own.
+:host {
+    display: block;
+    outline: none;
+}
+
 .merge-review-message {
     margin: 0.5em;
 }
@@ -163,4 +169,13 @@
     .show-in-text {
         padding-left: 0;
     }
+}
+
+// A version that has no line here, picked as any other part.
+.conflict-lines .choice.missing {
+    font-style: italic;
+}
+
+.merge-review-diff-toggle {
+    margin: 0 0.5em;
 }

@@ -2247,6 +2247,9 @@ ${backTicks}
         };
         this.scope.$applyAsync();
         void this.editorChanged();
+        // The button that was clicked may go with the notes, and the text
+        // is checked and saved next.
+        editor.focus();
     }
 
     /** Selects the lines of a conflict note in the editor and shows them. */
@@ -2280,10 +2283,11 @@ ${backTicks}
      */
     private async stayAfterSave(sent: string, saved: string, message?: string) {
         const editor = this.editor!;
-        this.resolve.params.initialText = saved;
         // The blocks exist now, so they can be deleted.
         this.getOptions().showDelete = true;
-        if (saved !== sent) {
+        // The server's text may end differently, which is no change.
+        const changed = saved.trimEnd() !== sent.trimEnd();
+        if (changed) {
             const ace = this.isAce();
             if (ace) {
                 ace.replaceEditorText(saved);
@@ -2293,13 +2297,15 @@ ${backTicks}
         }
         if (conflictVersions(saved)) {
             await this.showStoredConflict();
-        } else if (saved !== sent && message) {
+        } else if (changed && message) {
             await this.showMergeReview(message, sent, saved);
         } else if (message) {
             await this.showMergeReview(message, "", "");
         } else {
             this.mergeReview = undefined;
         }
+        // Closing asks about unsaved changes only after new edits.
+        this.resolve.params.initialText = editor.getEditorText();
         this.stopSaving();
         void this.editorChanged();
     }
