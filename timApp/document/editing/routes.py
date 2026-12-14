@@ -1456,6 +1456,11 @@ def par_response(
                 else None
             ),
             "new_par_ids": edit_result.new_par_ids if edit_result else None,
+            # The saved blocks in order, so that an editor that stays open
+            # edits them next.
+            "par_ids": (
+                [p.get_id() for p in pars] if edit_request and not preview else None
+            ),
             "warnings": warnings,
         }
     )

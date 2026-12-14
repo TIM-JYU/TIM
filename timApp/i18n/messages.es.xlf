@@ -12606,6 +12606,14 @@ Separate multiple addresses with commas or write each address on a new line.</so
           <context context-type="linenumber">164</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="parEditorChangesMade" datatype="html">
+        <source>Changes made:</source>
+        <target state="new">Changes made:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/editing.ts</context>
+          <context context-type="linenumber">758</context>
+        </context-group>
+      </trans-unit>
     </body>
   </file>
 </xliff>

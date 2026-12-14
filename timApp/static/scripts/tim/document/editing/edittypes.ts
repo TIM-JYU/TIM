@@ -16,6 +16,8 @@ export interface IParResponse {
     warnings?: string;
     // Whether the save was merged with changes saved after the editor opened.
     merged?: boolean;
+    // The saved blocks in order.
+    par_ids?: string[];
 }
 
 /**

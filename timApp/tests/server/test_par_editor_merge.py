@@ -411,3 +411,60 @@ class ParEditorMergeTest(TimRouteTest):
         self.post_par(d.document, "first edited", ids[0])
         self.assertIn("first edited", self.doc_text(d))
         self.assertNotIn("first by other", self.doc_text(d))
+
+    def test_save_that_stays_open_edits_the_saved_blocks(self):
+        """An editor that stays open after a save that split its block edits
+        the saved blocks as an area: its next save neither adds them again
+        nor finds a conflict."""
+        self.login_test1()
+        d, ids = self.make_doc()
+        opened = self.open_block(d, ids[1])
+        saved = self.json_post(
+            "/postParagraph/",
+            {
+                "text": "second\n#-\nsecond b",
+                "docId": d.id,
+                "par": ids[1],
+                "par_next": ids[2],
+                "version": opened["version"],
+                "opened_version": opened["version"],
+            },
+        )
+        par_ids = saved["par_ids"]
+        self.assertEqual(2, len(par_ids))
+        self.assertEqual(ids[1], par_ids[0])
+
+        # The editor gets the saved blocks with their ids, as the view does.
+        area = self.open_area(d, par_ids[0], par_ids[1])
+        self.assertIn(par_ids[1], area["text"])
+        self.edit_whole_doc(d, "third", "third by someone else")
+        result = self.save_area(
+            d,
+            par_ids[0],
+            par_ids[1],
+            area["text"].replace("second b", "second c"),
+            area["version"],
+            area["version"],
+        )
+        self.assertNotEqual(False, result.get("saved"), result)
+        self.assertEqual(par_ids, result["par_ids"])
+        self.assertEqual(
+            [
+                (ids[0], "first"),
+                (par_ids[0], "second"),
+                (par_ids[1], "second c"),
+                (ids[2], "third by someone else"),
+            ],
+            self.doc_text_pars(d),
+        )
+
+    def test_added_blocks_are_named_for_an_editor_that_stays_open(self):
+        self.login_test1()
+        d, ids = self.make_doc()
+        saved = self.json_post(
+            "/newParagraph/",
+            {"text": "new 1\n#-\nnew 2", "docId": d.id, "par_next": ids[1]},
+        )
+        pars = self.doc_text_pars(d)
+        self.assertEqual([p[0] for p in pars[1:3]], saved["par_ids"])
+        self.assertEqual(["new 1", "new 2"], [p[1] for p in pars[1:3]])

@@ -102,6 +102,8 @@ export interface IEditorParams {
         caption: string;
         localSaveTag: string;
         showDelete: boolean;
+        // Whether Save may keep the editor open on the saved blocks.
+        allowStayOpen?: boolean;
         showPlugins: boolean;
         showSettings: boolean;
         showUpload: boolean;
@@ -120,10 +122,15 @@ export interface IEditorParams {
     // with a panel that shows the error or message and the difference. Without
     // text, an error or a message is shown in a dialog and keeps the editor
     // open, and so does keepOpen.
+    // With stayOpen, a save that is done returns savedText: the saved
+    // blocks as the editor edits them next, with a message if the save was
+    // merged or changed.
     saveCb: (
         text: string,
-        data: IExtraData
+        data: IExtraData,
+        stayOpen: boolean
     ) => Promise<{
+        savedText?: string;
         error?: string;
         message?: string;
         text?: string;
@@ -266,6 +273,9 @@ export class PareditorController extends DialogController<
     private parCount: number;
     private proeditor!: boolean; // $onInit
     private saving: boolean = false;
+    // Whether Save keeps the editor open, remembered for all editors.
+    private stayOpenStorage = new TimStorage("editorStayOpen", t.boolean);
+    stayOpen = this.stayOpenStorage.get() ?? false;
     private scrollPos?: number;
     private storage!: {
         noteAccess: TimStorage<string>;
@@ -2132,9 +2142,14 @@ ${backTicks}
         }
         const result = await this.resolve.params.saveCb(
             text,
-            this.getExtraData()
+            this.getExtraData(),
+            this.canStayOpen() && this.stayOpen
         );
         const message = result.error ?? result.message;
+        if (result.savedText !== undefined) {
+            await this.stayAfterSave(text, result.savedText, message);
+            return;
+        }
         if (result.text !== undefined) {
             // The save was returned to the editor: the panel tells why and
             // shows the difference, so no dialog needs to be closed.
@@ -2243,6 +2258,50 @@ ${backTicks}
         const text = editor.getEditorText();
         editor.setPosition(lineOffsets(text, range.start, range.end));
         editor.focus();
+    }
+
+    canStayOpen() {
+        return this.getOptions().allowStayOpen ?? false;
+    }
+
+    stayOpenChanged() {
+        this.stayOpenStorage.set(this.stayOpen);
+    }
+
+    /**
+     * Keeps editing after a save: the text saved becomes the text that the
+     * editor compares with on closing. If the saved text differs from the
+     * text sent, because the save was merged with changes of others or the
+     * blocks got ids, the editor gets it and the panel shows the difference.
+     *
+     * @param sent Text that the user saved.
+     * @param saved The saved blocks as the editor edits them next.
+     * @param message Why the save was merged or changed, if it was.
+     */
+    private async stayAfterSave(sent: string, saved: string, message?: string) {
+        const editor = this.editor!;
+        this.resolve.params.initialText = saved;
+        // The blocks exist now, so they can be deleted.
+        this.getOptions().showDelete = true;
+        if (saved !== sent) {
+            const ace = this.isAce();
+            if (ace) {
+                ace.replaceEditorText(saved);
+            } else {
+                editor.setEditorText(saved);
+            }
+        }
+        if (conflictVersions(saved)) {
+            await this.showStoredConflict();
+        } else if (saved !== sent && message) {
+            await this.showMergeReview(message, sent, saved);
+        } else if (message) {
+            await this.showMergeReview(message, "", "");
+        } else {
+            this.mergeReview = undefined;
+        }
+        this.stopSaving();
+        void this.editorChanged();
     }
 
     /**
