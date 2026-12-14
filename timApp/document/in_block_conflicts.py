@@ -18,6 +18,7 @@ from timApp.document.block_merge_warnings import (
 from timApp.document.conflict_notes import (
     CONFLICT_CLASS,
     END_MARKER,
+    BASE_MARKER,
     SPLITTER,
     START_MARKER,
     broken_conflict_lines,
@@ -60,13 +61,12 @@ def _notes_text(
     :return: The text, or None if the lines do not conflict or a version
         has lines that could be read as conflict markers.
     """
+    base_lines = str(base.get("md") or "").split("\n")
     tim_lines = strip_conflict_notes(str(tim.get("md") or "")).split("\n")
     incoming_lines = str(incoming.get("md") or "").split("\n")
-    if any(is_marker_like(line) for line in (*tim_lines, *incoming_lines)):
+    if any(is_marker_like(line) for line in (*base_lines, *tim_lines, *incoming_lines)):
         return None
-    lines = merge3_lines(
-        str(base.get("md") or "").split("\n"), tim_lines, incoming_lines
-    )
+    lines = merge3_lines(base_lines, tim_lines, incoming_lines)
     if not any(c.conflict for c in lines):
         return None
     first, second = sides.here_name(), sides.there_name()
@@ -74,22 +74,25 @@ def _notes_text(
         first, second = second, first
     start = f"{START_MARKER} " + _t(
         _(
-            "CONFLICT: the lines up to ======= are the version of %(here)s and "
-            "the lines after it the version of %(there)s. Keep the lines you "
+            "CONFLICT: the lines up to ||||||| are the version of %(here)s, the "
+            "lines after ======= the version of %(there)s, and the lines between "
+            "them their common base. Keep the lines you "
             "want or combine them, and delete the conflict lines."
         ),
         here=first,
         there=second,
     )
+    base_line = f"{BASE_MARKER} " + _("base")
     end = f"{END_MARKER} base={base.get('t') or ''}] {second}"
     result: list[str] = []
     for chunk in lines:
         if not chunk.conflict:
             result.extend(chunk.lines)
-        elif sides.there_first:
-            result.extend([start, *chunk.incoming, SPLITTER, *chunk.lines, end])
-        else:
-            result.extend([start, *chunk.lines, SPLITTER, *chunk.incoming, end])
+            continue
+        current, other = tuple(chunk.lines), chunk.incoming
+        if sides.there_first:
+            current, other = other, current
+        result.extend([start, *current, base_line, *chunk.base, SPLITTER, *other, end])
     return "\n".join(result)
 
 
@@ -98,14 +101,16 @@ def _notes_key(md: str) -> list[str]:
 
     Notes made in another language are then the same notes.
     """
-    return [
-        (
-            START_MARKER
-            if line.startswith(START_MARKER)
-            else (line.split("]", 1)[0] if line.startswith(END_MARKER) else line)
-        )
-        for line in md.split("\n")
-    ]
+
+    def key(line: str) -> str:
+        for marker in (START_MARKER, BASE_MARKER):
+            if line.startswith(marker):
+                return marker
+        if line.startswith(END_MARKER):
+            return line.split("]", 1)[0]
+        return line
+
+    return [key(line) for line in md.split("\n")]
 
 
 def apply_in_block_conflicts(

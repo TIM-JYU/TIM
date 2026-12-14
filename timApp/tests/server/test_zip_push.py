@@ -675,7 +675,9 @@ class ZipPushTest(TimRouteTest):
         self.assertIn("\n## local title", texts[local][0])
         # The note names both folders, so it reads right in both of them.
         self.assertIn(f"the version of `localhost/{remote}`", texts[local][0])
-        self.assertIn(f"after it the version of `localhost/{local}`", texts[local][0])
+        self.assertIn(
+            f"after ======= the version of `localhost/{local}`", texts[local][0]
+        )
 
     def test_pull_does_not_recreate_document_deleted_here(self):
         self.login_test1()
@@ -749,10 +751,10 @@ class ZipPushTest(TimRouteTest):
 
         md = DocEntry.try_find_by_path(f"{remote}/doc").document.export_markdown()
         self.assertIn(
-            f"RISTIRIITA: rivit =======-riviin asti ovat kohteen `localhost/{remote}`",
+            f"RISTIRIITA: rivit |||||||-riviin asti ovat kohteen `localhost/{remote}`",
             md,
         )
-        self.assertIn(f"sen jälkeiset kohteen `localhost/{local}`", md)
+        self.assertIn(f"=======-rivin jälkeiset kohteen `localhost/{local}`", md)
         self.assertEqual(1, md.count("<<<<<<< [conflict]"))
 
     def tim_sync_upload(self, folder_id, archive, drop=(), replace=None):

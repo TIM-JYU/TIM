@@ -35,9 +35,11 @@ class InBlockConflictTest(unittest.TestCase):
         lines = block["md"].split("\n")
         self.assertEqual("x", lines[0])
         self.assertTrue(lines[1].startswith("<<<<<<< [conflict] "))
-        self.assertEqual(["a TIM", "=======", "a ZIP"], lines[2:5])
-        self.assertTrue(lines[5].startswith(">>>>>>> [conflict base=BASE] "))
-        self.assertEqual("y", lines[6])
+        self.assertEqual(
+            ["a TIM", "||||||| [conflict] base", "a", "=======", "a ZIP"], lines[2:7]
+        )
+        self.assertTrue(lines[7].startswith(">>>>>>> [conflict base=BASE] "))
+        self.assertEqual("y", lines[8])
         self.assertEqual("x\na TIM\ny", strip_conflict_notes(block["md"]))
 
     def test_marking_again_changes_nothing(self):
@@ -117,6 +119,16 @@ class InBlockConflictTest(unittest.TestCase):
         self.assertEqual(guide, strip_conflict_notes(guide))
         self.assertEqual([], broken_conflict_lines(guide))
 
+    def test_base_part_is_optional_and_not_in_force(self):
+        start = "<<<<<<< [conflict] text"
+        end = ">>>>>>> [conflict base=x] ZIP"
+        for md in (
+            f"x\n{start}\nmine\n||||||| [conflict] base\nold\n=======\ntheirs\n{end}",
+            f"x\n{start}\nmine\n=======\ntheirs\n{end}",
+        ):
+            self.assertEqual([], broken_conflict_lines(md))
+            self.assertEqual("x\nmine", strip_conflict_notes(md))
+
     def test_broken_notes_are_found_and_kept(self):
         start = "<<<<<<< [conflict] text"
         end = ">>>>>>> [conflict base=x] ZIP"
@@ -125,6 +137,8 @@ class InBlockConflictTest(unittest.TestCase):
             f"x\n{start}\nmine\n=======\ntheirs",
             f"x\nmine\n=======\ntheirs\n{end}",
             f"x\n{start}\na\n=======\nb\n=======\nc\n{end}",
+            f"x\n{start}\na\n=======\nb\n||||||| [conflict] base\nc\n{end}",
+            "x\n||||||| [conflict] base\nold",
         ):
             self.assertTrue(has_conflict_notes(md))
             self.assertTrue(broken_conflict_lines(md))

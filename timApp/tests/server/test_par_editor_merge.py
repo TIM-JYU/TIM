@@ -191,12 +191,14 @@ class ParEditorMergeTest(TimRouteTest):
         )
         # The version of the user is first, as in Git and in the difference.
         self.assertIn(
-            "are the version of your editor and the lines after it the version "
+            "are the version of your editor, the lines after ======= the version "
             "of the saved document",
             editor_text,
         )
         self.assertIn(
-            "\nbody edited\n=======\nbody by other\n>>>>>>> [conflict ", editor_text
+            "\nbody edited\n||||||| [conflict] base\nbody\n=======\nbody by other"
+            "\n>>>>>>> [conflict ",
+            editor_text,
         )
         self.assertNotIn(par_id, editor_text)
         # The difference shows only what was merged from others; the

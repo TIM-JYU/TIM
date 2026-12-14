@@ -281,8 +281,8 @@ msgid "the saved document"
 msgstr "”tallennettu dokumentti”"
 
 #, python-format
-msgid "CONFLICT: the lines up to ======= are the version of %(here)s and the lines after it the version of %(there)s. Keep the lines you want or combine them, and delete the conflict lines."
-msgstr "RISTIRIITA: rivit =======-riviin asti ovat kohteen %(here)s versio ja sen jälkeiset kohteen %(there)s versio. Jätä haluamasi rivit tai yhdistä ne, ja poista ristiriitarivit."
+msgid "CONFLICT: the lines up to ||||||| are the version of %(here)s, the lines after ======= the version of %(there)s, and the lines between them their common base. Keep the lines you want or combine them, and delete the conflict lines."
+msgstr "RISTIRIITA: rivit |||||||-riviin asti ovat kohteen %(here)s versio, =======-rivin jälkeiset kohteen %(there)s versio ja niiden välissä yhteinen pohja. Jätä haluamasi rivit tai yhdistä ne, ja poista ristiriitarivit."
 
 #, python-format
 msgid "The conflict lines are incomplete at “%(line)s”. A conflict needs its start line, one ======= line and its end line: keep them together or delete them all."
@@ -290,3 +290,6 @@ msgstr "Ristiriitarivit ovat vajaat kohdassa ”%(line)s”. Ristiriita tarvitse
 
 msgid "The block of the plugin has an unresolved conflict. Resolve it in the editor first."
 msgstr "Pluginin lohkossa on ratkaisematon ristiriita. Ratkaise se ensin editorissa."
+
+msgid "base"
+msgstr "pohja"

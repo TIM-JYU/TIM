@@ -5,18 +5,21 @@ that resolving it never changes the block ID. The block gets the class
 CONFLICT_CLASS and Git's conflict markers around the conflicting lines::
 
     #- {id="..." .tim-conflict}
-    <<<<<<< [conflict] CONFLICT: the lines up to ======= are the version of ...
+    <<<<<<< [conflict] CONFLICT: the lines up to ||||||| are the version of ...
     - a changed here
+    ||||||| [conflict] base
+    - a
     =======
     - a changed there
     >>>>>>> [conflict base=MHg2YjJl] your editor
 
-Text editors such as VS Code recognize the markers and offer to keep one
-side. The tags [conflict] and [conflict base=...] tell the markers of TIM
+The lines after ||||||| are the common base of the versions, as Git shows
+them with merge.conflictStyle=diff3; the part may be missing. Text editors
+such as VS Code recognize the markers and offer to keep one side. The tags [conflict] and [conflict base=...] tell the markers of TIM
 from markers that a text has itself, for example in a guide to Git. The
 line ======= must be alone on its line, because editors recognize only it.
 
-The lines between the start and ======= are the version in force; the
+The lines between the start and ||||||| or ======= are the version in force; the
 notes are replaced by them before the block is rendered or its macros are
 expanded. The parser does not split a block inside a note, so the versions
 may contain headings and code fences. A save drops the class when no note
@@ -31,21 +34,28 @@ from dataclasses import dataclass
 
 CONFLICT_CLASS = "tim-conflict"
 START_MARKER = "<<<<<<< [conflict]"
+BASE_MARKER = "||||||| [conflict]"
 SPLITTER = "======="
 END_MARKER = ">>>>>>> [conflict"
 _START_RE = re.compile(r"^<<<<<<< \[conflict\]")
 _END_RE = re.compile(r"^>>>>>>> \[conflict(?: [^\]]*)?\]")
 # Lines that Git or a text editor could take as conflict markers.
-_MARKER_LIKE_RE = re.compile(r"^(<<<<<<<|>>>>>>>|=======$)")
+_MARKER_LIKE_RE = re.compile(r"^(<<<<<<<|>>>>>>>|\|\|\|\|\|\|\||=======$)")
 
 
 @dataclass(frozen=True, slots=True)
 class ConflictNote:
-    """Line indexes of a complete note."""
+    """Line indexes of a complete note; base is None without a base part."""
 
     start: int
+    base: int | None
     splitter: int
     end: int
+
+    @property
+    def current_end(self) -> int:
+        """Index of the line after the version in force."""
+        return self.splitter if self.base is None else self.base
 
 
 def is_marker_like(line: str) -> bool:
@@ -56,6 +66,10 @@ def is_marker_like(line: str) -> bool:
 def is_note_line(line: str) -> bool:
     """Return whether a line is a tagged start or end of a note."""
     return _START_RE.match(line) is not None or _END_RE.match(line) is not None
+
+
+def _is_base_line(line: str) -> bool:
+    return line.startswith(BASE_MARKER)
 
 
 def find_conflict_notes(lines: list[str]) -> tuple[list[ConflictNote], list[int]]:
@@ -74,15 +88,23 @@ def find_conflict_notes(lines: list[str]) -> tuple[list[ConflictNote], list[int]
                 (j for j in range(i + 1, len(lines)) if is_note_line(lines[j])),
                 None,
             )
-            splitters = [
-                j for j in range(i + 1, end or len(lines)) if lines[j] == SPLITTER
-            ]
-            if end is not None and _END_RE.match(lines[end]) and len(splitters) == 1:
-                notes.append(ConflictNote(i, splitters[0], end))
+            inner = range(i + 1, end or len(lines))
+            splitters = [j for j in inner if lines[j] == SPLITTER]
+            bases = [j for j in inner if _is_base_line(lines[j])]
+            if (
+                end is not None
+                and _END_RE.match(lines[end])
+                and len(splitters) == 1
+                and len(bases) <= 1
+                and all(b < splitters[0] for b in bases)
+            ):
+                notes.append(
+                    ConflictNote(i, bases[0] if bases else None, splitters[0], end)
+                )
                 i = end + 1
                 continue
             broken.append(i)
-        elif _END_RE.match(lines[i]):
+        elif _END_RE.match(lines[i]) or _is_base_line(lines[i]):
             broken.append(i)
         i += 1
     return notes, broken
@@ -94,7 +116,7 @@ def has_conflict_notes(md: str) -> bool:
     :param md: Markdown of a block.
     :return: True if a tagged line is in it.
     """
-    return any(is_note_line(line) for line in md.split("\n"))
+    return any(is_note_line(line) or _is_base_line(line) for line in md.split("\n"))
 
 
 def broken_conflict_lines(md: str) -> list[str]:
@@ -121,7 +143,7 @@ def strip_conflict_notes(md: str) -> str:
     previous = 0
     for note in notes:
         result.extend(lines[previous : note.start])
-        result.extend(lines[note.start + 1 : note.splitter])
+        result.extend(lines[note.start + 1 : note.current_end])
         previous = note.end + 1
     result.extend(lines[previous:])
     return "\n".join(result)
