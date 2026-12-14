@@ -192,6 +192,9 @@ def drop_resolved_conflict_classes(doc: Any, pars: list[Any] | None = None) -> i
         attrs = without_conflict_class(dict(par.get_attrs()))
         if pars is not None:
             par.classes = attrs.get("classes")
+            # The class setter keeps the old hash, which would make the next
+            # rendering save the block again as nobody.
+            par._compute_hash()
         else:
             doc.modify_paragraph(par.get_id(), par.md, attrs)
         changed += 1

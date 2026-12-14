@@ -2,6 +2,9 @@
 
 from timApp.document.conflict_notes import CONFLICT_CLASS, strip_conflict_notes
 from timApp.document.docinfo import DocInfo
+from timApp.document.editing.editrequest import get_pars_from_editor_text
+from timApp.document.in_block_conflicts import drop_resolved_conflict_classes
+from timApp.document.randutils import hashfunc
 from timApp.document.documentwriter import DocumentWriter
 from timApp.tests.server.timroutetest import TimRouteTest
 
@@ -248,6 +251,24 @@ class ParEditorMergeTest(TimRouteTest):
         saved = d.document.get_paragraphs()[0]
         self.assertEqual(f"start edited\n{notes}", saved.get_markdown())
         self.assertTrue(saved.has_class(CONFLICT_CLASS))
+
+    def test_resolved_conflict_class_is_dropped_with_its_hash(self):
+        """A block whose notes were deleted loses the conflict class. Its hash
+        must change too, or the block is saved with a hash that does not
+        match it, and the next rendering saves it again as nobody."""
+        self.login_test1()
+        d = self.create_doc(initial_par="first")
+        pars = get_pars_from_editor_text(
+            d.document,
+            f"#- {{.{CONFLICT_CLASS}}}\nstart\nmine",
+            break_on_elements=True,
+            skip_access_check=True,
+        )
+        self.assertEqual(1, drop_resolved_conflict_classes(None, pars))
+        self.assertFalse(pars[0].has_class(CONFLICT_CLASS))
+        self.assertEqual(
+            hashfunc(pars[0].get_markdown(), pars[0].get_attrs()), pars[0].get_hash()
+        )
 
     def test_broken_conflict_lines_are_not_saved(self):
         self.login_test1()
