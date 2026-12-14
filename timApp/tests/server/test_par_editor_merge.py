@@ -2,6 +2,7 @@
 
 from timApp.document.conflict_notes import CONFLICT_CLASS, strip_conflict_notes
 from timApp.document.docinfo import DocInfo
+from timApp.document.documentwriter import DocumentWriter
 from timApp.tests.server.timroutetest import TimRouteTest
 
 
@@ -298,6 +299,32 @@ class ParEditorMergeTest(TimRouteTest):
         self.assertIn("first edited", text)
         self.assertIn("third by other", text)
         self.assertNotIn("zip_conflict", text)
+
+    def test_block_moved_out_of_the_area_is_named_and_kept(self):
+        self.login_test1()
+        d, ids = self.make_doc()
+        opened = self.open_area(d, ids[0], ids[2])
+        # Someone else moves the second block before the first, which is the
+        # start of the area, so the area no longer has it.
+        pars = d.document.get_paragraphs()
+        d.document.clear_mem_cache()
+        self.update_whole_doc(
+            d, DocumentWriter([pars[i].dict() for i in (1, 0, 2)]).get_text()
+        )
+        result = self.save_area(
+            d,
+            ids[0],
+            ids[2],
+            opened["text"].replace("first", "first edited"),
+            opened["version"],
+            opened["version"],
+        )
+        self.assertEqual(["second"], result["moved_out"])
+        self.review_and_save(d, result, None, [ids[0], ids[2]], opened["version"])
+        self.assertEqual(
+            [(ids[1], "second"), (ids[0], "first edited"), (ids[2], "third")],
+            self.doc_text_pars(d),
+        )
 
     def test_block_added_to_the_area_is_kept(self):
         self.login_test1()

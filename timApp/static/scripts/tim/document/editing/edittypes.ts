@@ -34,6 +34,9 @@ export interface IParNotSavedResponse {
     editor_text?: string | null;
     // editor_text without its conflict notes, for showing what others changed.
     review_text?: string;
+    // Descriptions of blocks that others moved out of the edited area; they
+    // stay where they were moved, although the area no longer has them.
+    moved_out?: string[];
     // Current document version, the base of the next save.
     version: [number, number];
 }

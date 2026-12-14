@@ -659,16 +659,28 @@ This will delete the whole ${
                     // The next save is based on the current version.
                     data.version = notSaved.version;
                     extraData.version = notSaved.version;
+                    // The difference shows moved blocks as deleted, so
+                    // tell that they are only elsewhere.
+                    const movedOut = notSaved.moved_out?.length
+                        ? " " +
+                          $localize`:@@parEditorMovedOut:Others moved these blocks out of the area, and they stay where they were moved: ${notSaved.moved_out.join(
+                              ", "
+                          )}:blocks:.`
+                        : "";
                     if (notSaved.conflicts) {
                         return {
-                            error: $localize`:@@parEditorMergedConflicts:Someone else changed these blocks after you opened the editor. Nothing was saved yet: the editor now has both changes, and the conflicts are marked in the text. Resolve them, delete the markings and save again.`,
+                            error:
+                                $localize`:@@parEditorMergedConflicts:Someone else changed these blocks after you opened the editor. Nothing was saved yet: the editor now has both changes, and the conflicts are marked in the text. Resolve them, delete the markings and save again.` +
+                                movedOut,
                             text: notSaved.editor_text ?? undefined,
                             reviewText: notSaved.review_text,
                         };
                     }
                     if (notSaved.merged) {
                         return {
-                            message: $localize`:@@parEditorMergedReview:Someone else changed these blocks after you opened the editor. Nothing was saved yet: the editor now has your changes merged with theirs, and the difference shows what they changed. Check the text and save again.`,
+                            message:
+                                $localize`:@@parEditorMergedReview:Someone else changed these blocks after you opened the editor. Nothing was saved yet: the editor now has your changes merged with theirs, and the difference shows what they changed. Check the text and save again.` +
+                                movedOut,
                             text: notSaved.editor_text ?? undefined,
                         };
                     }

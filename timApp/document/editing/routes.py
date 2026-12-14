@@ -317,6 +317,9 @@ class SectionMerge:
     has_conflicts: bool = False
     # Blocks that the save would delete although the editor never showed them.
     unseen_deleted: list[str] = dataclasses.field(default_factory=list)
+    # Blocks that others moved out of the area; they stay where they were
+    # moved, although the merged area no longer has them.
+    moved_out: list[str] = dataclasses.field(default_factory=list)
 
 
 def merge_editor_section(
@@ -370,6 +373,7 @@ def merge_editor_section(
             # A block moved out of the area is still elsewhere in the document,
             # so restoring it here would make a copy of it.
             outside = set(doc.get_par_ids()) - {b["id"] for b in current}
+            result.moved_out = [_block_title(b) for b in base if b["id"] in outside]
             parsed = DocumentParser(text).get_blocks()
             if any(b.get("id") in outside for b in parsed):
                 has_issues = True
@@ -1024,6 +1028,7 @@ def merge_block_editor_save(
                 # For showing what others changed; the notes would repeat
                 # the editor's own version.
                 "review_text": review_text,
+                "moved_out": merge.moved_out,
                 "version": version,
             }
         )
@@ -1033,6 +1038,7 @@ def merge_block_editor_save(
                 "saved": False,
                 "confirm_delete": merge.unseen_deleted,
                 "editor_text": editor_text,
+                "moved_out": merge.moved_out,
                 "version": version,
             }
         )
@@ -1050,6 +1056,7 @@ def merge_block_editor_save(
                 "saved": False,
                 "merged": True,
                 "editor_text": editor_text,
+                "moved_out": merge.moved_out,
                 "version": version,
             }
         )
