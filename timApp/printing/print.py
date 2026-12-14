@@ -877,7 +877,7 @@ def svg_document(
         if attrs.get("plugin", "") != "csPlugin":
             return "", f"{task_id} not csPlugin"
 
-        js = YamlBlock.from_markdown(task.md).values
+        js = YamlBlock.from_markdown(task.get_markdown_without_conflict_notes()).values
         if js.get("type", "") != "drawio":
             return "", f"{task_id} is not drawio"
 

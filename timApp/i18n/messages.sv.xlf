@@ -12060,14 +12060,6 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
           <context context-type="linenumber">284,285</context>
         </context-group>
       </trans-unit>
-      <trans-unit id="1260840864534494501" datatype="html">
-        <source> Changes are merged block by block. A ZIP exported from this TIM, a sync with another TIM, and tim_sync use the previous version as the common base. Conflicts are marked in the documents with red TODO notes. A ZIP without a common base can only add blocks; blocks missing from it are kept and marked. </source>
-        <target state="new"> Changes are merged block by block. A ZIP exported from this TIM, a sync with another TIM, and tim_sync use the previous version as the common base. Conflicts are marked in the documents with red TODO notes. A ZIP without a common base can only add blocks; blocks missing from it are kept and marked. </target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
-          <context context-type="linenumber">63,67</context>
-        </context-group>
-      </trans-unit>
       <trans-unit id="2827076464150310892" datatype="html">
         <source>Force push and force pull make the destination exactly like the source: changes in the destination are overwritten, and items missing from the source are moved to the trash.</source>
         <target state="new">Force push and force pull make the destination exactly like the source: changes in the destination are overwritten, and items missing from the source are moved to the trash.</target>
@@ -12090,14 +12082,6 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">80,81</context>
-        </context-group>
-      </trans-unit>
-      <trans-unit id="16833500333024155" datatype="html">
-        <source>Use “Sync with remote TIM” (or tim_sync) when both sides are edited. Then resolve the red TODO notes, delete them and sync again.</source>
-        <target state="new">Use “Sync with remote TIM” (or tim_sync) when both sides are edited. Then resolve the red TODO notes, delete them and sync again.</target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
-          <context context-type="linenumber">72,73</context>
         </context-group>
       </trans-unit>
       <trans-unit id="personalApiKeysExport" datatype="html">
@@ -12338,6 +12322,22 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/editor/pareditor.ts</context>
           <context context-type="linenumber">2187,2186</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="5129928017446284879" datatype="html">
+        <source> Changes are merged block by block. A ZIP exported from this TIM, a sync with another TIM, and tim_sync use the previous version as the common base. Conflicting lines are marked inside their block with Git&apos;s conflict lines (&lt;&lt;&lt;&lt;&lt;&lt;&lt;, =======, &gt;&gt;&gt;&gt;&gt;&gt;&gt;), and other conflicts with red TODO notes. A ZIP without a common base can only add blocks; blocks missing from it are kept and marked. </source>
+        <target state="new"> Changes are merged block by block. A ZIP exported from this TIM, a sync with another TIM, and tim_sync use the previous version as the common base. Conflicting lines are marked inside their block with Git&apos;s conflict lines (&lt;&lt;&lt;&lt;&lt;&lt;&lt;, =======, &gt;&gt;&gt;&gt;&gt;&gt;&gt;), and other conflicts with red TODO notes. A ZIP without a common base can only add blocks; blocks missing from it are kept and marked. </target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">63,68</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="4730962380747456912" datatype="html">
+        <source>Use “Sync with remote TIM” (or tim_sync) when both sides are edited. Then resolve the conflicts, delete their markings and sync again.</source>
+        <target state="new">Use “Sync with remote TIM” (or tim_sync) when both sides are edited. Then resolve the conflicts, delete their markings and sync again.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">74,75</context>
         </context-group>
       </trans-unit>
     </body>

@@ -330,7 +330,8 @@ class DocSettings:
 
     @staticmethod
     def parse_values(par: DocParagraph) -> YamlBlock:
-        md = par.get_markdown()
+        # Without conflict notes: the version in force until it is resolved.
+        md = par.get_markdown_without_conflict_notes()
         hashkey = hashfunc(md)
         if par.get_attr("settings", "") == RECURSIVE_SETTINGS_VALUE:
             ret = YamlBlock()

@@ -2,9 +2,10 @@
 
 See conflict_notes for the form of the notes. A block whose lines conflict
 gets notes instead of a separate marker block when its text can hold them:
-not plugins, settings or references, whose text is not plain Markdown, and
-not when the attributes conflict too or a version has lines that could be
-read as conflict markers, as a guide to Git may have.
+not references, whose text is in another document, and not when the
+attributes conflict too or a version has lines that could be read as
+conflict markers, as a guide to Git may have. Plugins and settings are
+YAML, which is read without the notes, as Markdown is rendered.
 """
 
 from typing import Any
@@ -33,8 +34,8 @@ except ImportError:  # pragma: no cover
 
 Block = dict[str, Any]
 
-# Attributes of blocks whose text is not plain Markdown.
-_NOT_MARKDOWN_ATTRS = ("plugin", "settings", "rd", "ra")
+# Attributes of references, whose text is in another document.
+_REFERENCE_ATTRS = ("rd", "ra")
 
 
 def without_conflict_class(attrs: dict[str, Any]) -> dict[str, Any]:
@@ -129,7 +130,7 @@ def apply_in_block_conflicts(
         all_attrs = [
             without_conflict_class(b.get("attrs") or {}) for b in (base, tim, incoming)
         ]
-        if any(a.get(k) for a in all_attrs for k in _NOT_MARKDOWN_ATTRS):
+        if any(a.get(k) for a in all_attrs for k in _REFERENCE_ATTRS):
             continue
         attrs = merge3_attrs(*all_attrs)
         if attrs is None:

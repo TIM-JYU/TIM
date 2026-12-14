@@ -287,3 +287,6 @@ msgstr "RISTIRIITA: rivit =======-riviin asti ovat kohteen %(here)s versio ja se
 #, python-format
 msgid "The conflict lines are incomplete at “%(line)s”. A conflict needs its start line, one ======= line and its end line: keep them together or delete them all."
 msgstr "Ristiriitarivit ovat vajaat kohdassa ”%(line)s”. Ristiriita tarvitsee alkurivinsä, yhden =======-rivin ja loppurivinsä: pidä ne yhdessä tai poista ne kaikki."
+
+msgid "The block of the plugin has an unresolved conflict. Resolve it in the editor first."
+msgstr "Pluginin lohkossa on ratkaisematon ristiriita. Ratkaise se ensin editorissa."

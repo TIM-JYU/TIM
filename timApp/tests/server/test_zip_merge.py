@@ -16,6 +16,9 @@ from timApp.document.documentwriter import DocumentWriter
 from timApp.folder.folder import Folder
 from timApp.item import zip_import
 from timApp.item.zip_export import ZIP_METADATA_NAME
+from timApp.document.viewcontext import default_view_ctx
+from timApp.plugin.plugin import Plugin
+from timApp.plugin.pluginexception import PluginException
 from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.timdb.sqa import db
 from timApp.util.utils import get_current_time, local_timezone
@@ -324,6 +327,75 @@ class ZipMergeTest(TimRouteTest):
         self.assertIn("incomplete", result["skipped"][0]["reason"])
         pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
         self.assertEqual([(p1.id, "one")], [(p.id, p.get_markdown()) for p in pars])
+
+    def test_plugin_and_settings_conflicts_keep_tim_version_in_force(self):
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-merge-plugin")
+        doc = self.try_create_doc(f"{root_path}/doc")
+        settings = doc.document.add_paragraph(
+            "macros:\n  word: base\nother: 1", attrs={"settings": ""}
+        )
+        plugin = doc.document.add_paragraph(
+            "header: base\nstem: same", attrs={"plugin": "csPlugin", "taskId": "t1"}
+        )
+        doc.document.add_paragraph("word %%word%%")
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        archive = self.json_post(f"/zip/{root.id}", {"exclude": ""})
+        assert isinstance(archive, bytes)
+
+        doc.document.modify_paragraph(
+            settings.id, "macros:\n  word: TIM\nother: 1", {"settings": ""}
+        )
+        doc.document.modify_paragraph(
+            plugin.id,
+            "header: TIM header\nstem: same",
+            {"plugin": "csPlugin", "taskId": "t1"},
+        )
+        zip_text = DocumentWriter(
+            [
+                {
+                    "id": settings.id,
+                    "md": "macros:\n  word: ZIP\nother: 1",
+                    "attrs": {"settings": ""},
+                },
+                {
+                    "id": plugin.id,
+                    "md": "header: ZIP header\nstem: same",
+                    "attrs": {"plugin": "csPlugin", "taskId": "t1"},
+                },
+                {"id": doc.document.get_paragraphs()[2].id, "md": "word %%word%%"},
+            ]
+        ).get_text()
+        result = self.post(
+            f"/unzip/{root.id}",
+            data={
+                "file": (
+                    BytesIO(replace_zip_entry(archive, "doc", zip_text)),
+                    "test.zip",
+                )
+            },
+        )
+        self.assertEqual([], result["skipped"])
+        d = DocEntry.try_find_by_path(f"{root_path}/doc")
+        pars = d.document.get_paragraphs()
+        self.assertEqual(3, len(pars))
+        for par in pars[:2]:
+            self.assertTrue(par.has_class(CONFLICT_CLASS))
+            self.assertIn("<<<<<<< [conflict]", par.get_markdown())
+        self.assertTrue(pars[0].is_setting())
+        self.assertEqual("csPlugin", pars[1].get_attr("plugin"))
+
+        # The version of TIM is in force until the conflict is resolved.
+        html = self.get(f"/view/{root_path}/doc")
+        self.assertIn("word TIM", html)
+        self.assertNotIn("[conflict", html)
+        pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
+        plugin_values = Plugin.from_paragraph(pars[1], default_view_ctx).values
+        self.assertEqual("TIM header", plugin_values["header"])
+        # Saving values from the plugin would lose the other version.
+        with self.assertRaises(PluginException):
+            Plugin.from_paragraph(pars[1], default_view_ctx).save()
 
     def test_changes_on_different_lines_are_merged(self):
         """A block changed in TIM and in the ZIP on different lines is merged."""

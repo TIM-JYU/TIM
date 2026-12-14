@@ -62,7 +62,9 @@ interface RemoteConnection {
         <tim-alert severity="info" i18n>
             Changes are merged block by block. A ZIP exported from this TIM, a
             sync with another TIM, and tim_sync use the previous version as the
-            common base. Conflicts are marked in the documents with red TODO
+            common base. Conflicting lines are marked inside their block with
+            Git's conflict lines (&lt;&lt;&lt;&lt;&lt;&lt;&lt;, =======,
+            &gt;&gt;&gt;&gt;&gt;&gt;&gt;), and other conflicts with red TODO
             notes. A ZIP without a common base can only add blocks; blocks
             missing from it are kept and marked.
         </tim-alert>
@@ -70,7 +72,7 @@ interface RemoteConnection {
             <summary i18n>Instructions and limitations</summary>
             <ol>
                 <li i18n>Use “Sync with remote TIM” (or tim_sync) when both sides are edited. Then
-                    resolve the red TODO notes, delete them and sync again.</li>
+                    resolve the conflicts, delete their markings and sync again.</li>
                 <li i18n>Force push and force pull make the destination exactly
                     like the source: changes in the destination are overwritten,
                     and items missing from the source are moved to the trash.</li>

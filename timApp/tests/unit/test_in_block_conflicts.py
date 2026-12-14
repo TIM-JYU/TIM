@@ -83,8 +83,23 @@ class InBlockConflictTest(unittest.TestCase):
         blocks = DocumentParser('#- {id="a"}\n## Heading\nbody').get_blocks()
         self.assertEqual(2, len(blocks))
 
-    def test_plugins_and_attribute_conflicts_get_marker_blocks(self):
-        _, markers, _ = merge("a", "a TIM", "a ZIP", {"plugin": "csPlugin"})
+    def test_plugins_and_settings_are_marked_inside_the_block(self):
+        for attrs in ({"plugin": "csPlugin", "taskId": "t"}, {"settings": ""}):
+            final, markers, _ = merge("a: 1\nb: 1", "a: 2\nb: 1", "a: 3\nb: 1", attrs)
+            self.assertEqual([], markers)
+            self.assertEqual("a: 2\nb: 1", strip_conflict_notes(final[0]["md"]))
+            text = DocumentWriter(final).get_text()
+            blocks = DocumentParser(text).get_blocks()
+            self.assertEqual(
+                [("a", final[0]["md"])], [(b["id"], b["md"]) for b in blocks]
+            )
+
+    def test_references_and_attribute_conflicts_get_marker_blocks(self):
+        _, markers, _ = build_merged_blocks(
+            [{"id": "a", "md": "a", "attrs": {"rd": "1", "rp": "x"}}],
+            [{"id": "a", "md": "a TIM", "attrs": {"rd": "1", "rp": "x"}}],
+            [{"id": "a", "md": "a ZIP", "attrs": {"rd": "1", "rp": "x"}}],
+        )
         self.assertEqual(1, len(markers))
         _, markers, _ = build_merged_blocks(
             [{"id": "a", "md": "a", "attrs": {"n": "0"}}],
