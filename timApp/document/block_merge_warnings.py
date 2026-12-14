@@ -1,15 +1,16 @@
-"""Red TODO marker blocks for conflicts found while merging ZIP content into TIM.
+"""Red TODO marker blocks for conflicts found while merging content into TIM
+(ZIP import, the editors, another TIM).
 
 A marker is a separate block placed right after the block it concerns. It
-has the attributes zip_conflict=<block id> and zip_conflict_type=<type>.
+has the attributes tim_conflict=<block id> and tim_conflict_type=<type>.
 
 So that a conflict can be resolved later with all versions at hand, content
 markers also have the hashes of the versions in TIM's paragraph history:
-zip_conflict_base=<Base version> when there was one, and
-zip_conflict_kept=<version placed in the document by the merge>. The other
+tim_conflict_base=<Base version> when there was one, and
+tim_conflict_kept=<version placed in the document by the merge>. The other
 version of a block changed on both sides is in the marker text. Order
-markers have zip_conflict_after, zip_conflict_here_after and
-zip_conflict_base_after: the block before it in the ZIP, in TIM and in Base
+markers have tim_conflict_after, tim_conflict_here_after and
+tim_conflict_base_after: the block before it in the ZIP, in TIM and in Base
 ("" if it was first). The merged blocks themselves are never modified.
 """
 
@@ -32,13 +33,13 @@ _BACKTICKS_RE = re.compile(r"`{3,}")
 _MD_PUNCTUATION_RE = re.compile(r"""([!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])""")
 SNIPPET_LENGTH = 60
 
-CONFLICT_ATTR = "zip_conflict"
-CONFLICT_TYPE_ATTR = "zip_conflict_type"
-CONFLICT_AFTER_ATTR = "zip_conflict_after"
-CONFLICT_HERE_AFTER_ATTR = "zip_conflict_here_after"
-CONFLICT_BASE_AFTER_ATTR = "zip_conflict_base_after"
-CONFLICT_BASE_ATTR = "zip_conflict_base"
-CONFLICT_KEPT_ATTR = "zip_conflict_kept"
+CONFLICT_ATTR = "tim_conflict"
+CONFLICT_TYPE_ATTR = "tim_conflict_type"
+CONFLICT_AFTER_ATTR = "tim_conflict_after"
+CONFLICT_HERE_AFTER_ATTR = "tim_conflict_here_after"
+CONFLICT_BASE_AFTER_ATTR = "tim_conflict_base_after"
+CONFLICT_BASE_ATTR = "tim_conflict_base"
+CONFLICT_KEPT_ATTR = "tim_conflict_kept"
 
 
 @dataclass(frozen=True)

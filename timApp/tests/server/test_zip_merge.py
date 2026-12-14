@@ -184,7 +184,7 @@ class ZipMergeTest(TimRouteTest):
 
     def block_version(self, doc_id: int, par_id: str, marker, version: str) -> str:
         """Return the text of a version that a conflict marker names by hash."""
-        par_hash = marker.get_attr(f"zip_conflict_{version}")
+        par_hash = marker.get_attr(f"tim_conflict_{version}")
         self.assertTrue(par_hash)
         return self.version_text(doc_id, par_id, par_hash)
 

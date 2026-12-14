@@ -90,7 +90,7 @@ class ParEditorMergeTest(TimRouteTest):
         self.assertFalse(result["saved"])
         self.assertTrue(result["merged"])
         self.assertNotIn("conflicts", result)
-        self.assertNotIn("zip_conflict", result["editor_text"])
+        self.assertNotIn("tim_conflict", result["editor_text"])
         self.assertEqual(before, self.doc_text(d))
         if area is None:
             assert par_id is not None
@@ -300,7 +300,7 @@ class ParEditorMergeTest(TimRouteTest):
         text = self.doc_text(d)
         self.assertIn("first edited", text)
         self.assertIn("third by other", text)
-        self.assertNotIn("zip_conflict", text)
+        self.assertNotIn("tim_conflict", text)
 
     def test_block_moved_out_of_the_area_is_named_and_kept(self):
         self.login_test1()

@@ -70,7 +70,7 @@ class ManageMergeTest(TimRouteTest):
         )
         self.assertIn("first edited", result["fulltext"])
         self.assertIn("second by other", result["fulltext"])
-        self.assertNotIn("zip_conflict", result["fulltext"])
+        self.assertNotIn("tim_conflict", result["fulltext"])
 
     def test_conflict_is_returned_to_the_editor_without_saving(self):
         self.login_test1()
@@ -139,11 +139,11 @@ class ManageMergeTest(TimRouteTest):
         self.login_test1()
         d = self.create_doc(initial_par=["first", "second"])
         text, version = self.load(d)
-        note = '#- {zip_conflict="x1" zip_conflict_type="both_changed"}\nnote\n'
+        note = '#- {tim_conflict="x1" tim_conflict_type="both_changed"}\nnote\n'
         self.save(d, text + "\n" + note, text, version, expect_status=400)
         # A note already in the document, as a ZIP import leaves it.
         par = d.document.add_paragraph(
-            "note", attrs={"zip_conflict": "x1", "zip_conflict_type": "both_changed"}
+            "note", attrs={"tim_conflict": "x1", "tim_conflict_type": "both_changed"}
         )
         text, version = self.load(d)
         self.assertIn(par.get_id(), text)
