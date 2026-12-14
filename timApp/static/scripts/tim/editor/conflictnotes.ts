@@ -3,17 +3,14 @@
  * timApp/document/conflict_notes.py for their form.
  */
 
-const START_NOTE = "{!conflict<";
-const OTHER_NOTE = "{!conflict|";
-const NOTE_END = "conflict!}";
-// The number of lines is missing from notes of older versions.
-const INFO_RE = /^\[both_changed\b(?:.*\blines=(\d+))?.*\]$/;
+const START = "<<<<<<< [conflict]";
+const END_RE = /^>>>>>>> \[conflict(?: [^\]]*)?\]/;
+const SPLITTER = "=======";
 
 export interface IConflictVersions {
     // The text without the notes: the version that is in force.
     current: string;
-    // The text with the other versions of the notes in place of the lines
-    // they concern.
+    // The text with the other versions of the notes instead.
     other: string;
 }
 
@@ -27,36 +24,32 @@ export function conflictVersions(text: string): IConflictVersions | undefined {
     const lines = text.split("\n");
     const current: string[] = [];
     const other: string[] = [];
-    // Index in current of the first line after a note before the lines.
-    let keptStart: number | undefined;
     let found = false;
     for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
-        if (line.startsWith(START_NOTE) && line.trimEnd().endsWith(NOTE_END)) {
-            keptStart = current.length;
-            continue;
-        }
-        if (line.startsWith(OTHER_NOTE)) {
-            const end = lines.findIndex(
-                (l, j) => j > i && l.trimEnd() === NOTE_END
-            );
-            const info = end > i ? INFO_RE.exec(lines[end - 1]) : null;
-            if (end < 0 || !info) {
-                current.push(line);
-                other.push(line);
+        if (line.startsWith(START)) {
+            let end = i + 1;
+            while (
+                end < lines.length &&
+                !lines[end].startsWith(START) &&
+                !END_RE.test(lines[end])
+            ) {
+                end++;
+            }
+            const inner = lines.slice(i + 1, end);
+            const splitters = inner.filter((l) => l === SPLITTER).length;
+            if (
+                end < lines.length &&
+                END_RE.test(lines[end]) &&
+                splitters === 1
+            ) {
+                const splitter = inner.indexOf(SPLITTER);
+                current.push(...inner.slice(0, splitter));
+                other.push(...inner.slice(splitter + 1));
+                found = true;
+                i = end;
                 continue;
             }
-            const count =
-                keptStart !== undefined
-                    ? current.length - keptStart
-                    : Math.min(Number(info[1] ?? 0), current.length);
-            other.splice(other.length - count, count);
-            // The other version is followed by a help line and the info line.
-            other.push(...lines.slice(i + 1, end - 2));
-            keptStart = undefined;
-            found = true;
-            i = end;
-            continue;
         }
         current.push(line);
         other.push(line);

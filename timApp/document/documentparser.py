@@ -18,7 +18,7 @@ from timApp.document.validationresult import (
     IllegalId,
 )
 from timApp.util.utils import count_chars_from_beginning, is_valid_tim_indetifier
-from timApp.document.conflict_notes import note_end_line
+from timApp.document.conflict_notes import CONFLICT_CLASS, note_end_line
 
 
 class DocReader:
@@ -411,6 +411,15 @@ class DocumentParser:
         if not header_line.startswith("#-"):
             block_type = "header"
             block_lines.append(header_line[:start].strip())
+        elif (
+            CONFLICT_CLASS in (tokens.get("classes") or [])
+            and doc.has_more_lines()
+            and doc.peek_line().startswith("#")
+            and not doc.peek_line().startswith("#-")
+        ):
+            # A resolved conflict leaves the attributes of a block that
+            # started with conflict notes before its heading.
+            block_lines.append(doc.get_line_and_advance())
         block_lines.append(self.parse_normal_block(doc)["md"])
         result = {"md": "\n".join(block_lines), "type": block_type}
         self.extract_attrs(result, tokens)

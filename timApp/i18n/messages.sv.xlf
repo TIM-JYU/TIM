@@ -12209,11 +12209,11 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
         </context-group>
       </trans-unit>
       <trans-unit id="manageMergedConflicts" datatype="html">
-        <source>The document was changed by someone else after you opened it, partly in the same blocks. Nothing was saved yet: the editor now has both changes, and the conflicts have red notes. Resolve them, delete the notes and save again.</source>
-        <target state="new">The document was changed by someone else after you opened it, partly in the same blocks. Nothing was saved yet: the editor now has both changes, and the conflicts have red notes. Resolve them, delete the notes and save again.</target>
+        <source>The document was changed by someone else after you opened it, partly in the same blocks. Nothing was saved yet: the editor now has both changes, and the conflicts are marked in the text. Resolve them, delete the markings and save again.</source>
+        <target state="new">The document was changed by someone else after you opened it, partly in the same blocks. Nothing was saved yet: the editor now has both changes, and the conflicts are marked in the text. Resolve them, delete the markings and save again.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/item/manageCtrl.ts</context>
-          <context context-type="linenumber">658,657</context>
+          <context context-type="linenumber">659,658</context>
         </context-group>
       </trans-unit>
       <trans-unit id="manageMerged" datatype="html">
@@ -12225,8 +12225,8 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
         </context-group>
       </trans-unit>
       <trans-unit id="parEditorMergedConflicts" datatype="html">
-        <source>Someone else changed these blocks after you opened the editor. Nothing was saved yet: the editor now has both changes, and the conflicts have red notes. Resolve them, delete the notes and save again.</source>
-        <target state="new">Someone else changed these blocks after you opened the editor. Nothing was saved yet: the editor now has both changes, and the conflicts have red notes. Resolve them, delete the notes and save again.</target>
+        <source>Someone else changed these blocks after you opened the editor. Nothing was saved yet: the editor now has both changes, and the conflicts are marked in the text. Resolve them, delete the markings and save again.</source>
+        <target state="new">Someone else changed these blocks after you opened the editor. Nothing was saved yet: the editor now has both changes, and the conflicts are marked in the text. Resolve them, delete the markings and save again.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/document/editing/editing.ts</context>
           <context context-type="linenumber">664,663</context>

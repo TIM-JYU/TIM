@@ -1,74 +1,142 @@
 """Conflict notes inside a block.
 
 A real line conflict of a merge is shown inside the conflicting block, so
-that resolving it never changes the block ID. The block keeps the lines of
-the saved side, gets the class CONFLICT_CLASS, and has notes such as::
+that resolving it never changes the block ID. The block gets the class
+CONFLICT_CLASS and Git's conflict markers around the conflicting lines::
 
-    {!conflict< CONFLICT: below is the version of the saved document conflict!}
+    #- {id="..." .tim-conflict}
+    <<<<<<< [conflict] CONFLICT: the lines up to ======= are the version of ...
     - a changed here
-    {!conflict| CONFLICT: the version of your editor of the lines above:
+    =======
     - a changed there
-    Keep the lines you want or combine them, and delete these conflict notes.
-    [both_changed base=MHg2YjJl lines=1]
-    conflict!}
+    >>>>>>> [conflict base=MHg2YjJl] your editor
 
-The last line before the end names the merge base and tells how many lines
-above the note its other version replaces; a note at the start of a block
-has no note before its lines, so that a heading stays the first line.
+Text editors such as VS Code recognize the markers and offer to keep one
+side. The tags [conflict] and [conflict base=...] tell the markers of TIM
+from markers that a text has itself, for example in a guide to Git. The
+line ======= must be alone on its line, because editors recognize only it.
 
-The notes are removed before the block is rendered or its macros are
-expanded, and the parser does not split a block inside a note, so the other
-version may contain headings and code fences. A save drops the class when
-no note is left.
+The lines between the start and ======= are the version in force; the
+notes are replaced by them before the block is rendered or its macros are
+expanded. The parser does not split a block inside a note, so the versions
+may contain headings and code fences. A save drops the class when no note
+is left. Tagged lines outside a complete note are broken notes, which are
+not saved.
 
 This module has no TIM dependencies, so that the parser can use it.
 """
 
 import re
+from dataclasses import dataclass
 
 CONFLICT_CLASS = "tim-conflict"
-NOTE_START = "{!conflict"
-NOTE_END = "conflict!}"
-START_NOTE = NOTE_START + "<"
-OTHER_NOTE = NOTE_START + "|"
+START_MARKER = "<<<<<<< [conflict]"
+SPLITTER = "======="
+END_MARKER = ">>>>>>> [conflict"
+_START_RE = re.compile(r"^<<<<<<< \[conflict\]")
+_END_RE = re.compile(r"^>>>>>>> \[conflict(?: [^\]]*)?\]")
+# Lines that Git or a text editor could take as conflict markers.
+_MARKER_LIKE_RE = re.compile(r"^(<<<<<<<|>>>>>>>|=======$)")
 
-# A note from its start at the beginning of a line to the first end after it.
-_NOTE_RE = re.compile(
-    r"^" + re.escape(NOTE_START) + r"[<|].*?" + re.escape(NOTE_END) + r"[ \t]*(\n|$)",
-    re.DOTALL | re.MULTILINE,
-)
+
+@dataclass(frozen=True, slots=True)
+class ConflictNote:
+    """Line indexes of a complete note."""
+
+    start: int
+    splitter: int
+    end: int
+
+
+def is_marker_like(line: str) -> bool:
+    """Return whether a line could be read as a conflict marker."""
+    return _MARKER_LIKE_RE.match(line) is not None
+
+
+def is_note_line(line: str) -> bool:
+    """Return whether a line is a tagged start or end of a note."""
+    return _START_RE.match(line) is not None or _END_RE.match(line) is not None
+
+
+def find_conflict_notes(lines: list[str]) -> tuple[list[ConflictNote], list[int]]:
+    """Find the notes of a text.
+
+    :param lines: Lines of a text.
+    :return: The complete notes, and the indexes of tagged lines that are not
+        part of a complete note.
+    """
+    notes: list[ConflictNote] = []
+    broken: list[int] = []
+    i = 0
+    while i < len(lines):
+        if _START_RE.match(lines[i]):
+            end = next(
+                (j for j in range(i + 1, len(lines)) if is_note_line(lines[j])),
+                None,
+            )
+            splitters = [
+                j for j in range(i + 1, end or len(lines)) if lines[j] == SPLITTER
+            ]
+            if end is not None and _END_RE.match(lines[end]) and len(splitters) == 1:
+                notes.append(ConflictNote(i, splitters[0], end))
+                i = end + 1
+                continue
+            broken.append(i)
+        elif _END_RE.match(lines[i]):
+            broken.append(i)
+        i += 1
+    return notes, broken
 
 
 def has_conflict_notes(md: str) -> bool:
-    """Return whether a block text has conflict notes.
+    """Return whether a block text has conflict notes, complete or broken.
 
     :param md: Markdown of a block.
-    :return: True if a note starts in it.
+    :return: True if a tagged line is in it.
     """
-    return _NOTE_RE.search(md) is not None
+    return any(is_note_line(line) for line in md.split("\n"))
+
+
+def broken_conflict_lines(md: str) -> list[str]:
+    """Return the tagged lines of a text that are not part of a complete note.
+
+    :param md: Markdown of a block.
+    :return: The broken lines.
+    """
+    lines = md.split("\n")
+    return [lines[i] for i in find_conflict_notes(lines)[1]]
 
 
 def strip_conflict_notes(md: str) -> str:
-    """Remove the conflict notes from a block text.
+    """Replace the conflict notes of a text with the version in force.
 
     :param md: Markdown of a block.
-    :return: The text without its notes; a note without an end is kept.
+    :return: The text without its notes; broken notes are kept as they are.
     """
-    return _NOTE_RE.sub("", md).rstrip("\n")
+    lines = md.split("\n")
+    notes, _broken = find_conflict_notes(lines)
+    if not notes:
+        return md
+    result: list[str] = []
+    previous = 0
+    for note in notes:
+        result.extend(lines[previous : note.start])
+        result.extend(lines[note.start + 1 : note.splitter])
+        previous = note.end + 1
+    result.extend(lines[previous:])
+    return "\n".join(result)
 
 
 def note_end_line(lines: list[str], start: int) -> int | None:
-    """Return the index of the line that ends a note starting at lines[start].
+    """Return the index of the end of a complete note starting at lines[start].
 
     :param lines: Lines of a text.
     :param start: Index of a line.
-    :return: Index of the line with NOTE_END, or None if lines[start] does not
-        start a note or the note has no end.
+    :return: Index of the end line, or None if no complete note starts there.
     """
-    line = lines[start]
-    if not (line.startswith(START_NOTE) or line.startswith(OTHER_NOTE)):
+    if not _START_RE.match(lines[start]):
         return None
-    for i in range(start, len(lines)):
-        if NOTE_END in lines[i][len(NOTE_START) if i == start else 0 :]:
-            return i
+    notes, _broken = find_conflict_notes(lines[start:])
+    if notes and notes[0].start == 0:
+        return start + notes[0].end
     return None

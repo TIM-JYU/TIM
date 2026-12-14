@@ -58,6 +58,10 @@ class MergeSides:
     :param hidden_id: ID of a block that the incoming side does not show,
         such as the block of a one-block editor; notes leave it out of the
         incoming version of that block.
+    :param there_first: Whether conflict lines show the incoming version
+        first, as the version of the user, as Git shows its own side first.
+        Merges into TIM from elsewhere show the version of TIM first, which
+        stays in force until the conflict is resolved.
     """
 
     here: str | None = None
@@ -65,6 +69,7 @@ class MergeSides:
     here_text: str | None = None
     there_text: str | None = None
     hidden_id: str | None = None
+    there_first: bool = False
 
     def here_name(self) -> str:
         """Return the Markdown name of the importing side."""

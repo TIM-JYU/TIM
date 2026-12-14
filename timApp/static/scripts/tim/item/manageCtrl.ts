@@ -656,7 +656,7 @@ export class PermCtrl implements IController {
             this.fulltext = data.editor_text.trim();
             await showMessageDialog(
                 data.conflicts
-                    ? $localize`:@@manageMergedConflicts:The document was changed by someone else after you opened it, partly in the same blocks. Nothing was saved yet: the editor now has both changes, and the conflicts have red notes. Resolve them, delete the notes and save again.`
+                    ? $localize`:@@manageMergedConflicts:The document was changed by someone else after you opened it, partly in the same blocks. Nothing was saved yet: the editor now has both changes, and the conflicts are marked in the text. Resolve them, delete the markings and save again.`
                     : $localize`:@@manageMergedReview:The document was changed by someone else after you opened it. Nothing was saved yet: the editor now has your changes merged with theirs. Check the text and save again.`
             );
             return;

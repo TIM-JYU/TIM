@@ -268,14 +268,14 @@ class ZipMergeTest(TimRouteTest):
         self.assertIn("\none ZIP\n", md)
         self.assertEqual(p2.id, pars[1].id)
         # Base can be fetched from TIM's history by the hash in the note.
-        base_hash = re.search(r"\[both_changed base=(\S+) lines=1\]", md)
+        base_hash = re.search(r"^>>>>>>> \[conflict base=(\S+)\]", md, re.MULTILINE)
         assert base_hash is not None
         self.assertEqual("one", self.version_text(doc.id, p1.id, base_hash[1]))
         # The notes are not shown in the document.
         html = self.get(f"/view/{root_path}/doc")
         self.assertIn("one TIM", html)
         self.assertNotIn("one ZIP", html)
-        self.assertNotIn("conflict!}", html)
+        self.assertNotIn("[conflict", html)
 
         result = upload()
         self.assertEqual(["doc"], result["marked"])
@@ -292,6 +292,38 @@ class ZipMergeTest(TimRouteTest):
         pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
         self.assertEqual("one resolved", pars[0].get_markdown())
         self.assertFalse(pars[0].has_class(CONFLICT_CLASS))
+
+    def test_broken_conflict_lines_skip_the_document(self):
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-merge-broken")
+        doc = self.try_create_doc(f"{root_path}/doc")
+        p1 = doc.document.add_paragraph("one")
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        archive = self.json_post(f"/zip/{root.id}", {"exclude": ""})
+        assert isinstance(archive, bytes)
+        zip_text = DocumentWriter(
+            [
+                {
+                    "id": p1.id,
+                    "md": "<<<<<<< [conflict] C\none\n=======\ntwo",
+                    "attrs": {},
+                }
+            ]
+        ).get_text()
+        result = self.post(
+            f"/unzip/{root.id}",
+            data={
+                "file": (
+                    BytesIO(replace_zip_entry(archive, "doc", zip_text)),
+                    "test.zip",
+                )
+            },
+        )
+        self.assertEqual(["doc"], [s["path"] for s in result["skipped"]])
+        self.assertIn("incomplete", result["skipped"][0]["reason"])
+        pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
+        self.assertEqual([(p1.id, "one")], [(p.id, p.get_markdown()) for p in pars])
 
     def test_changes_on_different_lines_are_merged(self):
         """A block changed in TIM and in the ZIP on different lines is merged."""

@@ -85,7 +85,7 @@ class ManageMergeTest(TimRouteTest):
         editor_text = result["editor_text"]
         self.assertIn("first edited", editor_text)
         self.assertIn("first by other", editor_text)
-        self.assertIn("{!conflict| ", editor_text)
+        self.assertIn("<<<<<<< [conflict] ", editor_text)
         self.assertIn(".tim-conflict", editor_text)
         self.assertIn("second", editor_text)
         self.assertEqual(saved_before, result["fulltext"])

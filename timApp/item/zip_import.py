@@ -53,7 +53,10 @@ try:
 except ImportError:  # pragma: no cover
     from gettext import gettext as _
 
-from timApp.document.in_block_conflicts import drop_resolved_conflict_classes
+from timApp.document.in_block_conflicts import (
+    broken_notes_error,
+    drop_resolved_conflict_classes,
+)
 from timApp.document.block_merge import (
     build_merged_blocks,
     same_blocks,
@@ -1130,6 +1133,11 @@ def import_zip_result(
                     )
                 merged_parser = DocumentParser(content)
                 merged_parser.validate_structure().raise_if_has_any_issues()  # type: ignore[no-untyped-call]
+                broken = broken_notes_error(
+                    [str(b.get("md") or "") for b in merged_parser.get_blocks()]
+                )
+                if broken:
+                    raise ValidationException(broken)
                 if Document(doc.id).get_version() == read_version:
                     break
             else:

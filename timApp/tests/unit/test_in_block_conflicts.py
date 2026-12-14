@@ -6,6 +6,7 @@ from timApp.document.block_merge import build_merged_blocks
 from timApp.document.block_merge_warnings import CONFLICT_ATTR
 from timApp.document.conflict_notes import (
     CONFLICT_CLASS,
+    broken_conflict_lines,
     has_conflict_notes,
     strip_conflict_notes,
 )
@@ -33,13 +34,10 @@ class InBlockConflictTest(unittest.TestCase):
         self.assertNotIn(CONFLICT_ATTR, block["attrs"])
         lines = block["md"].split("\n")
         self.assertEqual("x", lines[0])
-        self.assertTrue(lines[1].startswith("{!conflict< "))
-        self.assertTrue(lines[1].endswith(" conflict!}"))
-        self.assertEqual("a TIM", lines[2])
-        self.assertTrue(lines[3].startswith("{!conflict| "))
-        self.assertEqual("a ZIP", lines[4])
-        self.assertEqual("[both_changed base=BASE lines=1]", lines[6])
-        self.assertEqual(["conflict!}", "y"], lines[7:])
+        self.assertTrue(lines[1].startswith("<<<<<<< [conflict] "))
+        self.assertEqual(["a TIM", "=======", "a ZIP"], lines[2:5])
+        self.assertTrue(lines[5].startswith(">>>>>>> [conflict base=BASE] "))
+        self.assertEqual("y", lines[6])
         self.assertEqual("x\na TIM\ny", strip_conflict_notes(block["md"]))
 
     def test_marking_again_changes_nothing(self):
@@ -49,13 +47,26 @@ class InBlockConflictTest(unittest.TestCase):
         self.assertEqual(final[0]["md"], again[0]["md"])
         self.assertEqual([CONFLICT_CLASS], again[0]["attrs"]["classes"])
 
-    def test_heading_conflict_keeps_the_block_id_in_the_other_heading(self):
+    def test_heading_conflict_keeps_the_block_and_its_id(self):
         final, _, _ = merge("# T\n\nbody", "# T TIM\n\nbody", "# T ZIP\n\nbody")
-        lines = final[0]["md"].split("\n")
-        # The heading stays the first line, so that the block stays one.
-        self.assertEqual("# T TIM", lines[0])
-        self.assertTrue(lines[1].startswith("{!conflict| "))
-        self.assertEqual('# T ZIP {id="a"}', lines[2])
+        text = DocumentWriter(final).get_text()
+        self.assertTrue(text.startswith('#- {id="a" .tim-conflict}\n<<<<<<< '))
+        blocks = DocumentParser(text).get_blocks()
+        self.assertEqual(1, len(blocks))
+        self.assertEqual("a", blocks[0]["id"])
+        self.assertNotIn("atom", text)
+
+        # Either version kept without the notes stays the same block.
+        for kept in ("# T TIM", "# T ZIP"):
+            lines = text.split("\n")
+            note = [
+                i for i, line in enumerate(lines) if line.startswith(("<<<", ">>>"))
+            ]
+            resolved = lines[: note[0]] + [kept] + lines[note[1] + 1 :]
+            blocks = DocumentParser("\n".join(resolved)).get_blocks()
+            self.assertEqual(
+                [("a", f"{kept}\n\nbody")], [(b["id"], b["md"]) for b in blocks]
+            )
 
     def test_notes_with_headings_and_fences_stay_in_one_block(self):
         final, _, _ = merge(
@@ -68,6 +79,10 @@ class InBlockConflictTest(unittest.TestCase):
         self.assertNotIn("atom", text)
         self.assertEqual("x\na TIM\ny", strip_conflict_notes(blocks[0]["md"]))
 
+    def test_heading_after_hash_dash_splits_without_conflict_class(self):
+        blocks = DocumentParser('#- {id="a"}\n## Heading\nbody').get_blocks()
+        self.assertEqual(2, len(blocks))
+
     def test_plugins_and_attribute_conflicts_get_marker_blocks(self):
         _, markers, _ = merge("a", "a TIM", "a ZIP", {"plugin": "csPlugin"})
         self.assertEqual(1, len(markers))
@@ -78,10 +93,27 @@ class InBlockConflictTest(unittest.TestCase):
         )
         self.assertEqual(1, len(markers))
 
-    def test_unfinished_note_is_kept(self):
-        md = "x\n{!conflict| other\nno end"
-        self.assertFalse(has_conflict_notes(md))
-        self.assertEqual(md, strip_conflict_notes(md))
+    def test_own_conflict_markers_get_marker_blocks(self):
+        """A guide to Git may have conflict markers of its own."""
+        guide = "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> branch"
+        _, markers, _ = merge(f"a\n{guide}", f"a TIM\n{guide}", f"a ZIP\n{guide}")
+        self.assertEqual(1, len(markers))
+        self.assertFalse(has_conflict_notes(guide))
+        self.assertEqual(guide, strip_conflict_notes(guide))
+        self.assertEqual([], broken_conflict_lines(guide))
+
+    def test_broken_notes_are_found_and_kept(self):
+        start = "<<<<<<< [conflict] text"
+        end = ">>>>>>> [conflict base=x] ZIP"
+        for md in (
+            f"x\n{start}\nmine\ntheirs\n{end}",
+            f"x\n{start}\nmine\n=======\ntheirs",
+            f"x\nmine\n=======\ntheirs\n{end}",
+            f"x\n{start}\na\n=======\nb\n=======\nc\n{end}",
+        ):
+            self.assertTrue(has_conflict_notes(md))
+            self.assertTrue(broken_conflict_lines(md))
+            self.assertEqual(md, strip_conflict_notes(md))
 
 
 if __name__ == "__main__":

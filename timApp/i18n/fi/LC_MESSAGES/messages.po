@@ -281,20 +281,9 @@ msgid "the saved document"
 msgstr "”tallennettu dokumentti”"
 
 #, python-format
-msgid "CONFLICT: below is the version of %(here)s"
-msgstr "RISTIRIITA: alla on kohteen %(here)s versio"
+msgid "CONFLICT: the lines up to ======= are the version of %(here)s and the lines after it the version of %(there)s. Keep the lines you want or combine them, and delete the conflict lines."
+msgstr "RISTIRIITA: rivit =======-riviin asti ovat kohteen %(here)s versio ja sen jälkeiset kohteen %(there)s versio. Jätä haluamasi rivit tai yhdistä ne, ja poista ristiriitarivit."
 
 #, python-format
-msgid "CONFLICT: the lines above, from the start of the block, are the version of %(here)s. The version of %(there)s:"
-msgstr "RISTIRIITA: yllä olevat rivit lohkon alusta alkaen ovat kohteen %(here)s versio. Kohteen %(there)s versio:"
-
-#, python-format
-msgid "CONFLICT: the version of %(there)s of the lines above:"
-msgstr "RISTIRIITA: kohteen %(there)s versio yllä olevista riveistä:"
-
-#, python-format
-msgid "(%(there)s has no lines here.)"
-msgstr "(Kohteessa %(there)s ei ole tässä rivejä.)"
-
-msgid "Keep the lines you want or combine them, and delete these conflict notes."
-msgstr "Jätä haluamasi rivit tai yhdistä ne, ja poista nämä ristiriitamerkinnät."
+msgid "The conflict lines are incomplete at “%(line)s”. A conflict needs its start line, one ======= line and its end line: keep them together or delete them all."
+msgstr "Ristiriitarivit ovat vajaat kohdassa ”%(line)s”. Ristiriita tarvitsee alkurivinsä, yhden =======-rivin ja loppurivinsä: pidä ne yhdessä tai poista ne kaikki."

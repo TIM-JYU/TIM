@@ -67,6 +67,7 @@ from timApp.document.version_blocks import get_version_blocks
 from timApp.document.block_merge import same_contents
 from timApp.document.conflict_notes import has_conflict_notes, strip_conflict_notes
 from timApp.document.in_block_conflicts import (
+    broken_notes_error,
     without_conflict_class,
     drop_resolved_conflict_classes,
 )
@@ -136,7 +137,11 @@ def parse_editor_version(value: Any) -> Version | None:
 
 def editor_sides() -> MergeSides:
     """Return the side names of merges of editor saves, in the user's language."""
-    return MergeSides(here_text=_("the saved document"), there_text=_("your editor"))
+    return MergeSides(
+        here_text=_("the saved document"),
+        there_text=_("your editor"),
+        there_first=True,
+    )
 
 
 def merge_editor_text(
@@ -250,6 +255,9 @@ def abort_if_new_merge_notes(doc: Document, editor_pars: list[DocParagraph]) -> 
             return par.get_id()
         return par.get_attr(CONFLICT_ATTR) or par.get_attr(MISSING_PAR_ATTR)
 
+    broken = broken_notes_error([p.md for p in editor_pars])
+    if broken:
+        raise RouteException(broken)
     saved_notes = {p.get_id() for p in doc.get_paragraphs() if note_target(p)}
     new_targets = [
         str(note_target(p))

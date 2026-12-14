@@ -661,7 +661,7 @@ This will delete the whole ${
                     extraData.version = notSaved.version;
                     if (notSaved.conflicts) {
                         return {
-                            error: $localize`:@@parEditorMergedConflicts:Someone else changed these blocks after you opened the editor. Nothing was saved yet: the editor now has both changes, and the conflicts have red notes. Resolve them, delete the notes and save again.`,
+                            error: $localize`:@@parEditorMergedConflicts:Someone else changed these blocks after you opened the editor. Nothing was saved yet: the editor now has both changes, and the conflicts are marked in the text. Resolve them, delete the markings and save again.`,
                             text: notSaved.editor_text ?? undefined,
                             reviewText: notSaved.review_text,
                         };
