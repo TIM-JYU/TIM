@@ -304,7 +304,35 @@
             <form id="fullDocumentEditor">
                 <div id="documentEditorDiv">
                     <div class="doc-error" ng-if="$ctrl.errors" ng-bind-html="$ctrl.errors"></div>
-                    <textarea on-save="$ctrl.saveDocument()" id="doctext" class="form-control" ng-model="$ctrl.fulltext" rows="50"></textarea>
+                    <!-- The merge panel of the block editor; see parEditor.html. -->
+                    <div ng-if="$ctrl.mergeReview"
+                         class="halfsize manage-merge-review"
+                         tim-draggable-fixed
+                         anchor="fixed"
+                         detachable="true"
+                         can-minimize="true"
+                         force-maximized="true"
+                         initial-size="$ctrl.mergeReviewSize"
+                         caption="{{$ctrl.mergeDiffCaption}}"
+                         save="manageMergeReview"
+                         id="mergereview">
+                        <div class="draggable-content">
+                            <div class="border background">
+                                <tim-merge-review [message]="$ctrl.mergeReview.message"
+                                                  [saved]="$ctrl.mergeReview.saved"
+                                                  [merged]="$ctrl.mergeReview.merged"
+                                                  [text]="$ctrl.mergeReview.text"
+                                                  (show)="$ctrl.showConflictInText($event)"
+                                                  (chosen)="$ctrl.applyConflictChoices($event)">
+                                </tim-merge-review>
+                                <p class="merge-review-close">
+                                    <button type="button" class="btn btn-default btn-xs"
+                                            ng-click="$ctrl.closeMergeReview()">{{ $ctrl.closeLabel }}</button>
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+                    <textarea on-save="$ctrl.saveDocument()" id="doctext" class="form-control" ng-model="$ctrl.fulltext" ng-change="$ctrl.fullTextChanged()" rows="50"></textarea>
                     <button id="documentEditorSaveButton" class="timButton"
                             ng-disabled="!$ctrl.hasTextChanged() || $ctrl.saving"
                             ng-click="$ctrl.saveDocument()">Save

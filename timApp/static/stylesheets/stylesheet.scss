@@ -609,6 +609,18 @@ div.error {
     &.draggable-detached > .draggable-content {
         height: inherit;
     }
+
+    // On the manage page.
+    .merge-review-close {
+        margin: 0 0.5em 0.5em;
+    }
+
+    // Detached on the manage page, above the form fields that Bootstrap
+    // lifts (z-index 2-3) but below the menus of the top bar. The
+    // draggable sets its z-index inline.
+    &.manage-merge-review.draggable-detached {
+        z-index: 999 !important;
+    }
 }
 
 // A block with an unresolved conflict; its notes are not rendered, see

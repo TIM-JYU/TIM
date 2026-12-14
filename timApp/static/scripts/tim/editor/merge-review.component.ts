@@ -9,6 +9,8 @@ import {Component, EventEmitter, Input, NgModule, Output} from "@angular/core";
 import {BrowserModule} from "@angular/platform-browser";
 import {platformBrowserDynamic} from "@angular/platform-browser-dynamic";
 import {createDowngradedModule, doDowngrade} from "tim/downgrade";
+import type {INoteContext} from "tim/editor/conflictnotes";
+import {noteContexts} from "tim/editor/conflictnotes";
 import type {IDiffLine} from "tim/editor/linediff";
 import {diffLines} from "tim/editor/linediff";
 import type {
@@ -28,6 +30,12 @@ import {
 
 // A touch this long adds the part after the parts picked.
 const LONG_PRESS_MS = 500;
+
+/** Lines of the editor text, by index, to show to the user. */
+export interface ILineRange {
+    start: number;
+    end: number;
+}
 
 export interface IConflictApply {
     // The editor text that the choices were made of.
@@ -54,8 +62,9 @@ export interface IConflictApply {
                 <button *ngIf="choices.length > defaultOpen" class="btn btn-default btn-xs" (click)="toggleAll()">{{ anyClosed() ? openAllLabel : closeAllLabel }}</button>
             </p>
             <div *ngFor="let choice of choices; let n = index" class="conflict">
-                <button type="button" class="conflict-title" [attr.aria-expanded]="isOpen(choice, n)" (click)="toggle(choice, n)"><span class="conflict-toggle">{{ isOpen(choice, n) ? "▾" : "▸" }}</span> {{ conflictTitle(n) }} · {{ lineCount(choice) }} · {{ pickedLabel(choice) }}</button>
+                <button type="button" class="conflict-title" [attr.aria-expanded]="isOpen(choice, n)" (click)="toggle(choice, n)"><span class="conflict-toggle">{{ isOpen(choice, n) ? "▾" : "▸" }}</span> {{ conflictTitle(n) }}<ng-container *ngIf="lineNumbers"> · {{ lineLabel(choice) }}</ng-container><ng-container *ngIf="contexts[n]?.heading"> · {{ shortHeading(contexts[n].heading) }}</ng-container> · {{ lineCount(choice) }} · {{ pickedLabel(choice) }}</button>
                 <div *ngIf="isOpen(choice, n)" class="merge-review-diff conflict-lines">
+                    <div *ngFor="let line of contexts[n]?.before" class="context"><span class="merge-review-sign"> </span><span class="merge-review-text">{{ line }}</span></div>
                     <ng-container *ngFor="let line of choice.lines">
                         <div *ngIf="isSame(line)"><span class="merge-review-sign"> </span><span class="merge-review-text">{{ sameText(line) }}</span></div>
                         <ng-container *ngIf="!isSame(line)">
@@ -64,6 +73,8 @@ export interface IConflictApply {
                             <div class="result"><span class="merge-review-sign">=</span><span class="merge-review-text">{{ resultText(line) }}</span></div>
                         </ng-container>
                     </ng-container>
+                    <div *ngFor="let line of contexts[n]?.after" class="context"><span class="merge-review-sign"> </span><span class="merge-review-text">{{ line }}</span></div>
+                    <button type="button" class="btn btn-link btn-xs show-in-text" (click)="showInText(choice)">{{ showInTextLabel }}</button>
                 </div>
             </div>
         </ng-container>
@@ -87,10 +98,16 @@ export class MergeReviewComponent implements OnChanges {
     @Input() merged = "";
     // The editor text, whose conflict notes are shown for picking.
     @Input() text?: string;
+    // Whether the editor shows line numbers, so that the notes tell theirs.
+    @Input() lineNumbers = false;
+    // Asks the editor to show the lines of a note.
+    @Output() show = new EventEmitter<ILineRange>();
     // Asks the editor to replace its text with the picked versions.
     @Output() chosen = new EventEmitter<IConflictApply>();
     lines: IDiffLine[] = [];
     choices: IConflictChoice[] = [];
+    // Where each note is in the text.
+    contexts: INoteContext[] = [];
     // Whether the text had notes and has none left.
     resolved = false;
     // The part that a first touch showed; a second touch picks it.
@@ -114,6 +131,7 @@ export class MergeReviewComponent implements OnChanges {
     resolvedLabel = $localize`:@@mergeReviewResolved:No conflict notes are left. Check the text and save it.`;
     openAllLabel = $localize`:@@mergeReviewOpenAll:Open all`;
     closeAllLabel = $localize`:@@mergeReviewCloseAll:Close all`;
+    showInTextLabel = $localize`:@@mergeReviewShowInText:Show in the text`;
     // The number of the first notes that are open to begin with.
     defaultOpen = 2;
 
@@ -121,10 +139,15 @@ export class MergeReviewComponent implements OnChanges {
         this.lines = diffLines(this.saved, this.merged);
         if (this.text === undefined) {
             this.choices = [];
+            this.contexts = [];
             return;
         }
         const hadNotes = this.choices.length > 0;
         this.choices = conflictChoices(this.text, this.choices);
+        this.contexts = noteContexts(
+            this.text.split("\n"),
+            this.choices.map((c) => c.note)
+        );
         this.resolved =
             this.choices.length === 0 && (hadNotes || this.resolved);
     }
@@ -134,6 +157,21 @@ export class MergeReviewComponent implements OnChanges {
         return $localize`:@@mergeReviewConflictTitle:Conflict ${
             n + 1
         }:number: of ${total}:total:`;
+    }
+
+    lineLabel(choice: IConflictChoice) {
+        const line = choice.note.start + 1;
+        return $localize`:@@mergeReviewLineNumber:line ${line}:line:`;
+    }
+
+    /** A heading short enough for the title of a note. */
+    shortHeading(heading = "") {
+        const max = 40;
+        return heading.length > max ? heading.slice(0, max - 1) + "…" : heading;
+    }
+
+    showInText(choice: IConflictChoice) {
+        this.show.emit({start: choice.note.start, end: choice.note.end});
     }
 
     lineCount(choice: IConflictChoice) {

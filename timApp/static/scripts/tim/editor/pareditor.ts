@@ -31,8 +31,11 @@ import {markAsUsed, TimStorage, to, to2} from "tim/util/utils";
 import {DialogController} from "tim/ui/dialogController";
 import {showRestampDialog} from "tim/editor/showRestampDialog";
 import {showMessageDialog} from "tim/ui/showMessageDialog";
-import {conflictVersions} from "tim/editor/conflictnotes";
-import type {IConflictApply} from "tim/editor/merge-review.component";
+import {conflictVersions, lineOffsets} from "tim/editor/conflictnotes";
+import type {
+    IConflictApply,
+    ILineRange,
+} from "tim/editor/merge-review.component";
 import {
     fullscreenSupported,
     getFullscreenElement,
@@ -2229,6 +2232,17 @@ ${backTicks}
         };
         this.scope.$applyAsync();
         void this.editorChanged();
+    }
+
+    /** Selects the lines of a conflict note in the editor and shows them. */
+    showConflictInText(range: ILineRange) {
+        const editor = this.editor;
+        if (!editor) {
+            return;
+        }
+        const text = editor.getEditorText();
+        editor.setPosition(lineOffsets(text, range.start, range.end));
+        editor.focus();
     }
 
     /**

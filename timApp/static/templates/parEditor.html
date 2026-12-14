@@ -218,6 +218,8 @@
                               [saved]="$ctrl.mergeReview.saved"
                               [merged]="$ctrl.mergeReview.merged"
                               [text]="$ctrl.mergeReview.text"
+                              [line-numbers]="!!$ctrl.isAce()"
+                              (show)="$ctrl.showConflictInText($event)"
                               (chosen)="$ctrl.applyConflictChoices($event)">
             </tim-merge-review>
         </div>

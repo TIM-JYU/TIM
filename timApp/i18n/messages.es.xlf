@@ -12582,6 +12582,30 @@ Separate multiple addresses with commas or write each address on a new line.</so
           <context context-type="linenumber">154</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="manageMergeReviewClose" datatype="html">
+        <source>Close</source>
+        <target state="new">Close</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/item/manageCtrl.ts</context>
+          <context context-type="linenumber">120</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewShowInText" datatype="html">
+        <source>Show in the text</source>
+        <target state="new">Show in the text</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">134</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewLineNumber" datatype="html">
+        <source>line <x id="line" equiv-text="line"/></source>
+        <target state="new">line <x id="line" equiv-text="line"/></target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">164</context>
+        </context-group>
+      </trans-unit>
     </body>
   </file>
 </xliff>
