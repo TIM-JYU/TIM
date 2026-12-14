@@ -25,7 +25,7 @@ const MAX_LCS_CELLS = 4_000_000;
  * @param b Lines or words.
  * @returns For each common item, its index in a and in b.
  */
-function commonLines(a: string[], b: string[]): Array<[number, number]> {
+export function commonLines(a: string[], b: string[]): Array<[number, number]> {
     if (a.length * b.length > MAX_LCS_CELLS) {
         return [];
     }
@@ -62,7 +62,7 @@ function commonLines(a: string[], b: string[]): Array<[number, number]> {
 
 // Words, runs of white space and single other characters, so that the
 // changed words of a changed line are marked, not whole runs between them.
-const TOKEN = /[\p{L}\p{N}_]+|\s+|./gu;
+export const TOKEN = /[\p{L}\p{N}_]+|\s+|./gu;
 
 /**
  * Splits a changed line into parts that are common with the line it
@@ -108,19 +108,17 @@ function addChange(result: IDiffLine[], removed: string[], added: string[]) {
     );
 }
 
+/** A common line, or the lines removed and added between common lines. */
+export type LineChange = {same: string} | {removed: string[]; added: string[]};
+
 /**
- * Compares two texts line by line.
+ * Compares two lists of lines.
  *
- * @param oldText Text before.
- * @param newText Text after.
- * @returns The lines of both texts: common lines once, removed lines
- * before the added lines that replace them.
+ * @param a Lines before.
+ * @param b Lines after.
+ * @returns The common lines and the changes between them, in order.
  */
-export function diffLines(oldText: string, newText: string): IDiffLine[] {
-    // Empty lines at the end, such as the editor's last newline, are not
-    // a difference worth showing.
-    const a = oldText.replace(/\n+$/, "").split("\n");
-    const b = newText.replace(/\n+$/, "").split("\n");
+export function lineChanges(a: string[], b: string[]): LineChange[] {
     // The common start and end are found directly, so that the LCS of a
     // long text with a few changes stays small.
     let start = 0;
@@ -147,16 +145,47 @@ export function diffLines(oldText: string, newText: string): IDiffLine[] {
             b.length - end + k,
         ]),
     ];
-    const result: IDiffLine[] = [];
+    const result: LineChange[] = [];
     let i = 0;
     let j = 0;
     for (const [ci, cj] of [...common, [a.length, b.length]]) {
-        addChange(result, a.slice(i, ci), b.slice(j, cj));
+        const removed = a.slice(i, ci);
+        const added = b.slice(j, cj);
+        if (removed.length > 0 || added.length > 0) {
+            result.push({removed, added});
+        }
         if (ci < a.length) {
-            result.push({kind: "same", parts: [{text: a[ci], changed: false}]});
+            result.push({same: a[ci]});
         }
         i = ci + 1;
         j = cj + 1;
+    }
+    return result;
+}
+
+/**
+ * Compares two texts line by line.
+ *
+ * @param oldText Text before.
+ * @param newText Text after.
+ * @returns The lines of both texts: common lines once, removed lines
+ * before the added lines that replace them.
+ */
+export function diffLines(oldText: string, newText: string): IDiffLine[] {
+    // Empty lines at the end, such as the editor's last newline, are not
+    // a difference worth showing.
+    const a = oldText.replace(/\n+$/, "").split("\n");
+    const b = newText.replace(/\n+$/, "").split("\n");
+    const result: IDiffLine[] = [];
+    for (const change of lineChanges(a, b)) {
+        if ("same" in change) {
+            result.push({
+                kind: "same",
+                parts: [{text: change.same, changed: false}],
+            });
+        } else {
+            addChange(result, change.removed, change.added);
+        }
     }
     return result;
 }

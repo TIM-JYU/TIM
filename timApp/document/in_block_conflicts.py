@@ -76,13 +76,13 @@ def _notes_text(
         _(
             "CONFLICT: the lines up to ||||||| are the version of %(here)s, the "
             "lines after ======= the version of %(there)s, and the lines between "
-            "them their common base. Keep the lines you "
+            "them the original text. Keep the lines you "
             "want or combine them, and delete the conflict lines."
         ),
         here=first,
         there=second,
     )
-    base_line = f"{BASE_MARKER} " + _("base")
+    base_line = f"{BASE_MARKER} " + _("original:")
     end = f"{END_MARKER} base={base.get('t') or ''}] {second}"
     result: list[str] = []
     for chunk in lines:

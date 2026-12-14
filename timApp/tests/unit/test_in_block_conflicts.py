@@ -36,7 +36,8 @@ class InBlockConflictTest(unittest.TestCase):
         self.assertEqual("x", lines[0])
         self.assertTrue(lines[1].startswith("<<<<<<< [conflict] "))
         self.assertEqual(
-            ["a TIM", "||||||| [conflict] base", "a", "=======", "a ZIP"], lines[2:7]
+            ["a TIM", "||||||| [conflict] original:", "a", "=======", "a ZIP"],
+            lines[2:7],
         )
         self.assertTrue(lines[7].startswith(">>>>>>> [conflict base=BASE] "))
         self.assertEqual("y", lines[8])
@@ -123,7 +124,7 @@ class InBlockConflictTest(unittest.TestCase):
         start = "<<<<<<< [conflict] text"
         end = ">>>>>>> [conflict base=x] ZIP"
         for md in (
-            f"x\n{start}\nmine\n||||||| [conflict] base\nold\n=======\ntheirs\n{end}",
+            f"x\n{start}\nmine\n||||||| [conflict] original:\nold\n=======\ntheirs\n{end}",
             f"x\n{start}\nmine\n=======\ntheirs\n{end}",
         ):
             self.assertEqual([], broken_conflict_lines(md))
@@ -137,8 +138,8 @@ class InBlockConflictTest(unittest.TestCase):
             f"x\n{start}\nmine\n=======\ntheirs",
             f"x\nmine\n=======\ntheirs\n{end}",
             f"x\n{start}\na\n=======\nb\n=======\nc\n{end}",
-            f"x\n{start}\na\n=======\nb\n||||||| [conflict] base\nc\n{end}",
-            "x\n||||||| [conflict] base\nold",
+            f"x\n{start}\na\n=======\nb\n||||||| [conflict] original:\nc\n{end}",
+            "x\n||||||| [conflict] original:\nold",
         ):
             self.assertTrue(has_conflict_notes(md))
             self.assertTrue(broken_conflict_lines(md))

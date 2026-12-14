@@ -32,6 +32,7 @@ import {DialogController} from "tim/ui/dialogController";
 import {showRestampDialog} from "tim/editor/showRestampDialog";
 import {showMessageDialog} from "tim/ui/showMessageDialog";
 import {conflictVersions} from "tim/editor/conflictnotes";
+import type {IConflictApply} from "tim/editor/merge-review.component";
 import {
     fullscreenSupported,
     getFullscreenElement,
@@ -298,8 +299,11 @@ export class PareditorController extends DialogController<
         message: string;
         saved: string;
         merged: string;
-        // Shows the conflict notes of the text instead of a merge.
+        // The panel was opened for the conflicts of the text, not for a save.
         conflict?: boolean;
+        // The editor text, whose conflict notes the panel lets the user pick
+        // from; undefined if it is not followed.
+        text?: string;
     };
     private mergeCaption = $localize`:@@parEditorMergeDiffCaption:Changes saved by others meanwhile`;
     private conflictCaption = $localize`:@@parEditorConflictDiffCaption:Unresolved conflict`;
@@ -1628,6 +1632,10 @@ ${backTicks}
         if (text !== editor.getEditorText()) {
             return;
         }
+        if (this.mergeReview?.text !== undefined) {
+            // The panel follows the conflict notes of the text.
+            this.mergeReview = {...this.mergeReview, text};
+        }
         const previewDiv = angular.element(".previewcontent");
         this.scrollPos = previewDiv.scrollTop() ?? this.scrollPos;
         this.outofdate = true;
@@ -2131,7 +2139,10 @@ ${backTicks}
             await this.showMergeReview(
                 message ?? "",
                 text,
-                result.reviewText ?? result.text
+                result.reviewText ?? result.text,
+                false,
+                // Conflicts come with the text without notes.
+                result.reviewText !== undefined ? result.text : undefined
             );
             this.stopSaving();
             return;
@@ -2155,12 +2166,15 @@ ${backTicks}
      * @param message Why the save was returned.
      * @param saved Text that the user saved.
      * @param merged Text merged with changes saved meanwhile.
+     * @param conflict Whether the panel is for the conflicts of the text.
+     * @param text Editor text with conflict notes to pick from.
      */
     private async showMergeReview(
         message: string,
         saved: string,
         merged: string,
-        conflict = false
+        conflict = false,
+        text?: string
     ) {
         $injector.loadNewModules([
             (await import("./merge-review.component")).mergeReviewModule.name,
@@ -2169,7 +2183,7 @@ ${backTicks}
         this.mergeReview = undefined;
         this.scope.$applyAsync();
         await $timeout();
-        this.mergeReview = {message, saved, merged, conflict};
+        this.mergeReview = {message, saved, merged, conflict, text};
         this.scope.$applyAsync();
     }
 
@@ -2179,16 +2193,42 @@ ${backTicks}
      */
     private async showStoredConflict() {
         const text = this.editor?.getEditorText();
-        const versions = text ? conflictVersions(text) : undefined;
-        if (!versions) {
+        if (!text || !conflictVersions(text)) {
             return;
         }
         await this.showMergeReview(
-            $localize`:@@parEditorStoredConflict:The text has an unresolved conflict. The difference shows the other version in the conflict notes. Keep the lines you want or combine them, delete the notes and save. The text can also be saved with the notes.`,
-            versions.current,
-            versions.other,
-            true
+            $localize`:@@parEditorStoredConflict:The text has an unresolved conflict. Pick the versions below, or edit the conflict lines in the editor, and save. The text can also be saved with the conflict lines.`,
+            "",
+            "",
+            true,
+            text
         );
+    }
+
+    /**
+     * Puts the versions picked in the panel in the editor.
+     * The picks were made of the text that the panel last got; if the text
+     * changed after that, the panel gets the new text and nothing is done.
+     */
+    applyConflictChoices(change: IConflictApply) {
+        const editor = this.editor;
+        if (!editor || !this.mergeReview) {
+            return;
+        }
+        if (editor.getEditorText() === change.source) {
+            const ace = this.isAce();
+            if (ace) {
+                ace.replaceEditorText(change.text);
+            } else {
+                editor.setEditorText(change.text);
+            }
+        }
+        this.mergeReview = {
+            ...this.mergeReview,
+            text: editor.getEditorText(),
+        };
+        this.scope.$applyAsync();
+        void this.editorChanged();
     }
 
     /**

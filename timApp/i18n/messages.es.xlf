@@ -12395,19 +12395,19 @@ Separate multiple addresses with commas or write each address on a new line.</so
         </context-group>
       </trans-unit>
       <trans-unit id="mergeReviewCurrent" datatype="html">
-        <source>- in force now</source>
-        <target state="new">- in force now</target>
+        <source>- current version</source>
+        <target state="new">- current version</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
-          <context context-type="linenumber">41</context>
+          <context context-type="linenumber">103</context>
         </context-group>
       </trans-unit>
       <trans-unit id="mergeReviewOther" datatype="html">
-        <source>+ other version of the conflict</source>
-        <target state="new">+ other version of the conflict</target>
+        <source>+ other version</source>
+        <target state="new">+ other version</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
-          <context context-type="linenumber">42</context>
+          <context context-type="linenumber">104</context>
         </context-group>
       </trans-unit>
       <trans-unit id="parEditorConflictDiffCaption" datatype="html">
@@ -12419,11 +12419,11 @@ Separate multiple addresses with commas or write each address on a new line.</so
         </context-group>
       </trans-unit>
       <trans-unit id="parEditorStoredConflict" datatype="html">
-        <source>The text has an unresolved conflict. The difference shows the other version in the conflict notes. Keep the lines you want or combine them, delete the notes and save. The text can also be saved with the notes.</source>
-        <target state="new">The text has an unresolved conflict. The difference shows the other version in the conflict notes. Keep the lines you want or combine them, delete the notes and save. The text can also be saved with the notes.</target>
+        <source>The text has an unresolved conflict. Pick the versions below, or edit the conflict lines in the editor, and save. The text can also be saved with the conflict lines.</source>
+        <target state="new">The text has an unresolved conflict. Pick the versions below, or edit the conflict lines in the editor, and save. The text can also be saved with the conflict lines.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/editor/pareditor.ts</context>
-          <context context-type="linenumber">2187,2186</context>
+          <context context-type="linenumber">2200,2199</context>
         </context-group>
       </trans-unit>
       <trans-unit id="5129928017446284879" datatype="html">
@@ -12452,6 +12452,78 @@ Separate multiple addresses with commas or write each address on a new line.</so
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/document/editing/editing.ts</context>
           <context context-type="linenumber">666,664</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewResult" datatype="html">
+        <source>= result</source>
+        <target state="new">= result</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">105</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewConflictHelp" datatype="html">
+        <source>Click a highlighted part to pick it. Shift- or Ctrl-click, or a long touch, adds it after the parts picked, or takes it away. A click on - or + picks the whole line. On a touch screen, the first touch shows the part and the second picks it.</source>
+        <target state="new">Click a highlighted part to pick it. Shift- or Ctrl-click, or a long touch, adds it after the parts picked, or takes it away. A click on - or + picks the whole line. On a touch screen, the first touch shows the part and the second picks it.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">106</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewAllCurrent" datatype="html">
+        <source>All current</source>
+        <target state="new">All current</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">107</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewAllOther" datatype="html">
+        <source>All other</source>
+        <target state="new">All other</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">108</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewApply" datatype="html">
+        <source>Put the picks in the editor</source>
+        <target state="new">Put the picks in the editor</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">109</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewLineTitle" datatype="html">
+        <source>Pick the whole line</source>
+        <target state="new">Pick the whole line</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">110</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewLineRemoved" datatype="html">
+        <source>(the line is left out)</source>
+        <target state="new">(the line is left out)</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">111</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewResolved" datatype="html">
+        <source>No conflict notes are left. Check the text and save it.</source>
+        <target state="new">No conflict notes are left. Check the text and save it.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">112</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewConflictTitle" datatype="html">
+        <source>Conflict <x id="number" equiv-text="n + 1"/> of <x id="total" equiv-text="total"/></source>
+        <target state="new">Conflict <x id="number" equiv-text="n + 1"/> of <x id="total" equiv-text="total"/></target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">128,130</context>
         </context-group>
       </trans-unit>
     </body>

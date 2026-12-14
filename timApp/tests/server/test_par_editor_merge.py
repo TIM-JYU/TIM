@@ -196,7 +196,7 @@ class ParEditorMergeTest(TimRouteTest):
             editor_text,
         )
         self.assertIn(
-            "\nbody edited\n||||||| [conflict] base\nbody\n=======\nbody by other"
+            "\nbody edited\n||||||| [conflict] original:\nbody\n=======\nbody by other"
             "\n>>>>>>> [conflict ",
             editor_text,
         )

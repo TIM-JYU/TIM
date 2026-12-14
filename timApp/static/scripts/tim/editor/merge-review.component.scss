@@ -67,3 +67,74 @@
         }
     }
 }
+
+.merge-review-help {
+    margin: 0 0.5em 0.5em;
+    font-size: smaller;
+}
+
+.conflict-buttons {
+    margin: 0 0.5em 0.5em;
+
+    button {
+        margin-right: 0.5em;
+    }
+}
+
+.conflict {
+    margin-bottom: 0.75em;
+}
+
+.conflict-title {
+    margin: 0 0.5em;
+    font-weight: bold;
+}
+
+// The conflicts are not in a pre, so that the template's white space is not
+// shown; the lines look like those of the diff.
+.conflict-lines {
+    font-family: monospace;
+    padding: 0.5em;
+    border: 1px solid currentColor;
+    border-radius: 4px;
+}
+
+.merge-review-diff,
+.merge-review-legend {
+    .result {
+        font-weight: bold;
+    }
+}
+
+.conflict-lines {
+    .choice-sign {
+        cursor: pointer;
+    }
+
+    // A part that can be picked; the parts not picked fade.
+    .choice {
+        cursor: pointer;
+        opacity: 0.45;
+        border-radius: 2px;
+        // A long touch adds the part instead of selecting text.
+        user-select: none;
+        -webkit-touch-callout: none;
+
+        &.picked {
+            opacity: 1;
+            outline: 1px solid currentColor;
+        }
+
+        &:hover,
+        &:focus,
+        &.touched {
+            opacity: 1;
+            outline: 2px dashed currentColor;
+        }
+
+        sup {
+            font-size: 70%;
+            margin-left: 1px;
+        }
+    }
+}

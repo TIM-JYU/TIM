@@ -217,7 +217,8 @@
             <tim-merge-review [message]="$ctrl.mergeReview.message"
                               [saved]="$ctrl.mergeReview.saved"
                               [merged]="$ctrl.mergeReview.merged"
-                              [conflict]="$ctrl.mergeReview.conflict">
+                              [text]="$ctrl.mergeReview.text"
+                              (chosen)="$ctrl.applyConflictChoices($event)">
             </tim-merge-review>
         </div>
     </div>

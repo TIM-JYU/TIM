@@ -7,21 +7,22 @@ CONFLICT_CLASS and Git's conflict markers around the conflicting lines::
     #- {id="..." .tim-conflict}
     <<<<<<< [conflict] CONFLICT: the lines up to ||||||| are the version of ...
     - a changed here
-    ||||||| [conflict] base
+    ||||||| [conflict] original:
     - a
     =======
     - a changed there
     >>>>>>> [conflict base=MHg2YjJl] your editor
 
-The lines after ||||||| are the common base of the versions, as Git shows
-them with merge.conflictStyle=diff3; the part may be missing. Text editors
-such as VS Code recognize the markers and offer to keep one side. The tags [conflict] and [conflict base=...] tell the markers of TIM
-from markers that a text has itself, for example in a guide to Git. The
-line ======= must be alone on its line, because editors recognize only it.
+The lines after ||||||| are the original text, the common base of the
+versions, as Git shows them with merge.conflictStyle=diff3; the part may be
+missing. Text editors such as VS Code recognize the markers and offer to
+keep one side. The tags [conflict] and [conflict base=...] tell the markers
+of TIM from markers that a text has itself, for example in a guide to Git.
+The line ======= must be alone on its line, because editors recognize only it.
 
-The lines between the start and ||||||| or ======= are the version in force; the
-notes are replaced by them before the block is rendered or its macros are
-expanded. The parser does not split a block inside a note, so the versions
+The lines between the start and ||||||| or ======= are the version in force;
+the notes are replaced by them before the block is rendered or its macros
+are expanded. The parser does not split a block inside a note, so the versions
 may contain headings and code fences. A save drops the class when no note
 is left. Tagged lines outside a complete note are broken notes, which are
 not saved.
