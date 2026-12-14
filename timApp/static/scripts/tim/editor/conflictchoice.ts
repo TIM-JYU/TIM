@@ -5,6 +5,8 @@
  * and a paired line is split into common parts and parts that differ. The
  * user picks for each differing part the current version, the other one,
  * both in the order picked, or neither. The result replaces the note.
+ * Compared with the original text of the note, what only one side changed
+ * is picked from that side to begin with, as a merge would take it.
  */
 
 import type {IConflictNote} from "tim/editor/conflictnotes";
@@ -45,51 +47,134 @@ export interface IConflictChoice {
     dirty: boolean;
 }
 
-/** Splits two versions of a line into common and differing parts. */
-function lineSegments(current: string, other: string): Segment[] {
-    const a = current.match(TOKEN) ?? [];
-    const b = other.match(TOKEN) ?? [];
-    const segments: Segment[] = [];
-    const addSame = (text: string) => {
-        const last = segments[segments.length - 1];
-        if (last?.kind === "same") {
-            last.text += text;
-        } else {
-            segments.push({kind: "same", text});
-        }
-    };
-    let i = 0;
-    let j = 0;
-    for (const [ci, cj] of [...commonLines(a, b), [a.length, b.length]]) {
-        const removed = a.slice(i, ci).join("");
-        const added = b.slice(j, cj).join("");
-        if (removed !== "" || added !== "") {
-            segments.push({
-                kind: "choice",
-                current: removed,
-                other: added,
-                picks: ["current"],
+/** Lines or tokens between stable ones, or one stable line or token. */
+interface IDiff3Chunk {
+    stable: boolean;
+    base: string[];
+    current: string[];
+    other: string[];
+}
+
+/**
+ * Compares two versions with their original: the items that all three
+ * have are stable, and the items between them are compared as wholes.
+ *
+ * @param base The original.
+ * @param current The current version.
+ * @param other The other version.
+ * @returns The chunks in order.
+ */
+function diff3(base: string[], current: string[], other: string[]) {
+    const inCurrent = new Map(commonLines(base, current));
+    const inOther = new Map(commonLines(base, other));
+    const chunks: IDiff3Chunk[] = [];
+    let b = 0;
+    let c = 0;
+    let o = 0;
+    const addBetween = (bEnd: number, cEnd: number, oEnd: number) => {
+        if (bEnd > b || cEnd > c || oEnd > o) {
+            chunks.push({
+                stable: false,
+                base: base.slice(b, bEnd),
+                current: current.slice(c, cEnd),
+                other: other.slice(o, oEnd),
             });
         }
-        if (ci < a.length) {
-            addSame(a[ci]);
+    };
+    base.forEach((item, i) => {
+        const ci = inCurrent.get(i);
+        const oi = inOther.get(i);
+        if (ci === undefined || oi === undefined) {
+            return;
         }
-        i = ci + 1;
-        j = cj + 1;
+        addBetween(i, ci, oi);
+        chunks.push({
+            stable: true,
+            base: [item],
+            current: [item],
+            other: [item],
+        });
+        b = i + 1;
+        c = ci + 1;
+        o = oi + 1;
+    });
+    addBetween(base.length, current.length, other.length);
+    return chunks;
+}
+
+function sameItems(a: string[], b: string[]) {
+    return a.length === b.length && a.every((item, i) => item === b[i]);
+}
+
+/**
+ * Returns which version to pick of a part that only one side changed from
+ * the original, or undefined if both changed it.
+ */
+function changedSide(base: string, current: string, other: string) {
+    if (current === base) {
+        return "other";
+    }
+    return other === base ? "current" : undefined;
+}
+
+/** Adds text to the parts, joined to a common part before it. */
+function addSame(segments: Segment[], text: string) {
+    const last = segments[segments.length - 1];
+    if (last?.kind === "same") {
+        last.text += text;
+    } else if (text !== "") {
+        segments.push({kind: "same", text});
+    }
+}
+
+/**
+ * Splits two versions of a line into common and differing parts. With the
+ * original line, a part that only one side changed is picked from it.
+ */
+function lineSegments(current: string, other: string, base?: string) {
+    const segments: Segment[] = [];
+    const tokens = (line: string) => line.match(TOKEN) ?? [];
+    // Without the original, the current version stands for it, so that
+    // the parts common to the versions are found.
+    const original = tokens(base ?? current);
+    for (const chunk of diff3(original, tokens(current), tokens(other))) {
+        const [b, c, o] = [chunk.base, chunk.current, chunk.other].map((t) =>
+            t.join("")
+        );
+        if (chunk.stable || c === o) {
+            addSame(segments, c);
+            continue;
+        }
+        const side = base === undefined ? undefined : changedSide(b, c, o);
+        segments.push({
+            kind: "choice",
+            current: c,
+            other: o,
+            picks: [side ?? "current"],
+        });
     }
     return segments;
 }
 
-/** Builds the choices of a note, with the current version picked. */
-function buildChoice(note: IConflictNote, key: string): IConflictChoice {
+/**
+ * Pairs the lines of two versions as in the line diff.
+ *
+ * @param current Lines of the current version.
+ * @param other Lines of the other version.
+ * @param base Lines of the original at the same place, used for the line
+ *     at the same position, or undefined.
+ */
+function pairedLines(current: string[], other: string[], base?: string[]) {
     const lines: IChoiceLine[] = [];
-    for (const change of lineChanges(note.current, note.other)) {
+    let index = 0;
+    for (const change of lineChanges(current, other)) {
         if ("same" in change) {
             lines.push({
                 segments: [{kind: "same", text: change.same}],
                 hasCurrent: true,
                 hasOther: true,
             });
+            index++;
             continue;
         }
         const {removed, added} = change;
@@ -99,7 +184,7 @@ function buildChoice(note: IConflictNote, key: string): IConflictChoice {
             lines.push({
                 segments:
                     hasCurrent && hasOther
-                        ? lineSegments(removed[k], added[k])
+                        ? lineSegments(removed[k], added[k], base?.[index + k])
                         : [
                               {
                                   kind: "choice",
@@ -111,6 +196,36 @@ function buildChoice(note: IConflictNote, key: string): IConflictChoice {
                 hasCurrent,
                 hasOther,
             });
+        }
+        index += removed.length;
+    }
+    return lines;
+}
+
+/**
+ * Builds the choices of a note. A line or a part of a line that only one
+ * side changed from the original is picked from that side; the rest is
+ * picked from the current version.
+ */
+function buildChoice(note: IConflictNote, key: string): IConflictChoice {
+    const lines: IChoiceLine[] = [];
+    for (const chunk of diff3(note.base, note.current, note.other)) {
+        const {base, current, other} = chunk;
+        if (chunk.stable || sameItems(current, other)) {
+            lines.push(...pairedLines(current, current));
+            continue;
+        }
+        const side = sameItems(current, base)
+            ? "other"
+            : sameItems(other, base)
+            ? "current"
+            : undefined;
+        if (side) {
+            const changed = pairedLines(current, other);
+            changed.forEach((line) => pickLine(line, side));
+            lines.push(...changed);
+        } else {
+            lines.push(...pairedLines(current, other, base));
         }
     }
     return {note, key, lines, dirty: false};
