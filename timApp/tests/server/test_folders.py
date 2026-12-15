@@ -11,6 +11,7 @@ from timApp.document.docentry import DocEntry
 from timApp.folder.folder import Folder
 from timApp.item.block import BlockType
 from timApp.item.zip_export import ZIP_METADATA_NAME
+from timApp.item.zip_import import MISSING_PAR_ATTR
 from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.timdb.sqa import db
 from timApp.user.user import User
@@ -444,11 +445,11 @@ class FolderCopyTest(TimRouteTest):
         pars = doc.document.get_paragraphs()
         self.assertEqual(
             [ids[0], ids[1], ids[2], ids[3], ids[4]],
-            [p.id for p in pars if not p.get_attr("zip_missing_par")],
+            [p.id for p in pars if not p.get_attr(MISSING_PAR_ATTR)],
         )
         for par_id in (ids[2], ids[3]):
             index = next(i for i, par in enumerate(pars) if par.id == par_id)
-            self.assertEqual(par_id, pars[index - 1].get_attr("zip_missing_par"))
+            self.assertEqual(par_id, pars[index - 1].get_attr(MISSING_PAR_ATTR))
             self.assertIn("{.red}", pars[index - 1].get_markdown())
         self.assertEqual(
             ["example"], next(p for p in pars if p.id == ids[2]).get_attr("classes")
@@ -457,7 +458,7 @@ class FolderCopyTest(TimRouteTest):
         self.assertEqual(["doc"], result["marked"])
         doc = DocEntry.try_find_by_path(doc_path)
         pars = doc.document.get_paragraphs()
-        self.assertEqual(2, sum(bool(p.get_attr("zip_missing_par")) for p in pars))
+        self.assertEqual(2, sum(bool(p.get_attr(MISSING_PAR_ATTR)) for p in pars))
 
         result = upload(True)
         self.assertEqual([], result["marked"])

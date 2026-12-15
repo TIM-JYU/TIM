@@ -75,7 +75,7 @@ ZIP_METADATA_NAME = ".tim-metadata.json"
 ZIP_SYNC_SCRIPT_NAME = "tim_sync.py"
 MAX_ENTRIES = 10000
 MAX_UNCOMPRESSED_SIZE = 100 * 1024 * 1024
-MISSING_PAR_ATTR = "zip_missing_par"
+MISSING_PAR_ATTR = "tim_missing_par"
 # How many times a document is read and merged again if another write
 # changes it while it is being imported.
 MAX_MERGE_ATTEMPTS = 3

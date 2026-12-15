@@ -9,6 +9,7 @@ from timApp.auth.api_key import PersonalApiKey
 from timApp.document.conflict_notes import strip_conflict_notes
 from timApp.document.docentry import DocEntry
 from timApp.folder.folder import Folder
+from timApp.item.zip_import import MISSING_PAR_ATTR
 from timApp.item.zip_push_network import valid_import_result
 from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.timdb.sqa import db
@@ -99,7 +100,7 @@ class ZipPushTest(TimRouteTest):
             source_doc = DocEntry.try_find_by_path(f"{source}/doc")
             self.assertTrue(
                 any(
-                    p.get_attr("zip_missing_par") == removed_id
+                    p.get_attr(MISSING_PAR_ATTR) == removed_id
                     for p in source_doc.document.get_paragraphs()
                 )
             )
