@@ -625,11 +625,27 @@ div.error {
 
 // A block with an unresolved conflict; its notes are not rendered, see
 // timApp/document/conflict_notes.py. A new conflict is not saved, but it
-// shows in the preview.
-.tim-conflict,
-.tim-conflict-new {
-    border-left: 4px solid $conflict-border-color;
-    padding-left: 0.5em;
+// shows in the preview. Only the editors of the document see conflicts
+// (doc-editable, set by the view for them), as the HTML of the blocks is
+// the same for all users; the preview is shown only to an editor.
+.doc-editable,
+.previewcontent {
+    .tim-conflict,
+    .tim-conflict-new {
+        border-left: 4px solid $conflict-border-color;
+        padding-left: 0.5em;
+    }
+}
+
+// The notes of a merge that are blocks of their own, about a conflict or
+// a missing block, are for the editors. Notes made before they had the
+// class tim-merge-note are known by their attributes.
+.paragraphs:not(.doc-editable) .par:is(
+        .tim-merge-note,
+        [attrs*='"tim_conflict"'],
+        [attrs*='"tim_missing_par"']
+    ) {
+    display: none;
 }
 
 .previewDiv {

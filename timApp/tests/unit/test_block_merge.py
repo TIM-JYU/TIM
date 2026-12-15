@@ -12,6 +12,7 @@ from timApp.document.block_merge import (
     summarize_merge,
 )
 from timApp.document.block_order_compare import merge_block_order
+from timApp.document.conflict_notes import MERGE_NOTE_CLASS
 from timApp.document.block_merge_warnings import (
     CONFLICT_AFTER_ATTR,
     CONFLICT_ATTR,
@@ -446,6 +447,7 @@ class TestBuildMergedBlocks(unittest.TestCase):
                 CONFLICT_AFTER_ATTR: "d",
                 CONFLICT_HERE_AFTER_ATTR: "",
                 CONFLICT_BASE_AFTER_ATTR: "a",
+                "classes": [MERGE_NOTE_CLASS],
             },
             marker["attrs"],
         )
@@ -591,7 +593,12 @@ class TestContentConflictBlocks(unittest.TestCase):
         self.assertEqual("b", final_blocks[2]["id"])
         marker = final_blocks[1]
         self.assertEqual(
-            {CONFLICT_ATTR: "a", CONFLICT_TYPE_ATTR: "both_changed"}, marker["attrs"]
+            {
+                CONFLICT_ATTR: "a",
+                CONFLICT_TYPE_ATTR: "both_changed",
+                "classes": [MERGE_NOTE_CLASS],
+            },
+            marker["attrs"],
         )
         self.assertIn("{.red}", marker["md"])
         self.assertIn("A ZIP", marker["md"])

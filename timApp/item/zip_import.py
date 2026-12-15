@@ -20,6 +20,7 @@ from timApp.auth.accesshelper import (
 from timApp.auth.sessioninfo import get_current_user_object
 from timApp.auth.accesstype import AccessType
 from timApp.auth.auth_models import BlockAccess
+from timApp.document.conflict_notes import MERGE_NOTE_CLASS
 from timApp.document.docentry import DocEntry
 from timApp.document.docinfo import DocInfo
 from timApp.document.docparagraph import DocParagraph
@@ -529,7 +530,7 @@ def preserve_missing_paragraphs(
             pending.append(
                 {
                     "id": random_id(),
-                    "attrs": {MISSING_PAR_ATTR: par_id},
+                    "attrs": {MISSING_PAR_ATTR: par_id, "classes": [MERGE_NOTE_CLASS]},
                     "md": missing_block_message(par.dict(), par_id, sides),
                 }
             )
@@ -582,7 +583,10 @@ def add_new_paragraphs(
                 merged.append(
                     {
                         "id": random_id(),
-                        "attrs": {MISSING_PAR_ATTR: par_id},
+                        "attrs": {
+                            MISSING_PAR_ATTR: par_id,
+                            "classes": [MERGE_NOTE_CLASS],
+                        },
                         "md": missing_block_message(old_par.dict(), par_id, sides),
                     }
                 )

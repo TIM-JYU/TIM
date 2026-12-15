@@ -2,7 +2,9 @@
 {% if dtm %}
 <p style="visibility: hidden;"><span class="math inline">\({{dtm}}\)</span></p>
 {% endif %}
-<div class="paragraphs">
+{# doc-editable shows the conflicts of the document only to its editors:
+   the HTML of the blocks is cached for all users alike. #}
+<div class="paragraphs{% if rights and rights.editable %} doc-editable{% endif %}">
     <tim-view-range-navigation></tim-view-range-navigation>
     {% if peer_review_start and peer_review_stop %}
     <div class="taskSummary">

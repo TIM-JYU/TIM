@@ -1,5 +1,6 @@
 """Tests for merging a block editor save with changes saved meanwhile."""
 
+from timApp.auth.accesstype import AccessType
 from timApp.document.conflict_notes import (
     CONFLICT_CLASS,
     NEW_CONFLICT_CLASS,
@@ -668,3 +669,13 @@ class ParEditorMergeTest(TimRouteTest):
         pars = self.doc_text_pars(d)
         self.assertEqual([p[0] for p in pars[1:3]], saved["par_ids"])
         self.assertEqual(["new 1", "new 2"], [p[1] for p in pars[1:3]])
+
+    def test_only_editors_see_conflicts(self):
+        """The view marks the document for its editors, who see conflicts."""
+        self.login_test1()
+        d = self.create_doc(initial_par="body")
+        self.test_user_2.grant_access(d, AccessType.view)
+        self.commit_db()
+        self.assertIn('class="paragraphs doc-editable"', self.get(d.url))
+        self.login_test2()
+        self.assertIn('class="paragraphs"', self.get(d.url))

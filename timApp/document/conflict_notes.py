@@ -41,6 +41,10 @@ from dataclasses import dataclass
 
 CONFLICT_CLASS = "tim-conflict"
 NEW_CONFLICT_CLASS = "tim-conflict-new"
+# A note of a merge that is a block of its own, about a conflict or a
+# missing block. It is no conflict class, which a save drops from a block
+# without notes.
+MERGE_NOTE_CLASS = "tim-merge-note"
 START_MARKER = "<<<<<<< [conflict]"
 BASE_MARKER = "||||||| [conflict]"
 SPLITTER = "======="

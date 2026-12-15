@@ -20,6 +20,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from timApp.document.conflict_notes import MERGE_NOTE_CLASS
 from timApp.document.block_order_compare import OrderConflict
 from timApp.document.documentwriter import DocumentWriter
 from timApp.document.randutils import random_id
@@ -165,6 +166,7 @@ def _marker(
             CONFLICT_ATTR: block_id,
             CONFLICT_TYPE_ATTR: conflict_type,
             **extra_attrs,
+            "classes": [MERGE_NOTE_CLASS],
         },
     }
 
