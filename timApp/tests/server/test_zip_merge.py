@@ -310,7 +310,8 @@ class ZipMergeTest(TimRouteTest):
                 {
                     "id": p1.id,
                     "md": "<<<<<<< [conflict] C\none\n=======\ntwo",
-                    "attrs": {},
+                    # Only a block with the conflict class has conflicts.
+                    "attrs": {"classes": [CONFLICT_CLASS]},
                 }
             ]
         ).get_text()

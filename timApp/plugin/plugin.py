@@ -424,7 +424,11 @@ class Plugin:
         return self
 
     def save(self, max_attr_width: float | None = None) -> None:
-        if self.par and has_conflict_notes(self.par.md):
+        if (
+            self.par
+            and has_conflict_class(self.par.classes)
+            and has_conflict_notes(self.par.md)
+        ):
             # Saving the values would drop the other version of the conflict.
             raise PluginException(
                 gettext(

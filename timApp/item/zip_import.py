@@ -20,7 +20,7 @@ from timApp.auth.accesshelper import (
 from timApp.auth.sessioninfo import get_current_user_object
 from timApp.auth.accesstype import AccessType
 from timApp.auth.auth_models import BlockAccess
-from timApp.document.conflict_notes import MERGE_NOTE_CLASS
+from timApp.document.conflict_notes import MERGE_NOTE_CLASS, has_conflict_class
 from timApp.document.docentry import DocEntry
 from timApp.document.docinfo import DocInfo
 from timApp.document.docparagraph import DocParagraph
@@ -1142,8 +1142,13 @@ def import_zip_result(
                     )
                 merged_parser = DocumentParser(content)
                 merged_parser.validate_structure().raise_if_has_any_issues()  # type: ignore[no-untyped-call]
+                # Without the conflict class, conflict lines are text.
                 broken = broken_notes_error(
-                    [str(b.get("md") or "") for b in merged_parser.get_blocks()]
+                    [
+                        str(b.get("md") or "")
+                        for b in merged_parser.get_blocks()
+                        if has_conflict_class((b.get("attrs") or {}).get("classes"))
+                    ]
                 )
                 if broken:
                     raise ValidationException(broken)

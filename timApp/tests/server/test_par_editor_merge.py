@@ -340,6 +340,7 @@ class ParEditorMergeTest(TimRouteTest):
         self.save_block(
             d,
             par_id,
+            "#- {.tim-conflict}\n"
             "<<<<<<< [conflict] C\nmine\ntheirs\n>>>>>>> [conflict base=x] ZIP",
             opened,
             expect_status=400,
@@ -679,3 +680,22 @@ class ParEditorMergeTest(TimRouteTest):
         self.assertIn('class="paragraphs doc-editable"', self.get(d.url))
         self.login_test2()
         self.assertIn('class="paragraphs"', self.get(d.url))
+
+    def test_conflict_lines_without_the_class_are_text(self):
+        """A guide may show a conflict line; it is no broken conflict."""
+        self.login_test1()
+        d = self.create_doc(initial_par="body")
+        par_id = d.document.get_paragraphs()[0].get_id()
+        opened = self.open_block(d, par_id)
+        text = "A conflict starts with:\n\n<<<<<<< [conflict] CONFLICT: ..."
+        self.save_block(d, par_id, text, opened)
+        self.assertEqual([(par_id, text)], self.doc_text_pars(d))
+        # With the class, the same lines are a broken conflict.
+        self.save_block(
+            d,
+            par_id,
+            "#- {.tim-conflict}\n" + text,
+            self.open_block(d, par_id),
+            expect_status=400,
+            expect_contains="incomplete",
+        )

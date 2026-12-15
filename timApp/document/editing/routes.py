@@ -65,7 +65,11 @@ from timApp.document.validationresult import DoValidation, list_to_html
 from timApp.document.version import Version
 from timApp.document.version_blocks import get_version_blocks
 from timApp.document.block_merge import same_contents
-from timApp.document.conflict_notes import NEW_CONFLICT_CLASS, has_conflict_notes
+from timApp.document.conflict_notes import (
+    NEW_CONFLICT_CLASS,
+    has_conflict_class,
+    has_conflict_notes,
+)
 from timApp.document.in_block_conflicts import (
     broken_notes_error,
     drop_resolved_conflict_classes,
@@ -279,7 +283,10 @@ def abort_if_new_merge_notes(editor_pars: list[DocParagraph]) -> None:
 
     :param editor_pars: Blocks of the editor text.
     """
-    broken = broken_notes_error([p.md for p in editor_pars])
+    # Without the conflict class, conflict lines are text like any other.
+    broken = broken_notes_error(
+        [p.md for p in editor_pars if has_conflict_class(p.classes)]
+    )
     if broken:
         raise RouteException(broken)
     # A block whose notes were deleted is resolved, and the save drops its
