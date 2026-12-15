@@ -8,7 +8,7 @@ import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
-from typing import IO, Any, cast
+from typing import IO, Any
 
 from flask import Response, current_app, request
 
@@ -279,9 +279,7 @@ def deleted_here_unchanged_in_zip(meta: dict[str, Any], content: str) -> bool:
     if exported is None:
         return False
     base = exported.base_blocks()
-    incoming = cast(
-        list[dict[str, Any]], cast(object, DocumentParser(content).get_blocks())
-    )
+    incoming = DocumentParser(content).get_blocks()
     return bool(base) and same_blocks(base, incoming)
 
 
@@ -1048,7 +1046,7 @@ def import_zip_result(
         assert entry.content is not None and entry.modified is not None
         try:
             parser = DocumentParser(entry.content)
-            blocks = cast(list[dict[str, Any]], cast(object, parser.get_blocks()))
+            blocks = parser.get_blocks()
             stable_ids = all(p.get("id") for p in blocks)
             parser.add_missing_attributes()  # type: ignore[no-untyped-call]
             parser.validate_structure().raise_if_has_any_issues()  # type: ignore[no-untyped-call]
@@ -1186,10 +1184,7 @@ def import_zip_result(
         if merge_summary is not None and any(merge_summary.values()):
             summary[path] = merge_summary
         if has_merge_issues or any(
-            p.get("attrs", {}).get(MISSING_PAR_ATTR)
-            for p in cast(
-                list[dict[str, Any]], cast(object, merged_parser.get_blocks())
-            )
+            p.get("attrs", {}).get(MISSING_PAR_ATTR) for p in merged_parser.get_blocks()
         ):
             marked.append(path)
     deleted: list[str] = []
