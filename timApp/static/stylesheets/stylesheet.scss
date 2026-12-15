@@ -1023,6 +1023,8 @@ pareditor {
     flex-wrap: wrap;
     align-items: center;
     gap: 0.3em;
+    // A little room before Save, so that the row does not look cramped.
+    padding-left: 0.3em;
 
     // Its parts wrap one by one on the row.
     .editorOptions {
@@ -1064,6 +1066,10 @@ pareditor {
         }
     }
 
+    .editor-sizes {
+        flex-basis: 100%;
+    }
+
     .editor-wrap {
         margin-left: auto;
         white-space: nowrap;
@@ -1072,6 +1078,59 @@ pareditor {
     .hidingButtonArea {
         margin-bottom: 0;
     }
+}
+
+// The sizes of the toolbar and of the main buttons of the block editor;
+// normal is the size of the buttons and tabs elsewhere.
+.editor-toolbar-xsmall {
+    > .nav-tabs > li > a {
+        padding: 2px 7px;
+        font-size: 11px;
+    }
+
+    .editorButton {
+        padding: 1px 5px;
+        font-size: 11px;
+    }
+}
+
+.editor-toolbar-small {
+    > .nav-tabs > li > a {
+        padding: 4px 10px;
+        font-size: 13px;
+    }
+
+    .editorButton {
+        padding: 2px 8px;
+        font-size: 13px;
+    }
+}
+
+.editor-toolbar-large {
+    > .nav-tabs > li > a {
+        padding: 12px 18px;
+        font-size: 17px;
+    }
+
+    .editorButton {
+        padding: 9px 15px;
+        font-size: 17px;
+    }
+}
+
+.editor-buttons-xsmall .editor-main-button {
+    padding: 1px 5px;
+    font-size: 11px;
+}
+
+.editor-buttons-small .editor-main-button {
+    padding: 2px 8px;
+    font-size: 13px;
+}
+
+.editor-buttons-large .editor-main-button {
+    padding: 9px 15px;
+    font-size: 17px;
 }
 
 // The block editor dialog is at least as tall as its content, so that the

@@ -260,6 +260,20 @@ class DocumentImportHelp {
 
 // The options in view by default with the editor options closed, and the
 // preview, which is in view only if pinned. Save and Cancel always are.
+// The sizes of the toolbar and of the buttons of the editor.
+const EditorSize = t.keyof({
+    xsmall: null,
+    small: null,
+    normal: null,
+    large: null,
+});
+
+// The toolbar is small by default on a wide screen, where it need not
+// draw the eye, and normal on a phone, to be easy to hit.
+function defaultToolbarSize(): t.TypeOf<typeof EditorSize> {
+    return window.matchMedia("(min-width: 768px)").matches ? "small" : "normal";
+}
+
 // The fewest lines that the editor has, also with little space.
 const MIN_EDITOR_LINES = 5;
 // The most lines that the editor has before it scrolls, where the dialog
@@ -316,6 +330,13 @@ export class PareditorController extends DialogController<
     );
     private pinned = this.pinStorage.get() ?? {};
     customizing = false;
+    private toolbarSizeStorage = new TimStorage(
+        "editorToolbarSize",
+        EditorSize
+    );
+    toolbarSize = this.toolbarSizeStorage.get() ?? defaultToolbarSize();
+    private buttonSizeStorage = new TimStorage("editorButtonSize", EditorSize);
+    buttonSize = this.buttonSizeStorage.get() ?? "normal";
     private scrollPos?: number;
     private storage!: {
         noteAccess: TimStorage<string>;
@@ -2381,6 +2402,12 @@ ${backTicks}
         this.optionsOpen = !this.optionsOpen;
         this.optionsOpenStorage.set(this.optionsOpen);
         this.customizing = false;
+        void this.fitDialog();
+    }
+
+    sizeChanged() {
+        this.toolbarSizeStorage.set(this.toolbarSize);
+        this.buttonSizeStorage.set(this.buttonSize);
         void this.fitDialog();
     }
 
