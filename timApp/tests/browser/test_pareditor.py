@@ -125,7 +125,12 @@ class ParEditorTest(BrowserTest):
         editor.click()
         ActionChains(self.drv).send_keys("d").perform()
         self.wait_for_preview_to_finish()
-        self.assert_same_screenshot(pareditor, "pareditor/autocomplete")
+        # Only the editor, with the menu of the completions on it: the rest
+        # of the editor is in the screenshots of test_add_bottom_focus_switch.
+        editor_area = pareditor.find_element(
+            by=By.CSS_SELECTOR, value=".editorContainer"
+        )
+        self.assert_same_screenshot(editor_area, "pareditor/autocomplete")
         prefs = self.current_user.get_prefs()
         prefs.use_document_word_list = False
         self.current_user.set_prefs(prefs)
