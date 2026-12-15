@@ -40,6 +40,7 @@ export type EditTrackSummary = {
     paste: number;
     pasteChars: number;
     ownPaste: number; // pastes of text copied/cut in this editor during the session
+    ownPasteChars: number; // separately count characters from copy/cut events within the editor
     drop: number;
     big: number;
     undo: number; // undo, redo and revert operations
@@ -121,6 +122,7 @@ export class EditTracker {
             paste: 0,
             pasteChars: 0,
             ownPaste: 0,
+            ownPasteChars: 0,
             drop: 0,
             big: 0,
             undo: 0,
@@ -262,6 +264,7 @@ export class EditTracker {
         this.sum.pasteChars += text.length;
         if (this.copiedHashes.has(h)) {
             this.sum.ownPaste++;
+            this.sum.ownPasteChars += text.length
         }
         this.event("p", text.length, h);
         this.expectedInsert = expectInsert ? text.length : 0;
