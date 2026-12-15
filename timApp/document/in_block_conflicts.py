@@ -22,7 +22,9 @@ from timApp.document.conflict_notes import (
     SPLITTER,
     START_MARKER,
     broken_conflict_lines,
+    has_conflict_class,
     has_conflict_notes,
+    is_conflict_class,
     is_marker_like,
     strip_conflict_notes,
 )
@@ -40,8 +42,8 @@ _REFERENCE_ATTRS = ("rd", "ra")
 
 
 def without_conflict_class(attrs: dict[str, Any]) -> dict[str, Any]:
-    """Return attributes without the conflict class."""
-    classes = [c for c in attrs.get("classes") or [] if c != CONFLICT_CLASS]
+    """Return attributes without the conflict classes."""
+    classes = [c for c in attrs.get("classes") or [] if not is_conflict_class(c)]
     result = {k: v for k, v in attrs.items() if k != "classes"}
     if classes:
         result["classes"] = classes
@@ -187,7 +189,7 @@ def drop_resolved_conflict_classes(doc: Any, pars: list[Any] | None = None) -> i
     """
     changed = 0
     for par in pars if pars is not None else doc.get_paragraphs():
-        if not par.has_class(CONFLICT_CLASS) or has_conflict_notes(par.md):
+        if not has_conflict_class(par.classes) or has_conflict_notes(par.md):
             continue
         attrs = without_conflict_class(dict(par.get_attrs()))
         if pars is not None:

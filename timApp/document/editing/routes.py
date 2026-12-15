@@ -65,10 +65,11 @@ from timApp.document.validationresult import DoValidation, list_to_html
 from timApp.document.version import Version
 from timApp.document.version_blocks import get_version_blocks
 from timApp.document.block_merge import same_contents
-from timApp.document.conflict_notes import has_conflict_notes
+from timApp.document.conflict_notes import NEW_CONFLICT_CLASS, has_conflict_notes
 from timApp.document.in_block_conflicts import (
     broken_notes_error,
     drop_resolved_conflict_classes,
+    without_conflict_class,
 )
 from timApp.document.block_merge_warnings import CONFLICT_ATTR, MergeSides
 from timApp.document.document import Document, MISSING_AREA_END_PAR_ID
@@ -179,6 +180,7 @@ def merge_editor_text(
             blocks, doc.get_paragraphs(), False, base_blocks, sides
         )
         if Document(doc.doc_id).get_version() == read_version:
+            merged = mark_new_conflicts(merged, doc)
             return merged, saved, blocks_text(base_blocks), has_issues
     raise RouteException(_("The document changed during the save; try again."))
 
@@ -229,32 +231,63 @@ def same_editor_text(first: str, second: str) -> bool:
     )
 
 
-def abort_if_new_merge_notes(doc: Document, editor_pars: list[DocParagraph]) -> None:
-    """Refuse a save that adds conflict or missing-block notes.
-
-    A merge of the editor text returns such notes to the editor for a person
-    to resolve, so they must not be saved. Notes that a ZIP import already
-    saved in the document may stay until someone resolves them.
-
-    :param doc: Document to save.
-    :param editor_pars: Blocks of the editor text.
-    """
+def _is_note_block(block: dict[str, Any]) -> bool:
+    """Return whether a block has conflict notes or is a note about a block."""
     from timApp.item.zip_import import MISSING_PAR_ATTR
 
-    def note_target(par: DocParagraph) -> str | None:
-        if has_conflict_notes(par.md):
-            # Notes inside the block itself.
-            return par.get_id()
-        return par.get_attr(CONFLICT_ATTR) or par.get_attr(MISSING_PAR_ATTR)
+    attrs = block.get("attrs") or {}
+    return (
+        has_conflict_notes(str(block.get("md") or ""))
+        or bool(attrs.get(CONFLICT_ATTR))
+        or bool(attrs.get(MISSING_PAR_ATTR))
+    )
 
+
+def mark_new_conflicts(text: str, doc: Document) -> str:
+    """Give the notes that a merge returns to an editor the new conflict class.
+
+    A note that the document already has as such stays as it is: it was
+    saved earlier, for example by a ZIP import, and may be saved again.
+
+    :param text: Merged text in the form of a whole document.
+    :param doc: Document that the text was merged with.
+    :return: The text with the new conflict class on its new notes.
+    """
+    saved = {p.get_id(): _block_dict(p) for p in doc.get_paragraphs()}
+    blocks = DocumentParser(text).get_blocks()
+    changed = False
+    for block in blocks:
+        if not _is_note_block(block):
+            continue
+        old = saved.get(str(block.get("id")))
+        if old is not None and same_contents([block], [old]):
+            continue
+        attrs = without_conflict_class(block.get("attrs") or {})
+        attrs["classes"] = [*(attrs.get("classes") or []), NEW_CONFLICT_CLASS]
+        block["attrs"] = attrs
+        changed = True
+    return DocumentWriter(blocks).get_text() if changed else text
+
+
+def abort_if_new_merge_notes(editor_pars: list[DocParagraph]) -> None:
+    """Refuse a save that has new conflicts or broken conflict lines.
+
+    A merge of the editor text returns its conflicts to the editor with the
+    new conflict class, for a person to resolve, so they are not saved.
+    Conflicts saved earlier, such as by a ZIP import, may stay until someone
+    resolves them, and a person may change a new conflict to such a one.
+
+    :param editor_pars: Blocks of the editor text.
+    """
     broken = broken_notes_error([p.md for p in editor_pars])
     if broken:
         raise RouteException(broken)
-    saved_notes = {p.get_id() for p in doc.get_paragraphs() if note_target(p)}
+    # A block whose notes were deleted is resolved, and the save drops its
+    # class.
     new_targets = [
-        str(note_target(p))
+        p.get_attr(CONFLICT_ATTR) or p.get_id()
         for p in editor_pars
-        if note_target(p) and p.get_id() not in saved_notes
+        if p.has_class(NEW_CONFLICT_CLASS) and _is_note_block(_block_dict(p))
     ]
     if new_targets:
         raise RouteException(
@@ -382,7 +415,7 @@ def merge_editor_section(
             parsed = DocumentParser(text).get_blocks()
             if any(b.get("id") in outside for b in parsed):
                 has_issues = True
-            result.text = text
+            result.text = mark_new_conflicts(text, doc)
             result.has_conflicts = has_issues
             result.base_text = blocks_text(base)
             result.theirs_text = blocks_text(current)
@@ -470,7 +503,7 @@ def update_document(doc_id):
         editor_pars = get_pars_from_editor_text(
             doc, content, break_on_elements=True, skip_access_check=True
         )
-        abort_if_new_merge_notes(doc, editor_pars)
+        abort_if_new_merge_notes(editor_pars)
 
         # TODO: Access check should be more fine-grained. Should only check pars that were actually edited.
         for p in doc.get_paragraphs():
@@ -830,7 +863,7 @@ def modify_paragraph_common(doc_id: int, md: str, par_id: str, par_next_id: str 
         # with the same block and not as a new one, and its saved notes are
         # known.
         editor_pars[0].set_id(par_id)
-    abort_if_new_merge_notes(doc, editor_pars)
+    abort_if_new_merge_notes(editor_pars)
     # A block whose conflict notes were deleted is resolved.
     drop_resolved_conflict_classes(None, editor_pars)
     (version_raw, opened_raw, confirm_delete) = verify_json_params(

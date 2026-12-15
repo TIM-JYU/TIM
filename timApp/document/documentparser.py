@@ -18,7 +18,7 @@ from timApp.document.validationresult import (
     IllegalId,
 )
 from timApp.util.utils import count_chars_from_beginning, is_valid_tim_indetifier
-from timApp.document.conflict_notes import CONFLICT_CLASS, note_end_line
+from timApp.document.conflict_notes import has_conflict_class, note_end_line
 
 
 class DocReader:
@@ -412,7 +412,7 @@ class DocumentParser:
             block_type = "header"
             block_lines.append(header_line[:start].strip())
         elif (
-            CONFLICT_CLASS in (tokens.get("classes") or [])
+            has_conflict_class(tokens.get("classes"))
             and doc.has_more_lines()
             and doc.peek_line().startswith("#")
             and not doc.peek_line().startswith("#-")

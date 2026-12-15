@@ -16,7 +16,7 @@ from timApp.auth.accesstype import AccessType
 from timApp.auth.auth_models import BlockAccess
 from timApp.auth.sessioninfo import get_current_user_object
 from timApp.document.conflict_notes import (
-    CONFLICT_CLASS,
+    has_conflict_class,
     has_conflict_notes,
     strip_conflict_notes,
 )
@@ -810,7 +810,7 @@ def expand_macros_for_plugin(
     par: DocParagraph, macros, env: TimSandboxedEnvironment, use_exported=False
 ):
     par_md = par.get_exported_markdown() if use_exported else par.get_markdown()
-    if par.has_class(CONFLICT_CLASS):
+    if has_conflict_class(par.classes):
         # The version in force until the conflict is resolved.
         par_md = strip_conflict_notes(par_md)
     rnd_macros = par.get_rands()

@@ -17,7 +17,7 @@ import flask
 from commonmark.node import Node
 from jinja2.sandbox import SandboxedEnvironment
 
-from timApp.document.conflict_notes import CONFLICT_CLASS, strip_conflict_notes
+from timApp.document.conflict_notes import has_conflict_class, strip_conflict_notes
 from timApp.document.documentparser import DocumentParser
 from timApp.document.documentparseroptions import DocumentParserOptions
 from timApp.document.documentwriter import DocumentWriter
@@ -641,7 +641,7 @@ class DocParagraph:
 
         :return: The Markdown of this paragraph without its conflict notes.
         """
-        if self.has_class(CONFLICT_CLASS):
+        if has_conflict_class(self.classes):
             return strip_conflict_notes(self.md)
         return self.md
 

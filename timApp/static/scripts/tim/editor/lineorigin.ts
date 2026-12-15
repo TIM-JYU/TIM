@@ -35,8 +35,9 @@ export interface IMergeTexts {
 }
 
 /**
- * Leaves out the block IDs and the conflict class of a block line, which
- * the server adds and which say nothing about the content.
+ * Leaves out the block IDs and the conflict classes (tim-conflict and its
+ * kinds, such as tim-conflict-new) of a block line, which the server adds
+ * and which say nothing about the content.
  */
 export function withoutBlockIds(line: string): string {
     const m = /^(#.*?)\s*\{([^{}]*)\}\s*$/.exec(line);
@@ -45,7 +46,7 @@ export function withoutBlockIds(line: string): string {
     }
     const attrs = m[2]
         .replace(/\bid="[^"]*"/g, "")
-        .replace(/(^|\s)\.tim-conflict(?=\s|$)/g, " ")
+        .replace(/(^|\s)\.tim-conflict(-[\w-]+)?(?=\s|$)/g, " ")
         .trim();
     return attrs ? `${m[1]} {${attrs}}` : m[1];
 }

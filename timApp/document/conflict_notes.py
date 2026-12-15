@@ -27,6 +27,12 @@ may contain headings and code fences. A save drops the class when no note
 is left. Tagged lines outside a complete note are broken notes, which are
 not saved.
 
+A conflict that a merge returns to an editor has the class
+NEW_CONFLICT_CLASS instead, and it cannot be saved: a person resolves it
+first. Changing the class to CONFLICT_CLASS saves the conflict as it is,
+to be resolved later. Classes that start with CONFLICT_CLASS and a hyphen
+are kinds of conflicts.
+
 This module has no TIM dependencies, so that the parser can use it.
 """
 
@@ -34,6 +40,7 @@ import re
 from dataclasses import dataclass
 
 CONFLICT_CLASS = "tim-conflict"
+NEW_CONFLICT_CLASS = "tim-conflict-new"
 START_MARKER = "<<<<<<< [conflict]"
 BASE_MARKER = "||||||| [conflict]"
 SPLITTER = "======="
@@ -42,6 +49,16 @@ _START_RE = re.compile(r"^<<<<<<< \[conflict\]")
 _END_RE = re.compile(r"^>>>>>>> \[conflict(?: [^\]]*)?\]")
 # Lines that Git or a text editor could take as conflict markers.
 _MARKER_LIKE_RE = re.compile(r"^(<<<<<<<|>>>>>>>|\|\|\|\|\|\|\||=======$)")
+
+
+def is_conflict_class(name: str) -> bool:
+    """Return whether a class marks a conflict of any kind."""
+    return name == CONFLICT_CLASS or name.startswith(CONFLICT_CLASS + "-")
+
+
+def has_conflict_class(classes: list[str] | None) -> bool:
+    """Return whether classes mark a conflict of any kind."""
+    return any(is_conflict_class(c) for c in classes or [])
 
 
 @dataclass(frozen=True, slots=True)

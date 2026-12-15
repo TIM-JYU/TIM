@@ -624,8 +624,10 @@ div.error {
 }
 
 // A block with an unresolved conflict; its notes are not rendered, see
-// timApp/document/conflict_notes.py.
-.tim-conflict {
+// timApp/document/conflict_notes.py. A new conflict is not saved, but it
+// shows in the preview.
+.tim-conflict,
+.tim-conflict-new {
     border-left: 4px solid $conflict-border-color;
     padding-left: 0.5em;
 }

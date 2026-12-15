@@ -1,6 +1,11 @@
 """Tests for merging a block editor save with changes saved meanwhile."""
 
-from timApp.document.conflict_notes import CONFLICT_CLASS, strip_conflict_notes
+from timApp.document.conflict_notes import (
+    CONFLICT_CLASS,
+    NEW_CONFLICT_CLASS,
+    has_conflict_class,
+    strip_conflict_notes,
+)
 from timApp.document.docinfo import DocInfo
 from timApp.document.editing.editrequest import get_pars_from_editor_text
 from timApp.document.in_block_conflicts import drop_resolved_conflict_classes
@@ -205,7 +210,7 @@ class ParEditorMergeTest(TimRouteTest):
         # The conflict is marked inside the block, and the editor of one
         # block does not show the block ID.
         self.assertTrue(
-            editor_text.startswith("# Title {.tim-conflict}\n\n<<<<<<< [conflict] ")
+            editor_text.startswith("# Title {.tim-conflict-new}\n\n<<<<<<< [conflict] ")
         )
         # The version of the user is first, as in Git and in the difference.
         self.assertIn(
@@ -242,7 +247,28 @@ class ParEditorMergeTest(TimRouteTest):
             {"version": result["version"]},
         )
         self.assertEqual([(par_id, "# Title\n\nbody edited")], self.doc_text_pars(d))
-        self.assertFalse(d.document.get_paragraphs()[0].has_class(CONFLICT_CLASS))
+        self.assertFalse(has_conflict_class(d.document.get_paragraphs()[0].classes))
+
+    def test_new_conflict_is_saved_as_it_is_if_its_class_is_changed(self):
+        self.login_test1()
+        d = self.create_doc(initial_par="body")
+        par_id = d.document.get_paragraphs()[0].get_id()
+        opened = self.open_block(d, par_id)
+        self.edit_whole_doc(d, "body", "body by other")
+        result = self.save_block(d, par_id, "body edited", opened)
+        self.assertIn(NEW_CONFLICT_CLASS, result["editor_text"])
+        # A person may save the conflict to resolve it later.
+        self.save_block(
+            d,
+            par_id,
+            result["editor_text"].replace(NEW_CONFLICT_CLASS, CONFLICT_CLASS),
+            {"version": result["version"]},
+        )
+        d.document.clear_mem_cache()
+        saved = d.document.get_paragraphs()[0]
+        self.assertTrue(saved.has_class(CONFLICT_CLASS))
+        self.assertIn("body by other", saved.md)
+        self.assertIn("body edited", saved.md)
 
     def test_saved_conflict_notes_can_be_saved_again(self):
         """Notes left by a ZIP import may stay while the block is edited."""
@@ -310,7 +336,7 @@ class ParEditorMergeTest(TimRouteTest):
         result = self.save_block(d, par_id, "# Title edited\n\nbody", opened)
         self.assertTrue(result["conflicts"])
         editor_text = result["editor_text"]
-        self.assertTrue(editor_text.startswith("#- {.tim-conflict}\n<<<<<<< "))
+        self.assertTrue(editor_text.startswith("#- {.tim-conflict-new}\n<<<<<<< "))
         lines = editor_text.split("\n")
         note = [i for i, line in enumerate(lines) if line.startswith(("<<<", ">>>"))]
         resolved = "\n".join(
@@ -318,7 +344,7 @@ class ParEditorMergeTest(TimRouteTest):
         )
         self.save_block(d, par_id, resolved, {"version": result["version"]})
         self.assertEqual([(par_id, "# Title edited\n\nbody")], self.doc_text_pars(d))
-        self.assertFalse(d.document.get_paragraphs()[0].has_class(CONFLICT_CLASS))
+        self.assertFalse(has_conflict_class(d.document.get_paragraphs()[0].classes))
 
     def test_area_changes_to_different_blocks_are_merged(self):
         self.login_test1()

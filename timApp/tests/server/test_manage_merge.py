@@ -88,7 +88,7 @@ class ManageMergeTest(TimRouteTest):
         self.assertIn("first edited", editor_text)
         self.assertIn("first by other", editor_text)
         self.assertIn("<<<<<<< [conflict] ", editor_text)
-        self.assertIn(".tim-conflict", editor_text)
+        self.assertIn(".tim-conflict-new", editor_text)
         self.assertIn("second", editor_text)
         self.assertEqual(saved_before, result["fulltext"])
         self.assertEqual(saved_before, self.load(d)[0])
@@ -137,11 +137,37 @@ class ManageMergeTest(TimRouteTest):
         self.assertFalse(result["merged"])
         self.assertIn("first edited", result["fulltext"])
 
+    def test_saved_conflict_stays_saved_in_a_merge(self):
+        """A merge marks only its own conflicts new, not ones saved earlier."""
+        self.login_test1()
+        d = self.create_doc(initial_par=["first", "second"])
+        stored = d.document.get_paragraphs()[0]
+        notes = (
+            "<<<<<<< [conflict] C\nmine\n=======\ntheirs\n"
+            ">>>>>>> [conflict base=x] ZIP"
+        )
+        d.document.modify_paragraph(
+            stored.get_id(), f"first\n{notes}", {"classes": ["tim-conflict"]}
+        )
+        text, version = self.load(d)
+        self.edit_elsewhere(d, "second", "second by other")
+        result = self.save(d, text.replace("second", "second edited"), text, version)
+        self.assertTrue(result["conflicts"])
+        blocks = result["editor_text"].split("#- ")
+        self.assertIn('id="%s" .tim-conflict}' % stored.get_id(), result["editor_text"])
+        self.assertEqual(
+            1, sum(".tim-conflict-new" in b for b in blocks), result["editor_text"]
+        )
+
     def test_notes_saved_by_zip_import_may_stay(self):
         self.login_test1()
         d = self.create_doc(initial_par=["first", "second"])
         text, version = self.load(d)
-        note = '#- {tim_conflict="x1" tim_conflict_type="both_changed"}\nnote\n'
+        # A new note, as a merge returns it, is not saved.
+        note = (
+            '#- {.tim-conflict-new tim_conflict="x1" tim_conflict_type="both_changed"}'
+            "\nnote\n"
+        )
         self.save(d, text + "\n" + note, text, version, expect_status=400)
         # A note already in the document, as a ZIP import leaves it.
         par = d.document.add_paragraph(
