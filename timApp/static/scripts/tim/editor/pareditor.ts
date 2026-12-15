@@ -2403,6 +2403,11 @@ ${backTicks}
         this.optionsOpenStorage.set(this.optionsOpen);
         this.customizing = false;
         void this.fitDialog();
+        if (!this.optionsOpen) {
+            // Closing the options goes on with the text, and does not leave
+            // the keys to the gear.
+            void this.focusEditor();
+        }
     }
 
     sizeChanged() {
