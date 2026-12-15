@@ -27,7 +27,7 @@ class Operation:
         elif op == OperationType.Delete:
             return DeleteOperation(op)
         elif op == OperationType.Insert:
-            return InsertOperation(op, d.get("before_id"))
+            return InsertOperation(op, d.get("before_id"), d.get("after_id"))
         elif op == OperationType.Modify:
             return ModifyOperation(op, old_hash=d["old_hash"], new_hash=d["new_hash"])
         else:
@@ -59,17 +59,24 @@ class AddOperation(Operation):
 
 class InsertOperation(Operation):
     def to_json(self):
+        if self.after_id is not None:
+            return {"before_id": self.before_id, "after_id": self.after_id}
         return {"before_id": self.before_id}
 
-    def __init__(self, op: OperationType, before_id: str | None) -> None:
+    def __init__(
+        self, op: OperationType, before_id: str | None, after_id: str | None = None
+    ) -> None:
         """Create an insert operation.
 
         :param op: Operation type.
         :param before_id: ID of the paragraph the new one was inserted before,
             or None if the changelog entry has only after_id.
+        :param after_id: ID of the paragraph the new one was inserted after,
+            or None if the changelog entry has before_id.
         """
         super().__init__(op)
         self.before_id = before_id
+        self.after_id = after_id
 
 
 class ChangelogEntry:
