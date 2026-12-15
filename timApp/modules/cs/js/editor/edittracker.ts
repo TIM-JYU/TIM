@@ -189,6 +189,9 @@ export class EditTracker {
     private event(...rest: (string | number)[]) {
         this.closeBurst();
         this.push(nowTenths(), rest);
+        if (rest[0] === "run") {
+            console.log(this.sum);
+        }
     }
 
     /** Book-keeping for summary: first edit and pauses between edits. */
@@ -264,7 +267,7 @@ export class EditTracker {
         this.sum.pasteChars += text.length;
         if (this.copiedHashes.has(h)) {
             this.sum.ownPaste++;
-            this.sum.ownPasteChars += text.length
+            this.sum.ownPasteChars += text.length;
         }
         this.event("p", text.length, h);
         this.expectedInsert = expectInsert ? text.length : 0;
