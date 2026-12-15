@@ -384,18 +384,29 @@ class ParEditorMergeTest(TimRouteTest):
         self.assertIn("third by other", text)
         self.assertNotIn("tim_conflict", text)
 
-    def test_block_moved_out_of_the_area_is_named_and_kept(self):
+    def move_second_first(self, d: DocInfo, second: str | None = None) -> None:
+        """Move the second block before the first as someone else.
+
+        The first block is the start of the area, so the area no longer has
+        the second block.
+
+        :param d: Document.
+        :param second: New text of the second block, if it is changed too.
+        """
+        d.document.clear_mem_cache()
+        pars = [p.dict() for p in d.document.get_paragraphs()]
+        if second is not None:
+            pars[1]["md"] = second
+        self.update_whole_doc(
+            d, DocumentWriter([pars[i] for i in (1, 0, 2)]).get_text()
+        )
+
+    def test_block_moved_out_of_the_area_is_kept_where_it_was_moved(self):
         self.login_test1()
         d, ids = self.make_doc()
         opened = self.open_area(d, ids[0], ids[2])
-        # Someone else moves the second block before the first, which is the
-        # start of the area, so the area no longer has it.
-        pars = d.document.get_paragraphs()
-        d.document.clear_mem_cache()
-        self.update_whole_doc(
-            d, DocumentWriter([pars[i].dict() for i in (1, 0, 2)]).get_text()
-        )
-        result = self.save_area(
+        self.move_second_first(d)
+        self.save_area(
             d,
             ids[0],
             ids[2],
@@ -403,12 +414,116 @@ class ParEditorMergeTest(TimRouteTest):
             opened["version"],
             opened["version"],
         )
-        self.assertEqual(["second"], result["moved_out"])
-        self.review_and_save(d, result, None, [ids[0], ids[2]], opened["version"])
         self.assertEqual(
             [(ids[1], "second"), (ids[0], "first edited"), (ids[2], "third")],
             self.doc_text_pars(d),
         )
+
+    def test_change_to_a_moved_block_is_saved_where_it_was_moved(self):
+        self.login_test1()
+        d, ids = self.make_doc()
+        opened = self.open_area(d, ids[0], ids[2])
+        self.move_second_first(d)
+        self.save_area(
+            d,
+            ids[0],
+            ids[2],
+            opened["text"].replace("second", "second edited"),
+            opened["version"],
+            opened["version"],
+        )
+        self.assertEqual(
+            [(ids[1], "second edited"), (ids[0], "first"), (ids[2], "third")],
+            self.doc_text_pars(d),
+        )
+
+    def test_changes_of_both_to_a_moved_block_are_merged_where_it_is(self):
+        self.login_test1()
+        d = self.create_doc(initial_par=["first", "second\n\nline", "third"])
+        ids = [p.get_id() for p in d.document.get_paragraphs()]
+        opened = self.open_area(d, ids[0], ids[2])
+        self.move_second_first(d, "second by other\n\nline")
+        result = self.save_area(
+            d,
+            ids[0],
+            ids[2],
+            opened["text"].replace("line", "line edited"),
+            opened["version"],
+            opened["version"],
+        )
+        self.assertEqual(["second"], result["moved_out"])
+        self.review_and_save(d, result, None, [ids[0], ids[2]], opened["version"])
+        self.assertEqual(
+            [
+                (ids[1], "second by other\n\nline edited"),
+                (ids[0], "first"),
+                (ids[2], "third"),
+            ],
+            self.doc_text_pars(d),
+        )
+
+    def test_conflict_in_a_moved_block_is_resolved_in_the_editor(self):
+        self.login_test1()
+        d, ids = self.make_doc()
+        opened = self.open_area(d, ids[0], ids[2])
+        self.move_second_first(d, "second by other")
+        result = self.save_area(
+            d,
+            ids[0],
+            ids[2],
+            opened["text"].replace("second", "second edited"),
+            opened["version"],
+            opened["version"],
+        )
+        self.assertTrue(result["conflicts"])
+        self.assertIn(NEW_CONFLICT_CLASS, result["editor_text"])
+        self.assertIn(ids[1], result["editor_text"])
+        # Keeping the own version resolves the conflict, and the block is
+        # saved where it was moved.
+        self.save_area(
+            d,
+            ids[0],
+            ids[2],
+            strip_conflict_notes(result["editor_text"]),
+            result["version"],
+            opened["version"],
+        )
+        self.assertEqual(
+            [(ids[1], "second edited"), (ids[0], "first"), (ids[2], "third")],
+            self.doc_text_pars(d),
+        )
+
+    def test_moved_block_deleted_in_the_editor_is_kept(self):
+        self.login_test1()
+        d, ids = self.make_doc()
+        opened = self.open_area(d, ids[0], ids[2])
+        self.move_second_first(d)
+        # The block and the line of its ID.
+        lines = opened["text"].splitlines()
+        at = lines.index("second")
+        text = "\n".join(lines[: at - 1] + lines[at + 1 :])
+        self.save_area(d, ids[0], ids[2], text, opened["version"], opened["version"])
+        self.assertEqual(
+            [(ids[1], "second"), (ids[0], "first"), (ids[2], "third")],
+            self.doc_text_pars(d),
+        )
+
+    def test_pasted_id_of_a_block_elsewhere_does_not_change_it(self):
+        """Only blocks that were in the area are saved where they are."""
+        self.login_test1()
+        d, ids = self.make_doc()
+        opened = self.open_area(d, ids[0], ids[1])
+        self.edit_whole_doc(d, "first", "first by other")
+        self.save_area(
+            d,
+            ids[0],
+            ids[1],
+            opened["text"] + f'\n#- {{id="{ids[2]}"}}\npasted',
+            opened["version"],
+            opened["version"],
+            expect_status=None,
+        )
+        self.assertIn((ids[2], "third"), self.doc_text_pars(d))
 
     def test_block_added_to_the_area_is_kept(self):
         self.login_test1()

@@ -7,7 +7,7 @@ import zipfile
 import dataclasses
 import json
 from dataclasses import field
-from typing import Any
+from typing import Any, Callable, TypeVar
 
 from flask_babel import gettext as _
 from flask import Blueprint, render_template
@@ -333,6 +333,82 @@ def _block_title(block: dict[str, Any]) -> str:
     return str(block.get("id"))
 
 
+T = TypeVar("T")
+
+
+def moved_out_ids(
+    doc: Document,
+    editor_pars: list[DocParagraph],
+    first_id: str,
+    last_id: str,
+    opened_version: Version | None,
+) -> list[str]:
+    """Return the blocks of an area editor that others moved out of the area.
+
+    Such a block was in the area when the editor was opened and is in the
+    editor text, but it is now elsewhere in the document. Its changes are
+    saved where it is, not in the area, which would make a copy of it. A
+    block with the ID of a block that was never in the area is not one of
+    them, so that text pasted with IDs does not change blocks elsewhere.
+
+    :param doc: Document to save.
+    :param editor_pars: Blocks of the editor text.
+    :param first_id: ID of the first block of the area.
+    :param last_id: ID of the last block of the area.
+    :param opened_version: Version when the editor was opened.
+    :return: IDs of the blocks in the order of the editor text.
+    """
+    if opened_version is None:
+        return []
+    opened = _section_blocks(
+        get_version_blocks(doc.doc_id, opened_version), first_id, last_id
+    )
+    try:
+        current = {p.get_id() for p in doc.get_section(first_id, last_id)}
+    except TimDbException:
+        return []
+    if not opened:
+        return []
+    opened_ids = {b["id"] for b in opened}
+    elsewhere = set(doc.get_par_ids()) - current
+    return [
+        p.get_id()
+        for p in editor_pars
+        if p.get_id() in opened_ids and p.get_id() in elsewhere
+    ]
+
+
+def _in_editor_order(
+    items: list[T],
+    extra: dict[str, T],
+    editor_ids: list[str],
+    id_of: Callable[[T], str],
+) -> list[T]:
+    """Insert items to a list of blocks where the editor text has them.
+
+    Each extra item goes after the nearest block before it in the editor
+    text that the list has, or first if there is none.
+
+    :param items: Blocks of an area.
+    :param extra: Blocks to insert, by ID.
+    :param editor_ids: IDs of the blocks of the editor text.
+    :param id_of: Function that gives the ID of an item.
+    :return: The blocks with the extra ones inserted.
+    """
+    result = list(items)
+    for i, block_id in enumerate(editor_ids):
+        if block_id not in extra:
+            continue
+        ids = [id_of(b) for b in result]
+        at = 0
+        for previous in reversed(editor_ids[:i]):
+            if previous in ids:
+                at = ids.index(previous) + 1
+                break
+        result.insert(at, extra[block_id])
+    return result
+
+
 @dataclasses.dataclass
 class SectionMerge:
     """Result of merging a block editor save with changes saved meanwhile."""
@@ -369,6 +445,7 @@ def merge_editor_section(
     base_version: Version | None,
     opened_version: Version | None,
     hidden_id: str | None = None,
+    moved: list[str] | None = None,
 ) -> SectionMerge:
     """Merge a block editor save with changes saved after the editor opened.
 
@@ -389,17 +466,49 @@ def merge_editor_section(
     :param opened_version: Version when the editor was opened.
     :param hidden_id: ID of the block of a one-block editor, which the
         editor does not show, or None.
+    :param moved: Blocks of the editor text that others moved out of the
+        area (see moved_out_ids). They are merged as if they were where the
+        editor text has them, and the save puts them where they are.
     :return: The merge result.
     """
     from timApp.item.zip_import import _merge_incoming_paragraphs
 
     result = SectionMerge()
-    current = [_block_dict(p) for p in current_pars]
-    final_ids = [p.get_id() for p in editor_pars]
-    if base_version is not None and base_version != doc.get_version():
-        base = _section_blocks(
-            get_version_blocks(doc.doc_id, base_version), first_id, last_id
+    moved_set = set(moved or [])
+    editor_ids = [p.get_id() for p in editor_pars]
+    if moved_set:
+        current_pars = _in_editor_order(
+            current_pars,
+            {i: doc.get_paragraph(i) for i in moved_set},
+            editor_ids,
+            lambda p: p.get_id(),
         )
+    current = [_block_dict(p) for p in current_pars]
+    final_ids = editor_ids
+    outside: set[str] = set()
+    if base_version is not None and base_version != doc.get_version():
+        base_all = get_version_blocks(doc.doc_id, base_version)
+        base = _section_blocks(base_all, first_id, last_id)
+        if base is not None:
+            # A block moved out of the area is still elsewhere in the
+            # document, so it is not restored here.
+            outside = set(doc.get_par_ids()) - {b["id"] for b in current}
+            result.moved_out = [
+                _block_title(b)
+                for b in base
+                if b["id"] in outside or b["id"] in moved_set
+            ]
+            base_ids = {b["id"] for b in base}
+            base = _in_editor_order(
+                base,
+                {
+                    b["id"]: b
+                    for b in base_all
+                    if b["id"] in moved_set and b["id"] not in base_ids
+                },
+                editor_ids,
+                lambda b: str(b["id"]),
+            )
         same = base is not None and [(b["id"], b["t"]) for b in base] == [
             (b["id"], b["t"]) for b in current
         ]
@@ -408,10 +517,6 @@ def merge_editor_section(
             text, has_issues, _summary = _merge_incoming_paragraphs(
                 [_block_dict(p) for p in editor_pars], current_pars, False, base, sides
             )
-            # A block moved out of the area is still elsewhere in the document,
-            # so restoring it here would make a copy of it.
-            outside = set(doc.get_par_ids()) - {b["id"] for b in current}
-            result.moved_out = [_block_title(b) for b in base if b["id"] in outside]
             parsed = DocumentParser(text).get_blocks()
             if any(b.get("id") in outside for b in parsed):
                 has_issues = True
@@ -869,6 +974,12 @@ def modify_paragraph_common(doc_id: int, md: str, par_id: str, par_next_id: str 
     (version_raw, opened_raw, confirm_delete) = verify_json_params(
         "version", "opened_version", "confirm_delete", require=False
     )
+    moved: list[str] = []
+    if editing_area:
+        assert area_start is not None and area_end is not None
+        moved = moved_out_ids(
+            doc, editor_pars, area_start, area_end, parse_editor_version(opened_raw)
+        )
     merge_response = merge_block_editor_save(
         doc,
         editor_pars,
@@ -878,6 +989,7 @@ def modify_paragraph_common(doc_id: int, md: str, par_id: str, par_next_id: str 
         parse_editor_version(version_raw),
         parse_editor_version(opened_raw),
         bool(confirm_delete),
+        moved,
     )
     if isinstance(merge_response, MergedBlocks):
         editor_pars = merge_response.pars
@@ -906,10 +1018,21 @@ def modify_paragraph_common(doc_id: int, md: str, par_id: str, par_next_id: str 
                 verify_par_edit_access(p)
             # Then check all editor pars are included in set of current pars
             # if not, then user should have normal edit right
+            # Blocks that others moved out of the area are saved where
+            # they are.
+            moved_pars = [p for p in editor_pars if p.get_id() in moved]
+            editor_pars = [p for p in editor_pars if p.get_id() not in moved]
             verify_area_structure_edit_access(docinfo, curr_section, editor_pars)
+            for p in moved_pars:
+                verify_par_edit_access(doc.get_paragraph(p.get_id()))
             new_start, new_end, edit_result = doc.update_section(
                 editor_pars, area_start, area_end, do_validation=DoValidation.NONE
             )
+            for p in moved_pars:
+                if p.is_different_from(doc.get_paragraph(p.get_id())):
+                    edit_result.changed.append(
+                        doc.modify_paragraph_obj(par_id=p.get_id(), p=p)
+                    )
             pars = doc.get_section(new_start, new_end)
         except (ValidationException, TimDbException) as e:
             raise RouteException(str(e))
@@ -1011,6 +1134,7 @@ def merge_block_editor_save(
     base_version: Version | None,
     opened_version: Version | None,
     confirm_delete: bool,
+    moved: list[str] | None = None,
 ) -> MergedBlocks | Response | None:
     """Merge a block editor save with changes saved after the editor opened.
 
@@ -1023,6 +1147,8 @@ def merge_block_editor_save(
     :param opened_version: Version when the editor was opened.
     :param confirm_delete: Whether the user confirmed deleting blocks that
         others added to the area meanwhile.
+    :param moved: Blocks of the editor text that others moved out of the
+        area (see moved_out_ids).
     :return: None to save the editor blocks as such, merged blocks to save
         instead, or a response that returns the merge to the editor. The
         merged blocks and the response have the area as the editor loaded
@@ -1052,6 +1178,7 @@ def merge_block_editor_save(
         base_version,
         opened_version,
         par_id if one_block else None,
+        moved,
     )
     # The merged text in the form of a whole document, and the text for
     # the editor.
