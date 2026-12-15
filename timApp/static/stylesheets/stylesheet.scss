@@ -1199,6 +1199,49 @@ pareditor {
     }
 }
 
+// The notice that a save kept the block editor open fades out at its end
+// and gives its room back, so that no gap is left before it is removed.
+.editor-saved-notice > span {
+    display: inline-block;
+    overflow: hidden;
+    vertical-align: middle;
+    padding: 0.2em 0.5em;
+    border-radius: 3px;
+    white-space: nowrap;
+    animation: editor-saved-fade 3s forwards;
+
+    &.editor-saved-saved {
+        background-color: #dff0d8;
+        color: #3c763d;
+    }
+
+    &.editor-saved-conflicts {
+        background-color: #fcf8e3;
+        color: #8a6d3b;
+        animation-duration: 8s;
+    }
+}
+
+@keyframes editor-saved-fade {
+    0%,
+    75% {
+        opacity: 1;
+        max-width: 30em;
+    }
+
+    95% {
+        opacity: 0;
+        max-width: 30em;
+        padding: 0.2em 0.5em;
+    }
+
+    100% {
+        opacity: 0;
+        max-width: 0;
+        padding: 0;
+    }
+}
+
 .modal-dialog:has(pareditor) {
     min-height: fit-content;
 }

@@ -416,6 +416,10 @@ export class PareditorController extends DialogController<
     // Whether the text is as it was saved by a save that kept the editor
     // open, so that Cancel has nothing to cancel and is Close.
     savedUnchanged = false;
+    // A notice next to Save that a save kept the editor open, for a while:
+    // "conflicts" when the saved text has conflicts that were saved as such.
+    savedNotice?: "saved" | "conflicts";
+    private savedNoticeCount = 0;
     // Whether the editor options are shown; they are settings made once,
     // so they are hidden by default.
     private optionsOpenStorage = new TimStorage("editorOptionsOpen", t.boolean);
@@ -1856,6 +1860,7 @@ ${backTicks}
         const text = editor.getEditorText();
         if (this.savedUnchanged && text !== this.resolve.params.initialText) {
             this.savedUnchanged = false;
+            this.savedNotice = undefined;
         }
         this.scope.$applyAsync();
         await $timeout(500);
@@ -2591,7 +2596,9 @@ ${backTicks}
                 editor.setEditorText(saved);
             }
         }
-        if (conflictVersions(saved)) {
+        const hasConflicts = conflictVersions(saved) !== undefined;
+        void this.showSavedNotice(hasConflicts ? "conflicts" : "saved");
+        if (hasConflicts) {
             await this.showStoredConflict();
         } else if (message) {
             await this.showMergeReview(message, changed ? merge : undefined);
@@ -2603,6 +2610,22 @@ ${backTicks}
         this.savedUnchanged = true;
         this.stopSaving();
         void this.editorChanged();
+    }
+
+    /**
+     * Tells for a while that a save kept the editor open, as the editor
+     * looks the same after it; a save with conflicts is told longer.
+     * @param notice Which notice to show.
+     */
+    private async showSavedNotice(notice: "saved" | "conflicts") {
+        const count = ++this.savedNoticeCount;
+        this.savedNotice = notice;
+        this.scope.$applyAsync();
+        await $timeout(notice === "conflicts" ? 8000 : 3000);
+        if (count === this.savedNoticeCount) {
+            this.savedNotice = undefined;
+            this.scope.$applyAsync();
+        }
     }
 
     /**

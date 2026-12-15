@@ -163,6 +163,10 @@
                     ng-click="$ctrl.saveClicked()">Save
             </button>
             <button class="timButton editor-main-button" ng-disabled="$ctrl.saving" ng-click="$ctrl.cancelClicked()">{{ $ctrl.savedUnchanged ? "Close" : "Cancel" }}</button>
+            <!-- After a save that kept the editor open, for a while. -->
+            <span class="editor-saved-notice" role="status" aria-live="polite"><span
+                    ng-if="$ctrl.savedNotice" ng-class="'editor-saved-' + $ctrl.savedNotice">&#10003; {{
+                    $ctrl.savedNotice === "conflicts" ? "Saved, with unresolved conflicts" : "Saved" }}</span></span>
             <span class="editor-option" ng-show="$ctrl.proeditor && $ctrl.getOptions().showDelete && $ctrl.showOption('delete')">
             <button type="button" class="editor-pin" ng-if="$ctrl.customizing"
                     ng-class="{pinned: $ctrl.isPinned('delete')}" ng-click="$ctrl.togglePin('delete')"
