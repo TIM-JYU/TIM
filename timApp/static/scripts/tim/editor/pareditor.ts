@@ -148,6 +148,10 @@ interface IEditorMenuItem {
     title: string;
     func: (e: Event) => void;
     name: string;
+    // The group of the item in its menu; the heading of the group opens and
+    // closes it, as a submenu that works by a tap too.
+    group?: string;
+    header?: boolean;
 }
 
 interface IEditorMenu {
@@ -260,6 +264,77 @@ class DocumentImportHelp {
 
 // The options in view by default with the editor options closed, and the
 // preview, which is in view only if pinned. Save and Cancel always are.
+// Until plugins can say where their menus go, the plugin menus that have
+// only a few items are groups in the Others menu, so that the Plugins tab
+// has fewer buttons: whole menus by their title, and the items of Others
+// by the start of their name.
+const OTHERS_MENU = "Others";
+const OTHERS_GROUPS_BY_NAME = ["DrawIO", "GeoGebra"];
+const MENUS_IN_OTHERS = [
+    "Calendar",
+    "JSAV",
+    "Pali",
+    "QuantumCircuit",
+    ...OTHERS_GROUPS_BY_NAME,
+];
+
+/**
+ * Moves the small plugin menus of a tab into its Others menu as groups
+ * with headings, after the items of Others that are in no group.
+ */
+function groupPluginMenus(entries: EditorEntry[]): EditorEntry[] {
+    const isMenu = (e: EditorEntry): e is IEditorMenu => "items" in e;
+    const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+    const others = entries.filter(
+        (e): e is IEditorMenu => isMenu(e) && same(e.title, OTHERS_MENU)
+    );
+    if (others.length === 0) {
+        return entries;
+    }
+    const groups = new Map<string, IEditorMenuItem[]>();
+    const addToGroup = (title: string, items: IEditorMenuItem[]) =>
+        groups.set(title, [...(groups.get(title) ?? []), ...items]);
+    const rest: EditorEntry[] = [];
+    for (const e of entries) {
+        const moved = isMenu(e)
+            ? MENUS_IN_OTHERS.find((m) => same(m, e.title))
+            : undefined;
+        if (moved && isMenu(e)) {
+            addToGroup(moved, e.items);
+        } else if (!others.includes(e as IEditorMenu)) {
+            rest.push(e);
+        }
+    }
+    const ungrouped: IEditorMenuItem[] = [];
+    for (const item of others.flatMap((o) => o.items)) {
+        const group = OTHERS_GROUPS_BY_NAME.find((g) =>
+            item.name.toLowerCase().startsWith(g.toLowerCase())
+        );
+        if (group) {
+            addToGroup(group, [item]);
+        } else {
+            ungrouped.push(item);
+        }
+    }
+    const items = [...ungrouped];
+    for (const title of [...groups.keys()].sort((a, b) => a.localeCompare(b))) {
+        items.push(
+            {
+                title: "",
+                name: title,
+                func: () => {},
+                header: true,
+                group: title,
+            },
+            ...groups.get(title)!.map((item) => ({...item, group: title}))
+        );
+    }
+    const at = entries.indexOf(others[0]);
+    const before = rest.filter((e) => entries.indexOf(e) < at);
+    const after = rest.filter((e) => entries.indexOf(e) > at);
+    return [...before, {title: others[0].title, items}, ...after];
+}
+
 // The sizes of the toolbar and of the buttons of the editor.
 const EditorSize = t.keyof({
     xsmall: null,
@@ -1658,6 +1733,9 @@ ${backTicks}
                     items: v!,
                 });
             }
+        }
+        for (const tab of this.tabs) {
+            tab.entries = groupPluginMenus(tab.entries);
         }
     }
 
@@ -3313,8 +3391,21 @@ parEditorModule.component("timEditorMenu", {
         uib-dropdown-menu
         role="menu"
         aria-labelledby="single-button">
-        <li ng-repeat="item in $ctrl.data.items" role="menuitem">
-            <a title="{{ item.title }}"
+        <li ng-repeat="item in $ctrl.data.items"
+            ng-class="{'editor-menu-group': item.header, 'editor-menu-group-item': item.group && !item.header}"
+            ng-show="item.header || !item.group || $ctrl.openGroups[item.group]"
+            role="menuitem">
+            <a ng-if="item.header"
+               href="#"
+               aria-expanded="{{ !!$ctrl.openGroups[item.group] }}"
+               ng-click="$ctrl.openGroups = $ctrl.openGroups || {};
+                         $ctrl.openGroups[item.group] = !$ctrl.openGroups[item.group];
+                         $event.preventDefault(); $event.stopPropagation()"><span
+                    class="glyphicon"
+                    ng-class="$ctrl.openGroups[item.group] ? 'glyphicon-triangle-bottom' : 'glyphicon-triangle-right'"></span>
+                <span ng-bind-html="item.name"></span></a>
+            <a ng-if="!item.header"
+               title="{{ item.title }}"
                href="#"
                ng-click="item.func($event); $event.preventDefault()"
                ng-bind-html="item.name"></a>

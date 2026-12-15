@@ -1133,6 +1133,30 @@ pareditor {
     font-size: 17px;
 }
 
+// A long menu of the editor toolbar, as Others with its groups, scrolls.
+pareditor .tab-pane .dropdown-menu {
+    max-height: 60vh;
+    overflow-y: auto;
+
+    // A group is a submenu that opens below its heading.
+    .editor-menu-group {
+        border-top: 1px solid #e5e5e5;
+
+        > a {
+            font-weight: bold;
+        }
+
+        .glyphicon {
+            font-size: 0.8em;
+            margin-right: 0.3em;
+        }
+    }
+
+    .editor-menu-group-item > a {
+        padding-left: 2.2em;
+    }
+}
+
 // The block editor dialog is at least as tall as its content, so that the
 // resize handle at its bottom does not cover the buttons when the content
 // is taller than the height saved for the dialog.
