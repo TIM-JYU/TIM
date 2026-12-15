@@ -252,8 +252,15 @@ def _exported_from_here(meta: dict[str, Any]) -> ExportedVersion | None:
     version = meta.get("version")
     if not isinstance(exported_at, datetime):
         exported_at = None
-    if not isinstance(version, tuple):
+    # A version is a pair of integers; anything else is not used.
+    if not (
+        isinstance(version, tuple)
+        and len(version) == 2
+        and all(isinstance(v, int) for v in version)
+    ):
         version = None
+    else:
+        version = (version[0], version[1])
     if (
         not isinstance(doc_id, int)
         or (exported_at is None and version is None)
@@ -269,7 +276,7 @@ def deleted_here_unchanged_in_zip(meta: dict[str, Any], content: str) -> bool:
     The caller has checked that no document is at the path. If the metadata
     names a document of this TIM, and the ZIP content is the same as the
     version that was exported, the document was deleted or moved here after
-    the export and the ZIP side did not change it.
+    the export. The ZIP side did not change it.
 
     :param meta: Metadata item of the document from the ZIP.
     :param content: Document text in the ZIP.
@@ -905,8 +912,8 @@ def import_zip_result(
     :param source_name: Name of the folder the ZIP came from, such as
         tim.jyu.fi/users/me/folder. If given, marker texts name both folders
         instead of calling them TIM and the ZIP.
-    :param sync_deletions: Propagate document deletions with the per-document
-        Base of the ZIP metadata, as tim_sync asks: a document listed in the
+    :param sync_deletions: Propagate document deletions with the Base that
+        the ZIP metadata has for each document, as tim_sync asks: a document listed in the
         metadata but missing from the ZIP is moved to the trash if unchanged
         here since the export, and a document deleted here is not created
         again if the ZIP has it unchanged (see not_recreated).
