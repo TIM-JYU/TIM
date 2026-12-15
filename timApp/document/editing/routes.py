@@ -975,6 +975,7 @@ def modify_paragraph_common(doc_id: int, md: str, par_id: str, par_next_id: str 
         "version", "opened_version", "confirm_delete", require=False
     )
     moved: list[str] = []
+    moved_titles: list[str] = []
     if editing_area:
         assert area_start is not None and area_end is not None
         moved = moved_out_ids(
@@ -1021,6 +1022,7 @@ def modify_paragraph_common(doc_id: int, md: str, par_id: str, par_next_id: str 
             # Blocks that others moved out of the area are saved where
             # they are.
             moved_pars = [p for p in editor_pars if p.get_id() in moved]
+            moved_titles = [_block_title(_block_dict(p)) for p in moved_pars]
             editor_pars = [p for p in editor_pars if p.get_id() not in moved]
             verify_area_structure_edit_access(docinfo, curr_section, editor_pars)
             for p in moved_pars:
@@ -1117,10 +1119,15 @@ def modify_paragraph_common(doc_id: int, md: str, par_id: str, par_next_id: str 
         edit_request=edit_request,
         edit_result=edit_result,
     )
-    if isinstance(merge_response, MergedBlocks):
+    if isinstance(merge_response, MergedBlocks) or moved_titles:
         response_json = response.get_json()
-        response_json["merged"] = True
-        response_json.update(merge_response.review)
+        if isinstance(merge_response, MergedBlocks):
+            response_json["merged"] = True
+            response_json.update(merge_response.review)
+        if moved_titles:
+            # The view shows only the area, so the user is told where the
+            # blocks went.
+            response_json["moved_saved"] = moved_titles
         response.set_data(json.dumps(response_json))
     return response
 

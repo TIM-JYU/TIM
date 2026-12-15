@@ -763,6 +763,10 @@ This will delete the whole ${
                 const mergedMessage = saveData.merged
                     ? $localize`:@@parEditorMerged:Someone else changed these blocks after you opened the editor. Your changes were merged with theirs.`
                     : undefined;
+                const movedSaved = saveData.moved_saved?.join(", ");
+                const movedMessage = movedSaved
+                    ? $localize`:@@parEditorMovedSaved:Others moved these blocks out of the area, and they were saved where they were moved: ${movedSaved}:blocks:. Reload the page to see them there.`
+                    : undefined;
                 if (stayOpen && saveData.par_ids?.length) {
                     await this.savedParsToDom(domData, position);
                     const next = await this.editSavedPars(
@@ -780,7 +784,7 @@ This will delete the whole ${
                         return {
                             savedText: next.text,
                             merge: mergeTexts(text, saveData),
-                            message: [mergedMessage, warnings]
+                            message: [mergedMessage, movedMessage, warnings]
                                 .filter((m) => m)
                                 .join(" "),
                         };
@@ -793,8 +797,11 @@ This will delete the whole ${
                     const chs = "Changes made:<br>\n" + saveData.warnings;
                     await showMessageDialog(chs);
                 }
-                if (mergedMessage) {
-                    await showMessageDialog(mergedMessage);
+                const message = [mergedMessage, movedMessage]
+                    .filter((m) => m)
+                    .join(" ");
+                if (message) {
+                    await showMessageDialog(message);
                 }
                 return {};
             },

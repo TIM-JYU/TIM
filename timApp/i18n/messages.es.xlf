@@ -12430,6 +12430,14 @@ Separate multiple addresses with commas or write each address on a new line.</so
           <context context-type="linenumber">74,75</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="parEditorMovedSaved" datatype="html">
+        <source>Others moved these blocks out of the area, and they were saved where they were moved: <x id="blocks" equiv-text="movedSaved"/>. Reload the page to see them there.</source>
+        <target state="new">Others moved these blocks out of the area, and they were saved where they were moved: <x id="blocks" equiv-text="movedSaved"/>. Reload the page to see them there.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/editing.ts</context>
+          <context context-type="linenumber">768</context>
+        </context-group>
+      </trans-unit>
       <trans-unit id="parEditorMovedOut" datatype="html">
         <source>Others moved these blocks out of the area, and they stay where they were moved: <x id="blocks" equiv-text="notSaved.moved_out.join(
                               &quot;, &quot;

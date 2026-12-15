@@ -22,6 +22,9 @@ export interface IParResponse {
     // editor loaded them and as others saved them.
     base_text?: string;
     theirs_text?: string;
+    // Blocks of the area that others moved out of it; they were saved where
+    // they were moved.
+    moved_saved?: string[];
 }
 
 /**

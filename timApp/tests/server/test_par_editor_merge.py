@@ -406,7 +406,7 @@ class ParEditorMergeTest(TimRouteTest):
         d, ids = self.make_doc()
         opened = self.open_area(d, ids[0], ids[2])
         self.move_second_first(d)
-        self.save_area(
+        result = self.save_area(
             d,
             ids[0],
             ids[2],
@@ -414,6 +414,8 @@ class ParEditorMergeTest(TimRouteTest):
             opened["version"],
             opened["version"],
         )
+        # The user is told where the block went.
+        self.assertEqual(["second"], result["moved_saved"])
         self.assertEqual(
             [(ids[1], "second"), (ids[0], "first edited"), (ids[2], "third")],
             self.doc_text_pars(d),
@@ -424,7 +426,7 @@ class ParEditorMergeTest(TimRouteTest):
         d, ids = self.make_doc()
         opened = self.open_area(d, ids[0], ids[2])
         self.move_second_first(d)
-        self.save_area(
+        result = self.save_area(
             d,
             ids[0],
             ids[2],
@@ -432,6 +434,7 @@ class ParEditorMergeTest(TimRouteTest):
             opened["version"],
             opened["version"],
         )
+        self.assertEqual(["second edited"], result["moved_saved"])
         self.assertEqual(
             [(ids[1], "second edited"), (ids[0], "first"), (ids[2], "third")],
             self.doc_text_pars(d),
