@@ -1073,6 +1073,10 @@ pareditor {
     .editor-wrap {
         margin-left: auto;
         white-space: nowrap;
+        // Room for three digits, as no line is longer than 999.
+        .editor-wrap-length {
+            width: calc(3ch + 8px);
+        }
     }
 
     .hidingButtonArea {
@@ -1094,6 +1098,11 @@ pareditor {
     .formula-editor-tab .timButton,
     &.editor-unread-area .timButton {
         padding: $button-padding;
+        font-size: $font-size;
+    }
+
+    // The buttons that hide and show the toolbar; normal keeps the size.
+    &.editor-toolbar-toggle {
         font-size: $font-size;
     }
 }
@@ -1152,8 +1161,73 @@ pareditor .tab-pane .dropdown-menu {
 // The block editor dialog is at least as tall as its content, so that the
 // resize handle at its bottom does not cover the buttons when the content
 // is taller than the height saved for the dialog.
+// The button that hides the toolbar of the block editor is at its top
+// right corner, and the button that shows it again over the editor.
+pareditor {
+    .editor-toolbar-area,
+    #editorbox {
+        position: relative;
+    }
+
+    .editor-toolbar-area > uib-tabset > .nav-tabs {
+        padding-right: 2em;
+    }
+
+    .editor-toolbar-toggle {
+        position: absolute;
+        top: 0;
+        right: 0;
+        z-index: 5;
+        line-height: 1;
+        padding: 0.25em 0.35em;
+    }
+
+    // Left of the scroll bar of the editor, but on a phone at the edge,
+    // where the text has no room to lose.
+    .editor-toolbar-show {
+        right: 1.2em;
+        opacity: 0.7;
+
+        @media (max-width: 767px) {
+            right: 0;
+        }
+    }
+
+    // The previews fill the width, side by side if there are two.
+    #previews > .previewDiv {
+        flex: 1 1 50%;
+    }
+}
+
 .modal-dialog:has(pareditor) {
     min-height: fit-content;
+}
+
+// The block editor maximized fills the browser window, over the position
+// and the size dragged for it, which stay for when it is not maximized.
+// dvh leaves out the address bar of a phone.
+.modal-dialog.editor-maximized {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100vw !important;
+    max-width: none;
+    height: 100vh !important;
+    height: 100dvh !important;
+    min-height: 0;
+    margin: 0;
+    transform: none;
+
+    > .draghandle,
+    > .resizehandle {
+        display: none !important;
+    }
+
+    > .modal-content {
+        height: 100%;
+        overflow: auto;
+        border-radius: 0;
+    }
 }
 
 .editorButton {

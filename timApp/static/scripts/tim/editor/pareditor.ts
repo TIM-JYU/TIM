@@ -345,8 +345,13 @@ const EditorSize = t.keyof({
 
 // The toolbar is small by default on a wide screen, where it need not
 // draw the eye, and normal on a phone, to be easy to hit.
+// A screen narrower than this is that of a phone.
+function isPhoneScreen() {
+    return !window.matchMedia("(min-width: 768px)").matches;
+}
+
 function defaultToolbarSize(): t.TypeOf<typeof EditorSize> {
-    return window.matchMedia("(min-width: 768px)").matches ? "small" : "normal";
+    return isPhoneScreen() ? "normal" : "small";
 }
 
 // The fewest lines that the editor has, also with little space.
@@ -356,15 +361,17 @@ const MIN_EDITOR_LINES = 5;
 const BASIC_EDITOR_MAX_LINES = 28;
 
 const DEFAULT_PINNED_OPTIONS: Record<string, string[]> = {
-    basic: ["advanced", "autocomplete"],
+    basic: ["advanced", "autocomplete", "unread"],
     advanced: [
         "delete",
         "advanced",
         "ace",
-        "fullscreen",
+        "maximize",
         "spellcheck",
         "autocomplete",
         "wrap",
+        "wrapsettings",
+        "unread",
         "preview",
     ],
 };
@@ -389,6 +396,23 @@ export class PareditorController extends DialogController<
     // Whether Save keeps the editor open, remembered for all editors.
     private stayOpenStorage = new TimStorage("editorStayOpen", t.boolean);
     stayOpen = this.stayOpenStorage.get() ?? false;
+    // Whether the dialog fills the browser window, remembered for all
+    // editors; unlike the fullscreen of the browser it is not left by
+    // accident, as by Esc or by going back on a phone.
+    private maximizedStorage = new TimStorage("editorMaximized", t.boolean);
+    // On a phone the dialog is maximized by default, as there is no room
+    // to move it.
+    maximized = this.maximizedStorage.get() ?? isPhoneScreen();
+    // Whether the toolbar is hidden to have more room for writing; not
+    // remembered, so that the toolbar is not lost and forgotten.
+    toolbarHidden = false;
+    // Whether the editor is in the fullscreen of the browser.
+    fullscreen = false;
+    private onWindowResize = () => {
+        if (this.maximized) {
+            void this.fitDialog();
+        }
+    };
     // Whether the text is as it was saved by a save that kept the editor
     // open, so that Cancel has nothing to cancel and is Close.
     savedUnchanged = false;
@@ -1302,9 +1326,11 @@ ${backTicks}
             "webkitfullscreenchange fullscreenchange MSFullscreenChange",
             (event) => {
                 const editor = element[0];
+                this.fullscreen = getFullscreenElement() === editor;
                 if (!getFullscreenElement()) {
                     editor.removeAttribute("style");
                 }
+                scope.$evalAsync();
             }
         );
 
@@ -1470,13 +1496,14 @@ ${backTicks}
             if (!params.state.down || params.h == null) {
                 return;
             }
-            if (!this.proeditor) {
+            if (!this.proeditor || this.maximized) {
                 return;
             }
             this.advancedDialogHeight = params.h;
             this.lastKnownDialogHeight = params.h;
             this.refreshEditorSize();
         });
+        window.addEventListener("resize", this.onWindowResize);
         const oldMode =
             this.storage.oldMode.get() ??
             (this.getOptions().touchDevice ? "text" : "ace");
@@ -1559,7 +1586,10 @@ ${backTicks}
     }
 
     private refreshEditorSize() {
-        if (!this.proeditor || this.lastKnownDialogHeight == null) {
+        if (
+            (!this.proeditor && !this.maximized) ||
+            this.lastKnownDialogHeight == null
+        ) {
             return;
         }
         const cont = this.getEditorContainer()[0];
@@ -1592,10 +1622,17 @@ ${backTicks}
      * its height: there the dialog has the height dragged for it and the
      * editor fills the rest, and in the basic view the dialog follows its
      * content, so that the resize handle is below the content in both.
+     * Maximized, the dialog fills the window and the editor the rest of it.
      */
     async fitDialog() {
         await $timeout();
         const dialog = this.element.closest(".modal-dialog");
+        dialog.toggleClass("editor-maximized", this.maximized);
+        if (this.maximized) {
+            this.lastKnownDialogHeight = dialog[0].clientHeight;
+            this.refreshEditorSize();
+            return;
+        }
         if (!this.proeditor) {
             dialog.css("height", "auto");
             const ace = this.isAce();
@@ -1622,6 +1659,7 @@ ${backTicks}
 
     $onDestroy() {
         setCurrentEditor(undefined);
+        window.removeEventListener("resize", this.onWindowResize);
     }
 
     getCiteText(): string {
@@ -2969,6 +3007,16 @@ ${backTicks}
 
     fullscreenSupported() {
         return fullscreenSupported(this.element[0]);
+    }
+
+    toggleToolbar() {
+        this.toolbarHidden = !this.toolbarHidden;
+        void this.fitDialog();
+    }
+
+    toggleMaximized() {
+        this.maximizedStorage.set(this.maximized);
+        void this.fitDialog();
     }
 
     goFullScreen() {
