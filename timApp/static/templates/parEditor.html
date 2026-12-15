@@ -251,7 +251,7 @@
                 </select></label>
             </span>
             </div>
-            <div class="hidingButtonArea">
+            <div class="hidingButtonArea editor-unread-area" ng-class="'editor-toolbar-' + $ctrl.toolbarSize">
                 <button class="timButton" ng-disabled="$ctrl.saving" ng-show="$ctrl.showUnread()"
                         ng-click="$ctrl.unreadClicked()" style="right: 2px;">Mark as unread
                 </button>

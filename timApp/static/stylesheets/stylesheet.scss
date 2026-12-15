@@ -1081,41 +1081,33 @@ pareditor {
 }
 
 // The sizes of the toolbar and of the main buttons of the block editor;
-// normal is the size of the buttons and tabs elsewhere.
-.editor-toolbar-xsmall {
-    > .nav-tabs > li > a {
-        padding: 2px 7px;
-        font-size: 11px;
+// normal is the size of the buttons and tabs elsewhere. The toolbar size
+// covers also the tabs inside a tab (Upload), the buttons of the TeX tab
+// and Mark as unread.
+@mixin editor-toolbar-size($tab-padding, $button-padding, $font-size) {
+    .nav-tabs > li > a {
+        padding: $tab-padding;
+        font-size: $font-size;
     }
 
-    .editorButton {
-        padding: 1px 5px;
-        font-size: 11px;
+    .editorButton,
+    .formula-editor-tab .timButton,
+    &.editor-unread-area .timButton {
+        padding: $button-padding;
+        font-size: $font-size;
     }
+}
+
+.editor-toolbar-xsmall {
+    @include editor-toolbar-size(2px 7px, 1px 5px, 11px);
 }
 
 .editor-toolbar-small {
-    > .nav-tabs > li > a {
-        padding: 4px 10px;
-        font-size: 13px;
-    }
-
-    .editorButton {
-        padding: 2px 8px;
-        font-size: 13px;
-    }
+    @include editor-toolbar-size(4px 10px, 2px 8px, 13px);
 }
 
 .editor-toolbar-large {
-    > .nav-tabs > li > a {
-        padding: 12px 18px;
-        font-size: 17px;
-    }
-
-    .editorButton {
-        padding: 9px 15px;
-        font-size: 17px;
-    }
+    @include editor-toolbar-size(12px 18px, 9px 15px, 17px);
 }
 
 .editor-buttons-xsmall .editor-main-button {
