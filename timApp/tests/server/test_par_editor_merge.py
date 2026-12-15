@@ -270,6 +270,25 @@ class ParEditorMergeTest(TimRouteTest):
         self.assertIn("body by other", saved.md)
         self.assertIn("body edited", saved.md)
 
+    def test_conflict_with_another_block_editor_is_new(self):
+        """Two block editors open on the same block and save the same line."""
+        self.login_test1()
+        d = self.create_doc(initial_par="first\n\nbody")
+        par_id = d.document.get_paragraphs()[0].get_id()
+        opened_a = self.open_block(d, par_id)
+        opened_b = self.open_block(d, par_id)
+        self.save_block(d, par_id, "first\n\nbody by B", opened_b)
+        result = self.save_block(d, par_id, "first\n\nbody by A", opened_a)
+        self.assertIn(NEW_CONFLICT_CLASS, result["editor_text"])
+        self.save_block(
+            d,
+            par_id,
+            result["editor_text"],
+            {"version": result["version"]},
+            expect_status=400,
+            expect_contains="unresolved notes",
+        )
+
     def test_saved_conflict_notes_can_be_saved_again(self):
         """Notes left by a ZIP import may stay while the block is edited."""
         self.login_test1()
