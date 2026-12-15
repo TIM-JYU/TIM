@@ -1029,8 +1029,28 @@ pareditor {
         display: contents;
     }
 
-    .editorOptions label {
+    .editor-option {
         margin: 0 0.3em;
+        white-space: nowrap;
+
+        label {
+            margin: 0;
+        }
+    }
+
+    // Shown only while customizing: a pinned option is in view also with
+    // the options closed.
+    .editor-pin {
+        border: none;
+        background: none;
+        padding: 0 0.2em;
+        color: #bbb;
+        transform: rotate(45deg);
+
+        &.pinned {
+            color: #333;
+            transform: none;
+        }
     }
 
     .editor-options-toggle {
@@ -1052,6 +1072,13 @@ pareditor {
     .hidingButtonArea {
         margin-bottom: 0;
     }
+}
+
+// The block editor dialog is at least as tall as its content, so that the
+// resize handle at its bottom does not cover the buttons when the content
+// is taller than the height saved for the dialog.
+.modal-dialog:has(pareditor) {
+    min-height: fit-content;
 }
 
 .editorButton {

@@ -258,6 +258,28 @@ class DocumentImportHelp {
     images: string = $localize`Images embedded in the document are automatically uploaded. You will find the appropriate image references at the end of the imported content.`;
 }
 
+// The options in view by default with the editor options closed, and the
+// preview, which is in view only if pinned. Save and Cancel always are.
+// The fewest lines that the editor has, also with little space.
+const MIN_EDITOR_LINES = 5;
+// The most lines that the editor has before it scrolls, where the dialog
+// follows its content.
+const BASIC_EDITOR_MAX_LINES = 28;
+
+const DEFAULT_PINNED_OPTIONS: Record<string, string[]> = {
+    basic: ["advanced", "autocomplete"],
+    advanced: [
+        "delete",
+        "advanced",
+        "ace",
+        "fullscreen",
+        "spellcheck",
+        "autocomplete",
+        "wrap",
+        "preview",
+    ],
+};
+
 export class PareditorController extends DialogController<
     {params: IEditorParams},
     IEditorResult
@@ -285,6 +307,15 @@ export class PareditorController extends DialogController<
     // so they are hidden by default.
     private optionsOpenStorage = new TimStorage("editorOptionsOpen", t.boolean);
     optionsOpen = this.optionsOpenStorage.get() ?? false;
+    // The options that are in view also with the options closed, chosen
+    // by the user for the basic and the advanced view; the pins to choose
+    // them are shown only while customizing.
+    private pinStorage = new TimStorage(
+        "editorPinnedOptions",
+        t.record(t.string, t.record(t.string, t.boolean))
+    );
+    private pinned = this.pinStorage.get() ?? {};
+    customizing = false;
     private scrollPos?: number;
     private storage!: {
         noteAccess: TimStorage<string>;
@@ -339,6 +370,10 @@ export class PareditorController extends DialogController<
     private perusliiteMacroStringBegin = "%%perusliite("; // Attachment macro without stamping.
     private perusliiteMacroStringEnd = ")%%";
     private lastKnownDialogHeight?: number;
+    // The height of the dialog in the advanced view, where the editor fills
+    // what the other parts leave; in the basic view the dialog follows its
+    // content and the editor has its own height.
+    private advancedDialogHeight?: number;
     private sourceLanguages: ILanguage[] = [];
     private targetLanguages: ILanguage[] = [];
     private documentLanguages: ILanguage[] = [];
@@ -1339,6 +1374,10 @@ ${backTicks}
             if (!params.state.down || params.h == null) {
                 return;
             }
+            if (!this.proeditor) {
+                return;
+            }
+            this.advancedDialogHeight = params.h;
             this.lastKnownDialogHeight = params.h;
             this.refreshEditorSize();
         });
@@ -1424,7 +1463,7 @@ ${backTicks}
     }
 
     private refreshEditorSize() {
-        if (this.lastKnownDialogHeight == null) {
+        if (!this.proeditor || this.lastKnownDialogHeight == null) {
             return;
         }
         const cont = this.getEditorContainer()[0];
@@ -1441,13 +1480,44 @@ ${backTicks}
                 lh = 15;
             } // TODO: get a better value here
             const lines = remainingSpace / lh;
+            // At least 5 lines, also when there is little space, as on a
+            // phone.
             ace.editor.setOptions({
                 maxLines: Math.max(lines, 10),
-                minLines: Math.min(lines, 5),
+                minLines: MIN_EDITOR_LINES,
             });
         } else if (this.editor?.type == EditorType.Textarea) {
             this.editor.editor.height(Math.max(remainingSpace, 100));
         }
+    }
+
+    /**
+     * Fits the dialog to the view, as the parts of the advanced view change
+     * its height: there the dialog has the height dragged for it and the
+     * editor fills the rest, and in the basic view the dialog follows its
+     * content, so that the resize handle is below the content in both.
+     */
+    async fitDialog() {
+        await $timeout();
+        const dialog = this.element.closest(".modal-dialog");
+        if (!this.proeditor) {
+            dialog.css("height", "auto");
+            const ace = this.isAce();
+            if (ace) {
+                ace.editor.setOptions({
+                    maxLines: BASIC_EDITOR_MAX_LINES,
+                    minLines: MIN_EDITOR_LINES,
+                });
+            } else if (this.editor?.type == EditorType.Textarea) {
+                this.editor.editor.css("height", "");
+            }
+            return;
+        }
+        if (this.advancedDialogHeight != null) {
+            dialog.css("height", this.advancedDialogHeight);
+            this.lastKnownDialogHeight = this.advancedDialogHeight;
+        }
+        this.refreshEditorSize();
     }
 
     $postLink() {
@@ -1704,6 +1774,8 @@ ${backTicks}
         if (this.trdiff != undefined) {
             await this.compileOriginalPreview();
         }
+        // The preview takes its space from the editor.
+        this.refreshEditorSize();
         this.getEditorContainer().resize();
         this.scope.$applyAsync();
     }
@@ -2308,6 +2380,37 @@ ${backTicks}
     toggleOptions() {
         this.optionsOpen = !this.optionsOpen;
         this.optionsOpenStorage.set(this.optionsOpen);
+        this.customizing = false;
+        void this.fitDialog();
+    }
+
+    private pinMode() {
+        return this.proeditor ? "advanced" : "basic";
+    }
+
+    isPinned(option: string) {
+        const mode = this.pinMode();
+        return (
+            this.pinned[mode]?.[option] ??
+            DEFAULT_PINNED_OPTIONS[mode].includes(option)
+        );
+    }
+
+    /**
+     * Whether an option is in view: all are while the options are open.
+     */
+    showOption(option: string) {
+        return this.optionsOpen || this.isPinned(option);
+    }
+
+    togglePin(option: string) {
+        const mode = this.pinMode();
+        this.pinned = {
+            ...this.pinned,
+            [mode]: {...this.pinned[mode], [option]: !this.isPinned(option)},
+        };
+        this.pinStorage.set(this.pinned);
+        void this.fitDialog();
     }
 
     /**
@@ -2792,8 +2895,11 @@ ${backTicks}
         }
         let oldeditor;
         const h = (await this.draggable.getSizeAsNum()).h;
-        if (h != null) {
-            this.lastKnownDialogHeight = h;
+        if (h != null && this.advancedDialogHeight == null) {
+            this.advancedDialogHeight = h;
+        }
+        if (this.advancedDialogHeight != null) {
+            this.lastKnownDialogHeight = this.advancedDialogHeight;
         }
         if (this.isAce() || initialMode === "text") {
             oldeditor = this.element.find("#ace_editor");
@@ -2850,7 +2956,7 @@ ${backTicks}
             neweditor
                 .getSession()
                 .setUseWrapMode(this.storage.acewrap.get() ?? false);
-            neweditor.setOptions({maxLines: 28});
+            neweditor.setOptions({maxLines: BASIC_EDITOR_MAX_LINES});
             this.editor.setEditorText(text);
             this.refreshEditorSize();
 
@@ -2920,6 +3026,7 @@ ${backTicks}
         await this.focusEditor();
         this.getEditorContainer().removeClass("editor-loading");
         this.adjustPreview();
+        await this.fitDialog();
     }
 
     private getEditorContainer() {

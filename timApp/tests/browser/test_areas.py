@@ -1,7 +1,9 @@
 import time
 
 from selenium.common.exceptions import StaleElementReferenceException
+from selenium.webdriver import ActionChains
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.remote.webelement import WebElement
 from selenium.webdriver.support import expected_conditions as ec
 from timApp.tests.browser.browsertest import BrowserTest
@@ -266,7 +268,12 @@ par 2
         self.wait_until_present_and_vis("pareditor")
         old_len = len(pars)
         self.wait_for_editor_load()
-        self.find_element_by_text("Delete", element="button").click()
+        # Delete is behind the editor options; saving an empty text deletes
+        # the block as it does.
+        ActionChains(self.drv).key_down(Keys.CONTROL).send_keys("a").key_up(
+            Keys.CONTROL
+        ).send_keys(Keys.DELETE).perform()
+        self.find_element_by_text("Save", element="button").click()
         self.wait.until(ec.alert_is_present())
         self.drv.switch_to.alert.accept()
         self.wait_until_hidden("pareditor")
