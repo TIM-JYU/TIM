@@ -1201,6 +1201,11 @@ pareditor {
 
 // The notice that a save kept the block editor open fades out at its end
 // and gives its room back, so that no gap is left before it is removed.
+// Empty, it is no item of the row, so that it leaves no gap there.
+.editor-saved-notice:empty {
+    display: none;
+}
+
 .editor-saved-notice > span {
     display: inline-block;
     overflow: hidden;
