@@ -273,7 +273,7 @@ par 2
         ActionChains(self.drv).key_down(Keys.CONTROL).send_keys("a").key_up(
             Keys.CONTROL
         ).send_keys(Keys.DELETE).perform()
-        self.find_element_by_text("Save", element="button").click()
+        self.find_element("pareditor .editButtonArea button.save").click()
         self.wait.until(ec.alert_is_present())
         self.drv.switch_to.alert.accept()
         self.wait_until_hidden("pareditor")
