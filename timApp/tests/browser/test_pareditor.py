@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from time import sleep
 
 from selenium.webdriver import ActionChains
@@ -15,6 +16,18 @@ def get_change_editor_button(pareditor) -> WebElement:
         by=By.CSS_SELECTOR, value=".editorOptions label"
     )[1]
     return change_editor_button
+
+
+def click_editor_option(pareditor, find: Callable[[], WebElement]) -> None:
+    """Click an editor option, which is behind the options toggle.
+
+    The options are closed again, as the browser remembers them, so that the
+    screenshots of the editor do not depend on the order of the tests.
+    """
+    toggle = pareditor.find_element(by=By.CSS_SELECTOR, value=".editor-options-toggle")
+    toggle.click()
+    find().click()
+    toggle.click()
 
 
 def get_cancel_button(pareditor) -> WebElement:
@@ -56,8 +69,7 @@ class ParEditorTest(BrowserTest):
                 "pareditor/ace_hello_world_3",
             ],
         )
-        change_editor_button = get_change_editor_button(pareditor)
-        change_editor_button.click()
+        click_editor_option(pareditor, lambda: get_change_editor_button(pareditor))
         self.wait_for_editor_load()
         ActionChains(self.drv).send_keys("!").perform()
         preview.click()  # stop cursor blinking
@@ -65,7 +77,7 @@ class ParEditorTest(BrowserTest):
         self.assert_same_screenshot(
             pareditor, "pareditor/textarea_hello_world", move_to_element=True
         )
-        change_editor_button.click()
+        click_editor_option(pareditor, lambda: get_change_editor_button(pareditor))
         self.wait_for_editor_load()
         self.wait_until_present_and_vis(".ace_content")
         # after deleting the '!', the screenshot should be the same
@@ -103,8 +115,12 @@ class ParEditorTest(BrowserTest):
         self.goto_document(d)
         self.open_editor_from_bottom()
         pareditor = self.get_editor_element()
-        cb = self.find_element_by_text("Autocomplete", "label", parent=pareditor)
-        cb.click()
+        click_editor_option(
+            pareditor,
+            lambda: self.find_element_by_text(
+                "Autocomplete", "label", parent=pareditor
+            ),
+        )
         editor = self.find_element_and_move_to(".ace_editor")
         editor.click()
         ActionChains(self.drv).send_keys("d").perform()

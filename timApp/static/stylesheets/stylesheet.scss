@@ -1017,6 +1017,41 @@ pareditor {
 
 .editButtonArea {
     margin-bottom: 0.6em;
+    // The options go on the row of the buttons as far as they fit, so that
+    // a phone screen does not lose a row.
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3em;
+
+    // Its parts wrap one by one on the row.
+    .editorOptions {
+        display: contents;
+    }
+
+    .editorOptions label {
+        margin: 0 0.3em;
+    }
+
+    .editor-options-toggle {
+        line-height: 1;
+        padding: 0.25em 0.35em;
+        background-color: unset;
+
+        // Open, it looks pressed down.
+        &.active {
+            box-shadow: inset 2px 2px 2px rgba(0, 0, 0, 0.6);
+        }
+    }
+
+    .editor-wrap {
+        margin-left: auto;
+        white-space: nowrap;
+    }
+
+    .hidingButtonArea {
+        margin-bottom: 0;
+    }
 }
 
 .editorButton {

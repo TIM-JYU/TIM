@@ -278,6 +278,13 @@ export class PareditorController extends DialogController<
     // Whether Save keeps the editor open, remembered for all editors.
     private stayOpenStorage = new TimStorage("editorStayOpen", t.boolean);
     stayOpen = this.stayOpenStorage.get() ?? false;
+    // Whether the text is as it was saved by a save that kept the editor
+    // open, so that Cancel has nothing to cancel and is Close.
+    savedUnchanged = false;
+    // Whether the editor options are shown; they are settings made once,
+    // so they are hidden by default.
+    private optionsOpenStorage = new TimStorage("editorOptionsOpen", t.boolean);
+    optionsOpen = this.optionsOpenStorage.get() ?? false;
     private scrollPos?: number;
     private storage!: {
         noteAccess: TimStorage<string>;
@@ -1640,6 +1647,9 @@ ${backTicks}
         const editor = this.editor!;
         this.outofdate = true;
         const text = editor.getEditorText();
+        if (this.savedUnchanged && text !== this.resolve.params.initialText) {
+            this.savedUnchanged = false;
+        }
         this.scope.$applyAsync();
         await $timeout(500);
         if (text !== editor.getEditorText()) {
@@ -2295,6 +2305,11 @@ ${backTicks}
         this.stayOpenStorage.set(this.stayOpen);
     }
 
+    toggleOptions() {
+        this.optionsOpen = !this.optionsOpen;
+        this.optionsOpenStorage.set(this.optionsOpen);
+    }
+
     /**
      * Keeps editing after a save: the text saved becomes the text that the
      * editor compares with on closing. If the saved text differs from the
@@ -2334,6 +2349,7 @@ ${backTicks}
         }
         // Closing asks about unsaved changes only after new edits.
         this.resolve.params.initialText = editor.getEditorText();
+        this.savedUnchanged = true;
         this.stopSaving();
         void this.editorChanged();
     }
