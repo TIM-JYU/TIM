@@ -638,13 +638,8 @@ div.error {
 }
 
 // The notes of a merge that are blocks of their own, about a conflict or
-// a missing block, are for the editors. Notes made before they had the
-// class tim-merge-note are known by their attributes.
-.paragraphs:not(.doc-editable) .par:is(
-        .tim-merge-note,
-        [attrs*='"tim_conflict"'],
-        [attrs*='"tim_missing_par"']
-    ) {
+// a missing block, are for the editors.
+.paragraphs:not(.doc-editable) .tim-merge-note {
     display: none;
 }
 
