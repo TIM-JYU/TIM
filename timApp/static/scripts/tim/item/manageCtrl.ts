@@ -113,6 +113,9 @@ export class PermCtrl implements IController {
         conflict: boolean;
         text: string;
     };
+    // Whether the user closed the panel; it is kept, with its picks, so that
+    // it can be shown again.
+    private mergeReviewHidden = false;
     private mergeReviewSize = {
         width: `${Math.round(window.innerWidth * 0.5)}px`,
         height: null,
@@ -733,6 +736,7 @@ export class PermCtrl implements IController {
         }
         // A new panel, so that it is not minimized even if an earlier one was.
         this.mergeReview = undefined;
+        this.mergeReviewHidden = false;
         await $timeout();
         const text = this.fulltext ?? "";
         this.mergeReview = {
@@ -755,7 +759,7 @@ export class PermCtrl implements IController {
             return;
         }
         await this.showMergeReview(
-            $localize`:@@parEditorStoredConflict:The text has an unresolved conflict. Pick the versions below, or edit the conflict lines in the editor, and save. The text can also be saved with the conflict lines.`
+            $localize`:@@parEditorStoredConflict:The text has conflicts that were saved earlier. Pick the versions below, or edit the conflict lines in the editor, and save. They can be resolved one at a time: the ones not resolved may stay in the text until a later save.`
         );
     }
 
@@ -766,7 +770,17 @@ export class PermCtrl implements IController {
     }
 
     closeMergeReview() {
-        this.mergeReview = undefined;
+        this.mergeReviewHidden = true;
+    }
+
+    showHiddenMergeReview() {
+        this.mergeReviewHidden = false;
+    }
+
+    get showMergeReviewLabel() {
+        return this.mergeReview?.conflict
+            ? $localize`:@@manageShowConflicts:Show the conflicts`
+            : $localize`:@@manageShowMerge:Show the merge`;
     }
 
     /** Lets the merge panel follow the text after typing pauses. */

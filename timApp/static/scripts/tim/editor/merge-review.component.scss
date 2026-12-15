@@ -8,6 +8,11 @@
     margin: 0.5em;
 }
 
+// The conflicts are resolved and the text can be saved.
+.merge-review-resolved {
+    font-weight: bold;
+}
+
 .merge-review-legend {
     margin: 0 0.5em 0.5em;
 
@@ -226,6 +231,11 @@
 
     .origin-edited .changed {
         background: var(--merge-diff-edit-changed-bg, #d9c2ff);
+    }
+
+    // The removed part of a changed line.
+    .deleted {
+        text-decoration: line-through;
     }
 
     .removed .merge-review-text {

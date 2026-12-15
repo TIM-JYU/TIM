@@ -33,6 +33,7 @@ import {showRestampDialog} from "tim/editor/showRestampDialog";
 import {showMessageDialog} from "tim/ui/showMessageDialog";
 import {conflictVersions, lineOffsets} from "tim/editor/conflictnotes";
 import type {IMergeTexts} from "tim/editor/lineorigin";
+import type {DraggableController} from "tim/ui/draggable";
 import type {
     IConflictApply,
     ILineRange,
@@ -2162,6 +2163,15 @@ ${backTicks}
             this.stopSaving();
             return;
         }
+        if (message && this.mergeReview) {
+            // The merge panel is open, maybe minimized, and a dialog could
+            // hide it, so the panel tells the message and is shown.
+            this.mergeReview = {...this.mergeReview, message};
+            this.scope.$applyAsync();
+            this.revealMergeReview();
+            this.stopSaving();
+            return;
+        }
         if (message) {
             await showMessageDialog(message);
             this.stopSaving();
@@ -2203,6 +2213,24 @@ ${backTicks}
         this.scope.$applyAsync();
     }
 
+    /** Restores the merge panel if it is minimized and brings it to view. */
+    private revealMergeReview() {
+        const element = document.getElementById("mergereview");
+        if (!element) {
+            return;
+        }
+        // The panel's directive, which has no other handle here; AngularJS
+        // adds controller() to the elements that it wraps.
+        const wrapped = angular.element(element) as unknown as {
+            controller(name: string): DraggableController | undefined;
+        };
+        const panel = wrapped.controller("timDraggableFixed");
+        if (panel?.isMinimized()) {
+            panel.toggleMinimize();
+        }
+        element.scrollIntoView({block: "nearest"});
+    }
+
     /**
      * Shows the conflict that a merge left in the opened text, so that it is
      * seen before editing.
@@ -2213,7 +2241,7 @@ ${backTicks}
             return;
         }
         await this.showMergeReview(
-            $localize`:@@parEditorStoredConflict:The text has an unresolved conflict. Pick the versions below, or edit the conflict lines in the editor, and save. The text can also be saved with the conflict lines.`,
+            $localize`:@@parEditorStoredConflict:The text has conflicts that were saved earlier. Pick the versions below, or edit the conflict lines in the editor, and save. They can be resolved one at a time: the ones not resolved may stay in the text until a later save.`,
             undefined,
             true
         );

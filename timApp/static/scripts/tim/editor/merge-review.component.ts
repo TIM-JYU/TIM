@@ -5,7 +5,12 @@
  * text, it lets the user pick the versions word by word and puts the
  * result in the editor.
  */
-import type {ApplicationRef, DoBootstrap, OnChanges} from "@angular/core";
+import type {
+    ApplicationRef,
+    DoBootstrap,
+    OnChanges,
+    SimpleChanges,
+} from "@angular/core";
 import {
     Component,
     EventEmitter,
@@ -22,12 +27,19 @@ import type {INoteContext} from "tim/editor/conflictnotes";
 import {noteContexts} from "tim/editor/conflictnotes";
 import type {IOriginGap, IOriginLine, LineOrigin} from "tim/editor/lineorigin";
 import {
+    joinChangedLines,
     lineOrigins,
-    markChangedParts,
+    withoutBlockIds,
     withoutUnchanged,
 } from "tim/editor/lineorigin";
 import type {IDiffPart} from "tim/editor/linediff";
 import {pairParts} from "tim/editor/linediff";
+
+/** A part of a summary line, with its style. */
+interface ISummaryPart {
+    text: string;
+    classes: string;
+}
 import type {
     IChoiceLine,
     IChoiceSegment,
@@ -54,7 +66,7 @@ export interface ILineRange {
 
 /** A line of the text to be saved, or a gap for unchanged lines. */
 interface ISummaryRow {
-    parts: IDiffPart[];
+    parts: ISummaryPart[];
     sign: string;
     classes: string;
 }
@@ -69,7 +81,9 @@ export interface IConflictApply {
 @Component({
     selector: "tim-merge-review",
     template: `
-        <p class="merge-review-message">{{ message }}</p>
+        <!-- Once the notes are resolved, the message about them is old. -->
+        <p *ngIf="!resolved" class="merge-review-message">{{ message }}</p>
+        <p *ngIf="resolved" class="merge-review-message merge-review-resolved">{{ resolvedLabel }}</p>
         <ng-container *ngIf="choices.length > 0">
             <p class="merge-review-help">{{ helpText }}</p>
             <p class="merge-review-legend">
@@ -80,7 +94,7 @@ export interface IConflictApply {
             <p class="conflict-buttons">
                 <button class="btn btn-default btn-xs" (click)="pickAll('current')">{{ allCurrentLabel }}</button>
                 <button class="btn btn-default btn-xs" (click)="pickAll('other')">{{ allOtherLabel }}</button>
-                <button class="timButton btn-xs" (click)="apply()">{{ applyLabel }}</button>
+                <button class="timButton btn-xs" [disabled]="seenCount() === 0" (click)="apply()">{{ applyButtonLabel() }}</button>
                 <button *ngIf="choices.length > defaultOpen" class="btn btn-default btn-xs" (click)="toggleAll()">{{ anyClosed() ? openAllLabel : closeAllLabel }}</button>
             </p>
             <div *ngFor="let choice of choices; let n = index" class="conflict">
@@ -99,10 +113,10 @@ export interface IConflictApply {
                     </ng-container>
                     <div *ngFor="let line of contexts[n]?.after" class="context"><span class="merge-review-sign"> </span><span class="merge-review-text">{{ contextText(line) }}</span></div>
                     <button type="button" class="btn btn-link btn-xs show-in-text" (click)="showInText(choice)">{{ showInTextLabel }}</button>
+                    <button type="button" class="btn btn-link btn-xs apply-one" (click)="applyOne(choice)">{{ applyOneLabel }}</button>
                 </div>
             </div>
         </ng-container>
-        <p *ngIf="resolved" class="merge-review-message">{{ resolvedLabel }}</p>
         <p *ngIf="summary.length > 0 && choices.length > 0" class="merge-review-diff-toggle">
             <button type="button" class="btn btn-link btn-xs" (click)="diffOpen = !diffOpen">{{ diffOpen ? hideSummaryLabel : showSummaryLabel }}</button>
         </p>
@@ -112,7 +126,7 @@ export interface IConflictApply {
                 <span *ngFor="let origin of legend" [ngClass]="'origin-' + origin">{{ originLabels[origin] }}</span>
                 <span *ngIf="anyRemoved" class="removed">{{ removedLabel }}</span>
             </p>
-            <pre class="merge-review-diff merge-review-summary"><div *ngFor="let row of summary" [ngClass]="row.classes"><span class="merge-review-sign">{{ row.sign }}</span><span class="merge-review-text"><span *ngFor="let part of row.parts" [class.changed]="part.changed">{{ part.text }}</span></span></div></pre>
+            <pre class="merge-review-diff merge-review-summary"><div *ngFor="let row of summary" [ngClass]="row.classes"><span class="merge-review-sign">{{ row.sign }}</span><span class="merge-review-text"><span *ngFor="let part of row.parts" [ngClass]="part.classes">{{ part.text }}</span></span></div></pre>
         </ng-container>
     `,
     styleUrls: ["./merge-review.component.scss"],
@@ -174,9 +188,10 @@ export class MergeReviewComponent implements OnChanges {
     allCurrentLabel = $localize`:@@mergeReviewAllCurrent:All current`;
     allOtherLabel = $localize`:@@mergeReviewAllOther:All other`;
     applyLabel = $localize`:@@mergeReviewApply:Put the picks in the editor`;
+    applyOneLabel = $localize`:@@mergeReviewApplyOne:Put this in the editor`;
     lineTitle = $localize`:@@mergeReviewLineTitle:Pick the whole line`;
     lineRemovedLabel = $localize`:@@mergeReviewLineRemoved:(the line is left out)`;
-    resolvedLabel = $localize`:@@mergeReviewResolved:No conflict notes are left. Check the text and save it.`;
+    resolvedLabel = $localize`:@@mergeReviewResolved:The conflicts are resolved. Check the text and save it.`;
     openAllLabel = $localize`:@@mergeReviewOpenAll:Open all`;
     closeAllLabel = $localize`:@@mergeReviewCloseAll:Close all`;
     showInTextLabel = $localize`:@@mergeReviewShowInText:Show in the text`;
@@ -192,7 +207,12 @@ export class MergeReviewComponent implements OnChanges {
     // The number of the first notes that are open to begin with.
     defaultOpen = 2;
 
-    ngOnChanges() {
+    ngOnChanges(changes: SimpleChanges) {
+        if (changes.message && !changes.message.firstChange) {
+            // A new message, such as an error of a save, is shown even if
+            // the notes were resolved.
+            this.resolved = false;
+        }
         if (this.text === undefined) {
             this.choices = [];
             this.contexts = [];
@@ -239,9 +259,11 @@ export class MergeReviewComponent implements OnChanges {
         this.legend = (["mine", "theirs", "edited"] as const).filter((o) =>
             shown.has(o)
         );
-        this.anyRemoved = lines.some((l) => l.removed);
-        markChangedParts(lines);
-        this.summary = withoutUnchanged(lines).map((row) =>
+        const joined = joinChangedLines(lines);
+        this.anyRemoved = joined.some(
+            (l) => l.removed || l.inline?.some((p) => p.kind === "del")
+        );
+        this.summary = withoutUnchanged(joined).map((row) =>
             this.summaryRow(row)
         );
     }
@@ -251,14 +273,25 @@ export class MergeReviewComponent implements OnChanges {
             const count = row.skipped;
             const text = $localize`:@@mergeReviewUnchanged:… ${count}:count: unchanged lines …`;
             return {
-                parts: [{text, changed: false}],
+                parts: [{text, classes: ""}],
                 sign: " ",
                 classes: "gap",
             };
         }
         return {
-            parts: row.parts ?? [{text: row.text, changed: false}],
-            sign: row.removed ? "-" : row.origin === "same" ? " " : "+",
+            parts: row.inline?.map((p) => ({
+                text: p.text,
+                classes: {same: "", del: "changed deleted", ins: "changed"}[
+                    p.kind
+                ],
+            })) ?? [{text: row.text, classes: ""}],
+            sign: row.removed
+                ? "-"
+                : row.inline
+                ? "~"
+                : row.origin === "same"
+                ? " "
+                : "+",
             classes: `origin-${row.origin}${row.removed ? " removed" : ""}`,
         };
     }
@@ -290,9 +323,13 @@ export class MergeReviewComponent implements OnChanges {
         this.save.emit();
     }
 
-    /** A block line is shown without its attributes, which are noise here. */
+    /**
+     * A block line is shown without its attributes, which are noise here,
+     * and a heading without its ID and the conflict class.
+     */
     contextText(line: string) {
-        return /^#-\s*\{.*\}\s*$/.test(line) ? "#- …" : line;
+        const text = withoutBlockIds(line);
+        return /^#-\s*\{.*\}\s*$/.test(text) ? "#- …" : text;
     }
 
     /** Whether every part of a line is picked from the version alone. */
@@ -311,6 +348,7 @@ export class MergeReviewComponent implements OnChanges {
 
     /** A heading short enough for the title of a note. */
     shortHeading(heading = "") {
+        heading = withoutBlockIds(heading);
         const max = 40;
         return heading.length > max ? heading.slice(0, max - 1) + "…" : heading;
     }
@@ -422,6 +460,7 @@ export class MergeReviewComponent implements OnChanges {
         const keys = event as KeyboardEvent | MouseEvent;
         const add = keys.shiftKey || keys.ctrlKey || keys.metaKey || longPress;
         pickSegment(segment, side, add);
+        choice.picked = true;
         this.touched = undefined;
         event.preventDefault();
         this.updateSummary();
@@ -429,23 +468,55 @@ export class MergeReviewComponent implements OnChanges {
 
     pickWholeLine(choice: IConflictChoice, line: IChoiceLine, side: Side) {
         pickLine(line, side);
+        choice.picked = true;
         this.updateSummary();
     }
 
     pickAll(side: Side) {
         for (const choice of this.choices) {
             choice.lines.forEach((line) => pickLine(line, side));
+            choice.picked = true;
         }
         this.updateSummary();
     }
 
+    /**
+     * The notes that the user has seen, open or picked from; the others are
+     * not applied, as their picks are only the default.
+     */
+    private seenChoices() {
+        return this.choices.filter((c, n) => this.isOpen(c, n) || c.picked);
+    }
+
+    seenCount() {
+        return this.seenChoices().length;
+    }
+
+    applyButtonLabel() {
+        const seen = this.seenCount();
+        const total = this.choices.length;
+        return seen === total
+            ? this.applyLabel
+            : $localize`:@@mergeReviewApplySeen:Put the opened ones in the editor (${seen}:seen: of ${total}:total:)`;
+    }
+
+    /** Puts the picks of the notes seen in the editor. */
     apply() {
-        if (this.text === undefined) {
+        this.applyNotes(this.seenChoices());
+    }
+
+    /** Puts the picks of one note in the editor, the others left as they are. */
+    applyOne(choice: IConflictChoice) {
+        this.applyNotes([choice]);
+    }
+
+    private applyNotes(choices: IConflictChoice[]) {
+        if (this.text === undefined || choices.length === 0) {
             return;
         }
         this.chosen.emit({
             source: this.text,
-            text: applyChoices(this.text, this.choices),
+            text: applyChoices(this.text, choices),
         });
     }
 }

@@ -3,8 +3,8 @@
  * change it is: the user's, someone else's, or made after the merge. The
  * lines that the text no longer has are included, marked removed.
  */
-import type {IDiffPart} from "tim/editor/linediff";
-import {lineChanges, pairParts} from "tim/editor/linediff";
+import type {IInlinePart} from "tim/editor/linediff";
+import {inlineParts, lineChanges, similarLines} from "tim/editor/linediff";
 
 // Whose change a line is. "same" lines were in the loaded text or came
 // from both.
@@ -15,9 +15,9 @@ export interface IOriginLine {
     // Whether the change removes the line.
     removed: boolean;
     text: string;
-    // For a line paired with the one that it replaces, its parts with the
-    // changed ones marked.
-    parts?: IDiffPart[];
+    // For a line shown as a change of the one that it replaces, the common,
+    // removed and added parts.
+    inline?: IInlinePart[];
 }
 
 export interface IOriginGap {
@@ -195,14 +195,18 @@ export function lineOrigins(result: string, texts: IMergeTexts): IOriginLine[] {
 }
 
 /**
- * Pairs removed lines with the lines that replace them, the first removed
- * with the first added and so on, and marks their changed parts.
+ * Shows a removed line and a similar line that replaces it as one changed
+ * line, so that the change is seen in its place. In each run of removed
+ * lines and the lines added after them, the lines are paired in order.
  *
  * @param lines The lines with their origins, removed lines first at each
- * place; their parts are set.
+ * place.
+ * @returns The lines, a paired removed line left out and the added one
+ * with its parts.
  */
-export function markChangedParts(lines: IOriginLine[]) {
+export function joinChangedLines(lines: IOriginLine[]): IOriginLine[] {
     const added = (l: IOriginLine) => !l.removed && l.origin !== "same";
+    const result: IOriginLine[] = [];
     let i = 0;
     while (i < lines.length) {
         let k = i;
@@ -213,16 +217,44 @@ export function markChangedParts(lines: IOriginLine[]) {
         while (m < lines.length && added(lines[m])) {
             m++;
         }
-        for (let n = 0; n < Math.min(k - i, m - k); n++) {
-            const [before, after] = pairParts(
-                lines[i + n].text,
-                lines[k + n].text
-            );
-            lines[i + n].parts = before;
-            lines[k + n].parts = after;
+        if (k === i || m === k) {
+            result.push(...lines.slice(i, Math.max(m, i + 1)));
+            i = Math.max(m, i + 1);
+            continue;
         }
-        i = Math.max(m, i + 1);
+        const removed = lines.slice(i, k);
+        const start = result.length;
+        let r = 0;
+        for (const line of lines.slice(k, m)) {
+            // The removed lines before the first one like this line stay.
+            let n = r;
+            while (
+                n < removed.length &&
+                !similarLines(removed[n].text, line.text)
+            ) {
+                n++;
+            }
+            if (n < removed.length) {
+                result.push(...removed.slice(r, n));
+                result.push({
+                    ...line,
+                    inline: inlineParts(removed[n].text, line.text),
+                });
+                r = n + 1;
+            } else {
+                result.push(line);
+            }
+        }
+        // The removed lines left are shown before the added lines after the
+        // last change, as a removal before an addition.
+        let end = result.length;
+        while (end > start && !result[end - 1].inline) {
+            end--;
+        }
+        result.splice(end, 0, ...removed.slice(r));
+        i = m;
     }
+    return result;
 }
 
 /**

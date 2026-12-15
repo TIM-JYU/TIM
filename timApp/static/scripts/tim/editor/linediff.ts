@@ -68,91 +68,160 @@ const MAX_LETTER_CELLS = 10_000;
 
 const WORD = /^[\p{L}\p{N}_]+$/u;
 
+/** A part of a changed text: common, removed or added. */
+export interface IInlinePart {
+    text: string;
+    kind: "same" | "del" | "ins";
+}
+
 /** Adds a part, joined to the last one if it is of the same kind. */
-function pushPart(parts: IDiffPart[], text: string, changed: boolean) {
+function pushInline(
+    parts: IInlinePart[],
+    text: string,
+    kind: IInlinePart["kind"]
+) {
     const last = parts[parts.length - 1];
-    if (last?.changed === changed) {
+    if (last?.kind === kind) {
         last.text += text;
     } else if (text !== "") {
-        parts.push({text, changed});
+        parts.push({text, kind});
     }
+}
+
+/**
+ * Goes through two lists in order: the removed and added items between
+ * common ones, and the common ones.
+ */
+function walk(
+    a: string[],
+    b: string[],
+    gap: (removed: string[], added: string[]) => void,
+    same: (item: string) => void
+) {
+    let i = 0;
+    let j = 0;
+    for (const [ci, cj] of [...commonLines(a, b), [a.length, b.length]]) {
+        gap(a.slice(i, ci), b.slice(j, cj));
+        if (ci < a.length) {
+            same(a[ci]);
+        }
+        i = ci + 1;
+        j = cj + 1;
+    }
+}
+
+/** The parts of one of the texts: without the other one's parts. */
+function side(parts: IInlinePart[], other: IInlinePart["kind"]) {
+    const result: IInlinePart[] = [];
+    for (const p of parts) {
+        if (p.kind !== other) {
+            pushInline(result, p.text, p.kind);
+        }
+    }
+    return result;
 }
 
 /**
  * Marks the changed characters of a word replaced by another, if they are
  * one run in each word and fewer than the unchanged ones.
  *
- * @returns The parts of both words, or undefined if the words are to be
- * marked whole.
+ * @returns The parts of both words in order, or undefined if the words are
+ * to be marked whole.
  */
-function letterParts(
-    a: string,
-    b: string
-): [IDiffPart[], IDiffPart[]] | undefined {
+function letterParts(a: string, b: string): IInlinePart[] | undefined {
     const ca = [...a];
     const cb = [...b];
     if (ca.length * cb.length > MAX_LETTER_CELLS) {
         return undefined;
     }
-    const common = commonLines(ca, cb);
-    if (2 * common.length < Math.max(ca.length, cb.length)) {
+    const parts: IInlinePart[] = [];
+    walk(
+        ca,
+        cb,
+        (removed, added) => {
+            pushInline(parts, removed.join(""), "del");
+            pushInline(parts, added.join(""), "ins");
+        },
+        (c) => pushInline(parts, c, "same")
+    );
+    const runs = (kind: IInlinePart["kind"], other: IInlinePart["kind"]) =>
+        side(parts, other).filter((p) => p.kind === kind).length;
+    if (
+        2 * sameLength(parts) < Math.max(ca.length, cb.length) ||
+        runs("del", "ins") > MAX_MARKED_RUNS ||
+        runs("ins", "del") > MAX_MARKED_RUNS
+    ) {
         return undefined;
     }
-    const sideParts = (chars: string[], kept: Set<number>) => {
-        const parts: IDiffPart[] = [];
-        chars.forEach((c, i) => pushPart(parts, c, !kept.has(i)));
-        return parts;
-    };
-    const pa = sideParts(ca, new Set(common.map(([i]) => i)));
-    const pb = sideParts(cb, new Set(common.map(([, j]) => j)));
-    const runs = (parts: IDiffPart[]) => parts.filter((p) => p.changed).length;
-    if (runs(pa) > MAX_MARKED_RUNS || runs(pb) > MAX_MARKED_RUNS) {
-        return undefined;
-    }
-    return [pa, pb];
+    return parts;
+}
+
+function sameLength(parts: IInlinePart[]) {
+    return parts
+        .filter((p) => p.kind === "same")
+        .reduce((n, p) => n + [...p.text].length, 0);
+}
+
+/**
+ * Compares a changed text with the text it replaces by words. A word
+ * replaced by one word has only its changed characters marked, if they
+ * are one run.
+ *
+ * @param a The text before.
+ * @param b The text after.
+ * @returns The common, removed and added parts in order, the removed ones
+ * before the added ones that replace them.
+ */
+export function inlineParts(a: string, b: string): IInlinePart[] {
+    const parts: IInlinePart[] = [];
+    walk(
+        a.match(TOKEN) ?? [],
+        b.match(TOKEN) ?? [],
+        (removed, added) => {
+            const letters =
+                removed.length === 1 &&
+                added.length === 1 &&
+                WORD.test(removed[0]) &&
+                WORD.test(added[0])
+                    ? letterParts(removed[0], added[0])
+                    : undefined;
+            if (letters) {
+                letters.forEach((p) => pushInline(parts, p.text, p.kind));
+            } else {
+                pushInline(parts, removed.join(""), "del");
+                pushInline(parts, added.join(""), "ins");
+            }
+        },
+        (token) => pushInline(parts, token, "same")
+    );
+    return parts;
+}
+
+/**
+ * Returns whether two lines are alike enough to show one as a change of
+ * the other: more than half of the longer one is common.
+ */
+export function similarLines(a: string, b: string) {
+    const length = Math.max([...a].length, [...b].length);
+    return length > 0 && 2 * sameLength(inlineParts(a, b)) > length;
 }
 
 /**
  * Splits a changed text and the text it replaces into common parts and
- * parts that differ, by comparing words. A word replaced by one word has
- * only its changed characters marked, if they are one run.
+ * parts that differ, as inlineParts.
  *
  * @param a The text before.
  * @param b The text after.
  * @returns The parts of a and of b, adjacent parts of the same kind joined.
  */
 export function pairParts(a: string, b: string): [IDiffPart[], IDiffPart[]] {
-    const ta = a.match(TOKEN) ?? [];
-    const tb = b.match(TOKEN) ?? [];
-    const pa: IDiffPart[] = [];
-    const pb: IDiffPart[] = [];
-    let i = 0;
-    let j = 0;
-    for (const [ci, cj] of [...commonLines(ta, tb), [ta.length, tb.length]]) {
-        const removed = ta.slice(i, ci);
-        const added = tb.slice(j, cj);
-        const letters =
-            removed.length === 1 &&
-            added.length === 1 &&
-            WORD.test(removed[0]) &&
-            WORD.test(added[0])
-                ? letterParts(removed[0], added[0])
-                : undefined;
-        if (letters) {
-            letters[0].forEach((p) => pushPart(pa, p.text, p.changed));
-            letters[1].forEach((p) => pushPart(pb, p.text, p.changed));
-        } else {
-            removed.forEach((text) => pushPart(pa, text, true));
-            added.forEach((text) => pushPart(pb, text, true));
-        }
-        if (ci < ta.length) {
-            pushPart(pa, ta[ci], false);
-            pushPart(pb, tb[cj], false);
-        }
-        i = ci + 1;
-        j = cj + 1;
-    }
-    return [pa, pb];
+    const parts = inlineParts(a, b);
+    const toDiff = (kind: IInlinePart["kind"], other: IInlinePart["kind"]) =>
+        side(parts, other).map((p) => ({
+            text: p.text,
+            changed: p.kind === kind,
+        }));
+    return [toDiff("del", "ins"), toDiff("ins", "del")];
 }
 
 /** A common line, or the lines removed and added between common lines. */

@@ -45,6 +45,8 @@ export interface IConflictChoice {
     lines: IChoiceLine[];
     // Whether the panel shows the lines; undefined for its default.
     open?: boolean;
+    // Whether the user has picked something of the note.
+    picked?: boolean;
 }
 
 /** Lines or tokens between stable ones, or one stable line or token. */

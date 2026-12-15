@@ -305,7 +305,9 @@
                 <div id="documentEditorDiv">
                     <div class="doc-error" ng-if="$ctrl.errors" ng-bind-html="$ctrl.errors"></div>
                     <!-- The merge panel of the block editor; see parEditor.html. -->
+                    <!-- Closing hides the panel, so that its picks are kept. -->
                     <div ng-if="$ctrl.mergeReview"
+                         ng-show="!$ctrl.mergeReviewHidden"
                          class="halfsize manage-merge-review"
                          tim-draggable-fixed
                          anchor="fixed"
@@ -334,6 +336,10 @@
                             </div>
                         </div>
                     </div>
+                    <p ng-if="$ctrl.mergeReview && $ctrl.mergeReviewHidden">
+                        <button type="button" class="btn btn-default btn-xs"
+                                ng-click="$ctrl.showHiddenMergeReview()">{{ $ctrl.showMergeReviewLabel }}</button>
+                    </p>
                     <textarea on-save="$ctrl.saveDocument()" id="doctext" class="form-control" ng-model="$ctrl.fulltext" ng-change="$ctrl.fullTextChanged()" rows="50"></textarea>
                     <button id="documentEditorSaveButton" class="timButton"
                             ng-disabled="!$ctrl.hasTextChanged() || $ctrl.saving"
