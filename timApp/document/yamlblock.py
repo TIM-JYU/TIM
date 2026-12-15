@@ -2,7 +2,7 @@ import re
 from copy import deepcopy
 from enum import Enum
 from textwrap import shorten
-from typing import Generator
+from typing import Generator, TypeAlias
 
 import yaml
 from yaml import YAMLError, CSafeLoader, Event, AliasEvent, NodeEvent
@@ -40,7 +40,7 @@ class MergeStyle(Enum):
     ReplaceIfNotExist = "r?"
 
 
-YamlMergeInfo = dict[str, MergeStyle]
+YamlMergeInfo: TypeAlias = dict[str, MergeStyle]
 
 yaml_loader = CSafeLoader
 
@@ -525,6 +525,7 @@ default_append_keys = {"css", "themes", "ADDFOREVERY", "CADDFOREVERY"}
 def __merge_helper(
     a: dict, b: dict, depth: int = 0, merge_info: YamlMergeInfo | None = None
 ):
+    styles: YamlMergeInfo = merge_info or {}
     for key in b:
         if key in a:
             if isinstance(a[key], dict) and isinstance(b[key], dict):
@@ -539,8 +540,7 @@ def __merge_helper(
                     if key in default_append_keys
                     else MergeStyle.Replace
                 )
-                if merge_info is not None:
-                    m = merge_info.get(key, m)
+                m = styles.get(key, m)
                 if m == MergeStyle.Replace:
                     a[key] = b[key]
                 elif m == MergeStyle.Append:
