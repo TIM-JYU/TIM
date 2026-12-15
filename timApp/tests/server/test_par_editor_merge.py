@@ -699,3 +699,49 @@ class ParEditorMergeTest(TimRouteTest):
             expect_status=400,
             expect_contains="incomplete",
         )
+
+    def test_saved_conflict_keeps_its_source_in_an_editor_merge(self):
+        """A merge of editors does not change a conflict that a ZIP saved."""
+        self.login_test1()
+        d = self.create_doc(initial_par="body")
+        par_id = d.document.get_paragraphs()[0].get_id()
+        # A conflict that a ZIP import saved, in the first line.
+        notes = (
+            "<<<<<<< [conflict] C\nmine\n=======\ntheirs\n"
+            ">>>>>>> [conflict base=x] ZIP"
+        )
+        d.document.modify_paragraph(
+            par_id,
+            f"{notes}\n\nbody",
+            {"classes": ["tim-conflict", "tim-conflict-from-zip"]},
+        )
+        head = "#- {.tim-conflict .tim-conflict-from-zip}\n"
+        opened_a = self.open_block(d, par_id)
+        opened_b = self.open_block(d, par_id)
+        self.save_block(d, par_id, f"{head}{notes}\n\nbody by B", opened_b)
+        result = self.save_block(d, par_id, f"{head}{notes}\n\nbody by A", opened_a)
+        # The block keeps its saved conflict and its source, and the new
+        # conflict is a note of its own.
+        self.assertTrue(result["editor_text"].startswith(head + notes))
+        self.assertIn(".tim-merge-note .tim-conflict-new", result["editor_text"])
+
+    def test_source_class_stays_when_conflict_is_left_out_of_it(self):
+        """Deleting conflict- from the source class keeps it after a resolution."""
+        self.login_test1()
+        d = self.create_doc(initial_par="body")
+        par_id = d.document.get_paragraphs()[0].get_id()
+        d.document.modify_paragraph(
+            par_id,
+            "<<<<<<< [conflict] C\nmine\n=======\ntheirs\n>>>>>>> [conflict base=x] ZIP",
+            {"classes": ["tim-conflict", "tim-from-zip"]},
+        )
+        self.save_block(
+            d,
+            par_id,
+            "#- {.tim-conflict .tim-from-zip}\nmine",
+            self.open_block(d, par_id),
+        )
+        d.document.clear_mem_cache()
+        par = d.document.get_paragraphs()[0]
+        self.assertFalse(has_conflict_class(par.classes))
+        self.assertTrue(par.has_class("tim-from-zip"))

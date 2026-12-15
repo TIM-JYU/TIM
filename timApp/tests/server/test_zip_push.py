@@ -679,6 +679,10 @@ class ZipPushTest(TimRouteTest):
         self.assertIn(
             f"after ======= the version of `localhost/{local}`", texts[local][0]
         )
+        # The class names the other TIM, which is here the same host.
+        for path in (local, remote):
+            par = DocEntry.try_find_by_path(f"{path}/doc").document.get_paragraphs()[0]
+            self.assertTrue(par.has_class("tim-conflict-from-localhost"), path)
 
     def test_pull_does_not_recreate_document_deleted_here(self):
         self.login_test1()

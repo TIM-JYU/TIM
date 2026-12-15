@@ -929,10 +929,16 @@ def import_zip_result(
     """
     root = get_folder_or_abort(folder_id)
     verify_view_access(root)
+    # Another TIM names its folder as host/path; a ZIP of a person, such as
+    # from tim_sync or an upload, has no name.
     sides = (
-        MergeSides(folder_display_name(root.path), source_name)
+        MergeSides(
+            folder_display_name(root.path),
+            source_name,
+            source=source_name.split("/", 1)[0],
+        )
         if source_name
-        else MergeSides()
+        else MergeSides(source="zip")
     )
     try:
         entries, metadata = read_zip(stream)

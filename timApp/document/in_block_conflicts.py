@@ -17,6 +17,7 @@ from timApp.document.block_merge_warnings import (
 )
 from timApp.document.conflict_notes import (
     CONFLICT_CLASS,
+    NEW_CONFLICT_CLASS,
     END_MARKER,
     BASE_MARKER,
     SPLITTER,
@@ -50,9 +51,28 @@ def without_conflict_class(attrs: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def _with_class(attrs: dict[str, Any]) -> dict[str, Any]:
-    """Return attributes with the conflict class."""
-    return {**attrs, "classes": [*(attrs.get("classes") or []), CONFLICT_CLASS]}
+def _with_class(attrs: dict[str, Any], sides: MergeSides) -> dict[str, Any]:
+    """Return attributes with the conflict class and the source class.
+
+    The source class tells where the conflict came from. The classes of
+    other sources, from earlier conflicts, stay.
+
+    :param attrs: Attributes of a block.
+    :param sides: Names of the sides of the merge.
+    :return: The attributes with the classes.
+    """
+    source = sides.source_class()
+    # In the same order on every merge, so that marking a conflict again
+    # changes nothing.
+    classes = [
+        c
+        for c in attrs.get("classes") or []
+        if c not in (CONFLICT_CLASS, NEW_CONFLICT_CLASS, source)
+    ]
+    classes.append(CONFLICT_CLASS)
+    if source:
+        classes.append(source)
+    return {**attrs, "classes": classes}
 
 
 def _notes_text(
@@ -151,7 +171,7 @@ def apply_in_block_conflicts(
             text = tim_md
         block = {k: v for k, v in tim.items() if k != "t"}
         block["md"] = text
-        block["attrs"] = _with_class(attrs)
+        block["attrs"] = _with_class(attrs, sides)
         chosen[block_id] = block
         handled.add(block_id)
     return handled

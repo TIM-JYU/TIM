@@ -64,6 +64,10 @@ class MergeSides:
         first, as the version of the user, as Git shows its own side first.
         Merges into TIM from elsewhere show the version of TIM first, which
         stays in force until the conflict is resolved.
+    :param source: Where the incoming side came from, for the class of a
+        block with a conflict (see source_class): "zip" for a ZIP of a
+        person, such as from tim_sync, or the host of another TIM; None for
+        an editor of this TIM.
     """
 
     here: str | None = None
@@ -72,6 +76,22 @@ class MergeSides:
     there_text: str | None = None
     hidden_id: str | None = None
     there_first: bool = False
+    source: str | None = None
+
+    def source_class(self) -> str | None:
+        """Return the class that tells where a conflict came from, or None.
+
+        It is a conflict class, so a save drops it with the conflict when the
+        conflict is resolved. To keep it, a person deletes "conflict-" from
+        it, such as tim-from-zip, which is no conflict class.
+
+        :return: Such as tim-conflict-from-zip or
+            tim-conflict-from-tim-jyu-fi.
+        """
+        if not self.source:
+            return None
+        name = re.sub(r"[^a-z0-9-]+", "-", self.source.lower()).strip("-")
+        return f"tim-conflict-from-{name}" if name else None
 
     def here_name(self) -> str:
         """Return the Markdown name of the importing side."""

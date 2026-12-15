@@ -266,6 +266,8 @@ class ZipMergeTest(TimRouteTest):
         # The conflict is marked inside the block, which keeps its ID.
         self.assertEqual(p1.id, pars[0].id)
         self.assertTrue(pars[0].has_class(CONFLICT_CLASS))
+        # A ZIP of a person, such as from tim_sync, is named zip.
+        self.assertTrue(pars[0].has_class("tim-conflict-from-zip"))
         md = pars[0].get_markdown()
         self.assertEqual("one TIM", strip_conflict_notes(md))
         self.assertIn("\none ZIP\n", md)
@@ -295,6 +297,8 @@ class ZipMergeTest(TimRouteTest):
         pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
         self.assertEqual("one resolved", pars[0].get_markdown())
         self.assertFalse(pars[0].has_class(CONFLICT_CLASS))
+        # Where the conflict came from goes with it.
+        self.assertFalse(pars[0].has_class("tim-conflict-from-zip"))
 
     def test_broken_conflict_lines_skip_the_document(self):
         self.login_test1()

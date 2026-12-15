@@ -66,6 +66,7 @@ from timApp.document.version import Version
 from timApp.document.version_blocks import get_version_blocks
 from timApp.document.block_merge import same_contents
 from timApp.document.conflict_notes import (
+    CONFLICT_CLASS,
     NEW_CONFLICT_CLASS,
     has_conflict_class,
     has_conflict_notes,
@@ -73,7 +74,6 @@ from timApp.document.conflict_notes import (
 from timApp.document.in_block_conflicts import (
     broken_notes_error,
     drop_resolved_conflict_classes,
-    without_conflict_class,
 )
 from timApp.document.block_merge_warnings import CONFLICT_ATTR, MergeSides
 from timApp.document.document import Document, MISSING_AREA_END_PAR_ID
@@ -266,8 +266,17 @@ def mark_new_conflicts(text: str, doc: Document) -> str:
         old = saved.get(str(block.get("id")))
         if old is not None and same_contents([block], [old]):
             continue
-        attrs = without_conflict_class(block.get("attrs") or {})
-        attrs["classes"] = [*(attrs.get("classes") or []), NEW_CONFLICT_CLASS]
+        # The other conflict classes, such as the source of the conflict,
+        # stay.
+        attrs = dict(block.get("attrs") or {})
+        attrs["classes"] = [
+            *(
+                c
+                for c in attrs.get("classes") or []
+                if c not in (CONFLICT_CLASS, NEW_CONFLICT_CLASS)
+            ),
+            NEW_CONFLICT_CLASS,
+        ]
         block["attrs"] = attrs
         changed = True
     return DocumentWriter(blocks).get_text() if changed else text
