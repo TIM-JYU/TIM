@@ -12020,7 +12020,7 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
       </trans-unit>
       <trans-unit id="7927609896647118881" datatype="html">
         <source>Pack python script</source>
-        <target state="new">Pakkaa Python skripti</target>
+        <target state="translated">Pakkaa Python-skripti</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
           <context context-type="linenumber">97,98</context>
