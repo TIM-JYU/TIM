@@ -35,12 +35,18 @@ export interface IMergeTexts {
 }
 
 /**
+ * A block line, #- or the opening line of a code block, with its
+ * attributes.
+ */
+const BLOCK_LINE = /^((?:#|`{3,}|~{3,}).*?)\s*\{([^{}]*)\}\s*$/;
+
+/**
  * Leaves out the block IDs and the conflict classes (tim-conflict and its
  * kinds, such as tim-conflict-new) of a block line, which the server adds
  * and which say nothing about the content.
  */
 export function withoutBlockIds(line: string): string {
-    const m = /^(#.*?)\s*\{([^{}]*)\}\s*$/.exec(line);
+    const m = BLOCK_LINE.exec(line);
     if (!m) {
         return line;
     }
@@ -58,12 +64,29 @@ function textLines(text: string) {
     return lines[0] === "#-" ? lines.slice(1) : lines;
 }
 
+/**
+ * Returns a block line with its attributes in a fixed order, for comparing.
+ * TIM keeps the attributes of a block, not their order, so the same block
+ * may be written with them in another order.
+ */
+export function attrOrderKey(line: string): string {
+    const m = BLOCK_LINE.exec(line);
+    if (!m) {
+        return line;
+    }
+    // An attribute is a name with a quoted value, which may have escaped
+    // quotes and spaces, or a word such as #name or .class.
+    const attrs = m[2].match(/[^\s=]+="(?:[^"\\]|\\.)*"|\S+/g) ?? [];
+    return `${m[1]} {${[...attrs].sort().join(" ")}}`;
+}
+
 /** For each line of a, the index of the same line in b, if b has it. */
 function matches(a: string[], b: string[]): Array<number | undefined> {
     const result = new Array<number | undefined>(a.length).fill(undefined);
     let i = 0;
     let j = 0;
-    for (const change of lineChanges(a, b)) {
+    const keys = (lines: string[]) => lines.map(attrOrderKey);
+    for (const change of lineChanges(keys(a), keys(b))) {
         if ("same" in change) {
             result[i++] = j++;
         } else {
