@@ -1,0 +1,129 @@
+"""Tests for the images and other files of a ZIP import."""
+
+import zipfile
+from io import BytesIO
+
+from timApp.document.docentry import DocEntry
+from timApp.item.block import BlockType
+from timApp.item.zip_attachments import attachment_documents, Attachment
+from timApp.tests.server.timroutetest import TimRouteTest
+from timApp.upload.uploadedfile import UploadedFile
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
+
+
+def make_zip(files: dict[str, bytes | str]) -> BytesIO:
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, data in files.items():
+            zf.writestr(name, data)
+    buf.seek(0)
+    return buf
+
+
+def uploads(path: str) -> list[UploadedFile]:
+    doc = DocEntry.find_by_path(path)
+    assert doc is not None
+    return UploadedFile.find_all_children(doc.block)
+
+
+class AttachmentTargetsTest(TimRouteTest):
+    def test_targets(self):
+        docs = {
+            "a": "![x](/images/%%docpath%%/x.png)",
+            "b": "file: /files/%%docpath%%/x.png",
+            "sub/c": "![x](/images/%%docpath%%/x.png)",
+        }
+        targets = attachment_documents(
+            [
+                Attachment("x.png", b""),
+                Attachment("y.pdf", b""),
+                Attachment("sub/x.png", b""),
+                Attachment("sub/z.png", b""),
+            ],
+            docs,
+        )
+        self.assertEqual(
+            {
+                "x.png": ["a", "b"],
+                "y.pdf": ["files"],
+                "sub/x.png": ["sub/c"],
+                "sub/z.png": ["sub/files"],
+            },
+            targets,
+        )
+
+
+class ZipAttachmentTest(TimRouteTest):
+    def test_files_go_to_the_documents_that_refer_to_them(self):
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-attach")
+        root = self.create_folder(root_path)
+        archive = {
+            "a": "![kuva](/images/%%docpath%%/kuva.png)\n",
+            "b": "Kuva: /images/%%docpath%%/kuva.png\n\n[pdf](/files/%%docpath%%/ohje.pdf)\n",
+            "kuva.png": PNG,
+            "ohje.pdf": b"%PDF-1.4",
+            "muu.png": PNG + b"1",
+            "sub/c": "![k](/images/%%docpath%%/k.png)\n",
+            "sub/k.png": PNG + b"2",
+        }
+        result = self.post(
+            f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")}
+        )
+        self.assertEqual([], result["skipped"])
+        self.assertEqual(
+            sorted(
+                [
+                    {"path": "kuva.png", "document": "a"},
+                    {"path": "kuva.png", "document": "b"},
+                    {"path": "ohje.pdf", "document": "b"},
+                    {"path": "muu.png", "document": "files"},
+                    {"path": "sub/k.png", "document": "sub/c"},
+                ],
+                key=str,
+            ),
+            sorted(result["attached_files"], key=str),
+        )
+        a = uploads(f"{root_path}/a")
+        b = uploads(f"{root_path}/b")
+        self.assertEqual(["kuva.png"], [f.filename for f in a])
+        self.assertEqual(BlockType.Image, a[0].block_type)
+        # One content is uploaded once and shared.
+        self.assertIn(a[0].id, [f.id for f in b])
+        pdf = [f for f in b if f.filename == "ohje.pdf"][0]
+        self.assertEqual(BlockType.File, pdf.block_type)
+        self.assertEqual(
+            ["muu.png"], [f.filename for f in uploads(f"{root_path}/files")]
+        )
+        self.assertEqual(PNG, self.get(f"/files/{root_path}/a/kuva.png"))
+
+        # The same files again are not uploaded again.
+        result = self.post(
+            f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")}
+        )
+        self.assertEqual([], result["attached_files"])
+        self.assertEqual(5, len(result["unchanged_files"]))
+        self.assertEqual(1, len(uploads(f"{root_path}/a")))
+
+        # A changed file is a new upload of the same name, which the
+        # reference without an id gives.
+        archive["kuva.png"] = PNG + b"new"
+        result = self.post(
+            f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")}
+        )
+        self.assertEqual(2, len(result["attached_files"]))
+        self.assertEqual(PNG + b"new", self.get(f"/files/{root_path}/b/kuva.png"))
+
+    def test_force_import_keeps_the_files_document(self):
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-attach-force")
+        root = self.create_folder(root_path)
+        archive = {"a": "teksti\n", "muu.png": PNG}
+        for _ in range(2):
+            result = self.post(
+                f"/unzip/{root['id']}",
+                data={"file": (make_zip(archive), "t.zip"), "force": "true"},
+            )
+            self.assertEqual([], result["deleted"])
+        self.assertIsNotNone(DocEntry.find_by_path(f"{root_path}/files"))

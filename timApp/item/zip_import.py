@@ -40,6 +40,7 @@ from timApp.folder.createopts import FolderCreationOptions
 from timApp.folder.folder import Folder
 from timApp.item.block import BlockType
 from timApp.item.item import Item
+from timApp.item.zip_attachments import Attachment, attach_files, is_attachment_path
 from timApp.item.validation import has_special_chars, validate_item
 from timApp.timdb.exceptions import TimDbException
 from timApp.timdb.sqa import db
@@ -88,6 +89,8 @@ class ZipEntry:
     directory: bool
     modified: datetime | None
     content: str | None = None
+    # Raw bytes of an attachment; then content is None.
+    data: bytes | None = None
 
 
 def parse_zip_right(right: dict[str, Any]) -> dict[str, Any]:
@@ -395,6 +398,8 @@ def read_zip(file: IO[bytes]) -> tuple[list[ZipEntry], dict[str, dict[str, Any]]
         paths: set[str] = set()
         entries: list[ZipEntry] = []
         metadata: dict[str, dict[str, Any]] = {}
+        # The metadata tells which files with a dot in the name are documents.
+        infos.sort(key=lambda i: i.filename != ZIP_METADATA_NAME)
         for info in infos:
             name = info.filename
             if info.flag_bits & 1:
@@ -468,6 +473,11 @@ def read_zip(file: IO[bytes]) -> tuple[list[ZipEntry], dict[str, dict[str, Any]]
                 raise RouteException(f"Duplicate ZIP path: {path}")
             paths.add(path)
             content = None
+            if not info.is_dir() and is_attachment_path(path, metadata):
+                entries.append(
+                    ZipEntry(path, False, zip_modified(info), data=archive.read(info))
+                )
+                continue
             if not info.is_dir():
                 try:
                     content = archive.read(info).decode("utf-8-sig")
@@ -951,9 +961,12 @@ def import_zip_result(
         raise AccessDenied("A personal group is required to import documents.")
     dirs: dict[str, ZipEntry | None] = {}
     docs: list[ZipEntry] = []
+    attachments: list[Attachment] = []
     for entry in entries:
         if entry.directory:
             dirs[entry.path] = entry
+        elif entry.data is not None:
+            attachments.append(Attachment(entry.path, entry.data))
         else:
             docs.append(entry)
         parent_path = PurePosixPath(entry.path).parent
@@ -1209,9 +1222,19 @@ def import_zip_result(
             p.get("attrs", {}).get(MISSING_PAR_ATTR) for p in merged_parser.get_blocks()
         ):
             marked.append(path)
+    files = attach_files(
+        root.path,
+        attachments,
+        {e.path: e.content or "" for e in docs},
+        set(imported),
+        user,
+        owner,
+    )
+    db.session.commit()
+    skipped.extend(files["skipped"])
     deleted: list[str] = []
     if force or base_time is not None:
-        keep = set(dirs) | {entry.path for entry in docs}
+        keep = set(dirs) | {entry.path for entry in docs} | files["documents"]
         deleted = _delete_items_missing_from_zip(
             root, keep, user, skipped, None if force else base_time
         )
@@ -1235,6 +1258,8 @@ def import_zip_result(
         "updated_documents": updated_documents,
         "unchanged_documents": unchanged_documents,
         "created_folders": created_folders,
+        "attached_files": files["attached"],
+        "unchanged_files": files["unchanged"],
         "deleted": deleted,
         "not_recreated": not_recreated,
         "skipped": skipped,
