@@ -525,7 +525,8 @@ def _back_up(root: Path, name: str, data: bytes) -> None:
 def remove_local_only_files(root: Path, keep: set[str]) -> list[str]:
     """Move synchronized local files that are not in keep under LOCAL_BACKUP_DIR.
 
-    Only files that a push would send are considered. Folders left empty
+    Only files that a push would send are considered, and not attachments,
+    whose names have an extension. Folders left empty
     and not in keep are removed.
 
     :param root: Root directory of the local TIM folder.
@@ -544,6 +545,10 @@ def remove_local_only_files(root: Path, keep: set[str]) -> list[str]:
         for name in sorted(files):
             rel = rel_dir / name
             if should_ignore(rel) or rel.as_posix() in keep:
+                continue
+            # A name with an extension is an image or other attachment,
+            # which a pull does not bring yet: keep it.
+            if "." in name:
                 continue
             path = cur_path / name
             _back_up(root, rel.as_posix(), path.read_bytes())

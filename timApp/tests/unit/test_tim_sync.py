@@ -373,6 +373,7 @@ class TimSyncForcePullTest(unittest.TestCase):
             (root / ".git").mkdir()
             (root / ".git" / "config").write_text("git", encoding="utf-8")
             (root / "tim_sync.py").write_text("script", encoding="utf-8")
+            (root / "kuva.png").write_bytes(b"png")
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w") as zf:
                 zf.writestr(".tim-metadata.json", '{"version": 1, "items": []}')
@@ -393,6 +394,7 @@ class TimSyncForcePullTest(unittest.TestCase):
             self.assertEqual(["changed", "sub/new"], updated)
             self.assertEqual(["changed"], backed_up)
             self.assertEqual(["gone/inner", "local-only"], removed)
+            self.assertTrue((root / "kuva.png").exists())
             self.assertEqual("tim", (root / "changed").read_text(encoding="utf-8"))
             local = root / tim_sync.LOCAL_BACKUP_DIR
             self.assertEqual("local", (local / "changed").read_text(encoding="utf-8"))
