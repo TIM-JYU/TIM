@@ -24,7 +24,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 3
+SCRIPT_VERSION = 5
 METADATA_FILE = ".tim-metadata.json"
 SCRIPT_FILE = Path(__file__).name
 IGNORED_TOP_NAMES = {
@@ -788,6 +788,13 @@ def print_push_result(raw: bytes, config: dict[str, str] | None = None) -> None:
             text = _summary_text(counts)
             if text:
                 print(f"  {path}: {text}")
+    attached = _result_list(data, "attached_files")
+    unchanged_files = _result_list(data, "unchanged_files")
+    if attached or unchanged_files:
+        print(f"Files: {len(attached)} attached, {len(unchanged_files)} unchanged.")
+        for item in attached:
+            if isinstance(item, dict):
+                print(f"  {item.get('path')} -> {item.get('document')}")
     deleted = _result_list(data, "deleted")
     if deleted:
         print("Moved to the TIM trash (not in the local folder):")
@@ -948,7 +955,12 @@ def do_pull(
         raise SystemExit(
             f"Pull failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
         )
+    # TIM kept these, so the local folder shows them again.
+    missing = {path for path in protected or set() if not (root / path).exists()}
+    protected = (protected or set()) - missing
     updated, backed_up = extract_pull_zip(root, body, protected, backup, force)
+    restored = sorted(path for path in missing if (root / path).exists())
+    updated = [path for path in updated if path not in missing]
     removed: list[str] = []
     with zipfile.ZipFile(io.BytesIO(body), "r") as zf:
         keep = {name.rstrip("/") for name in zf.namelist()}
@@ -962,6 +974,10 @@ def do_pull(
     )
     for path in updated:
         print(f"  {path}")
+    if restored:
+        print("Restored from TIM (deleted locally, but kept in TIM):")
+        for path in restored:
+            print(f"  {path}")
     if protected:
         print(
             "Kept local files that the push skipped; "

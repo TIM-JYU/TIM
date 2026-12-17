@@ -245,6 +245,18 @@ class TimSyncTest(unittest.TestCase):
         self.assertIn("Rights: a: Group not found: g", output)
         self.assertNotIn("TODO", output)
 
+    def test_print_push_result_files(self):
+        output = self._push_output(
+            {
+                "attached_files": [{"path": "sub/kuva.png", "document": "sub/doc"}],
+                "unchanged_files": [{"path": "a.pdf", "document": "files"}],
+            }
+        )
+        self.assertIn("Files: 1 attached, 1 unchanged.\n", output)
+        self.assertIn("  sub/kuva.png -> sub/doc\n", output)
+        self.assertNotIn("a.pdf", output)
+        self.assertNotIn("Files:", self._push_output({"updated_documents": ["a"]}))
+
     def test_print_push_result_marked_documents_and_pull_hint(self):
         output = self._push_output(
             {"updated_documents": ["sub/doc"], "marked": ["sub/doc"]},
@@ -352,6 +364,33 @@ class TimSyncTest(unittest.TestCase):
             self.assertEqual("gone", backup.read_text(encoding="utf-8"))
             self.assertTrue((root / "back").exists())
             self.assertTrue((root / "other").exists())
+
+    def test_pull_restores_skipped_documents_deleted_locally(self):
+        """A skipped document missing locally comes back; others are kept."""
+        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "kept").write_text("local", encoding="utf-8")
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr(".tim-metadata.json", '{"version": 1, "items": []}')
+                zf.writestr("kept", "tim")
+                zf.writestr("files", "tim files")
+            with mock.patch.object(
+                tim_sync, "post_multipart", return_value=(200, buf.getvalue())
+            ), contextlib.redirect_stdout(io.StringIO()) as out:
+                tim_sync.do_pull(root, config, "k", "p", protected={"kept", "files"})
+            self.assertEqual("tim files", (root / "files").read_text(encoding="utf-8"))
+            self.assertEqual("local", (root / "kept").read_text(encoding="utf-8"))
+            remote = root / tim_sync.REMOTE_COPY_DIR
+            self.assertEqual("tim", (remote / "kept").read_text(encoding="utf-8"))
+            self.assertFalse((remote / "files").exists())
+        output = out.getvalue()
+        self.assertIn("Pull completed: 0 files updated.", output)
+        self.assertIn(
+            "Restored from TIM (deleted locally, but kept in TIM):\n  files\n", output
+        )
+        self.assertIn("their TIM versions are in .tim-remote/:\n  kept\n", output)
 
     def test_print_push_result_lists_deleted(self):
         output = self._push_output({"deleted": ["sub/", "old"]})
