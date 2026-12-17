@@ -294,7 +294,7 @@ class QuestionTest(BrowserTest):
         if answer_limit > 0:
             question_answer_limit = find_by_attr_name(dialog, "answerLimit")
             question_answer_limit.click()
-            question_answer_limit.send_keys(answer_limit)
+            question_answer_limit.send_keys(str(answer_limit))
 
         if answer_type_choice:
             answertypeselect = Select(find_by_attr_name(dialog, "answerType"))
@@ -367,7 +367,7 @@ class QuestionTest(BrowserTest):
             textareas = qst.find_elements(By.CSS_SELECTOR, "textarea")
             textareas[0].click()
             for answer, area in zip(answer_choices, textareas):
-                area.send_keys(answer)
+                area.send_keys(str(answer))
         else:
             labels = qst.find_elements(By.CSS_SELECTOR, "label")
             for i in answer_choices:

@@ -400,9 +400,9 @@ class Document:
             export_ids=export_ids,
         ).get_text()
 
-    def export_raw_data(self):
+    def export_raw_data(self, export_settings: bool = True):
         """Exports the raw JSON data of paragraphs. Useful for debugging."""
-        return [par.dict() for par in self]
+        return [par.dict() for par in self if export_settings or not par.is_setting()]
 
     def export_section(
         self, par_id_start: str | None, par_id_end: str | None, export_hashes=False
