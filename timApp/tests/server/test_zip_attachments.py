@@ -65,7 +65,7 @@ class AttachmentTargetsTest(TimRouteTest):
             "data.csv": (b"a;b", True),
             "noext": (b"text", False),
             "1901_aaltoalvari": (PNG, True),
-            "aaltoalvari": (PNG, False),
+            "aaltoalvari": (PNG, True),
         }
         for name, (data, expected) in cases.items():
             with self.subTest(name=name):

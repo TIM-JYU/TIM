@@ -163,9 +163,9 @@ def is_attachment(
 
     Many documents have a dot in the name, such as lib.js for a plugin or
     luento.tex, so the content decides more than the extension. In order:
-    the metadata; a name without a dot is a document, unless it is binary
-    and named as an export names a file referred to by id; binary content
-    is an attachment; text with TIM blocks, such as a settings block, is a
+    the metadata; binary content is an attachment, also with a name
+    without a dot, because an upload may have such a name; text with a name
+    without a dot is a document; text with TIM blocks, such as a settings block, is a
     document; an image extension is an attachment; text that another file
     refers to as /files/.../name or /images/.../name is an attachment;
     other text is a document.
@@ -179,14 +179,12 @@ def is_attachment(
     meta_type = metadata.get(path, {}).get("type")
     if meta_type is not None:
         return meta_type != "document"
-    name = path.rsplit("/", 1)[-1]
     text = decoded(data)
-    if "." not in name:
-        # An export names a file referred to by id <id>_<name>, also when
-        # the name has no extension; other such files are documents.
-        return text is None and ID_FILE_NAME.fullmatch(name) is not None
     if text is None:
         return True
+    name = path.rsplit("/", 1)[-1]
+    if "." not in name:
+        return False
     if TIM_BLOCK.search(text):
         return False
     if name.rsplit(".", 1)[-1].lower() in IMAGE_EXTENSIONS:

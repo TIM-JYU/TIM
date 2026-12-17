@@ -393,6 +393,12 @@ class FolderCopyTest(TimRouteTest):
         invalid = BytesIO()
         with zipfile.ZipFile(invalid, "w") as zf:
             zf.writestr("safe", "valid")
+            # A document that is not UTF-8; without the metadata the file
+            # would be an attachment.
+            zf.writestr(
+                ".tim-metadata.json",
+                '{"version": 1, "items": [{"path": "bad", "type": "document"}]}',
+            )
             zf.writestr("bad", b"\xff")
         self.post(
             f"/unzip/{dest_id}",

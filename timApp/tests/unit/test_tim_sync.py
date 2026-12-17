@@ -350,8 +350,11 @@ class TimSyncTest(unittest.TestCase):
             (root / "kuva.png").write_bytes(b"png")
             (root / "uusi.png").write_bytes(b"new")
             (root / "1901_kuva").write_bytes(b"old")
+            (root / "aaltoalvari").write_bytes(b"\x89PNG\0")
             files = tim_sync.local_files(root)
-            self.assertEqual({"kuva.png", "uusi.png", "1901_kuva"}, set(files))
+            self.assertEqual(
+                {"kuva.png", "uusi.png", "1901_kuva", "aaltoalvari"}, set(files)
+            )
             responses = [
                 (200, json.dumps({"known": ["kuva.png", "1901_kuva", "x"]}).encode()),
                 (200, b"{}"),

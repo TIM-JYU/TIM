@@ -25,7 +25,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 7
+SCRIPT_VERSION = 8
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
 FILES_MANIFEST_NAME = ".tim-files.json"
@@ -364,11 +364,24 @@ def should_ignore(rel_path: Path) -> bool:
     return False
 
 
+def is_binary(path: Path) -> bool:
+    """Tell whether a file is not UTF-8 text, so it cannot be a document.
+
+    :param path: The file.
+    :return: True if the content is not UTF-8 or has a zero byte.
+    """
+    try:
+        text = path.read_bytes().decode("utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        return True
+    return "\0" in text
+
+
 def local_files(root: Path) -> dict[str, str]:
     """Find the local files that may be attachments, with their SHA-1.
 
     They are the files that the metadata does not list as documents and
-    whose name has a dot or is <id>_<name>. TIM decides which of them are
+    whose name has a dot or is <id>_<name>, or that are binary. TIM decides which of them are
     attachments; a document among them is always sent.
 
     :param root: Root directory of the local TIM folder.
@@ -392,7 +405,11 @@ def local_files(root: Path) -> dict[str, str]:
                 or rel == METADATA_FILE
             ):
                 continue
-            if "." in name or ID_FILE_NAME.fullmatch(name):
+            if (
+                "." in name
+                or ID_FILE_NAME.fullmatch(name)
+                or is_binary(cur_path / name)
+            ):
                 digest = hashlib.sha1()
                 with open(cur_path / name, "rb") as f:
                     for chunk in iter(lambda: f.read(1 << 20), b""):
