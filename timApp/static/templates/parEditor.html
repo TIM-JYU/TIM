@@ -38,8 +38,12 @@
                         Ask filename</label>
                     <label class="font-weight-normal margin-5-right"
                     title="Use folder/document in URL; keep resource ID for this version, or remove it when sharing to link to latest version.">
-                        <input type="checkbox" ng-model="$ctrl.useDocumentName"/>
+                        <input type="checkbox" ng-model="$ctrl.useDocumentName" ng-change="$ctrl.useDocumentNameChanged()"/>
                         Use document name</label>
+                    <label class="font-weight-normal margin-5-right"
+                    title="Refer to the file as /images/%%docpath%%/name, which survives moving and copying the document and is the form of ZIP sync. The name is made unique in the document.">
+                        <input type="checkbox" ng-model="$ctrl.useDocpath" ng-change="$ctrl.useDocpathChanged()"/>
+                        Use %%docpath%%</label>
                 </div>
                 <div class="select-file">
                     <input type="file" ngf-select="$ctrl.onFilesSelect($files, $invalidFiles)" ngf-multiple="true">

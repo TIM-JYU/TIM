@@ -448,6 +448,7 @@ export class PareditorController extends DialogController<
         autocomplete: TimStorage<boolean>;
         askFilename: TimStorage<boolean>;
         useDocumentName: TimStorage<boolean>;
+        useDocpath: TimStorage<boolean>;
         proeditor: TimStorage<boolean>;
         spellcheck: TimStorage<boolean>;
         editortab: TimStorage<string>;
@@ -460,6 +461,7 @@ export class PareditorController extends DialogController<
     private autocomplete!: boolean; // $onInit
     private askFilename!: boolean;
     private useDocumentName!: boolean;
+    private useDocpath!: boolean;
     private citeText!: string; // $onInit
     private docSettings?: IDocSettings;
     private memoMinutesSettings?: IMeetingMemoSettings;
@@ -1436,6 +1438,7 @@ ${backTicks}
                 "useDocumentName" + saveTag,
                 t.boolean
             ),
+            useDocpath: new TimStorage("useDocpath" + saveTag, t.boolean),
             editortab: new TimStorage("editortab" + saveTag, t.string),
             noteAccess: new TimStorage("noteAccess", t.string), // No saveTag here.
             oldMode: new TimStorage("oldMode" + saveTag, t.string),
@@ -1461,6 +1464,10 @@ ${backTicks}
         this.autocomplete = this.storage.autocomplete.get() ?? false;
         this.askFilename = this.storage.askFilename.get() ?? false;
         this.useDocumentName = this.storage.useDocumentName.get() ?? false;
+        this.useDocpath = this.storage.useDocpath.get() ?? false;
+        if (this.useDocpath) {
+            this.useDocumentName = false;
+        }
         this.proeditor =
             this.storage.proeditor.get() ??
             (saveTag === "par" || saveTag === TIM_TABLE_CELL);
@@ -2750,6 +2757,22 @@ ${backTicks}
         }
     }
 
+    /**
+     * The reference of an upload is by id, by document name and id, or by
+     * %%docpath%%, so at most one of the two check boxes is on.
+     */
+    useDocumentNameChanged() {
+        if (this.useDocumentName) {
+            this.useDocpath = false;
+        }
+    }
+
+    useDocpathChanged() {
+        if (this.useDocpath) {
+            this.useDocumentName = false;
+        }
+    }
+
     async onFileSelect(file: File) {
         const editor = this.editor!;
         await this.focusEditor();
@@ -2830,6 +2853,9 @@ ${backTicks}
                     attachmentParams: JSON.stringify(attachmentParams),
                     doc_id: this.getExtraData().docId.toString(),
                     file,
+                    // A reference without an id gives the newest file of
+                    // the name, so the name must be new in the document.
+                    unique_name: this.useDocpath ? "true" : "false",
                 },
                 method: "POST",
                 url: "/upload/",
@@ -2915,7 +2941,10 @@ ${backTicks}
                             savename.split("/").pop();
                     }
                     let mdUrl = this.uploadedFile;
-                    if (this.useDocumentName) {
+                    if (this.useDocpath) {
+                        const name = savename.split("/").pop() ?? savename;
+                        mdUrl = `${savedir}%%docpath%%/${name}`;
+                    } else if (this.useDocumentName) {
                         mdUrl = this.fileURL;
                     }
                     ed.insertTemplate(`${start}${mdUrl}${end}`);
@@ -3279,6 +3308,7 @@ ${backTicks}
         this.storage.autocomplete.set(this.autocomplete);
         this.storage.askFilename.set(this.askFilename);
         this.storage.useDocumentName.set(this.useDocumentName);
+        this.storage.useDocpath.set(this.useDocpath);
         const ace = this.isAce();
         this.storage.oldMode.set(ace ? "ace" : "text");
         this.storage.wrap.set("" + this.wrapValue());
