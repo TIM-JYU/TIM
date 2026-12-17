@@ -12,7 +12,7 @@ from timApp.auth.accesshelper import (
 )
 from timApp.auth.sessioninfo import get_current_user_object
 from timApp.document.docparagraph import DocParagraph
-from timApp.document.document import Document
+from timApp.document.document import Document, par_list_to_text
 from timApp.document.documentversion import DocumentVersion
 from timApp.timdb.exceptions import TimDbException
 from timApp.util.flask.requesthelper import NotExist
@@ -26,14 +26,24 @@ doc_bp = TypedBlueprint("document", __name__, url_prefix="")
 def download_document(doc_id: int, format: str = "md", with_tl: bool = False):
     d = get_doc_or_abort(doc_id)
     verify_copy_access(d)
-    return return_doc_content(d.document, format, with_tl)
+    # Settings may contain secrets (e.g. manageKey), so copy access is not enough for them.
+    export_settings = bool(verify_edit_access(d, require=False))
+    return return_doc_content(d.document, format, with_tl, export_settings)
 
 
-def return_doc_content(d: Document, format: str = "md", with_tl: bool = False):
+def return_doc_content(
+    d: Document,
+    format: str = "md",
+    with_tl: bool = False,
+    export_settings: bool = True,
+):
     if format == "json":
-        return json_response(d.export_raw_data())
+        return json_response(d.export_raw_data(export_settings=export_settings))
     else:
-        return Response(d.export_markdown(with_tl=with_tl), mimetype="text/plain")
+        return Response(
+            d.export_markdown(with_tl=with_tl, export_settings=export_settings),
+            mimetype="text/plain",
+        )
 
 
 @doc_bp.get("/download/<int:doc_id>/<int:major>/<int:minor>")
@@ -95,19 +105,24 @@ def get_block_2(args: GetBlockModel):
     d = get_doc_or_abort(args.doc_id)
     area_start = args.area_start
     area_end = args.area_end
+
+    from timApp.document.editing.routes import verify_par_edit_access
+
     if area_start and area_end:
         verify_copy_access(d)
         try:
-            section = d.document.export_section(area_start, area_end)
+            pars = d.document.get_section(area_start, area_end)
         except TimDbException as e:
             raise NotExist("Area not found. It may have been deleted.")
-        return json_response({"text": section})
+        u = get_current_user_object()
+        for p in pars:
+            if not can_see_par_source(u, p):
+                verify_par_edit_access(p)
+        return json_response({"text": par_list_to_text(pars)})
     else:
         try:
             p = d.document.get_paragraph(args.par_id)
             if not can_see_par_source(get_current_user_object(), p):
-                from timApp.document.editing.routes import verify_par_edit_access
-
                 verify_par_edit_access(p)
             if args.par_hash:
                 par = DocParagraph.get(
