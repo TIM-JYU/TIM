@@ -3,9 +3,9 @@
 A file in a ZIP is an attachment when its name has an extension. A
 document of the same folder refers to it as ``/images/%%docpath%%/name``
 or ``/files/%%docpath%%/name``; the file is attached to each such
-document. A file no document of its folder refers to so is attached to
-the folder's ``files`` document, where other documents can refer to it,
-for example through a macro. The files document gets a list item that
+document. A file is attached to the folder's ``files`` document when a document
+of the folder refers to it as ``/images/%%docdir%%/files/name`` (or with
+``/files/``), or when no document of the folder refers to it at all. The files document gets a list item that
 shows or links each of its files.
 
 An attachment whose newest upload of the same name in the document has
@@ -51,6 +51,9 @@ IMAGE_EXTENSIONS = {
 }
 
 DOCPATH_REFERENCE = re.compile(r"/(?:images|files)/%%docpath%%/([\w.-]+)")
+FILES_DOCUMENT_REFERENCE = re.compile(
+    rf"/(?:images|files)/%%docdir%%/{FILES_DOCUMENT_NAME}/([\w.-]+)"
+)
 
 
 @dataclass
@@ -118,19 +121,29 @@ def attachment_documents(
     :return: Paths of the target documents by attachment path.
     """
     names = {path: referred_names(content) for path, content in documents.items()}
+    files_names = {
+        path: set(FILES_DOCUMENT_REFERENCE.findall(content))
+        for path, content in documents.items()
+    }
     result: dict[str, list[str]] = {}
     for attachment in attachments:
-        targets = [
+        same_folder = [
             path
             for path in sorted(documents)
             if str(PurePosixPath(path).parent).lstrip(".") == attachment.folder
-            and attachment.name in names[path]
         ]
-        result[attachment.path] = targets or [
+        targets = [path for path in same_folder if attachment.name in names[path]]
+        files_document = (
             join_location(attachment.folder, FILES_DOCUMENT_NAME)
             if attachment.folder
             else FILES_DOCUMENT_NAME
-        ]
+        )
+        if not targets or any(
+            attachment.name in files_names[path] for path in same_folder
+        ):
+            if files_document not in targets:
+                targets.append(files_document)
+        result[attachment.path] = targets
     return result
 
 

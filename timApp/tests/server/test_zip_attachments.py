@@ -33,6 +33,7 @@ class AttachmentTargetsTest(TimRouteTest):
             "a": "![x](/images/%%docpath%%/x.png)",
             "b": "file: /files/%%docpath%%/x.png",
             "sub/c": "![x](/images/%%docpath%%/x.png)",
+            "d": "![l](/images/%%docdir%%/files/logo.png) /files/%%docdir%%/files/x.png",
         }
         targets = attachment_documents(
             [
@@ -40,12 +41,14 @@ class AttachmentTargetsTest(TimRouteTest):
                 Attachment("y.pdf", b""),
                 Attachment("sub/x.png", b""),
                 Attachment("sub/z.png", b""),
+                Attachment("logo.png", b""),
             ],
             docs,
         )
         self.assertEqual(
             {
-                "x.png": ["a", "b"],
+                "x.png": ["a", "b", "files"],
+                "logo.png": ["files"],
                 "y.pdf": ["files"],
                 "sub/x.png": ["sub/c"],
                 "sub/z.png": ["sub/files"],

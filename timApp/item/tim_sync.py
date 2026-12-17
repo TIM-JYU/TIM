@@ -360,11 +360,17 @@ def should_ignore(rel_path: Path) -> bool:
     return False
 
 
-DOCPATH_REFERENCE = re.compile(r"/(?:images|files)/%%docpath%%/([\w.-]+)")
+# The same as in timApp.item.zip_attachments, which the script cannot import.
+ATTACHMENT_REFERENCE = re.compile(
+    r"/(?:images|files)/(?:%%docpath%%|%%docdir%%/files)/([\w.-]+)"
+)
 
 
 def missing_attachments(root: Path) -> list[str]:
-    """Find files that documents refer to with %%docpath%% but that are missing.
+    """Find files that documents refer to but that are missing locally.
+
+    A document refers to a file of its folder as /images/%%docpath%%/name
+    or /images/%%docdir%%/files/name (or with /files/).
 
     :param root: Root directory of the local TIM folder.
     :return: Lines "document: name" for each missing file, sorted.
@@ -382,7 +388,7 @@ def missing_attachments(root: Path) -> list[str]:
                 text = (cur_path / name).read_text(encoding="utf-8-sig")
             except (OSError, UnicodeDecodeError):
                 continue
-            for ref in sorted(set(DOCPATH_REFERENCE.findall(text))):
+            for ref in sorted(set(ATTACHMENT_REFERENCE.findall(text))):
                 if not (cur_path / ref).is_file():
                     missing.append(f"{rel.as_posix()}: {ref}")
     return sorted(missing)

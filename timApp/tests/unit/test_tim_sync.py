@@ -645,9 +645,10 @@ class TimSyncMainTest(unittest.TestCase):
             )
             (root / "a.png").write_bytes(b"png")
             (root / "sub" / "inner").write_text(
-                "![a](/images/%%docpath%%/a.png)", encoding="utf-8"
+                "![a](/images/%%docpath%%/a.png) /files/%%docdir%%/files/c.png",
+                encoding="utf-8",
             )
             self.assertEqual(
-                ["doc: b.pdf", "sub/inner: a.png"],
+                ["doc: b.pdf", "sub/inner: a.png", "sub/inner: c.png"],
                 tim_sync.missing_attachments(root),
             )
