@@ -5,7 +5,8 @@ document of the same folder refers to it as ``/images/%%docpath%%/name``
 or ``/files/%%docpath%%/name``; the file is attached to each such
 document. A file no document of its folder refers to so is attached to
 the folder's ``files`` document, where other documents can refer to it,
-for example through a macro.
+for example through a macro. The files document gets a list item that
+shows or links each of its files.
 
 An attachment whose newest upload of the same name in the document has
 the same content is not uploaded again, and one content is uploaded only
@@ -70,6 +71,14 @@ class Attachment:
     def block_type(self) -> BlockType:
         extension = self.name.rsplit(".", 1)[-1].lower()
         return BlockType.Image if extension in IMAGE_EXTENSIONS else BlockType.File
+
+    @property
+    def list_item(self) -> str:
+        """Markdown list item for the files document."""
+        stem = self.name.rsplit(".", 1)[0]
+        if self.block_type == BlockType.Image:
+            return f"- ![{stem}](/images/%%docpath%%/{self.name})"
+        return f"- [{self.name}](/files/%%docpath%%/{self.name})"
 
     @property
     def sha1(self) -> str:
@@ -190,6 +199,12 @@ def attach_files(
                 )
                 continue
             used_documents.add(doc_path)
+            if PurePosixPath(
+                doc_path
+            ).name == FILES_DOCUMENT_NAME and attachment.name not in referred_names(
+                doc.document.export_markdown()
+            ):
+                doc.document.add_paragraph(attachment.list_item)
             result = {"path": attachment.path, "document": doc_path}
             key = (attachment.name, sha1)
             newest = UploadedFile.find_first_child(doc.block, attachment.name)

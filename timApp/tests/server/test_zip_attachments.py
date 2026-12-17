@@ -96,6 +96,12 @@ class ZipAttachmentTest(TimRouteTest):
         self.assertEqual(
             ["muu.png"], [f.filename for f in uploads(f"{root_path}/files")]
         )
+        files_doc = DocEntry.find_by_path(f"{root_path}/files")
+        assert files_doc is not None
+        self.assertEqual(
+            ["- ![muu](/images/%%docpath%%/muu.png)"],
+            [p.get_markdown() for p in files_doc.document.get_paragraphs()],
+        )
         self.assertEqual(PNG, self.get(f"/files/{root_path}/a/kuva.png"))
 
         # The same files again are not uploaded again.
@@ -105,6 +111,7 @@ class ZipAttachmentTest(TimRouteTest):
         self.assertEqual([], result["attached_files"])
         self.assertEqual(5, len(result["unchanged_files"]))
         self.assertEqual(1, len(uploads(f"{root_path}/a")))
+        self.assertEqual(1, len(files_doc.document.get_paragraphs()))
 
         # A changed file is a new upload of the same name, which the
         # reference without an id gives.
