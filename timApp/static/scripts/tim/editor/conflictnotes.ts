@@ -26,8 +26,6 @@ export interface IConflictVersions {
     other: string;
 }
 
-// The start of a block: a paragraph or a heading, maybe with attributes.
-const BLOCK_START_RE = /^(?:#-|#{1,6}\s)/;
 // A code fence; with attributes it is a block of its own.
 const BLOCK_FENCE_RE = /^(`{3,}|~{3,})(.*)$/;
 // A conflict class among the attributes of a block.
@@ -53,7 +51,9 @@ export function conflictBlockLines(lines: string[]): boolean[] {
     for (const line of lines) {
         if (fence !== undefined) {
             const close = BLOCK_FENCE_RE.exec(line);
-            if (close?.[1].startsWith(fence) && close[2].trim() === "") {
+            // As in the parser of TIM, any line that starts with the fence
+            // ends it, even with text after it.
+            if (close?.[1].startsWith(fence)) {
                 fence = undefined;
                 if (fenceBlock) {
                     // The lines after the block are a new paragraph.
@@ -66,7 +66,9 @@ export function conflictBlockLines(lines: string[]): boolean[] {
             inNote = !END_RE.test(line);
         } else if (conflict && line.startsWith(START)) {
             inNote = true;
-        } else if (BLOCK_START_RE.test(line)) {
+        } else if (line.startsWith("#")) {
+            // A paragraph or a heading: as in the parser of TIM, any line
+            // that starts with # starts a block.
             conflict = CONFLICT_CLASS_RE.test(line);
         } else {
             const open = BLOCK_FENCE_RE.exec(line);
