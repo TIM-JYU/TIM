@@ -2804,7 +2804,12 @@ ${backTicks}
             // User canceled
             return;
         }
-        const trimmedName = chosenName.trim();
+        let trimmedName = chosenName.trim();
+        // Keep the extension of the file, so that the name tells the type.
+        const extension = /\.[^./]+$/.exec(suggestedName)?.[0];
+        if (extension && !/\.[^./]+$/.test(trimmedName)) {
+            trimmedName += extension;
+        }
         file = new File([file], trimmedName, {type: file.type});
         this.file = file;
 
