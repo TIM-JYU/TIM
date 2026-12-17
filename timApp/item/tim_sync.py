@@ -3,10 +3,12 @@
 
 import argparse
 import getpass
+import hashlib
 import http.client
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.parse
@@ -23,8 +25,11 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 6
+SCRIPT_VERSION = 7
 METADATA_FILE = ".tim-metadata.json"
+# The same as in timApp.item.zip_attachments, which the script cannot import.
+FILES_MANIFEST_NAME = ".tim-files.json"
+ID_FILE_NAME = re.compile(r"\d+_[\w.-]+")
 SCRIPT_FILE = Path(__file__).name
 IGNORED_TOP_NAMES = {
     SCRIPT_FILE,
@@ -359,14 +364,106 @@ def should_ignore(rel_path: Path) -> bool:
     return False
 
 
-def build_push_zip(root: Path) -> bytes:
+def local_files(root: Path) -> dict[str, str]:
+    """Find the local files that may be attachments, with their SHA-1.
+
+    They are the files that the metadata does not list as documents and
+    whose name has a dot or is <id>_<name>. TIM decides which of them are
+    attachments; a document among them is always sent.
+
+    :param root: Root directory of the local TIM folder.
+    :return: SHA-1 by relative path.
+    """
+    documents = {
+        item.get("path")
+        for item in read_metadata(root).get("items", [])
+        if isinstance(item, dict) and item.get("type") == "document"
+    }
+    result: dict[str, str] = {}
+    for current, dirs, files in os.walk(root):
+        cur_path = Path(current)
+        rel_dir = cur_path.relative_to(root)
+        dirs[:] = [d for d in dirs if not should_ignore(rel_dir / d)]
+        for name in files:
+            rel = (rel_dir / name).as_posix()
+            if (
+                should_ignore(rel_dir / name)
+                or rel in documents
+                or rel == METADATA_FILE
+            ):
+                continue
+            if "." in name or ID_FILE_NAME.fullmatch(name):
+                digest = hashlib.sha1()
+                with open(cur_path / name, "rb") as f:
+                    for chunk in iter(lambda: f.read(1 << 20), b""):
+                        digest.update(chunk)
+                result[rel] = digest.hexdigest()
+    return result
+
+
+def known_files(
+    config: dict[str, str], key: str, pin: str, files: dict[str, str]
+) -> set[str] | None:
+    """Ask TIM which files it has already with the same content.
+
+    :param config: Sync configuration dictionary with a single URL.
+    :param key: Personal API key.
+    :param pin: Key PIN.
+    :param files: SHA-1 by relative path.
+    :return: Paths that TIM has, or None if TIM cannot tell (an older TIM).
+    """
+    status, body = post_multipart(
+        config["url"],
+        "/api/zip-transfer/files",
+        {
+            "username": config["username"],
+            "key": key,
+            "pin": pin,
+            "folder": config["folder"],
+            "files": json.dumps(
+                [{"path": path, "sha1": sha1} for path, sha1 in sorted(files.items())]
+            ),
+        },
+    )
+    if status == 404:
+        return None
+    if status >= 400:
+        raise SystemExit(
+            f"Checking files failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
+        )
+    try:
+        known = json.loads(body.decode("utf-8")).get("known", [])
+    except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
+        return None
+    return {path for path in known if isinstance(path, str)} & files.keys()
+
+
+def build_push_zip(
+    root: Path,
+    leave_out: set[str] | None = None,
+    manifest: dict[str, str] | None = None,
+) -> bytes:
     """Create an in-memory ZIP archive of local TIM content for pushing.
 
     :param root: Root directory of the extracted TIM folder.
+    :param leave_out: Relative paths of files that TIM has already.
+    :param manifest: SHA-1 by relative path of the files that may be
+        attachments; listed in the ZIP so that TIM can use the files left out.
     :return: Raw ZIP file bytes.
     """
+    leave_out = leave_out or set()
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        if manifest:
+            zf.writestr(
+                FILES_MANIFEST_NAME,
+                json.dumps(
+                    [
+                        {"path": path, "sha1": sha1}
+                        for path, sha1 in sorted(manifest.items())
+                    ]
+                ),
+            )
         for current, dirs, files in os.walk(root):
             cur_path = Path(current)
             rel_dir = cur_path.relative_to(root)
@@ -386,7 +483,7 @@ def build_push_zip(root: Path) -> bytes:
             for filename in sorted(files):
                 file_path = cur_path / filename
                 rel_file = file_path.relative_to(root)
-                if should_ignore(rel_file):
+                if should_ignore(rel_file) or rel_file.as_posix() in leave_out:
                     continue
                 zinfo = zipfile.ZipInfo(rel_file.as_posix())
                 mtime = datetime.fromtimestamp(file_path.stat().st_mtime)
@@ -815,7 +912,14 @@ def do_push(
     :return: Tuple of (skipped paths, partially imported paths, paths
         deleted in TIM whose local files are unchanged).
     """
-    archive = build_push_zip(root)
+    # Files that TIM has already with the same content are not sent.
+    files = local_files(root)
+    known = known_files(config, key, pin, files) if files else None
+    archive = (
+        build_push_zip(root, known, files)
+        if known is not None
+        else build_push_zip(root)
+    )
     fields = {
         "username": config["username"],
         "key": key,

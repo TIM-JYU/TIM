@@ -42,9 +42,12 @@ from timApp.item.block import BlockType
 from timApp.item.item import Item
 from timApp.item.zip_attachments import (
     Attachment,
+    FILES_MANIFEST_NAME,
     attach_files,
     decoded,
+    find_known_upload,
     is_attachment,
+    read_files_manifest,
     referred_file_names,
 )
 from timApp.item.validation import has_special_chars, validate_item
@@ -383,10 +386,14 @@ def zip_modified(info: zipfile.ZipInfo) -> datetime:
         raise RouteException(f"Invalid ZIP timestamp: {info.filename}") from e
 
 
-def read_zip(file: IO[bytes]) -> tuple[list[ZipEntry], dict[str, dict[str, Any]]]:
+def read_zip(
+    file: IO[bytes], files_manifest: dict[str, str] | None = None
+) -> tuple[list[ZipEntry], dict[str, dict[str, Any]]]:
     """Validate and read an archive without extracting filesystem paths.
 
     :param file: Seekable binary ZIP stream.
+    :param files_manifest: Filled with the SHA-1 by path of the files
+        manifest of the ZIP, if it has one.
     :return: Document and folder entries, and metadata indexed by relative path.
     :raises RouteException: If the archive or its contents are invalid.
     """
@@ -414,6 +421,14 @@ def read_zip(file: IO[bytes]) -> tuple[list[ZipEntry], dict[str, dict[str, Any]]
             if stat.S_ISLNK(info.external_attr >> 16):
                 raise RouteException(f"ZIP symbolic links are not supported: {name}")
             if name == ZIP_SYNC_SCRIPT_NAME and not info.is_dir():
+                continue
+            if name == FILES_MANIFEST_NAME and not info.is_dir():
+                try:
+                    manifest = read_files_manifest(json.loads(archive.read(info)))
+                except (UnicodeDecodeError, ValueError) as e:
+                    raise RouteException(f"Invalid files manifest: {e}") from e
+                if files_manifest is not None:
+                    files_manifest.update(manifest)
                 continue
             if name == ZIP_METADATA_NAME:
                 if name in paths or info.is_dir():
@@ -961,7 +976,8 @@ def import_zip_result(
         else MergeSides(source="zip")
     )
     try:
-        entries, metadata = read_zip(stream)
+        files_manifest: dict[str, str] = {}
+        entries, metadata = read_zip(stream, files_manifest)
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError) as e:
         raise RouteException(f"Cannot read ZIP archive: {e}") from e
 
@@ -989,6 +1005,24 @@ def import_zip_result(
     unchanged_documents: list[str] = []
     created_folders: list[str] = []
     skipped: list[dict[str, str]] = []
+    # Files that the manifest lists but the ZIP leaves out, because TIM has
+    # them already.
+    in_zip = {entry.path for entry in entries}
+    for path, sha1 in sorted(files_manifest.items()):
+        if path in in_zip:
+            continue
+        known = find_known_upload(root.path, path, sha1, user)
+        if known is None:
+            skipped.append(
+                {
+                    "path": path,
+                    "reason": _(
+                        "The file is not in the ZIP and TIM does not have it; push again."
+                    ),
+                }
+            )
+        else:
+            attachments.append(Attachment(path, b"", sha1, known))
     marked: list[str] = []
     summary: dict[str, dict[str, int]] = {}
     partial: list[dict[str, str]] = []

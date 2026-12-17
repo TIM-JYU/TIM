@@ -847,3 +847,39 @@ class ZipPushTest(TimRouteTest):
         doc = DocEntry.find_by_path(f"{path}/edited")
         assert doc is not None
         self.assertIn("edited locally", doc.document.export_markdown())
+
+    def test_known_files(self):
+        """TIM tells which files of a push it has with the same content."""
+        import hashlib
+        import json
+
+        self.login_test1()
+        dest = self.get_personal_item_path("push-known")
+        folder = self.create_folder(dest)
+        png = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
+        buf = BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("a", "![k](/images/%%docpath%%/kuva.png)\n")
+            zf.writestr("kuva.png", png)
+        buf.seek(0)
+        self.post(f"/unzip/{folder['id']}", data={"file": (buf, "t.zip")})
+        created = self.json_post(
+            "/settings/personalApiKeys", {"name": "files", "pin": "test"}
+        )
+        files = [
+            {"path": "kuva.png", "sha1": hashlib.sha1(png).hexdigest()},
+            {"path": "muu.png", "sha1": hashlib.sha1(png).hexdigest()},
+            {"path": "sub/kuva.png", "sha1": hashlib.sha1(png).hexdigest()},
+            {"path": "vanha.png", "sha1": "0" * 40},
+        ]
+        result = self.post(
+            "/api/zip-transfer/files",
+            data={
+                "username": "testuser1",
+                "key": created["key"],
+                "pin": "test",
+                "folder": dest,
+                "files": json.dumps(files),
+            },
+        )
+        self.assertEqual({"known": ["kuva.png"]}, result)

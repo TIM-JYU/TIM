@@ -1,5 +1,6 @@
 """Explicit ZIP transfer endpoints."""
 
+import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from io import BytesIO
@@ -16,9 +17,12 @@ from timApp.auth.accesshelper import (
     verify_view_access,
 )
 from timApp.auth.api_key import ZIP_PUSH_SCOPE, verify_api_key
+from timApp.auth.sessioninfo import get_current_user_object
 from timApp.folder.folder import Folder
+from timApp.item.zip_attachments import find_known_upload, read_files_manifest
 from timApp.item.zip_export import build_folder_zip
 from timApp.item.zip_import import (
+    MAX_ENTRIES,
     display_location,
     folder_display_name,
     import_zip,
@@ -338,6 +342,39 @@ def receive_folder() -> Response:
     authenticate_transfer()
     folder = get_remote_folder()
     return import_zip(folder.id)
+
+
+@zip_push.post("/api/zip-transfer/files")
+@csrf.exempt
+def known_files() -> Response:
+    """Tell which files of a push TIM has already, so they need not be sent.
+
+    The form has the files as JSON, a list of {path, sha1}, paths relative
+    to the folder.
+
+    :return: JSON with the paths of the files that TIM has as known.
+    :raises AccessDenied: If authentication fails.
+    :raises RouteException: If the list is invalid.
+    """
+    authenticate_transfer()
+    folder = get_remote_folder()
+    verify_view_access(folder)
+    try:
+        files = read_files_manifest(json.loads(request.form.get("files") or "[]"))
+    except (json.JSONDecodeError, ValueError) as e:
+        raise RouteException(f"Invalid file list: {e}") from e
+    if len(files) > MAX_ENTRIES:
+        raise RouteException("Too many files.")
+    user = get_current_user_object()
+    return json_response(
+        {
+            "known": [
+                path
+                for path, sha1 in sorted(files.items())
+                if find_known_upload(folder.path, path, sha1, user) is not None
+            ]
+        }
+    )
 
 
 @zip_push.post("/api/zip-transfer/script")

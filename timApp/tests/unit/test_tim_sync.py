@@ -335,6 +335,55 @@ class TimSyncTest(unittest.TestCase):
                 # Deletions follow the per-document Base only without force.
                 self.assertEqual(not force, fields.get("sync_deletions") == "true")
 
+    def test_do_push_leaves_out_files_that_tim_has(self):
+        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / tim_sync.METADATA_FILE).write_text(
+                json.dumps(
+                    {"version": 1, "items": [{"path": "lib.js", "type": "document"}]}
+                ),
+                encoding="utf-8",
+            )
+            (root / "doc").write_text("text", encoding="utf-8")
+            (root / "lib.js").write_text("f()", encoding="utf-8")
+            (root / "kuva.png").write_bytes(b"png")
+            (root / "uusi.png").write_bytes(b"new")
+            (root / "1901_kuva").write_bytes(b"old")
+            files = tim_sync.local_files(root)
+            self.assertEqual({"kuva.png", "uusi.png", "1901_kuva"}, set(files))
+            responses = [
+                (200, json.dumps({"known": ["kuva.png", "1901_kuva", "x"]}).encode()),
+                (200, b"{}"),
+            ]
+            with mock.patch.object(
+                tim_sync, "post_multipart", side_effect=responses
+            ) as post, contextlib.redirect_stdout(io.StringIO()):
+                tim_sync.do_push(root, config, "k", "p")
+            self.assertEqual("/api/zip-transfer/files", post.call_args_list[0].args[1])
+            archive = post.call_args_list[1].args[3]["file"][1]
+            with zipfile.ZipFile(io.BytesIO(archive)) as zf:
+                names = set(zf.namelist())
+                manifest = json.loads(zf.read(tim_sync.FILES_MANIFEST_NAME))
+            self.assertIn("uusi.png", names)
+            self.assertIn("lib.js", names)
+            self.assertNotIn("kuva.png", names)
+            self.assertNotIn("1901_kuva", names)
+            self.assertEqual(sorted(files), [item["path"] for item in manifest])
+
+    def test_do_push_sends_all_files_to_an_older_tim(self):
+        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "kuva.png").write_bytes(b"png")
+            with mock.patch.object(
+                tim_sync, "post_multipart", side_effect=[(404, b""), (200, b"{}")]
+            ) as post, contextlib.redirect_stdout(io.StringIO()):
+                tim_sync.do_push(root, config, "k", "p")
+            archive = post.call_args_list[1].args[3]["file"][1]
+            with zipfile.ZipFile(io.BytesIO(archive)) as zf:
+                self.assertEqual(["kuva.png"], zf.namelist())
+
     def test_do_push_returns_documents_deleted_in_tim(self):
         config = {"url": "https://a.example", "folder": "f", "username": "u"}
         body = json.dumps({"not_recreated": ["gone"], "skipped": []}).encode()

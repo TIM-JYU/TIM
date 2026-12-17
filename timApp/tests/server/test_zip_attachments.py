@@ -327,3 +327,49 @@ class ZipAttachmentTest(TimRouteTest):
         self.assertEqual(
             [f"{image.id}_kuva.png"], [s["path"] for s in result["skipped"]]
         )
+
+    def test_files_left_out_of_a_push(self):
+        """A ZIP may leave out files that TIM has; its manifest lists them."""
+        import hashlib
+        import json
+
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-attach-manifest")
+        root = self.create_folder(root_path)
+        archive = {"a": "![k](/images/%%docpath%%/kuva.png)\n", "kuva.png": PNG}
+        self.post(f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")})
+        image = uploads(f"{root_path}/a")[0]
+
+        def manifest(files: dict[str, bytes]) -> str:
+            return json.dumps(
+                [
+                    {"path": path, "sha1": hashlib.sha1(data).hexdigest()}
+                    for path, data in files.items()
+                ]
+            )
+
+        # b refers to the file now too; the file is left out of the ZIP.
+        result = self.post(
+            f"/unzip/{root['id']}",
+            data={
+                "file": (
+                    make_zip(
+                        {
+                            "a": archive["a"],
+                            "b": "![k](/images/%%docpath%%/kuva.png)\n",
+                            ".tim-files.json": manifest(
+                                {"kuva.png": PNG, "puuttuu.png": PNG + b"x"}
+                            ),
+                        }
+                    ),
+                    "t.zip",
+                )
+            },
+        )
+        self.assertEqual(
+            [{"path": "kuva.png", "document": "b"}], result["attached_files"]
+        )
+        self.assertEqual(["puuttuu.png"], [s["path"] for s in result["skipped"]])
+        self.assertEqual([], result["missing_files"])
+        # The same upload, not a copy.
+        self.assertEqual([image.id], [f.id for f in uploads(f"{root_path}/b")])

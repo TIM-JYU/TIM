@@ -19,7 +19,7 @@ once in an import: the other documents get the same upload.
 
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any, Callable, Iterable
 from urllib.parse import urlparse
@@ -78,10 +78,19 @@ TIM_BLOCK = re.compile(r"^(?:#-\s*\{|(?:`{3,}|~{3,})\s*\{)", re.MULTILINE)
 ID_FILE_NAME = re.compile(r"(\d+)_([\w.-]+)")
 
 
+# A list of the files of a push, with their SHA-1, also of those that the
+# push leaves out because TIM has them already.
+FILES_MANIFEST_NAME = ".tim-files.json"
+
+
 @dataclass
 class Attachment:
     path: str
     data: bytes
+    # For a file that the ZIP leaves out: its SHA-1 and the upload in TIM
+    # that has the same content.
+    known_sha1: str | None = None
+    existing: Block | None = field(default=None, repr=False)
 
     @property
     def folder(self) -> str:
@@ -107,7 +116,17 @@ class Attachment:
 
     @property
     def sha1(self) -> str:
+        if self.known_sha1 is not None:
+            return self.known_sha1
         return hashlib.sha1(self.data).hexdigest()
+
+    def content(self) -> bytes:
+        """Return the content, from TIM for a file that the ZIP left out."""
+        if self.existing is not None and not self.data:
+            upload = UploadedFile.find_by_id(self.existing.id)
+            if upload is not None:
+                return upload.data
+        return self.data
 
 
 def decoded(data: bytes | None) -> str | None:
@@ -517,10 +536,14 @@ def attach_files(
                 unchanged.append(result)
                 continue
             block = uploads.get(key)
+            if block is None and attachment.existing is not None:
+                block = attachment.existing
             # An older upload of the document cannot be linked again.
             if block is None or block in doc.block.children:
                 upload = UploadedFile.save_new(
-                    attachment.name, attachment.block_type, file_data=attachment.data
+                    attachment.name,
+                    attachment.block_type,
+                    file_data=attachment.content(),
                 )
                 upload.block.set_owner(owner)
                 block = upload.block
@@ -581,4 +604,68 @@ def files_to_export(
             result.setdefault(
                 join_location(folder, file_name) if folder else file_name, upload
             )
+    return result
+
+
+def find_known_upload(root_path: str, path: str, sha1: str, user: User) -> Block | None:
+    """Find an upload in TIM that a pushed file need not be sent for.
+
+    It is the newest upload of the name in a document of the file's folder,
+    or the upload that an <id>_<name> file names, with the same content,
+    in a document that the user can view.
+
+    :param root_path: TIM path of the folder pushed to.
+    :param path: Path of the file relative to the folder.
+    :param sha1: SHA-1 of the file.
+    :param user: The pushing user.
+    :return: The block of the upload, or None.
+    """
+    parsed = PurePosixPath(path)
+    match = ID_FILE_NAME.fullmatch(parsed.name)
+    if match is not None:
+        upload = UploadedFile.find_by_id(int(match.group(1)))
+        if (
+            upload is not None
+            and upload.filename == match.group(2)
+            and upload.sha1_digest == sha1
+            and any(
+                doc is not None and user.has_view_access(doc)
+                for doc in (DocEntry.find_by_id(p.id) for p in upload.block.parents)
+            )
+        ):
+            return upload.block
+    folder_path = str(parsed.parent).lstrip(".")
+    folder = Folder.find_by_path(
+        join_location(root_path, folder_path) if folder_path else root_path
+    )
+    if folder is None:
+        return None
+    for doc in folder.get_all_documents(include_subdirs=False):
+        if not user.has_view_access(doc):
+            continue
+        upload = UploadedFile.find_first_child(doc.block, parsed.name)
+        if upload is not None and upload.sha1_digest == sha1:
+            return upload.block
+    return None
+
+
+def read_files_manifest(value: Any) -> dict[str, str]:
+    """Validate a files manifest: a list of {path, sha1}.
+
+    :param value: The parsed JSON.
+    :return: SHA-1 by path.
+    :raises ValueError: If the manifest is invalid.
+    """
+    if not isinstance(value, list):
+        raise ValueError("The files manifest must be a list.")
+    result: dict[str, str] = {}
+    for item in value:
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("path"), str)
+            or not isinstance(item.get("sha1"), str)
+            or not re.fullmatch(r"[0-9a-f]{40}", item["sha1"])
+        ):
+            raise ValueError("Invalid entry in the files manifest.")
+        result[item["path"]] = item["sha1"]
     return result
