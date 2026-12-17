@@ -25,10 +25,12 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 9
+SCRIPT_VERSION = 10
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
 FILES_MANIFEST_NAME = ".tim-files.json"
+# The push result in the ZIP that a sync returns (timApp.item.zip_push).
+SYNC_RESULT_NAME = ".tim-push-result.json"
 ID_FILE_NAME = re.compile(r"\d+_[\w.-]+")
 SCRIPT_FILE = Path(__file__).name
 IGNORED_TOP_NAMES = {
@@ -735,7 +737,7 @@ def extract_pull_zip(
     with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
         for info in zf.infolist():
             name = info.filename
-            if name == SCRIPT_FILE:
+            if name in (SCRIPT_FILE, SYNC_RESULT_NAME):
                 continue
             target = (root / name).resolve()
             if target != resolved_root and resolved_root not in target.parents:
@@ -1009,6 +1011,73 @@ def do_pull(
         raise SystemExit(
             f"Pull failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
         )
+    apply_pull(root, body, protected, backup, force, deleted_in_tim)
+
+
+def do_sync(root: Path, config: dict[str, str], key: str, pin: str) -> bool:
+    """Push the local folder and pull the result in one request to TIM.
+
+    Like do_push followed by do_pull, but TIM authenticates once and the
+    pull sees exactly what the push left.
+
+    :param root: Root directory of the extracted TIM folder.
+    :param config: Sync configuration dictionary with a single URL.
+    :param key: Personal API key.
+    :param pin: Key PIN.
+    :return: False if TIM has no sync request (an older TIM); then nothing
+        was done.
+    """
+    files = local_files(root)
+    known = known_files(config, key, pin, files) if files else set()
+    if known is None:
+        return False
+    status, body = post_multipart(
+        config["url"],
+        "/api/zip-transfer/sync",
+        {
+            "username": config["username"],
+            "key": key,
+            "pin": pin,
+            "folder": config["folder"],
+            "files": manifest_json(files),
+        },
+        {"file": ("transfer.zip", build_push_zip(root, known, files))},
+    )
+    if status == 404:
+        return False
+    if status >= 400:
+        raise SystemExit(
+            f"Sync failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
+        )
+    try:
+        with zipfile.ZipFile(io.BytesIO(body), "r") as zf:
+            result = zf.read(SYNC_RESULT_NAME)
+    except (zipfile.BadZipFile, KeyError) as e:
+        raise SystemExit(f"Sync failed: invalid response from TIM ({e})") from e
+    print_push_result(result, config)
+    skipped, partial = not_fully_pushed_paths(result)
+    apply_pull(
+        root,
+        body,
+        skipped,
+        partial,
+        deleted_in_tim=deleted_in_tim_paths(result),
+    )
+    return True
+
+
+def apply_pull(
+    root: Path,
+    body: bytes,
+    protected: set[str] | None = None,
+    backup: set[str] | None = None,
+    force: bool = False,
+    deleted_in_tim: set[str] | None = None,
+) -> None:
+    """Extract a pulled folder ZIP locally and report what changed.
+
+    See do_pull for the parameters; body is the ZIP.
+    """
     # TIM kept these, so the local folder shows them again.
     missing = {path for path in protected or set() if not (root / path).exists()}
     protected = (protected or set()) - missing
@@ -1322,6 +1391,8 @@ def main() -> None:
         if not (args.push or args.force or several):
             target = dict(config, url=urls[0])
             key, pin = get_credentials(urls[0], config["username"], creds)
+            if do_sync(root, target, key, pin):
+                return
             skipped, partial, deleted_in_tim = do_push(root, target, key, pin)
             do_pull(
                 root,

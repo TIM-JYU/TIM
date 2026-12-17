@@ -399,6 +399,53 @@ class TimSyncTest(unittest.TestCase):
             self.assertTrue((root / "1901_kuva").exists())
             self.assertFalse((root / "vanha").exists())
 
+    def test_do_sync_pushes_and_pulls_in_one_request(self):
+        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "doc").write_text("local", encoding="utf-8")
+            (root / "kuva.png").write_bytes(b"png")
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr(".tim-metadata.json", '{"version": 1, "items": []}')
+                zf.writestr("doc", "merged")
+                zf.writestr(
+                    tim_sync.SYNC_RESULT_NAME,
+                    json.dumps({"updated_documents": ["doc"], "skipped": []}),
+                )
+            responses = [
+                (200, json.dumps({"known": ["kuva.png"]}).encode()),
+                (200, buf.getvalue()),
+            ]
+            with mock.patch.object(
+                tim_sync, "post_multipart", side_effect=responses
+            ) as post, contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertTrue(tim_sync.do_sync(root, config, "k", "p"))
+            self.assertEqual("/api/zip-transfer/sync", post.call_args.args[1])
+            self.assertIn("files", post.call_args.args[2])
+            self.assertEqual("merged", (root / "doc").read_text(encoding="utf-8"))
+            self.assertTrue((root / "kuva.png").exists())
+            self.assertFalse((root / tim_sync.SYNC_RESULT_NAME).exists())
+        self.assertIn("Push completed: 1 updated", out.getvalue())
+        self.assertIn("Pull completed: 1 file updated.", out.getvalue())
+
+    def test_do_sync_falls_back_with_an_older_tim(self):
+        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "doc").write_text("local", encoding="utf-8")
+            with mock.patch.object(
+                tim_sync, "post_multipart", return_value=(404, b"")
+            ), contextlib.redirect_stdout(io.StringIO()):
+                self.assertFalse(tim_sync.do_sync(root, config, "k", "p"))
+            (root / "kuva.png").write_bytes(b"png")
+            with mock.patch.object(
+                tim_sync, "post_multipart", return_value=(404, b"")
+            ) as post, contextlib.redirect_stdout(io.StringIO()):
+                self.assertFalse(tim_sync.do_sync(root, config, "k", "p"))
+            # The files check told it already; the ZIP was not sent.
+            self.assertEqual(1, post.call_count)
+
     def test_do_push_sends_all_files_to_an_older_tim(self):
         config = {"url": "https://a.example", "folder": "f", "username": "u"}
         with tempfile.TemporaryDirectory() as tmp:
@@ -606,7 +653,7 @@ class TimSyncMainTest(unittest.TestCase):
     """Tests for the rules of main: which targets are pushed and when to pull."""
 
     @staticmethod
-    def run_main(args, url="https://a.example", answer="y"):
+    def run_main(args, url="https://a.example", answer="y", sync=False):
         metadata = {"source": {"url": url, "folder": "f", "user": "u"}}
         out = io.StringIO()
         with (
@@ -618,6 +665,8 @@ class TimSyncMainTest(unittest.TestCase):
                 tim_sync, "do_push", return_value=(set(), set(), set())
             ) as push,
             mock.patch.object(tim_sync, "do_pull") as pull,
+            # By default an older TIM without the sync request.
+            mock.patch.object(tim_sync, "do_sync", return_value=sync),
             mock.patch("builtins.input", return_value=answer) as ask,
             contextlib.redirect_stdout(out),
         ):
@@ -638,6 +687,12 @@ class TimSyncMainTest(unittest.TestCase):
         self.assertEqual(["https://a.example"], self.pushed_urls(push))
         pull.assert_called_once()
         ask.assert_not_called()
+
+    def test_one_url_syncs_in_one_request(self):
+        push, pull, _, error, _ = self.run_main([], sync=True)
+        self.assertIsNone(error)
+        push.assert_not_called()
+        pull.assert_not_called()
 
     def test_several_urls_force_push_to_all_without_pull(self):
         """Only the pulled-from TIM shares a base, so the others get a force push."""

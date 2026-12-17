@@ -1,6 +1,7 @@
 """Explicit ZIP transfer endpoints."""
 
 import json
+import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from io import BytesIO
@@ -35,7 +36,7 @@ from timApp.tim_app import csrf
 from timApp.timdb.sqa import db
 from timApp.user.user import User
 from timApp.util.flask.requesthelper import NotExist, RouteException
-from timApp.util.flask.responsehelper import json_response
+from timApp.util.flask.responsehelper import json_response, to_json_str
 from timApp.util.utils import get_current_time
 
 zip_push = Blueprint("zip_push", __name__)
@@ -374,6 +375,47 @@ def known_files() -> Response:
                 if find_known_upload(folder.path, path, info, user) is not None
             ]
         }
+    )
+
+
+# The push result in the ZIP that a sync returns.
+SYNC_RESULT_NAME = ".tim-push-result.json"
+
+
+@zip_push.post("/api/zip-transfer/sync")
+@csrf.exempt
+def sync_with_local_folder() -> Response:
+    """Push a local folder and return the pulled result, in one request.
+
+    The same as a push with sync_deletions followed by a pull, but with one
+    authentication, and the pull sees exactly what the push left. The form
+    has the ZIP as file and the local files as files (see known_files).
+
+    :return: The folder ZIP, with the push result as SYNC_RESULT_NAME.
+    :raises AccessDenied: If authentication or authorization fails.
+    :raises RouteException: If the request or archive is invalid.
+    """
+    authenticate_transfer()
+    folder = get_remote_folder()
+    # Checked before the push, so that a sync is not left half done.
+    verify_manage_access(folder)
+    file = request.files.get("file")
+    if not file or not file.filename:
+        raise RouteException("ZIP file missing.")
+    try:
+        local = read_files_manifest(json.loads(request.form.get("files") or "[]"))
+    except (json.JSONDecodeError, ValueError) as e:
+        raise RouteException(f"Invalid file list: {e}") from e
+    result = import_zip_result(folder.id, file.stream, sync_deletions=True)
+    archive = build_folder_zip(folder, local_files=local)
+    with zipfile.ZipFile(archive, "a", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr(SYNC_RESULT_NAME, to_json_str(result))
+    archive.seek(0)
+    return send_file(
+        archive,
+        mimetype="application/zip",
+        as_attachment=True,
+        download_name="transfer.zip",
     )
 
 

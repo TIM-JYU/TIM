@@ -915,3 +915,49 @@ class ZipPushTest(TimRouteTest):
             "kuva.png", pull([{"path": "kuva.png", "sha1": sha1, "size": len(png)}])
         )
         self.assertIn("kuva.png", pull([{"path": "kuva.png", "sha1": sha1, "size": 1}]))
+
+    def test_sync_pushes_and_returns_the_pull(self):
+        import hashlib
+        import json
+
+        self.login_test1()
+        dest = self.get_personal_item_path("push-sync")
+        self.create_folder(dest)
+        created = self.json_post(
+            "/settings/personalApiKeys", {"name": "sync", "pin": "test"}
+        )
+        png = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
+        local = [
+            {
+                "path": "kuva.png",
+                "sha1": hashlib.sha1(png).hexdigest(),
+                "size": len(png),
+            }
+        ]
+        buf = BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("a", "![k](/images/%%docpath%%/kuva.png)\n")
+            zf.writestr("kuva.png", png)
+        buf.seek(0)
+        archive = self.post(
+            "/api/zip-transfer/sync",
+            data={
+                "username": "testuser1",
+                "key": created["key"],
+                "pin": "test",
+                "folder": dest,
+                "files": json.dumps(local),
+                "file": (buf, "t.zip"),
+            },
+        )
+        with zipfile.ZipFile(BytesIO(archive)) as zf:
+            names = set(zf.namelist())
+            result = json.loads(zf.read(".tim-push-result.json"))
+        self.assertEqual(["a"], result["created_documents"])
+        self.assertEqual(
+            [{"path": "kuva.png", "document": "a"}], result["attached_files"]
+        )
+        self.assertIn("a", names)
+        self.assertIn(".tim-metadata.json", names)
+        # The local folder has the file, so the pull leaves it out.
+        self.assertNotIn("kuva.png", names)
