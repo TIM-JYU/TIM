@@ -1225,7 +1225,7 @@ def import_zip_result(
     files = attach_files(
         root.path,
         attachments,
-        {e.path: e.content or "" for e in docs},
+        {e.path for e in docs},
         set(imported),
         user,
         owner,

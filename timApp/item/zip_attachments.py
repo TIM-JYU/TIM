@@ -1,12 +1,16 @@
 """Attach the images and other files of a ZIP to TIM documents.
 
-A file in a ZIP is an attachment when its name has an extension. A
-document of the same folder refers to it as ``/images/%%docpath%%/name``
-or ``/files/%%docpath%%/name``; the file is attached to each such
-document. A file is attached to the folder's ``files`` document when a document
-of the folder refers to it as ``/images/%%docdir%%/files/name`` (or with
-``/files/``), or when no document of the folder refers to it at all. The files document gets a list item that
-shows or links each of its files.
+A file in a ZIP is an attachment when its name has an extension. The
+documents of the ZIP are read from TIM after the import, with their macros
+expanded as in viewing them, preambles included. A reference
+``/images/<path>/name`` or ``/files/<path>/name`` whose path is a document
+of the imported folder, such as ``/images/%%docpath%%/name`` or
+``/images/%%kuvat%%/name`` with a macro ``kuvat`` for a path, attaches the
+file of that name in the folder of that document to it. A reference does not
+attach anything to the document it is in, unless it names that document,
+so an image shows only to those who can view the document it is attached to.
+A file that no document refers to is attached to the ``files`` document of
+its folder, which gets a list item that shows or links each of its files.
 
 An attachment whose newest upload of the same name in the document has
 the same content is not uploaded again, and one content is uploaded only
@@ -17,10 +21,14 @@ import hashlib
 import re
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, Iterable
+from urllib.parse import urlparse
 
 from timApp.document.docentry import DocEntry
+from timApp.document.docinfo import DocInfo
+from timApp.document.document import Document
 from timApp.document.documentparser import DocumentParser
+from timApp.document.viewcontext import default_view_ctx
 from timApp.folder.folder import Folder
 from timApp.item.block import Block, BlockType
 from timApp.item.validation import validate_item
@@ -52,8 +60,9 @@ IMAGE_EXTENSIONS = {
 }
 
 DOCPATH_REFERENCE = re.compile(r"/(?:images|files)/%%docpath%%/([\w.-]+)")
-FILES_DOCUMENT_REFERENCE = re.compile(
-    rf"/(?:images|files)/%%docdir%%/{FILES_DOCUMENT_NAME}/([\w.-]+)"
+# A reference in expanded markdown: optional host, document path, file name.
+REFERENCE = re.compile(
+    r"(?:https?://([^/\s\"'()<>]+))?/(?:images|files)/([^\s\"'()<>?#]+)/([\w.-]+)"
 )
 
 
@@ -127,46 +136,114 @@ def referred_names(content: str) -> set[str]:
     return set(DOCPATH_REFERENCE.findall(with_macros(content)))
 
 
+def document_references(
+    texts: Iterable[str], root_path: str, host: str
+) -> set[tuple[str, str]]:
+    """Find the references to documents of a folder in expanded markdown.
+
+    :param texts: Markdown with macros expanded.
+    :param root_path: TIM path of the folder.
+    :param host: Host name of this TIM; a reference with another host is
+        not to this TIM.
+    :return: Pairs of document path relative to the folder and file name.
+    """
+    prefix = f"{root_path}/" if root_path else ""
+    result: set[tuple[str, str]] = set()
+    for text in texts:
+        for ref_host, path, name in REFERENCE.findall(text):
+            if ref_host and ref_host != host:
+                continue
+            path = path.strip("/")
+            if path.startswith(prefix) and len(path) > len(prefix):
+                result.add((path[len(prefix) :], name))
+    return result
+
+
+def expanded_texts(doc: DocInfo, names: set[str]) -> list[str]:
+    """Return the expanded markdown of the blocks that mention a file name.
+
+    Macros are expanded as in viewing the document, with its preambles
+    but without a user; blocks with nomacros keep their text.
+
+    :param doc: The document.
+    :param names: File names; other blocks are not expanded.
+    :return: Expanded markdown of each such block.
+    """
+    # A new Document, so that nothing cached before the import is used.
+    document = Document(doc.id)
+    document.docinfo = doc
+    macroinfo = document.get_settings().get_macroinfo(default_view_ctx)
+    return [
+        par.get_expanded_markdown(macroinfo, ignore_errors=True)
+        for par in document.get_paragraphs()
+        if any(name in par.get_markdown() for name in names)
+    ]
+
+
 def attachment_documents(
-    attachments: list[Attachment], documents: dict[str, str]
+    attachments: list[Attachment],
+    references: Iterable[tuple[str, str]],
+    documents: set[str],
 ) -> dict[str, list[str]]:
     """Tell which documents each attachment goes to.
 
     :param attachments: Attachments of the ZIP.
-    :param documents: Markdown of the ZIP documents by path.
+    :param references: Pairs of document path and file name that the
+        documents refer to, relative to the imported folder.
+    :param documents: Paths of the ZIP documents; a reference to another
+        document is used only if it is a files document.
     :return: Paths of the target documents by attachment path.
     """
-    names = {path: referred_names(content) for path, content in documents.items()}
-    files_names = {
-        path: set(FILES_DOCUMENT_REFERENCE.findall(with_macros(content)))
-        for path, content in documents.items()
-    }
+    referred: dict[tuple[str, str], set[str]] = {}
+    for doc_path, name in references:
+        parsed = PurePosixPath(doc_path)
+        if doc_path not in documents and parsed.name != FILES_DOCUMENT_NAME:
+            continue
+        folder = str(parsed.parent).lstrip(".")
+        referred.setdefault((folder, name), set()).add(doc_path)
     result: dict[str, list[str]] = {}
     for attachment in attachments:
-        same_folder = [
-            path
-            for path in sorted(documents)
-            if str(PurePosixPath(path).parent).lstrip(".") == attachment.folder
-        ]
-        targets = [path for path in same_folder if attachment.name in names[path]]
-        files_document = (
-            join_location(attachment.folder, FILES_DOCUMENT_NAME)
-            if attachment.folder
-            else FILES_DOCUMENT_NAME
-        )
-        if not targets or any(
-            attachment.name in files_names[path] for path in same_folder
-        ):
-            if files_document not in targets:
-                targets.append(files_document)
+        targets = sorted(referred.get((attachment.folder, attachment.name), set()))
+        if not targets:
+            targets = [
+                (
+                    join_location(attachment.folder, FILES_DOCUMENT_NAME)
+                    if attachment.folder
+                    else FILES_DOCUMENT_NAME
+                )
+            ]
         result[attachment.path] = targets
     return result
+
+
+def zip_references(
+    root_path: str, documents: set[str], names: set[str]
+) -> set[tuple[str, str]]:
+    """Find what the imported documents refer to, as they are in TIM.
+
+    :param root_path: TIM path of the imported folder.
+    :param documents: Paths of the ZIP documents relative to the folder.
+    :param names: Names of the ZIP files; only blocks that mention one are
+        expanded.
+    :return: Pairs of document path relative to the folder and file name.
+    """
+    from timApp.tim_app import app
+
+    if not names:
+        return set()
+    host = urlparse(app.config["TIM_HOST"]).netloc
+    texts: list[str] = []
+    for path in sorted(documents):
+        doc = DocEntry.find_by_path(join_location(root_path, path))
+        if doc is not None:
+            texts.extend(expanded_texts(doc, names))
+    return document_references(texts, root_path, host)
 
 
 def attach_files(
     root_path: str,
     attachments: list[Attachment],
-    documents: dict[str, str],
+    documents: set[str],
     imported: set[str],
     user: User,
     owner: UserGroup,
@@ -177,7 +254,8 @@ def attach_files(
 
     :param root_path: TIM path of the folder the ZIP is imported to.
     :param attachments: Attachments of the ZIP.
-    :param documents: Markdown of the ZIP documents by path.
+    :param documents: Paths of the ZIP documents; their references are
+        read from TIM after the import.
     :param imported: Paths of the ZIP documents that were imported; files
         of a skipped document are skipped too.
     :param user: The importing user.
@@ -191,7 +269,8 @@ def attach_files(
     skipped: list[dict[str, str]] = []
     used_documents: set[str] = set()
     uploads: dict[tuple[str, str], Block] = {}
-    targets = attachment_documents(attachments, documents)
+    references = zip_references(root_path, documents, {a.name for a in attachments})
+    targets = attachment_documents(attachments, references, documents)
     for attachment in attachments:
         sha1 = attachment.sha1
         for doc_path in targets[attachment.path]:

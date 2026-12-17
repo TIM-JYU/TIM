@@ -5,7 +5,11 @@ from io import BytesIO
 
 from timApp.document.docentry import DocEntry
 from timApp.item.block import BlockType
-from timApp.item.zip_attachments import attachment_documents, Attachment
+from timApp.item.zip_attachments import (
+    attachment_documents,
+    Attachment,
+    document_references,
+)
 from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.upload.uploadedfile import UploadedFile
 
@@ -28,13 +32,27 @@ def uploads(path: str) -> list[UploadedFile]:
 
 
 class AttachmentTargetsTest(TimRouteTest):
+    def test_references(self):
+        texts = [
+            "![x](/images/r/a/x.png) /files/r/sub/files/y.pdf",
+            "![h](http://localhost/images/r/a/h.png)",
+            "![o](https://other.example/images/r/a/o.png)",
+            "![e](/images/elsewhere/a/e.png) /images/1891/image.png",
+            "![m](/images/%%docpath%%/m.png)",
+        ]
+        self.assertEqual(
+            {("a", "x.png"), ("sub/files", "y.pdf"), ("a", "h.png")},
+            document_references(texts, "r", "localhost"),
+        )
+
     def test_targets(self):
-        docs = {
-            "a": "![x](/images/%%docpath%%/x.png)",
-            "b": "file: /files/%%docpath%%/x.png",
-            "sub/c": "![x](/images/%%docpath%%/x.png)",
-            "d": "![l](/images/%%docdir%%/files/logo.png) /files/%%docdir%%/files/x.png",
-            "e": '#- {nomacros="true"}\n![e](/images/%%docpath%%/logo.png)\n',
+        references = {
+            ("a", "x.png"),
+            ("b", "x.png"),
+            ("files", "x.png"),
+            ("sub/c", "x.png"),
+            ("kuvat/files", "k.png"),
+            ("missing", "z.png"),
         }
         targets = attachment_documents(
             [
@@ -42,17 +60,21 @@ class AttachmentTargetsTest(TimRouteTest):
                 Attachment("y.pdf", b""),
                 Attachment("sub/x.png", b""),
                 Attachment("sub/z.png", b""),
-                Attachment("logo.png", b""),
+                Attachment("kuvat/k.png", b""),
+                Attachment("z.png", b""),
             ],
-            docs,
+            references,
+            {"a", "b", "sub/c"},
         )
         self.assertEqual(
             {
                 "x.png": ["a", "b", "files"],
-                "logo.png": ["files"],
                 "y.pdf": ["files"],
                 "sub/x.png": ["sub/c"],
                 "sub/z.png": ["sub/files"],
+                "kuvat/k.png": ["kuvat/files"],
+                # Only a ZIP document or a files document is a target.
+                "z.png": ["files"],
             },
             targets,
         )
@@ -138,3 +160,48 @@ class ZipAttachmentTest(TimRouteTest):
             )
             self.assertEqual([], result["deleted"])
         self.assertIsNotNone(DocEntry.find_by_path(f"{root_path}/files"))
+
+    def test_macros_name_the_library(self):
+        """A macro of the settings or of a preamble gives the library document."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-attach-macros")
+        root = self.create_folder(root_path)
+        archive = {
+            "templates/preambles/preamble": '``` {settings=""}\n'
+            "macros:\n"
+            f"  kuvat: /images/{root_path}/kuvat/files\n"
+            "```\n",
+            "aikataulu": "![u](%%kuvat%%/uimahalli.png)\n",
+            "harjoitukset/h1": '``` {settings=""}\n'
+            "macros:\n"
+            f"  kirjasto: http://localhost/files/{root_path}/kuvat/kirjasto\n"
+            "```\n\n"
+            "![u](%%kuvat%%/uimahalli.png) [v](%%kirjasto%%/video.mp4)\n",
+            "kuvat/kirjasto": "Kirjasto\n",
+            "kuvat/uimahalli.png": PNG,
+            "kuvat/video.mp4": b"mp4",
+        }
+        result = self.post(
+            f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")}
+        )
+        self.assertEqual([], result["skipped"])
+        self.assertEqual(
+            sorted(
+                [
+                    {"path": "kuvat/uimahalli.png", "document": "kuvat/files"},
+                    {"path": "kuvat/video.mp4", "document": "kuvat/kirjasto"},
+                ],
+                key=str,
+            ),
+            sorted(result["attached_files"], key=str),
+        )
+        # Nothing is attached to the documents that refer to the files.
+        self.assertEqual([], uploads(f"{root_path}/aikataulu"))
+        self.assertEqual([], uploads(f"{root_path}/harjoitukset/h1"))
+        files_doc = DocEntry.find_by_path(f"{root_path}/kuvat/files")
+        assert files_doc is not None
+        self.assertEqual(
+            ["- ![uimahalli](/images/%%docpath%%/uimahalli.png)"],
+            [p.get_markdown() for p in files_doc.document.get_paragraphs()],
+        )
+        self.assertEqual(PNG, self.get(f"/files/{root_path}/kuvat/files/uimahalli.png"))
