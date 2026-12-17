@@ -634,3 +634,20 @@ class TimSyncMainTest(unittest.TestCase):
         self.assertEqual(2, push.call_count)
         self.assertIn("https://a.example", str(cm.exception))
         self.assertNotIn("https://b.example", str(cm.exception))
+
+    def test_missing_attachments(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "sub").mkdir()
+            (root / "doc").write_text(
+                "![a](/images/%%docpath%%/a.png) [b](/files/%%docpath%%/b.pdf)",
+                encoding="utf-8",
+            )
+            (root / "a.png").write_bytes(b"png")
+            (root / "sub" / "inner").write_text(
+                "![a](/images/%%docpath%%/a.png)", encoding="utf-8"
+            )
+            self.assertEqual(
+                ["doc: b.pdf", "sub/inner: a.png"],
+                tim_sync.missing_attachments(root),
+            )

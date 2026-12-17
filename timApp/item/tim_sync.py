@@ -7,6 +7,7 @@ import http.client
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.parse
@@ -357,6 +358,34 @@ def should_ignore(rel_path: Path) -> bool:
     if rel_path.name.endswith(IGNORED_SUFFIXES):
         return True
     return False
+
+
+DOCPATH_REFERENCE = re.compile(r"/(?:images|files)/%%docpath%%/([\w.-]+)")
+
+
+def missing_attachments(root: Path) -> list[str]:
+    """Find files that documents refer to with %%docpath%% but that are missing.
+
+    :param root: Root directory of the local TIM folder.
+    :return: Lines "document: name" for each missing file, sorted.
+    """
+    missing: list[str] = []
+    for current, dirs, files in os.walk(root):
+        cur_path = Path(current)
+        rel_dir = cur_path.relative_to(root)
+        dirs[:] = [d for d in dirs if not should_ignore(rel_dir / d)]
+        for name in files:
+            rel = rel_dir / name
+            if "." in name or should_ignore(rel):
+                continue
+            try:
+                text = (cur_path / name).read_text(encoding="utf-8-sig")
+            except (OSError, UnicodeDecodeError):
+                continue
+            for ref in sorted(set(DOCPATH_REFERENCE.findall(text))):
+                if not (cur_path / ref).is_file():
+                    missing.append(f"{rel.as_posix()}: {ref}")
+    return sorted(missing)
 
 
 def build_push_zip(root: Path) -> bytes:
@@ -805,6 +834,8 @@ def do_push(
     :return: Tuple of (skipped paths, partially imported paths, paths
         deleted in TIM whose local files are unchanged).
     """
+    for line in missing_attachments(root):
+        print(f"Warning: missing file {line}")
     archive = build_push_zip(root)
     fields = {
         "username": config["username"],
