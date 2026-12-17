@@ -25,7 +25,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 8
+SCRIPT_VERSION = 9
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
 FILES_MANIFEST_NAME = ".tim-files.json"
@@ -377,7 +377,7 @@ def is_binary(path: Path) -> bool:
     return "\0" in text
 
 
-def local_files(root: Path) -> dict[str, str]:
+def local_files(root: Path) -> dict[str, tuple[str, int]]:
     """Find the local files that may be attachments, with their SHA-1.
 
     They are the files that the metadata does not list as documents and
@@ -385,14 +385,14 @@ def local_files(root: Path) -> dict[str, str]:
     attachments; a document among them is always sent.
 
     :param root: Root directory of the local TIM folder.
-    :return: SHA-1 by relative path.
+    :return: SHA-1 and size by relative path.
     """
     documents = {
         item.get("path")
         for item in read_metadata(root).get("items", [])
         if isinstance(item, dict) and item.get("type") == "document"
     }
-    result: dict[str, str] = {}
+    result: dict[str, tuple[str, int]] = {}
     for current, dirs, files in os.walk(root):
         cur_path = Path(current)
         rel_dir = cur_path.relative_to(root)
@@ -414,19 +414,33 @@ def local_files(root: Path) -> dict[str, str]:
                 with open(cur_path / name, "rb") as f:
                     for chunk in iter(lambda: f.read(1 << 20), b""):
                         digest.update(chunk)
-                result[rel] = digest.hexdigest()
+                result[rel] = (digest.hexdigest(), (cur_path / name).stat().st_size)
     return result
 
 
+def manifest_json(files: dict[str, tuple[str, int]]) -> str:
+    """Return a files manifest as JSON: a list of {path, sha1, size}.
+
+    :param files: SHA-1 and size by relative path.
+    :return: The JSON text.
+    """
+    return json.dumps(
+        [
+            {"path": path, "sha1": sha1, "size": size}
+            for path, (sha1, size) in sorted(files.items())
+        ]
+    )
+
+
 def known_files(
-    config: dict[str, str], key: str, pin: str, files: dict[str, str]
+    config: dict[str, str], key: str, pin: str, files: dict[str, tuple[str, int]]
 ) -> set[str] | None:
     """Ask TIM which files it has already with the same content.
 
     :param config: Sync configuration dictionary with a single URL.
     :param key: Personal API key.
     :param pin: Key PIN.
-    :param files: SHA-1 by relative path.
+    :param files: SHA-1 and size by relative path.
     :return: Paths that TIM has, or None if TIM cannot tell (an older TIM).
     """
     status, body = post_multipart(
@@ -437,9 +451,7 @@ def known_files(
             "key": key,
             "pin": pin,
             "folder": config["folder"],
-            "files": json.dumps(
-                [{"path": path, "sha1": sha1} for path, sha1 in sorted(files.items())]
-            ),
+            "files": manifest_json(files),
         },
     )
     if status == 404:
@@ -458,13 +470,13 @@ def known_files(
 def build_push_zip(
     root: Path,
     leave_out: set[str] | None = None,
-    manifest: dict[str, str] | None = None,
+    manifest: dict[str, tuple[str, int]] | None = None,
 ) -> bytes:
     """Create an in-memory ZIP archive of local TIM content for pushing.
 
     :param root: Root directory of the extracted TIM folder.
     :param leave_out: Relative paths of files that TIM has already.
-    :param manifest: SHA-1 by relative path of the files that may be
+    :param manifest: SHA-1 and size by relative path of the files that may be
         attachments; listed in the ZIP so that TIM can use the files left out.
     :return: Raw ZIP file bytes.
     """
@@ -472,15 +484,7 @@ def build_push_zip(
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         if manifest:
-            zf.writestr(
-                FILES_MANIFEST_NAME,
-                json.dumps(
-                    [
-                        {"path": path, "sha1": sha1}
-                        for path, sha1 in sorted(manifest.items())
-                    ]
-                ),
-            )
+            zf.writestr(FILES_MANIFEST_NAME, manifest_json(manifest))
         for current, dirs, files in os.walk(root):
             cur_path = Path(current)
             rel_dir = cur_path.relative_to(root)
@@ -639,8 +643,8 @@ def _back_up(root: Path, name: str, data: bytes) -> None:
 def remove_local_only_files(root: Path, keep: set[str]) -> list[str]:
     """Move synchronized local files that are not in keep under LOCAL_BACKUP_DIR.
 
-    Only files that a push would send are considered, and not attachments,
-    whose names have an extension. Folders left empty
+    Only files that a push would send are considered, and not files that
+    may be attachments (see local_files). Folders left empty
     and not in keep are removed.
 
     :param root: Root directory of the local TIM folder.
@@ -660,9 +664,13 @@ def remove_local_only_files(root: Path, keep: set[str]) -> list[str]:
             rel = rel_dir / name
             if should_ignore(rel) or rel.as_posix() in keep:
                 continue
-            # A name with an extension is an image or other attachment,
-            # which a pull does not bring yet: keep it.
-            if "." in name:
+            # A pull does not bring a file that the local folder has with
+            # the same content, so an attachment is kept.
+            if (
+                "." in name
+                or ID_FILE_NAME.fullmatch(name)
+                or is_binary(cur_path / name)
+            ):
                 continue
             path = cur_path / name
             _back_up(root, rel.as_posix(), path.read_bytes())
@@ -993,6 +1001,8 @@ def do_pull(
             "key": key,
             "pin": pin,
             "folder": config["folder"],
+            # TIM leaves out the files that the local folder has already.
+            "files": manifest_json(local_files(root)),
         },
     )
     if status >= 400:

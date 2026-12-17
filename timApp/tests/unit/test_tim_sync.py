@@ -373,6 +373,31 @@ class TimSyncTest(unittest.TestCase):
             self.assertNotIn("kuva.png", names)
             self.assertNotIn("1901_kuva", names)
             self.assertEqual(sorted(files), [item["path"] for item in manifest])
+            self.assertEqual(
+                {"path": "uusi.png", "sha1": files["uusi.png"][0], "size": 3},
+                next(item for item in manifest if item["path"] == "uusi.png"),
+            )
+
+    def test_pull_sends_local_files_and_keeps_those_left_out(self):
+        """A forced pull keeps attachments that TIM left out of the ZIP."""
+        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "kuva.png").write_bytes(b"png")
+            (root / "1901_kuva").write_bytes(b"\x89\0")
+            (root / "vanha").write_text("old doc", encoding="utf-8")
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr(".tim-metadata.json", '{"version": 1, "items": []}')
+            with mock.patch.object(
+                tim_sync, "post_multipart", return_value=(200, buf.getvalue())
+            ) as post, contextlib.redirect_stdout(io.StringIO()):
+                tim_sync.do_pull(root, config, "k", "p", force=True)
+            sent = json.loads(post.call_args.args[2]["files"])
+            self.assertEqual(["1901_kuva", "kuva.png"], [f["path"] for f in sent])
+            self.assertTrue((root / "kuva.png").exists())
+            self.assertTrue((root / "1901_kuva").exists())
+            self.assertFalse((root / "vanha").exists())
 
     def test_do_push_sends_all_files_to_an_older_tim(self):
         config = {"url": "https://a.example", "folder": "f", "username": "u"}

@@ -15,7 +15,7 @@ from timApp.document.version import Version
 from timApp.document.version_blocks import is_unchanged_since
 from timApp.folder.folder import Folder
 from timApp.item.item import Item
-from timApp.item.zip_attachments import files_to_export
+from timApp.item.zip_attachments import FileInfo, files_to_export
 from timApp.item.zip_import import ZIP_METADATA_NAME, get_tim_origin
 from timApp.user.user import User
 from timApp.util.flask.requesthelper import RouteException
@@ -49,6 +49,7 @@ def build_folder_zip(
     exclude: str | None = None,
     include_script: bool = False,
     base_time: datetime | None = None,
+    local_files: dict[str, FileInfo] | None = None,
 ) -> BytesIO:
     """Build a folder ZIP with item metadata and permitted content.
 
@@ -61,6 +62,8 @@ def build_folder_zip(
     :param base_time: Time of the last sync with the importing side, if any.
         Documents unchanged since then get unchanged_since_base in the
         metadata, so the importer can tell that it deleted them itself.
+    :param local_files: Files that the importing side has, by path; those
+        with the same content are left out.
     :return: Seekable ZIP stream positioned at the beginning.
     :raises RouteException: If the exclusion pattern or an archive path is invalid.
     """
@@ -80,7 +83,9 @@ def build_folder_zip(
             base_time=base_time,
             exported=exported,
         )
-        add_files_to_zip(zf, f, exported, {item["path"] for item in metadata_items})
+        add_files_to_zip(
+            zf, f, exported, {item["path"] for item in metadata_items}, local_files
+        )
         host = (current_app.config.get("TIM_HOST") or "").rstrip("/")
         metadata = {
             "version": 1,
@@ -318,6 +323,7 @@ def add_files_to_zip(
     folder: Folder,
     exported: dict[str, DocInfo],
     used: set[str],
+    local_files: dict[str, FileInfo] | None = None,
 ) -> None:
     """Add the files that the exported documents refer to.
 
@@ -326,8 +332,12 @@ def add_files_to_zip(
     :param exported: Exported documents by their ZIP path.
     :param used: ZIP paths of the documents and folders; a file of the same
         path is left out.
+    :param local_files: Files that the importing side has, by path; those
+        with the same content are left out.
     """
-    for path, upload in sorted(files_to_export(folder.path, exported).items()):
+    for path, upload in sorted(
+        files_to_export(folder.path, exported, local_files).items()
+    ):
         if path in used or path == ZIP_METADATA_NAME:
             continue
         created = upload.block.created

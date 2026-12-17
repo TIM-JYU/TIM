@@ -21,7 +21,7 @@ import hashlib
 import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, NamedTuple
 from urllib.parse import urlparse
 
 from timApp.document.docentry import DocEntry
@@ -81,6 +81,32 @@ ID_FILE_NAME = re.compile(r"(\d+)_([\w.-]+)")
 # A list of the files of a push, with their SHA-1, also of those that the
 # push leaves out because TIM has them already.
 FILES_MANIFEST_NAME = ".tim-files.json"
+
+
+class FileInfo(NamedTuple):
+    """SHA-1 and size of a file of the other side, from a files manifest."""
+
+    sha1: str
+    # None in a manifest without sizes.
+    size: int | None = None
+
+
+def same_content(upload: UploadedFile, info: FileInfo) -> bool:
+    """Tell whether an upload has the content of a file of the other side.
+
+    The size is compared first, because it costs no reading.
+
+    :param upload: The upload in TIM.
+    :param info: SHA-1 and size of the file.
+    :return: True if the content is the same.
+    """
+    if info.size is not None:
+        try:
+            if upload.size != info.size:
+                return False
+        except OSError:
+            return False
+    return upload.sha1_digest == info.sha1
 
 
 @dataclass
@@ -558,7 +584,9 @@ def attach_files(
 
 
 def files_to_export(
-    root_path: str, documents: dict[str, DocInfo]
+    root_path: str,
+    documents: dict[str, DocInfo],
+    local: dict[str, FileInfo] | None = None,
 ) -> dict[str, UploadedFile]:
     """Find the files of exported documents that the documents refer to.
 
@@ -569,6 +597,8 @@ def files_to_export(
 
     :param root_path: TIM path of the exported folder.
     :param documents: Exported documents by path relative to the folder.
+    :param local: Files that the importing side has, by path; a file with
+        the same content there is left out.
     :return: The files by their path in the ZIP; the first reference wins
         when two files would get the same path.
     """
@@ -602,10 +632,18 @@ def files_to_export(
             result.setdefault(
                 join_location(folder, file_name) if folder else file_name, upload
             )
+    if local:
+        result = {
+            path: upload
+            for path, upload in result.items()
+            if path not in local or not same_content(upload, local[path])
+        }
     return result
 
 
-def find_known_upload(root_path: str, path: str, sha1: str, user: User) -> Block | None:
+def find_known_upload(
+    root_path: str, path: str, info: FileInfo, user: User
+) -> Block | None:
     """Find an upload in TIM that a pushed file need not be sent for.
 
     It is the newest upload of the name in a document of the file's folder,
@@ -614,7 +652,7 @@ def find_known_upload(root_path: str, path: str, sha1: str, user: User) -> Block
 
     :param root_path: TIM path of the folder pushed to.
     :param path: Path of the file relative to the folder.
-    :param sha1: SHA-1 of the file.
+    :param info: SHA-1 and size of the file.
     :param user: The pushing user.
     :return: The block of the upload, or None.
     """
@@ -625,7 +663,7 @@ def find_known_upload(root_path: str, path: str, sha1: str, user: User) -> Block
         if (
             upload is not None
             and upload.filename == match.group(2)
-            and upload.sha1_digest == sha1
+            and same_content(upload, info)
             and any(
                 doc is not None and user.has_view_access(doc)
                 for doc in (DocEntry.find_by_id(p.id) for p in upload.block.parents)
@@ -642,28 +680,41 @@ def find_known_upload(root_path: str, path: str, sha1: str, user: User) -> Block
         if not user.has_view_access(doc):
             continue
         upload = UploadedFile.find_first_child(doc.block, parsed.name)
-        if upload is not None and upload.sha1_digest == sha1:
+        if upload is not None and same_content(upload, info):
             return upload.block
     return None
 
 
-def read_files_manifest(value: Any) -> dict[str, str]:
-    """Validate a files manifest: a list of {path, sha1}.
+def _safe_relative_path(path: str) -> bool:
+    """Tell whether a path stays inside the folder it is relative to."""
+    parts = path.split("/")
+    return (
+        bool(path)
+        and "\\" not in path
+        and all(part and part not in (".", "..") for part in parts)
+    )
 
-    :param value: The parsed JSON.
-    :return: SHA-1 by path.
+
+def read_files_manifest(value: Any) -> dict[str, FileInfo]:
+    """Validate a files manifest: a list of {path, sha1, size}.
+
+    :param value: The parsed JSON; size may be missing.
+    :return: SHA-1 and size by path.
     :raises ValueError: If the manifest is invalid.
     """
     if not isinstance(value, list):
         raise ValueError("The files manifest must be a list.")
-    result: dict[str, str] = {}
+    result: dict[str, FileInfo] = {}
     for item in value:
+        size = item.get("size") if isinstance(item, dict) else None
         if (
             not isinstance(item, dict)
             or not isinstance(item.get("path"), str)
             or not isinstance(item.get("sha1"), str)
             or not re.fullmatch(r"[0-9a-f]{40}", item["sha1"])
+            or (size is not None and (not isinstance(size, int) or size < 0))
+            or not _safe_relative_path(item["path"])
         ):
             raise ValueError("Invalid entry in the files manifest.")
-        result[item["path"]] = item["sha1"]
+        result[item["path"]] = FileInfo(item["sha1"], size)
     return result

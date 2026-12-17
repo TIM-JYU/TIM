@@ -883,3 +883,35 @@ class ZipPushTest(TimRouteTest):
             },
         )
         self.assertEqual({"known": ["kuva.png"]}, result)
+        self.post(
+            "/api/zip-transfer/files",
+            data={
+                "username": "testuser1",
+                "key": created["key"],
+                "pin": "test",
+                "folder": dest,
+                "files": json.dumps([{"path": "../x.png", "sha1": "0" * 40}]),
+            },
+            expect_status=400,
+        )
+
+        def pull(local: list[dict]) -> set[str]:
+            archive = self.post(
+                "/api/zip-transfer/pull",
+                data={
+                    "username": "testuser1",
+                    "key": created["key"],
+                    "pin": "test",
+                    "folder": dest,
+                    "files": json.dumps(local),
+                },
+            )
+            with zipfile.ZipFile(BytesIO(archive)) as zf:
+                return set(zf.namelist())
+
+        sha1 = hashlib.sha1(png).hexdigest()
+        self.assertIn("kuva.png", pull([]))
+        self.assertNotIn(
+            "kuva.png", pull([{"path": "kuva.png", "sha1": sha1, "size": len(png)}])
+        )
+        self.assertIn("kuva.png", pull([{"path": "kuva.png", "sha1": sha1, "size": 1}]))

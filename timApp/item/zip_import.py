@@ -43,6 +43,7 @@ from timApp.item.item import Item
 from timApp.item.zip_attachments import (
     Attachment,
     FILES_MANIFEST_NAME,
+    FileInfo,
     attach_files,
     decoded,
     find_known_upload,
@@ -387,7 +388,7 @@ def zip_modified(info: zipfile.ZipInfo) -> datetime:
 
 
 def read_zip(
-    file: IO[bytes], files_manifest: dict[str, str] | None = None
+    file: IO[bytes], files_manifest: dict[str, FileInfo] | None = None
 ) -> tuple[list[ZipEntry], dict[str, dict[str, Any]]]:
     """Validate and read an archive without extracting filesystem paths.
 
@@ -976,7 +977,7 @@ def import_zip_result(
         else MergeSides(source="zip")
     )
     try:
-        files_manifest: dict[str, str] = {}
+        files_manifest: dict[str, FileInfo] = {}
         entries, metadata = read_zip(stream, files_manifest)
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError) as e:
         raise RouteException(f"Cannot read ZIP archive: {e}") from e
@@ -1008,10 +1009,10 @@ def import_zip_result(
     # Files that the manifest lists but the ZIP leaves out, because TIM has
     # them already.
     in_zip = {entry.path for entry in entries}
-    for path, sha1 in sorted(files_manifest.items()):
+    for path, info in sorted(files_manifest.items()):
         if path in in_zip:
             continue
-        known = find_known_upload(root.path, path, sha1, user)
+        known = find_known_upload(root.path, path, info, user)
         if known is None:
             skipped.append(
                 {
@@ -1022,7 +1023,7 @@ def import_zip_result(
                 }
             )
         else:
-            attachments.append(Attachment(path, b"", sha1, known))
+            attachments.append(Attachment(path, b"", info.sha1, known))
     marked: list[str] = []
     summary: dict[str, dict[str, int]] = {}
     partial: list[dict[str, str]] = []

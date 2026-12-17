@@ -370,8 +370,8 @@ def known_files() -> Response:
         {
             "known": [
                 path
-                for path, sha1 in sorted(files.items())
-                if find_known_upload(folder.path, path, sha1, user) is not None
+                for path, info in sorted(files.items())
+                if find_known_upload(folder.path, path, info, user) is not None
             ]
         }
     )
@@ -416,9 +416,15 @@ def export_folder() -> Response:
     authenticate_transfer()
     folder = get_remote_folder()
     verify_manage_access(folder)
+    try:
+        local = read_files_manifest(json.loads(request.form.get("files") or "[]"))
+    except (json.JSONDecodeError, ValueError) as e:
+        raise RouteException(f"Invalid file list: {e}") from e
     return send_file(
         build_folder_zip(
-            folder, base_time=parse_base_time(request.form.get("base_time"))
+            folder,
+            base_time=parse_base_time(request.form.get("base_time")),
+            local_files=local,
         ),
         mimetype="application/zip",
         as_attachment=True,
