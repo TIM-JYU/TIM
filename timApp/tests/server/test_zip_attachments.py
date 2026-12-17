@@ -41,6 +41,7 @@ class AttachmentTargetsTest(TimRouteTest):
             "![o](https://other.example/images/r/a/o.png)",
             "![e](/images/elsewhere/a/e.png) /images/1891/image.png",
             "![m](/images/%%docpath%%/m.png)",
+            "![i](/images/r/a/1901/kuva)",
         ]
         self.assertEqual(
             {("a", "x.png"), ("sub/files", "y.pdf"), ("a", "h.png")},
@@ -63,6 +64,8 @@ class AttachmentTargetsTest(TimRouteTest):
             "ohje.pdf": (b"%PDF-1.4\n\0\xff", True),
             "data.csv": (b"a;b", True),
             "noext": (b"text", False),
+            "1901_aaltoalvari": (PNG, True),
+            "aaltoalvari": (PNG, False),
         }
         for name, (data, expected) in cases.items():
             with self.subTest(name=name):
@@ -285,7 +288,12 @@ class ZipAttachmentTest(TimRouteTest):
             f"/unzip/{root['id']}",
             data={
                 "file": (
-                    make_zip({"c": f"![e](/images/{image.id}/kuva.png)\n"}),
+                    make_zip(
+                        {
+                            "c": f"![e](/images/{image.id}/kuva.png)\n",
+                            "d": f"![e](/images/{root_path}/a/{image.id}/kuva.png)\n",
+                        }
+                    ),
                     "t.zip",
                 )
             },
@@ -303,6 +311,7 @@ class ZipAttachmentTest(TimRouteTest):
         )
         self.assertEqual([], result["attached_files"])
         self.assertEqual([], result["skipped"])
+        self.assertEqual([], result["missing_files"])
         self.assertIn(
             {"path": f"{image.id}_kuva.png", "document": "a"}, result["unchanged_files"]
         )

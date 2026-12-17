@@ -64,9 +64,11 @@ DOCPATH_REFERENCE = re.compile(r"/(?:images|files)/%%docpath%%/([\w.-]+)")
 REFERENCE = re.compile(
     r"(?:https?://([^/\s\"'()<>]+))?/(?:images|files)/([^\s\"'()<>?#]+)/([\w.-]+)"
 )
-# A reference to an upload by its id, as the editor makes them.
+# A reference to an upload by its id, as the editor makes them, also with
+# the path of the document before the id.
 ID_REFERENCE = re.compile(
-    r"(?:https?://([^/\s\"'()<>]+))?/(?:images|files)/(\d+)/([\w.-]+)"
+    r"(?:https?://([^/\s\"'()<>]+))?/(?:images|files)/"
+    r"(?:[^\s\"'()<>?#]+/)?(\d+)/([\w.-]+)"
 )
 # A reference to a file before expanding macros, for the name of the file.
 FILE_REFERENCE_NAME = re.compile(r"/(?:images|files)/[^\s\"'()<>]*/([\w.-]+)")
@@ -142,8 +144,9 @@ def is_attachment(
 
     Many documents have a dot in the name, such as lib.js for a plugin or
     luento.tex, so the content decides more than the extension. In order:
-    the metadata; a name without a dot is a document; binary content is an
-    attachment; text with TIM blocks, such as a settings block, is a
+    the metadata; a name without a dot is a document, unless it is binary
+    and named as an export names a file referred to by id; binary content
+    is an attachment; text with TIM blocks, such as a settings block, is a
     document; an image extension is an attachment; text that another file
     refers to as /files/.../name or /images/.../name is an attachment;
     other text is a document.
@@ -158,9 +161,11 @@ def is_attachment(
     if meta_type is not None:
         return meta_type != "document"
     name = path.rsplit("/", 1)[-1]
-    if "." not in name:
-        return False
     text = decoded(data)
+    if "." not in name:
+        # An export names a file referred to by id <id>_<name>, also when
+        # the name has no extension; other such files are documents.
+        return text is None and ID_FILE_NAME.fullmatch(name) is not None
     if text is None:
         return True
     if TIM_BLOCK.search(text):
@@ -213,6 +218,9 @@ def document_references(
             if ref_host and ref_host != host:
                 continue
             path = path.strip("/")
+            # /images/<document>/<id>/name refers to an upload by its id.
+            if path.rsplit("/", 1)[-1].isdigit():
+                continue
             if path.startswith(prefix) and len(path) > len(prefix):
                 result.add((path[len(prefix) :], name))
     return result
