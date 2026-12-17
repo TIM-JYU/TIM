@@ -1227,6 +1227,7 @@ def import_zip_result(
         attachments,
         {e.path for e in docs},
         set(imported),
+        set(created_documents) | set(updated_documents),
         user,
         owner,
     )
@@ -1260,6 +1261,7 @@ def import_zip_result(
         "created_folders": created_folders,
         "attached_files": files["attached"],
         "unchanged_files": files["unchanged"],
+        "missing_files": files["missing"],
         "deleted": deleted,
         "not_recreated": not_recreated,
         "skipped": skipped,

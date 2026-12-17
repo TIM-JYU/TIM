@@ -205,3 +205,31 @@ class ZipAttachmentTest(TimRouteTest):
             [p.get_markdown() for p in files_doc.document.get_paragraphs()],
         )
         self.assertEqual(PNG, self.get(f"/files/{root_path}/kuvat/files/uimahalli.png"))
+
+    def test_missing_files(self):
+        """Changed documents that refer to files that are nowhere are reported."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-attach-missing")
+        root = self.create_folder(root_path)
+        archive = {
+            "a": "![k](/images/%%docpath%%/kuva.png) ![p](/images/%%docpath%%/puuttuu.png)\n"
+            '#- {nomacros="true"}\n![e](/images/%%docpath%%/esimerkki.png)\n',
+            "kuva.png": PNG,
+        }
+        result = self.post(
+            f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")}
+        )
+        self.assertEqual(
+            [{"document": "a", "path": "puuttuu.png"}], result["missing_files"]
+        )
+        # A file that is in TIM already is not missing, though the ZIP
+        # does not have it.
+        del archive["kuva.png"]
+        archive["b"] = "![k](/images/%%docdir%%/a/kuva.png)\n"
+        result = self.post(
+            f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")}
+        )
+        self.assertIn("b", result["created_documents"])
+        self.assertEqual(
+            [], [m for m in result["missing_files"] if m["document"] == "b"]
+        )

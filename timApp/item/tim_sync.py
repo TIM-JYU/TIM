@@ -7,7 +7,6 @@ import http.client
 import io
 import json
 import os
-import re
 import subprocess
 import sys
 import urllib.parse
@@ -24,7 +23,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 5
+SCRIPT_VERSION = 6
 METADATA_FILE = ".tim-metadata.json"
 SCRIPT_FILE = Path(__file__).name
 IGNORED_TOP_NAMES = {
@@ -358,83 +357,6 @@ def should_ignore(rel_path: Path) -> bool:
     if rel_path.name.endswith(IGNORED_SUFFIXES):
         return True
     return False
-
-
-# The same as in timApp.item.zip_attachments, which the script cannot import.
-ATTACHMENT_REFERENCE = re.compile(
-    r"/(?:images|files)/(?:%%docpath%%|%%docdir%%/files)/([\w.-]+)"
-)
-
-
-BLOCK_START = re.compile(r"^(?:#-|#{1,6}(?:\s|$)|(`{3,}|~{3,}))")
-NOMACROS = re.compile(r"\{[^{}]*\bnomacros=\"true\"[^{}]*\}\s*$")
-
-
-def without_nomacros_blocks(text: str) -> str:
-    """Drop the blocks with nomacros="true", where %%docpath%% stays text.
-
-    A block starts, as in TIM, at a heading, a #- line or a code fence.
-
-    :param text: Markdown of a document.
-    :return: The text of the other blocks.
-    """
-    kept: list[str] = []
-    skip = False
-    fence = ""
-    for line in text.splitlines():
-        if fence:
-            if (
-                line.strip()
-                and set(line.strip()) == {fence[0]}
-                and len(line.strip()) >= len(fence)
-            ):
-                fence = ""
-                if not skip:
-                    kept.append(line)
-                # The text after a code block is a new block.
-                skip = False
-                continue
-            if not skip:
-                kept.append(line)
-            continue
-        start = BLOCK_START.match(line)
-        if start:
-            skip = bool(NOMACROS.search(line))
-            fence = start.group(1) or ""
-        if not skip:
-            kept.append(line)
-    return "\n".join(kept)
-
-
-def missing_attachments(root: Path) -> list[str]:
-    """Find files that documents refer to but that are missing locally.
-
-    A document refers to a file of its folder as /images/%%docpath%%/name
-    or /images/%%docdir%%/files/name (or with /files/), but not in a block
-    with nomacros="true".
-
-    :param root: Root directory of the local TIM folder.
-    :return: Lines "document: name" for each missing file, sorted.
-    """
-    missing: list[str] = []
-    for current, dirs, files in os.walk(root):
-        cur_path = Path(current)
-        rel_dir = cur_path.relative_to(root)
-        dirs[:] = [d for d in dirs if not should_ignore(rel_dir / d)]
-        for name in files:
-            rel = rel_dir / name
-            if "." in name or should_ignore(rel):
-                continue
-            try:
-                text = (cur_path / name).read_text(encoding="utf-8-sig")
-            except (OSError, UnicodeDecodeError):
-                continue
-            for ref in sorted(
-                set(ATTACHMENT_REFERENCE.findall(without_nomacros_blocks(text)))
-            ):
-                if not (cur_path / ref).is_file():
-                    missing.append(f"{rel.as_posix()}: {ref}")
-    return sorted(missing)
 
 
 def build_push_zip(root: Path) -> bytes:
@@ -795,6 +717,9 @@ def print_push_result(raw: bytes, config: dict[str, str] | None = None) -> None:
         for item in attached:
             if isinstance(item, dict):
                 print(f"  {item.get('path')} -> {item.get('document')}")
+    for item in _result_list(data, "missing_files"):
+        if isinstance(item, dict):
+            print(f"Warning: missing file {item.get('document')}: {item.get('path')}")
     deleted = _result_list(data, "deleted")
     if deleted:
         print("Moved to the TIM trash (not in the local folder):")
@@ -890,8 +815,6 @@ def do_push(
     :return: Tuple of (skipped paths, partially imported paths, paths
         deleted in TIM whose local files are unchanged).
     """
-    for line in missing_attachments(root):
-        print(f"Warning: missing file {line}")
     archive = build_push_zip(root)
     fields = {
         "username": config["username"],

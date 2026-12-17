@@ -255,6 +255,10 @@ class TimSyncTest(unittest.TestCase):
         self.assertIn("Files: 1 attached, 1 unchanged.\n", output)
         self.assertIn("  sub/kuva.png -> sub/doc\n", output)
         self.assertNotIn("a.pdf", output)
+        output = self._push_output(
+            {"missing_files": [{"document": "aikataulu", "path": "kuvat/u.png"}]}
+        )
+        self.assertIn("Warning: missing file aikataulu: kuvat/u.png\n", output)
         self.assertNotIn("Files:", self._push_output({"updated_documents": ["a"]}))
 
     def test_print_push_result_marked_documents_and_pull_hint(self):
@@ -673,35 +677,3 @@ class TimSyncMainTest(unittest.TestCase):
         self.assertEqual(2, push.call_count)
         self.assertIn("https://a.example", str(cm.exception))
         self.assertNotIn("https://b.example", str(cm.exception))
-
-    def test_missing_attachments(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "sub").mkdir()
-            (root / "doc").write_text(
-                "![a](/images/%%docpath%%/a.png) [b](/files/%%docpath%%/b.pdf)\n"
-                '#### Esimerkki {nomacros="true" id="x"}\n'
-                "![e](/images/%%docpath%%/e1.png)\n"
-                "```\n# ei otsikko\n![e](/images/%%docpath%%/e2.png)\n```\n"
-                "#- {.x}\n"
-                '``` {nomacros="true"}\n'
-                "![e](/images/%%docpath%%/e3.png)\n"
-                "```\n"
-                "[c](/files/%%docpath%%/c.pdf)\n",
-                encoding="utf-8",
-            )
-            (root / "a.png").write_bytes(b"png")
-            (root / "sub" / "inner").write_text(
-                "![a](/images/%%docpath%%/a.png) /files/%%docdir%%/files/c.png",
-                encoding="utf-8",
-            )
-            self.assertEqual(
-                [
-                    "doc: b.pdf",
-                    "doc: c.pdf",
-                    "doc: e2.png",
-                    "sub/inner: a.png",
-                    "sub/inner: c.png",
-                ],
-                tim_sync.missing_attachments(root),
-            )

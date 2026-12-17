@@ -21,7 +21,7 @@ import hashlib
 import re
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 from urllib.parse import urlparse
 
 from timApp.document.docentry import DocEntry
@@ -159,14 +159,15 @@ def document_references(
     return result
 
 
-def expanded_texts(doc: DocInfo, names: set[str]) -> list[str]:
-    """Return the expanded markdown of the blocks that mention a file name.
+def expanded_texts(doc: DocInfo, wanted: Callable[[str], bool]) -> list[str]:
+    """Return the expanded markdown of the wanted blocks of a document.
 
     Macros are expanded as in viewing the document, with its preambles
     but without a user; blocks with nomacros keep their text.
 
     :param doc: The document.
-    :param names: File names; other blocks are not expanded.
+    :param wanted: Tells from the markdown of a block whether to expand it;
+        expanding every block of many documents would be slow.
     :return: Expanded markdown of each such block.
     """
     # A new Document, so that nothing cached before the import is used.
@@ -176,7 +177,7 @@ def expanded_texts(doc: DocInfo, names: set[str]) -> list[str]:
     return [
         par.get_expanded_markdown(macroinfo, ignore_errors=True)
         for par in document.get_paragraphs()
-        if any(name in par.get_markdown() for name in names)
+        if wanted(par.get_markdown())
     ]
 
 
@@ -217,27 +218,81 @@ def attachment_documents(
 
 
 def zip_references(
-    root_path: str, documents: set[str], names: set[str]
-) -> set[tuple[str, str]]:
+    root_path: str, documents: set[str], names: set[str], changed: set[str]
+) -> dict[str, set[tuple[str, str]]]:
     """Find what the imported documents refer to, as they are in TIM.
+
+    Only blocks that may refer to a file are expanded: in every document
+    the blocks that mention the name of a ZIP file, and in the changed
+    documents also the blocks with a file path or a macro.
 
     :param root_path: TIM path of the imported folder.
     :param documents: Paths of the ZIP documents relative to the folder.
-    :param names: Names of the ZIP files; only blocks that mention one are
-        expanded.
-    :return: Pairs of document path relative to the folder and file name.
+    :param names: Names of the ZIP files.
+    :param changed: Paths of the documents that the import created or
+        changed; their references to missing files are reported.
+    :return: Pairs of document path relative to the folder and file name
+        by the path of the document that refers to them.
     """
     from timApp.tim_app import app
 
-    if not names:
-        return set()
     host = urlparse(app.config["TIM_HOST"]).netloc
-    texts: list[str] = []
+
+    def mentions_name(markdown: str) -> bool:
+        return any(name in markdown for name in names)
+
+    def may_refer(markdown: str) -> bool:
+        return (
+            "/images/" in markdown
+            or "/files/" in markdown
+            or "%%" in markdown
+            or mentions_name(markdown)
+        )
+
+    result: dict[str, set[tuple[str, str]]] = {}
     for path in sorted(documents):
+        wanted = may_refer if path in changed else mentions_name
+        if not names and wanted is mentions_name:
+            continue
         doc = DocEntry.find_by_path(join_location(root_path, path))
         if doc is not None:
-            texts.extend(expanded_texts(doc, names))
-    return document_references(texts, root_path, host)
+            result[path] = document_references(
+                expanded_texts(doc, wanted), root_path, host
+            )
+    return result
+
+
+def missing_files(
+    root_path: str,
+    references: dict[str, set[tuple[str, str]]],
+    changed: set[str],
+    attachments: list[Attachment],
+) -> list[dict[str, str]]:
+    """Find the files that changed documents refer to but that are nowhere.
+
+    A file is missing if the ZIP does not have it in the folder of the
+    document referred to and that document in TIM has no file of the name.
+
+    :param root_path: TIM path of the imported folder.
+    :param references: References by the path of the referring document.
+    :param changed: Paths of the documents created or changed by the import.
+    :param attachments: Attachments of the ZIP.
+    :return: {document, path} for each missing file, path relative to the
+        folder as the file would be in the ZIP.
+    """
+    in_zip = {attachment.path for attachment in attachments}
+    missing: list[dict[str, str]] = []
+    for doc_path in sorted(changed & references.keys()):
+        for target, name in sorted(references[doc_path]):
+            folder = str(PurePosixPath(target).parent).lstrip(".")
+            path = join_location(folder, name) if folder else name
+            if path in in_zip:
+                continue
+            doc = DocEntry.find_by_path(join_location(root_path, target))
+            if doc is not None and UploadedFile.find_first_child(doc.block, name):
+                continue
+            missing.append({"document": doc_path, "path": path})
+    return missing
 
 
 def attach_files(
@@ -245,6 +300,7 @@ def attach_files(
     attachments: list[Attachment],
     documents: set[str],
     imported: set[str],
+    changed: set[str],
     user: User,
     owner: UserGroup,
 ) -> dict[str, Any]:
@@ -258,18 +314,25 @@ def attach_files(
         read from TIM after the import.
     :param imported: Paths of the ZIP documents that were imported; files
         of a skipped document are skipped too.
+    :param changed: Paths of the ZIP documents that the import created or
+        changed; their references to missing files are reported.
     :param user: The importing user.
     :param owner: Owner of new documents and uploads.
     :return: attached and unchanged as lists of {path, document}, skipped
-        as a list of {path, reason}, and documents as the paths of the
-        documents that got files, which an import must not delete.
+        as a list of {path, reason}, missing as a list of {document, path}
+        of files that changed documents refer to but that are nowhere, and
+        documents as the paths of the documents that got files, which an
+        import must not delete.
     """
     attached: list[dict[str, str]] = []
     unchanged: list[dict[str, str]] = []
     skipped: list[dict[str, str]] = []
     used_documents: set[str] = set()
     uploads: dict[tuple[str, str], Block] = {}
-    references = zip_references(root_path, documents, {a.name for a in attachments})
+    by_document = zip_references(
+        root_path, documents, {a.name for a in attachments}, changed
+    )
+    references = set().union(*by_document.values())
     targets = attachment_documents(attachments, references, documents)
     for attachment in attachments:
         sha1 = attachment.sha1
@@ -335,5 +398,6 @@ def attach_files(
         "attached": attached,
         "unchanged": unchanged,
         "skipped": skipped,
+        "missing": missing_files(root_path, by_document, changed, attachments),
         "documents": used_documents,
     }
