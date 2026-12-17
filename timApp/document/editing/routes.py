@@ -68,6 +68,7 @@ from timApp.document.block_merge import same_contents
 from timApp.document.conflict_notes import (
     CONFLICT_CLASS,
     NEW_CONFLICT_CLASS,
+    START_MARKER,
     has_conflict_class,
     has_conflict_notes,
 )
@@ -300,18 +301,25 @@ def abort_if_new_merge_notes(editor_pars: list[DocParagraph]) -> None:
         raise RouteException(broken)
     # A block whose notes were deleted is resolved, and the save drops its
     # class.
-    new_targets = [
-        p.get_attr(CONFLICT_ATTR) or p.get_id()
+    new_notes = [
+        p
         for p in editor_pars
         if p.has_class(NEW_CONFLICT_CLASS) and _is_note_block(_block_dict(p))
     ]
-    if new_targets:
+    if new_notes:
+        # The first line of the note, because the block may be new, as when
+        # an example of a guide ends a code fence too early, and its ID is
+        # then found nowhere.
+        lines = new_notes[0].md.split("\n")
+        line = next((l for l in lines if l.startswith(START_MARKER)), lines[0])
         raise RouteException(
             _(
-                "The text has unresolved notes about the blocks %(blocks)s. "
-                "Combine the changes and delete the notes before saving."
+                "The text has unresolved notes, starting at \u201c%(line)s\u201d. "
+                "Combine the changes and delete the notes before saving. If the "
+                "notes are an example in a code fence, make the outer fence "
+                "longer than the inner ones, for example ````` around ```."
             )
-            % {"blocks": ", ".join(dict.fromkeys(new_targets))}
+            % {"line": line[:60]}
         )
 
 

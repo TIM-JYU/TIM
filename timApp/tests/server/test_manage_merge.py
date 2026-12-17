@@ -177,3 +177,29 @@ class ManageMergeTest(TimRouteTest):
         self.assertIn(par.get_id(), text)
         result = self.save(d, text.replace("second", "second edited"), text, version)
         self.assertIn("second edited", result["fulltext"])
+
+    def test_example_of_conflict_lines_in_a_too_short_fence(self):
+        """An inner fence ends the outer one, so the example becomes a conflict."""
+        self.login_test1()
+        d = self.create_doc()
+        example = (
+            "````git\n"
+            "#- {.tim-conflict-new}\n"
+            "<<<<<<< [conflict] C\nmine\n=======\ntheirs\n"
+            ">>>>>>> [conflict base=x] Z\n"
+            "````\n"
+        )
+        for outer, ok in (("```", False), ("`````", True)):
+            text = f'{outer} {{atom="true"}}\nExample:\n\n{example}{outer}\n'
+            result = self.post(
+                f"/update/{d.id}",
+                json={
+                    "fulltext": text,
+                    "original": d.document.export_markdown(),
+                },
+                expect_status=200 if ok else 400,
+            )
+            if not ok:
+                self.assertIn("starting at \u201c<<<<<<< [conflict] C", result["error"])
+                self.assertIn("make the outer fence longer", result["error"])
+            d.document.clear_mem_cache()

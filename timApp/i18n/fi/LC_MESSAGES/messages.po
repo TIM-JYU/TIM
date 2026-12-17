@@ -274,8 +274,8 @@ msgid "The document changed during the save; try again."
 msgstr "Dokumentti muuttui tallennuksen aikana; yritä uudelleen."
 
 #, python-format
-msgid "The text has unresolved notes about the blocks %(blocks)s. Combine the changes and delete the notes before saving."
-msgstr "Tekstissä on ratkaisemattomia huomautuksia lohkoista %(blocks)s. Yhdistä muutokset ja poista huomautukset ennen tallennusta."
+msgid "The text has unresolved notes, starting at “%(line)s”. Combine the changes and delete the notes before saving. If the notes are an example in a code fence, make the outer fence longer than the inner ones, for example ````` around ```."
+msgstr "Tekstissä on ratkaisemattomia huomautuksia, alkaen kohdasta “%(line)s”. Yhdistä muutokset ja poista huomautukset ennen tallennusta. Jos huomautukset ovat esimerkki koodiaitauksen sisällä, tee ulommasta aitauksesta pidempi kuin sisemmistä, esimerkiksi ````` aitauksen ``` ympärille."
 
 msgid "the saved document"
 msgstr "”tallennettu dokumentti”"
