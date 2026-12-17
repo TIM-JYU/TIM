@@ -34,6 +34,7 @@ class AttachmentTargetsTest(TimRouteTest):
             "b": "file: /files/%%docpath%%/x.png",
             "sub/c": "![x](/images/%%docpath%%/x.png)",
             "d": "![l](/images/%%docdir%%/files/logo.png) /files/%%docdir%%/files/x.png",
+            "e": '#- {nomacros="true"}\n![e](/images/%%docpath%%/logo.png)\n',
         }
         targets = attachment_documents(
             [

@@ -640,7 +640,15 @@ class TimSyncMainTest(unittest.TestCase):
             root = Path(tmp)
             (root / "sub").mkdir()
             (root / "doc").write_text(
-                "![a](/images/%%docpath%%/a.png) [b](/files/%%docpath%%/b.pdf)",
+                "![a](/images/%%docpath%%/a.png) [b](/files/%%docpath%%/b.pdf)\n"
+                '#### Esimerkki {nomacros="true" id="x"}\n'
+                "![e](/images/%%docpath%%/e1.png)\n"
+                "```\n# ei otsikko\n![e](/images/%%docpath%%/e2.png)\n```\n"
+                "#- {.x}\n"
+                '``` {nomacros="true"}\n'
+                "![e](/images/%%docpath%%/e3.png)\n"
+                "```\n"
+                "[c](/files/%%docpath%%/c.pdf)\n",
                 encoding="utf-8",
             )
             (root / "a.png").write_bytes(b"png")
@@ -649,6 +657,12 @@ class TimSyncMainTest(unittest.TestCase):
                 encoding="utf-8",
             )
             self.assertEqual(
-                ["doc: b.pdf", "sub/inner: a.png", "sub/inner: c.png"],
+                [
+                    "doc: b.pdf",
+                    "doc: c.pdf",
+                    "doc: e2.png",
+                    "sub/inner: a.png",
+                    "sub/inner: c.png",
+                ],
                 tim_sync.missing_attachments(root),
             )

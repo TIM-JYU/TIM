@@ -24,7 +24,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 2
+SCRIPT_VERSION = 3
 METADATA_FILE = ".tim-metadata.json"
 SCRIPT_FILE = Path(__file__).name
 IGNORED_TOP_NAMES = {
@@ -366,11 +366,52 @@ ATTACHMENT_REFERENCE = re.compile(
 )
 
 
+BLOCK_START = re.compile(r"^(?:#-|#{1,6}(?:\s|$)|(`{3,}|~{3,}))")
+NOMACROS = re.compile(r"\{[^{}]*\bnomacros=\"true\"[^{}]*\}\s*$")
+
+
+def without_nomacros_blocks(text: str) -> str:
+    """Drop the blocks with nomacros="true", where %%docpath%% stays text.
+
+    A block starts, as in TIM, at a heading, a #- line or a code fence.
+
+    :param text: Markdown of a document.
+    :return: The text of the other blocks.
+    """
+    kept: list[str] = []
+    skip = False
+    fence = ""
+    for line in text.splitlines():
+        if fence:
+            if (
+                line.strip()
+                and set(line.strip()) == {fence[0]}
+                and len(line.strip()) >= len(fence)
+            ):
+                fence = ""
+                if not skip:
+                    kept.append(line)
+                # The text after a code block is a new block.
+                skip = False
+                continue
+            if not skip:
+                kept.append(line)
+            continue
+        start = BLOCK_START.match(line)
+        if start:
+            skip = bool(NOMACROS.search(line))
+            fence = start.group(1) or ""
+        if not skip:
+            kept.append(line)
+    return "\n".join(kept)
+
+
 def missing_attachments(root: Path) -> list[str]:
     """Find files that documents refer to but that are missing locally.
 
     A document refers to a file of its folder as /images/%%docpath%%/name
-    or /images/%%docdir%%/files/name (or with /files/).
+    or /images/%%docdir%%/files/name (or with /files/), but not in a block
+    with nomacros="true".
 
     :param root: Root directory of the local TIM folder.
     :return: Lines "document: name" for each missing file, sorted.
@@ -388,7 +429,9 @@ def missing_attachments(root: Path) -> list[str]:
                 text = (cur_path / name).read_text(encoding="utf-8-sig")
             except (OSError, UnicodeDecodeError):
                 continue
-            for ref in sorted(set(ATTACHMENT_REFERENCE.findall(text))):
+            for ref in sorted(
+                set(ATTACHMENT_REFERENCE.findall(without_nomacros_blocks(text)))
+            ):
                 if not (cur_path / ref).is_file():
                     missing.append(f"{rel.as_posix()}: {ref}")
     return sorted(missing)

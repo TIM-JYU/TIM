@@ -20,6 +20,7 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from timApp.document.docentry import DocEntry
+from timApp.document.documentparser import DocumentParser
 from timApp.folder.folder import Folder
 from timApp.item.block import Block, BlockType
 from timApp.item.validation import validate_item
@@ -101,14 +102,29 @@ def is_attachment_path(path: str, metadata: dict[str, dict[str, Any]]) -> bool:
     return "." in name and metadata.get(path, {}).get("type") != "document"
 
 
+def with_macros(content: str) -> str:
+    """Return the text of the blocks that do not have nomacros="true".
+
+    In those blocks %%docpath%% is text, such as in an example.
+
+    :param content: Markdown of the document.
+    :return: Markdown of the other blocks.
+    """
+    return "\n".join(
+        str(block.get("md") or "")
+        for block in DocumentParser(content).get_blocks()
+        if str((block.get("attrs") or {}).get("nomacros")).lower() != "true"
+    )
+
+
 def referred_names(content: str) -> set[str]:
     """Return the file names a document refers to with %%docpath%%.
 
     :param content: Markdown of the document.
     :return: Names in ``/images/%%docpath%%/name`` and
-        ``/files/%%docpath%%/name``.
+        ``/files/%%docpath%%/name``, not in blocks with nomacros="true".
     """
-    return set(DOCPATH_REFERENCE.findall(content))
+    return set(DOCPATH_REFERENCE.findall(with_macros(content)))
 
 
 def attachment_documents(
@@ -122,7 +138,7 @@ def attachment_documents(
     """
     names = {path: referred_names(content) for path, content in documents.items()}
     files_names = {
-        path: set(FILES_DOCUMENT_REFERENCE.findall(content))
+        path: set(FILES_DOCUMENT_REFERENCE.findall(with_macros(content)))
         for path, content in documents.items()
     }
     result: dict[str, list[str]] = {}
