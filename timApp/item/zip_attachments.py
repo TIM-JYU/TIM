@@ -64,6 +64,16 @@ DOCPATH_REFERENCE = re.compile(r"/(?:images|files)/%%docpath%%/([\w.-]+)")
 REFERENCE = re.compile(
     r"(?:https?://([^/\s\"'()<>]+))?/(?:images|files)/([^\s\"'()<>?#]+)/([\w.-]+)"
 )
+# A reference to an upload by its id, as the editor makes them.
+ID_REFERENCE = re.compile(
+    r"(?:https?://([^/\s\"'()<>]+))?/(?:images|files)/(\d+)/([\w.-]+)"
+)
+# A reference to a file before expanding macros, for the name of the file.
+FILE_REFERENCE_NAME = re.compile(r"/(?:images|files)/[^\s\"'()<>]*/([\w.-]+)")
+# The start of a TIM block with attributes, which only a document has.
+TIM_BLOCK = re.compile(r"^(?:#-\s*\{|(?:`{3,}|~{3,})\s*\{)", re.MULTILINE)
+# The name of an upload referred to by its id, as a file of a ZIP.
+ID_FILE_NAME = re.compile(r"(\d+)_([\w.-]+)")
 
 
 @dataclass
@@ -98,17 +108,66 @@ class Attachment:
         return hashlib.sha1(self.data).hexdigest()
 
 
-def is_attachment_path(path: str, metadata: dict[str, dict[str, Any]]) -> bool:
+def decoded(data: bytes | None) -> str | None:
+    """Return the text of a file, or None if it is not UTF-8 text.
+
+    :param data: Content of the file.
+    :return: The text, without a byte order mark.
+    """
+    if data is None:
+        return None
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return None
+    return None if "\0" in text else text
+
+
+def referred_file_names(texts: Iterable[str]) -> set[str]:
+    """Return the names that texts refer to as files, before expanding macros.
+
+    :param texts: Texts of the files of a ZIP.
+    :return: Names in references such as /files/%%docpath%%/name.
+    """
+    return {name for text in texts for name in FILE_REFERENCE_NAME.findall(text)}
+
+
+def is_attachment(
+    path: str,
+    data: bytes,
+    metadata: dict[str, dict[str, Any]],
+    referred: set[str],
+) -> bool:
     """Tell whether a file of a ZIP is an attachment rather than a document.
 
+    Many documents have a dot in the name, such as lib.js for a plugin or
+    luento.tex, so the content decides more than the extension. In order:
+    the metadata; a name without a dot is a document; binary content is an
+    attachment; text with TIM blocks, such as a settings block, is a
+    document; an image extension is an attachment; text that another file
+    refers to as /files/.../name or /images/.../name is an attachment;
+    other text is a document.
+
     :param path: Path of the file in the ZIP.
-    :param metadata: ZIP metadata by path; a document listed there may
-        have a dot in its name.
-    :return: True if the name has an extension and the metadata does not
-        call it a document.
+    :param data: Content of the file.
+    :param metadata: ZIP metadata by path.
+    :param referred: Names that the files of the ZIP refer to as files.
+    :return: True if the file is an attachment.
     """
+    meta_type = metadata.get(path, {}).get("type")
+    if meta_type is not None:
+        return meta_type != "document"
     name = path.rsplit("/", 1)[-1]
-    return "." in name and metadata.get(path, {}).get("type") != "document"
+    if "." not in name:
+        return False
+    text = decoded(data)
+    if text is None:
+        return True
+    if TIM_BLOCK.search(text):
+        return False
+    if name.rsplit(".", 1)[-1].lower() in IMAGE_EXTENSIONS:
+        return True
+    return name in referred
 
 
 def with_macros(content: str) -> str:
@@ -181,6 +240,22 @@ def expanded_texts(doc: DocInfo, wanted: Callable[[str], bool]) -> list[str]:
     ]
 
 
+def may_refer_to_file(markdown: str) -> bool:
+    """Tell whether a block may refer to a file, so it is worth expanding.
+
+    :param markdown: Markdown of the block.
+    :return: True if it has a file path or a macro.
+    """
+    return "/images/" in markdown or "/files/" in markdown or "%%" in markdown
+
+
+def this_host() -> str:
+    """Return the host name of this TIM, as in references to it."""
+    from timApp.tim_app import app
+
+    return urlparse(app.config["TIM_HOST"]).netloc
+
+
 def attachment_documents(
     attachments: list[Attachment],
     references: Iterable[tuple[str, str]],
@@ -234,20 +309,13 @@ def zip_references(
     :return: Pairs of document path relative to the folder and file name
         by the path of the document that refers to them.
     """
-    from timApp.tim_app import app
-
-    host = urlparse(app.config["TIM_HOST"]).netloc
+    host = this_host()
 
     def mentions_name(markdown: str) -> bool:
         return any(name in markdown for name in names)
 
     def may_refer(markdown: str) -> bool:
-        return (
-            "/images/" in markdown
-            or "/files/" in markdown
-            or "%%" in markdown
-            or mentions_name(markdown)
-        )
+        return may_refer_to_file(markdown) or mentions_name(markdown)
 
     result: dict[str, set[tuple[str, str]]] = {}
     for path in sorted(documents):
@@ -295,6 +363,58 @@ def missing_files(
     return missing
 
 
+def _known_id_file(
+    root_path: str,
+    attachment: Attachment,
+    unchanged: list[dict[str, str]],
+    skipped: list[dict[str, str]],
+) -> bool:
+    """Handle a file named as an upload that documents refer to by its id.
+
+    An export names such a file <id>_<name>. If this TIM has that upload
+    with the same content, the file is unchanged; with other content it
+    cannot be updated, because a reference by id always gives the upload.
+    If this TIM has no such upload, as another TIM may not, the file is an
+    ordinary file of that name.
+
+    :param root_path: TIM path of the imported folder.
+    :param attachment: A file of the ZIP.
+    :param unchanged: Unchanged files, to which the file is added.
+    :param skipped: Skipped files, to which the file is added.
+    :return: True if the file was handled here.
+    """
+    match = ID_FILE_NAME.fullmatch(attachment.name)
+    if match is None:
+        return False
+    upload = UploadedFile.find_by_id(int(match.group(1)))
+    if upload is None or upload.filename != match.group(2):
+        return False
+    documents = [
+        doc.path
+        for doc in (DocEntry.find_by_id(p.id) for p in upload.block.parents)
+        if doc
+    ]
+    prefix = f"{root_path}/"
+    document = next(
+        (path[len(prefix) :] for path in documents if path.startswith(prefix)),
+        documents[0] if documents else "",
+    )
+    if upload.sha1_digest == attachment.sha1:
+        unchanged.append({"path": attachment.path, "document": document})
+    else:
+        skipped.append(
+            {
+                "path": attachment.path,
+                "reason": _(
+                    "The file has changed, but documents refer to it by its id, "
+                    "which always gives the old file. Give the file a new name "
+                    "and refer to it as /images/%%docpath%%/name."
+                ),
+            }
+        )
+    return True
+
+
 def attach_files(
     root_path: str,
     attachments: list[Attachment],
@@ -329,6 +449,11 @@ def attach_files(
     skipped: list[dict[str, str]] = []
     used_documents: set[str] = set()
     uploads: dict[tuple[str, str], Block] = {}
+    attachments = [
+        attachment
+        for attachment in attachments
+        if not _known_id_file(root_path, attachment, unchanged, skipped)
+    ]
     by_document = zip_references(
         root_path, documents, {a.name for a in attachments}, changed
     )
@@ -401,3 +526,51 @@ def attach_files(
         "missing": missing_files(root_path, by_document, changed, attachments),
         "documents": used_documents,
     }
+
+
+def files_to_export(
+    root_path: str, documents: dict[str, DocInfo]
+) -> dict[str, UploadedFile]:
+    """Find the files of exported documents that the documents refer to.
+
+    A file referred to by the path of an exported document goes to the
+    folder of that document with its name. A file referred to by its id
+    goes as <id>_<name> to the folder of the exported document it belongs
+    to; one that belongs to no exported document stays in TIM only.
+
+    :param root_path: TIM path of the exported folder.
+    :param documents: Exported documents by path relative to the folder.
+    :return: The files by their path in the ZIP; the first reference wins
+        when two files would get the same path.
+    """
+    host = this_host()
+    by_id = {doc.id: path for path, doc in documents.items()}
+    result: dict[str, UploadedFile] = {}
+    for path, doc in sorted(documents.items()):
+        texts = expanded_texts(doc, may_refer_to_file)
+        for target, name in sorted(document_references(texts, root_path, host)):
+            target_doc = documents.get(target)
+            if target_doc is None:
+                continue
+            upload = UploadedFile.find_first_child(target_doc.block, name)
+            if upload is not None:
+                folder = str(PurePosixPath(target).parent).lstrip(".")
+                result.setdefault(
+                    join_location(folder, name) if folder else name, upload
+                )
+        for ref_host, block_id, name in ID_REFERENCE.findall("\n".join(texts)):
+            if ref_host and ref_host != host:
+                continue
+            upload = UploadedFile.find_by_id(int(block_id))
+            if upload is None or upload.filename != name:
+                continue
+            owners = sorted(by_id[p.id] for p in upload.block.parents if p.id in by_id)
+            if not owners:
+                continue
+            owner = path if path in owners else owners[0]
+            folder = str(PurePosixPath(owner).parent).lstrip(".")
+            file_name = f"{block_id}_{name}"
+            result.setdefault(
+                join_location(folder, file_name) if folder else file_name, upload
+            )
+    return result

@@ -10,10 +10,12 @@ from re import Pattern
 from flask import current_app
 
 from timApp.auth.sessioninfo import get_current_user_object
+from timApp.document.docinfo import DocInfo
 from timApp.document.version import Version
 from timApp.document.version_blocks import is_unchanged_since
 from timApp.folder.folder import Folder
 from timApp.item.item import Item
+from timApp.item.zip_attachments import files_to_export
 from timApp.item.zip_import import ZIP_METADATA_NAME, get_tim_origin
 from timApp.user.user import User
 from timApp.util.flask.requesthelper import RouteException
@@ -68,7 +70,17 @@ def build_folder_zip(
     with zipfile.ZipFile(memory_file, "w", zipfile.ZIP_DEFLATED) as zf:
         user = get_current_user_object()
         metadata_items = [zip_item_metadata(f, "", user)]
-        add_folder_to_zip(zf, f, compiled, user, metadata_items, base_time=base_time)
+        exported: dict[str, DocInfo] = {}
+        add_folder_to_zip(
+            zf,
+            f,
+            compiled,
+            user,
+            metadata_items,
+            base_time=base_time,
+            exported=exported,
+        )
+        add_files_to_zip(zf, f, exported, {item["path"] for item in metadata_items})
         host = (current_app.config.get("TIM_HOST") or "").rstrip("/")
         metadata = {
             "version": 1,
@@ -236,6 +248,7 @@ def add_folder_to_zip(
     metadata_items: list[dict],
     base_path: str = "",
     base_time: datetime | None = None,
+    exported: dict[str, DocInfo] | None = None,
 ) -> None:
     """Add folder contents recursively to ZIP while preserving folder structure.
 
@@ -246,6 +259,7 @@ def add_folder_to_zip(
     :param metadata_items: Metadata entries for exported items.
     :param base_path: Parent path inside ZIP for current recursion level.
     :param base_time: Time of the last sync with the importing side, if any.
+    :param exported: Exported documents by their ZIP path, filled here.
     :return: None
     """
     import posixpath
@@ -272,6 +286,8 @@ def add_folder_to_zip(
         metadata_items.append(
             zip_item_metadata(doc, zip_path, user, base_time, version)
         )
+        if exported is not None:
+            exported[zip_path] = doc
 
     for subfolder in folder.get_all_folders():
         if exclude_re.search(subfolder.path):
@@ -286,5 +302,35 @@ def add_folder_to_zip(
         if sub_path == ZIP_METADATA_NAME:
             raise RouteException(f"ZIP metadata name conflicts with {subfolder.path}")
         add_folder_to_zip(
-            zf, subfolder, exclude_re, user, metadata_items, sub_path, base_time
+            zf,
+            subfolder,
+            exclude_re,
+            user,
+            metadata_items,
+            sub_path,
+            base_time,
+            exported,
         )
+
+
+def add_files_to_zip(
+    zf: zipfile.ZipFile,
+    folder: Folder,
+    exported: dict[str, DocInfo],
+    used: set[str],
+) -> None:
+    """Add the files that the exported documents refer to.
+
+    :param zf: Open ZIP file handle.
+    :param folder: The exported folder.
+    :param exported: Exported documents by their ZIP path.
+    :param used: ZIP paths of the documents and folders; a file of the same
+        path is left out.
+    """
+    for path, upload in sorted(files_to_export(folder.path, exported).items()):
+        if path in used or path == ZIP_METADATA_NAME:
+            continue
+        created = upload.block.created
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        zf.writestr(zip_info_at(path, created), upload.data)

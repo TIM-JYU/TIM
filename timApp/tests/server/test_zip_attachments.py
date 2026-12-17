@@ -9,6 +9,8 @@ from timApp.item.zip_attachments import (
     attachment_documents,
     Attachment,
     document_references,
+    is_attachment,
+    referred_file_names,
 )
 from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.upload.uploadedfile import UploadedFile
@@ -43,6 +45,31 @@ class AttachmentTargetsTest(TimRouteTest):
         self.assertEqual(
             {("a", "x.png"), ("sub/files", "y.pdf"), ("a", "h.png")},
             document_references(texts, "r", "localhost"),
+        )
+
+    def test_document_or_attachment(self):
+        texts = ["[d](/files/%%docpath%%/data.csv)", "![](%%kuvat%%/muu.csv)"]
+        referred = referred_file_names(texts)
+        self.assertEqual({"data.csv"}, referred)
+        settings = '``` {settings=""}\nmacros: {}\n```\n<svg></svg>\n'
+        cases = {
+            "plain.md": (b"plain text", False),
+            "lib.js": (b"function f() {}", False),
+            "luento.tex": (b"\\section{A}", False),
+            "muu.csv": (b"a;b", False),
+            "kaavio.svg": (settings.encode(), False),
+            "kuva.svg": (b"<svg></svg>", True),
+            "kuva.png": (PNG, True),
+            "ohje.pdf": (b"%PDF-1.4\n\0\xff", True),
+            "data.csv": (b"a;b", True),
+            "noext": (b"text", False),
+        }
+        for name, (data, expected) in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(expected, is_attachment(name, data, {}, referred))
+        # The metadata decides.
+        self.assertFalse(
+            is_attachment("kuva.png", PNG, {"kuva.png": {"type": "document"}}, set())
         )
 
     def test_targets(self):
@@ -179,7 +206,7 @@ class ZipAttachmentTest(TimRouteTest):
             "![u](%%kuvat%%/uimahalli.png) [v](%%kirjasto%%/video.mp4)\n",
             "kuvat/kirjasto": "Kirjasto\n",
             "kuvat/uimahalli.png": PNG,
-            "kuvat/video.mp4": b"mp4",
+            "kuvat/video.mp4": b"\0mp4",
         }
         result = self.post(
             f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")}
@@ -232,4 +259,62 @@ class ZipAttachmentTest(TimRouteTest):
         self.assertIn("b", result["created_documents"])
         self.assertEqual(
             [], [m for m in result["missing_files"] if m["document"] == "b"]
+        )
+
+    def test_export_and_import_again(self):
+        """An export has the files the documents refer to; importing it again changes nothing."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-attach-export")
+        root = self.create_folder(root_path)
+        archive = {
+            "a": "![k](/images/%%docpath%%/kuva.png)\n",
+            "muu.png": PNG + b"1",
+            "kuvat/k.png": PNG + b"2",
+            "b": f"![k](/images/{root_path}/kuvat/files/k.png)\n",
+        }
+        self.post(f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")})
+        self.post(
+            f"/unzip/{root['id']}",
+            data={
+                "file": (make_zip({**archive, "kuva.png": PNG}), "t.zip"),
+            },
+        )
+        image = uploads(f"{root_path}/a")[0]
+        # A reference by id, as the editor makes them, to a file of another document.
+        self.post(
+            f"/unzip/{root['id']}",
+            data={
+                "file": (
+                    make_zip({"c": f"![e](/images/{image.id}/kuva.png)\n"}),
+                    "t.zip",
+                )
+            },
+        )
+        exported = self.json_post(f"/zip/{root['id']}", {"exclude": ""})
+        with zipfile.ZipFile(BytesIO(exported)) as zf:
+            names = set(zf.namelist())
+            self.assertEqual(PNG, zf.read("kuva.png"))
+            self.assertEqual(PNG + b"2", zf.read("kuvat/k.png"))
+            self.assertEqual(PNG, zf.read(f"{image.id}_kuva.png"))
+        self.assertLessEqual({"kuva.png", "muu.png", "kuvat/k.png"}, names)
+
+        result = self.post(
+            f"/unzip/{root['id']}", data={"file": (BytesIO(exported), "t.zip")}
+        )
+        self.assertEqual([], result["attached_files"])
+        self.assertEqual([], result["skipped"])
+        self.assertIn(
+            {"path": f"{image.id}_kuva.png", "document": "a"}, result["unchanged_files"]
+        )
+        self.assertEqual(["kuva.png"], [f.filename for f in uploads(f"{root_path}/a")])
+
+        # A changed file referred to by id cannot be updated.
+        with zipfile.ZipFile(BytesIO(exported)) as zf:
+            files = {n: zf.read(n) for n in zf.namelist() if not n.endswith("/")}
+        files[f"{image.id}_kuva.png"] = PNG + b"changed"
+        result = self.post(
+            f"/unzip/{root['id']}", data={"file": (make_zip(files), "t.zip")}
+        )
+        self.assertEqual(
+            [f"{image.id}_kuva.png"], [s["path"] for s in result["skipped"]]
         )

@@ -40,7 +40,13 @@ from timApp.folder.createopts import FolderCreationOptions
 from timApp.folder.folder import Folder
 from timApp.item.block import BlockType
 from timApp.item.item import Item
-from timApp.item.zip_attachments import Attachment, attach_files, is_attachment_path
+from timApp.item.zip_attachments import (
+    Attachment,
+    attach_files,
+    decoded,
+    is_attachment,
+    referred_file_names,
+)
 from timApp.item.validation import has_special_chars, validate_item
 from timApp.timdb.exceptions import TimDbException
 from timApp.timdb.sqa import db
@@ -397,6 +403,7 @@ def read_zip(file: IO[bytes]) -> tuple[list[ZipEntry], dict[str, dict[str, Any]]
             raise RouteException("ZIP archive exceeds the import size or entry limit.")
         paths: set[str] = set()
         entries: list[ZipEntry] = []
+        files: list[tuple[str, zipfile.ZipInfo, bytes | None]] = []
         metadata: dict[str, dict[str, Any]] = {}
         # The metadata tells which files with a dot in the name are documents.
         infos.sort(key=lambda i: i.filename != ZIP_METADATA_NAME)
@@ -472,18 +479,21 @@ def read_zip(file: IO[bytes]) -> tuple[list[ZipEntry], dict[str, dict[str, Any]]
             if path in paths:
                 raise RouteException(f"Duplicate ZIP path: {path}")
             paths.add(path)
-            content = None
-            if not info.is_dir() and is_attachment_path(path, metadata):
-                entries.append(
-                    ZipEntry(path, False, zip_modified(info), data=archive.read(info))
-                )
-                continue
-            if not info.is_dir():
-                try:
-                    content = archive.read(info).decode("utf-8-sig")
-                except UnicodeDecodeError as e:
-                    raise RouteException(f"ZIP document is not UTF-8: {name}") from e
-            entries.append(ZipEntry(path, info.is_dir(), zip_modified(info), content))
+            files.append((path, info, None if info.is_dir() else archive.read(info)))
+        # Whether a file is a document may depend on what the others refer to.
+        referred = referred_file_names(
+            text for _, _, data in files if (text := decoded(data)) is not None
+        )
+        for path, info, data in files:
+            if data is None:
+                entries.append(ZipEntry(path, True, zip_modified(info)))
+            elif is_attachment(path, data, metadata, referred):
+                entries.append(ZipEntry(path, False, zip_modified(info), data=data))
+            else:
+                content = decoded(data)
+                if content is None:
+                    raise RouteException(f"ZIP document is not UTF-8: {info.filename}")
+                entries.append(ZipEntry(path, False, zip_modified(info), content))
         for entry in entries:
             meta = metadata.get(entry.path)
             if meta and meta["type"] != ("folder" if entry.directory else "document"):
