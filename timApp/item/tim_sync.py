@@ -24,7 +24,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 1
+SCRIPT_VERSION = 2
 METADATA_FILE = ".tim-metadata.json"
 SCRIPT_FILE = Path(__file__).name
 IGNORED_TOP_NAMES = {
