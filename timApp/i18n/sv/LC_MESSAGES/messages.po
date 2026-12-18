@@ -278,3 +278,19 @@ msgstr ""
 
 msgid "the saved document"
 msgstr ""
+
+msgid "ZIP synchronization"
+msgstr "ZIP-synkronisering"
+
+msgid "Folder"
+msgstr "Mapp"
+
+msgid "The key works only in this folder and its subfolders. You need manage access to the folder. You can also paste the address of the folder."
+msgstr "Nyckeln fungerar bara i den här mappen och dess undermappar. Du behöver hanteringsrätt till mappen. Du kan också klistra in mappens adress."
+
+msgid "Invalid folder for the API key."
+msgstr "Ogiltig mapp för API-nyckeln."
+
+#, python-format
+msgid "Folder %(folder)s not found, or you do not have manage access to it."
+msgstr "Mappen %(folder)s hittades inte, eller så har du inte hanteringsrätt till den."

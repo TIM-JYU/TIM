@@ -7,6 +7,7 @@ from timApp.auth.api_key import (
     MAX_KEY_NAME_LENGTH,
     MAX_PIN_LENGTH,
     PersonalApiKey,
+    SCOPES,
     ZIP_PUSH_SCOPE,
     create_api_key,
     parse_exported_api_key,
@@ -33,11 +34,18 @@ class PersonalApiKeyTest(TimRouteTest):
     def test_api_key_verification(self):
         self.login_test1()
         created = self.json_post(
-            "/settings/personalApiKeys", {"name": "Transfer", "pin": "kissa"}
+            "/settings/personalApiKeys",
+            {
+                "name": "Transfer",
+                "pin": "kissa",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
         )
         key = created["key"]
         key_id = created["id"]
         user_id = self.test_user_1.id
+        root = self.get_personal_item_path("").rstrip("/")
+        self.assertEqual(root, created["target"])
         self.assertIsNone(verify_api_key("testuser2", key, "kissa", ZIP_PUSH_SCOPE))
         self.assertIsNone(verify_api_key("testuser1", key, "kissa", "other"))
         self.assertIsNone(
@@ -50,21 +58,74 @@ class PersonalApiKeyTest(TimRouteTest):
         stored.last_auth_attempt = get_current_time() - timedelta(seconds=6)
         db.session.commit()
         self.assertEqual(
-            verify_api_key("testuser1", key, "kissa", ZIP_PUSH_SCOPE), user_id
+            verify_api_key("testuser1", key, "kissa", ZIP_PUSH_SCOPE),
+            (user_id, root),
         )
         self.assertEqual(
-            verify_api_key("testuser1", key, "kissa", ZIP_PUSH_SCOPE), user_id
+            verify_api_key("testuser1", key, "kissa", ZIP_PUSH_SCOPE),
+            (user_id, root),
         )
         self.assertIsNone(verify_api_key("testuser1", key, "wrong", ZIP_PUSH_SCOPE))
         self.assertIsNone(verify_api_key("testuser1", key, "kissa", ZIP_PUSH_SCOPE))
         self.delete(f"/settings/personalApiKeys/{key_id}")
         self.assertIsNone(verify_api_key("testuser1", key, "kissa", ZIP_PUSH_SCOPE))
 
+    def test_folder_target_from_address(self):
+        parse = SCOPES[ZIP_PUSH_SCOPE].parse_target
+        for given in (
+            "kurssit/uinti",
+            "/kurssit/uinti/",
+            "http://localhost/view/kurssit/uinti",
+            "https://tim.jyu.fi/manage/kurssit/uinti?x=1#y",
+            "https://tim.jyu.fi/kurssit/uinti",
+            "/teacher/kurssit/uinti",
+            "view/kurssit/uinti",
+        ):
+            self.assertEqual(parse(given), "kurssit/uinti", given)
+        self.assertEqual(parse("http://x/view/%C3%A4"), "\u00e4")
+        for bad in ("http://localhost/view/", "http://localhost/view/a/../b", "manage"):
+            with self.assertRaises(ValueError):
+                parse(bad)
+        self.login_test1()
+        root = self.get_personal_item_path("").rstrip("/")
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {"name": "Url", "pin": "kissa", "target": f"http://localhost/view/{root}"},
+        )
+        self.assertEqual(created["target"], root)
+
     def test_create_list_and_delete(self):
         self.get("/settings/personalApiKeys", expect_status=403)
         self.login_test1()
         data = self.get("/settings/personalApiKeys")
         self.assertEqual(data["keys"], [])
+        root = self.get_personal_item_path("").rstrip("/")
+        # A key needs a folder that the user can manage.
+        for bad in ("", "/", "users/../x", "users/test-user-2", "no/such/folder"):
+            self.json_post(
+                "/settings/personalApiKeys",
+                {"name": "Test", "pin": "kissa", "target": bad},
+                expect_status=400,
+            )
+        self.json_post(
+            "/settings/personalApiKeys",
+            {"name": "Test", "pin": "kissa", "target": root, "scope": "other"},
+            expect_status=400,
+        )
+        # Each use of keys tells what its target is.
+        self.assertEqual(
+            [
+                {
+                    "name": "zip_push",
+                    "title": "ZIP synchronization",
+                    "targetLabel": "Folder",
+                    "targetHelp": "The key works only in this folder and its "
+                    "subfolders. You need manage access to the folder. "
+                    "You can also paste the address of the folder.",
+                }
+            ],
+            data["scopes"],
+        )
         # testconfig.py sets API_KEY_MIN_PIN_LENGTH; the default is 6.
         self.assertEqual(data["minPinLength"], 4)
         self.json_post(
@@ -84,7 +145,7 @@ class PersonalApiKeyTest(TimRouteTest):
         )
         response = self.json_post(
             "/settings/personalApiKeys",
-            {"name": " Test ", "pin": "kissa"},
+            {"name": " Test ", "pin": "kissa", "target": f"/{root}/"},
             as_response=True,
         )
         self.assertEqual(response.headers["Cache-Control"], "no-store")
@@ -116,6 +177,8 @@ class PersonalApiKeyTest(TimRouteTest):
                     "name": "Test",
                     "prefix": secret[:5],
                     "created": created["created"],
+                    "scope": "zip_push",
+                    "target": root,
                 }
             ],
         )
@@ -150,6 +213,8 @@ class PersonalApiKeyTest(TimRouteTest):
                     "name": "Renamed",
                     "prefix": secret[:5],
                     "created": created["created"],
+                    "scope": "zip_push",
+                    "target": root,
                 }
             ],
         )
@@ -163,7 +228,12 @@ class PersonalApiKeyTest(TimRouteTest):
         """A copied key works with the same secret and PIN but another ID."""
         self.login_test1()
         created = self.json_post(
-            "/settings/personalApiKeys", {"name": "Exam", "pin": "kissa"}
+            "/settings/personalApiKeys",
+            {
+                "name": "Exam",
+                "pin": "kissa",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
         )
         key, key_id = created["key"], created["id"]
         response = self.get(
@@ -223,9 +293,10 @@ class PersonalApiKeyTest(TimRouteTest):
             "/settings/personalApiKeys/import", {"text": text}, expect_status=400
         )
         self.assertEqual(
-            self.test_user_1.id,
+            (self.test_user_1.id, created["target"]),
             verify_api_key("testuser1", key, "kissa", ZIP_PUSH_SCOPE),
         )
+        self.assertEqual(created["target"], imported["target"])
         self.delete(f"/settings/personalApiKeys/{imported['id']}")
         self.assertIsNone(verify_api_key("testuser1", key, "kissa", ZIP_PUSH_SCOPE))
 
@@ -245,12 +316,13 @@ class PersonalApiKeyTest(TimRouteTest):
     def test_keys_with_the_same_prefix_are_all_checked(self):
         self.login_test1()
         user_id = self.test_user_1.id
-        first, first_key = create_api_key(self.test_user_1, "first", "kissa")
-        second, _ = create_api_key(self.test_user_1, "second", "koira")
+        first, first_key = create_api_key(self.test_user_1, "first", "kissa", "a")
+        second, _ = create_api_key(self.test_user_1, "second", "koira", "a")
         second.prefix = first.prefix
         db.session.commit()
         self.assertEqual(
-            user_id, verify_api_key("testuser1", first_key, "kissa", ZIP_PUSH_SCOPE)
+            (user_id, "a"),
+            verify_api_key("testuser1", first_key, "kissa", ZIP_PUSH_SCOPE),
         )
         self.assertIsNone(
             verify_api_key("testuser1", first_key, "koira", ZIP_PUSH_SCOPE)
@@ -261,10 +333,80 @@ class PersonalApiKeyTest(TimRouteTest):
 
     def test_export_label_is_one_word(self):
         self.login_test1()
-        key, _ = create_api_key(self.test_user_1, "my exam: room 2", "kissa")
+        key, _ = create_api_key(self.test_user_1, "my exam: room 2", "kissa", "a")
         db.session.commit()
         text = self.get(f"/settings/personalApiKeys/{key.id}/export")["text"]
         self.assertTrue(text.startswith("my_exam_room_2:"), text)
         self.assertEqual("my exam: room 2", parse_exported_api_key(text)["name"])
         db.session.delete(key)
         db.session.commit()
+
+    def test_copy_without_a_root_is_refused(self):
+        self.login_test1()
+        key, _ = create_api_key(self.test_user_1, "old", "kissa", "a")
+        db.session.commit()
+        text = self.get(f"/settings/personalApiKeys/{key.id}/export")["text"]
+        self.assertEqual("a", parse_exported_api_key(text)["target"])
+        label, encoded = text.split(":", 1)
+        data = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+        del data["target"]
+        old = (
+            label
+            + ":"
+            + base64.urlsafe_b64encode(json.dumps(data).encode()).decode().rstrip("=")
+        )
+        self.json_post(
+            "/settings/personalApiKeys/import",
+            {"text": old},
+            expect_status=400,
+            expect_contains="has no target",
+        )
+        db.session.delete(key)
+        db.session.commit()
+
+    def test_key_works_only_in_its_root(self):
+        """A transfer outside the key's folder is refused before anything else."""
+        from io import BytesIO
+        import zipfile
+
+        self.login_test1()
+        base = self.get_personal_item_path("keyroot")
+        self.create_folder(f"{base}/inside/sub")
+        self.create_folder(f"{base}/insider")
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {"name": "root", "pin": "kissa", "target": f"{base}/inside"},
+        )
+
+        def pull(folder: str, **kwargs):
+            # A successful authentication resets the attempt time.
+            stored = db.session.get(PersonalApiKey, created["id"])
+            db.session.refresh(stored)
+            stored.last_auth_attempt = None
+            db.session.commit()
+            return self.post(
+                "/api/zip-transfer/pull",
+                data={
+                    "username": "testuser1",
+                    "key": created["key"],
+                    "pin": "kissa",
+                    "folder": folder,
+                },
+                **kwargs,
+            )
+
+        for folder in (f"{base}/inside", f"{base}/inside/sub"):
+            with zipfile.ZipFile(BytesIO(pull(folder))) as zf:
+                self.assertIn(".tim-metadata.json", zf.namelist())
+        for folder in (base, f"{base}/insider", "users"):
+            pull(
+                folder,
+                expect_status=403,
+                expect_contains=f"works only in the folder {base}/inside",
+            )
+        # A key made before keys had a folder works nowhere.
+        stored = db.session.get(PersonalApiKey, created["id"])
+        stored.target = ""
+        db.session.commit()
+        pull(f"{base}/inside", expect_status=403, expect_contains="has no folder")
+        self.delete(f"/settings/personalApiKeys/{created['id']}")

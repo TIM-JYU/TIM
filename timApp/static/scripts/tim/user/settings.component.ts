@@ -110,10 +110,23 @@ interface PersonalApiKey {
     name: string;
     prefix: string;
     created: string;
+    scope: string;
+    // What the key may be used for in its scope, such as a folder; empty
+    // for a key made before keys had one, which works nowhere.
+    target: string;
+}
+
+// A use of personal API keys, which tells what its target is.
+interface PersonalApiKeyScope {
+    name: string;
+    title: string;
+    targetLabel: string;
+    targetHelp: string;
 }
 
 interface PersonalApiKeys {
     keys: PersonalApiKey[];
+    scopes: PersonalApiKeyScope[];
     minPinLength: number;
     maxPinLength: number;
     maxNameLength: number;
@@ -646,7 +659,7 @@ type StyleSelectionType =
             </bootstrap-form-panel>
             <bootstrap-form-panel title="Personal TIM API keys" i18n-title="@@personalApiKeysTitle"
                                   anchorId="prefs_personalApiKeys" [showHeadingAnchors]="true">
-                <p i18n="@@personalApiKeysZipTransfer">These keys can be used for ZIP push and pull with the key owner's normal permissions. Keep the key and PIN secret.</p>
+                <p i18n="@@personalApiKeysZipTransfer">These keys can be used for ZIP push and pull in the key's folder and its subfolders, with the key owner's normal permissions. Keep the key and PIN secret.</p>
                 <button class="timButton" *ngIf="!personalKeys" [disabled]="personalKeyBusy"
                         (click)="loadPersonalKeys()" i18n="@@personalApiKeysShow">Show API keys</button>
                 <ng-container *ngIf="personalKeys as keyInfo">
@@ -656,7 +669,7 @@ type StyleSelectionType =
                         <ng-container *ngFor="let key of keyInfo.keys">
                             <button class="btn btn-link personal-key-name" type="button"
                                     [disabled]="personalKeyBusy || !!createdPersonalKey"
-                                    (click)="editPersonalKey(key)">{{key.id}} - {{key.name}} ({{key.prefix}}…, {{key.created | date:'short'}})</button>
+                                    (click)="editPersonalKey(key)">{{key.id}} - {{key.name}} ({{key.prefix}}…, <ng-container *ngIf="key.target">{{key.target}}</ng-container><ng-container *ngIf="!key.target" i18n="@@personalApiKeysNoTarget">no target, does not work</ng-container>, {{key.created | date:'short'}})</button>
                             <button class="btn btn-default btn-xs" type="button" [disabled]="personalKeyBusy"
                                     (click)="exportPersonalKey(key)"
                                     aria-label="Copy to another TIM" i18n-aria-label="@@personalApiKeysExport"
@@ -710,8 +723,23 @@ type StyleSelectionType =
                                    [minlength]="keyInfo.minPinLength" [maxlength]="keyInfo.maxPinLength" required>
                             <small i18n="@@personalApiKeysPinHelp">PIN must contain at least {{keyInfo.minPinLength}} characters; words are allowed.</small>
                         </div>
+                        <div class="form-group" *ngIf="!editingPersonalKey && keyInfo.scopes.length > 1">
+                            <label for="personal-api-key-scope" i18n="@@personalApiKeysScope">Use</label>
+                            <select id="personal-api-key-scope" class="form-control" name="keyScope"
+                                    [ngModel]="personalKeyScope" (ngModelChange)="updatePersonalKeyScope($event)">
+                                <option *ngFor="let scope of keyInfo.scopes" [value]="scope.name">{{scope.title}}</option>
+                            </select>
+                        </div>
+                        <div class="form-group" *ngIf="!editingPersonalKey && selectedPersonalKeyScope as scope">
+                            <label for="personal-api-key-target">{{scope.targetLabel}}</label>
+                            <input id="personal-api-key-target" class="form-control" name="keyTarget"
+                                   [ngModel]="personalKeyTarget" (ngModelChange)="updatePersonalKeyTarget($event)"
+                                   (keydown.enter)="$event.preventDefault(); submitPersonalKey()"
+                                   required>
+                            <small>{{scope.targetHelp}}</small>
+                        </div>
                         <button *ngIf="!editingPersonalKey" class="timButton" type="button" (click)="createPersonalKey()"
-                                [disabled]="personalKeyBusy || !personalKeyName.trim() || personalKeyPin.length < keyInfo.minPinLength"
+                                [disabled]="personalKeyBusy || !personalKeyName.trim() || !personalKeyTarget.trim() || personalKeyPin.length < keyInfo.minPinLength"
                                 i18n="@@personalApiKeysCreate">Create key</button>
                         <div class="form-group personal-key-import" *ngIf="!editingPersonalKey">
                             <label for="personal-api-key-import" i18n="@@personalApiKeysImport">Add a key from another TIM</label>
@@ -771,6 +799,8 @@ export class SettingsComponent implements DoCheck, AfterViewInit {
     personalKeyBusy = false;
     personalKeyName = "";
     personalKeyPin = "";
+    personalKeyTarget = "";
+    personalKeyScope = "";
     editingPersonalKey?: PersonalApiKey;
     private personalKeyDraftName = "";
     createdPersonalKey?: string;
@@ -863,6 +893,16 @@ export class SettingsComponent implements DoCheck, AfterViewInit {
 
     updatePersonalKeyPin(pin: string) {
         this.personalKeyPin = pin;
+        this.cdr.detectChanges();
+    }
+
+    updatePersonalKeyTarget(target: string) {
+        this.personalKeyTarget = target;
+        this.cdr.detectChanges();
+    }
+
+    updatePersonalKeyScope(scope: string) {
+        this.personalKeyScope = scope;
         this.cdr.detectChanges();
     }
 
@@ -1006,6 +1046,7 @@ export class SettingsComponent implements DoCheck, AfterViewInit {
             !this.personalKeys ||
             this.personalKeyBusy ||
             !this.personalKeyName.trim() ||
+            !this.personalKeyTarget.trim() ||
             this.personalKeyPin.length < this.personalKeys.minPinLength
         ) {
             return;
@@ -1014,7 +1055,12 @@ export class SettingsComponent implements DoCheck, AfterViewInit {
         const r = await toPromise(
             this.http.post<PersonalApiKey & {key: string}>(
                 "/settings/personalApiKeys",
-                {name: this.personalKeyName, pin: this.personalKeyPin}
+                {
+                    name: this.personalKeyName,
+                    pin: this.personalKeyPin,
+                    target: this.personalKeyTarget,
+                    scope: this.selectedPersonalKeyScope?.name,
+                }
             )
         );
         this.personalKeyBusy = false;
@@ -1024,10 +1070,19 @@ export class SettingsComponent implements DoCheck, AfterViewInit {
             this.createdPersonalKey = key;
             this.personalKeyName = "";
             this.personalKeyPin = "";
+            this.personalKeyTarget = "";
         } else {
             await showMessageDialog(r.result.error.error);
         }
         this.cdr.detectChanges();
+    }
+
+    /** The use of the key being made: the chosen one, or the first. */
+    get selectedPersonalKeyScope(): PersonalApiKeyScope | undefined {
+        const scopes = this.personalKeys?.scopes ?? [];
+        return (
+            scopes.find((s) => s.name === this.personalKeyScope) ?? scopes[0]
+        );
     }
 
     async deletePersonalKey(key: PersonalApiKey) {

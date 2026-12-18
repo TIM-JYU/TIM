@@ -24,6 +24,8 @@ from timApp.auth.api_key import (
     create_api_key,
     export_api_key,
     import_api_key,
+    SCOPES,
+    ZIP_PUSH_SCOPE,
     min_pin_length,
     parse_exported_api_key,
 )
@@ -95,8 +97,19 @@ def list_personal_api_keys() -> Response:
                     "name": k.name,
                     "prefix": k.prefix,
                     "created": k.created.isoformat(),
+                    "scope": k.scope,
+                    "target": k.target,
                 }
                 for k in keys
+            ],
+            "scopes": [
+                {
+                    "name": s.name,
+                    "title": str(s.title),
+                    "targetLabel": str(s.target_label),
+                    "targetHelp": str(s.target_help),
+                }
+                for s in SCOPES.values()
             ],
             "minPinLength": min_pin_length(),
             "maxPinLength": MAX_PIN_LENGTH,
@@ -106,27 +119,45 @@ def list_personal_api_keys() -> Response:
 
 
 @settings_page.post("/personalApiKeys")
-def add_personal_api_key(name: str, pin: str) -> Response:
+def add_personal_api_key(
+    name: str, pin: str, target: str = "", scope: str = ZIP_PUSH_SCOPE
+) -> Response:
     """Create a personal key and return its secret once in a non-cacheable response.
 
     :param name: Display name for the key.
     :param pin: PIN used with the key.
+    :param target: What the key may be used for in its scope, such as the
+        folder of a ZIP transfer key; the scope checks it.
+    :param scope: Name of the use of the key (see SCOPES).
     :return: Key metadata and the full key.
-    :raises RouteException: If the name or PIN is invalid.
+    :raises RouteException: If the name, PIN, scope or target is invalid.
     """
     name = validate_personal_api_key_name(name)
+    key_scope = SCOPES.get(scope)
+    if key_scope is None:
+        raise RouteException("Invalid API key scope")
+    try:
+        target = key_scope.parse_target(target)
+        key_scope.check_target(get_current_user_object(), target)
+    except ValueError as e:
+        raise RouteException(str(e)) from e
     min_length = min_pin_length()
     if not min_length <= len(pin) <= MAX_PIN_LENGTH:
         raise RouteException(
             f"PIN must be between {min_length} and {MAX_PIN_LENGTH} characters"
         )
-    key, secret = create_api_key(get_current_user_object(), name, pin)
+    key, secret = create_api_key(
+        get_current_user_object(), name, pin, target, key_scope.name
+    )
     db.session.commit()
     response = json_response(
         {
             "id": key.id,
             "name": key.name,
+            "prefix": key.prefix,
             "created": key.created.isoformat(),
+            "scope": key.scope,
+            "target": key.target,
             "key": secret,
         }
     )
@@ -216,6 +247,8 @@ def import_personal_api_key(text: str, name: str = "") -> Response:
             "name": key.name,
             "prefix": key.prefix,
             "created": key.created.isoformat(),
+            "scope": key.scope,
+            "target": key.target,
         }
     )
 

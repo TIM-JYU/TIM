@@ -293,3 +293,19 @@ msgstr "Pluginin lohkossa on ratkaisematon ristiriita. Ratkaise se ensin editori
 
 msgid "original:"
 msgstr "alkuperäinen:"
+
+msgid "ZIP synchronization"
+msgstr "ZIP-synkronointi"
+
+msgid "Folder"
+msgstr "Hakemisto"
+
+msgid "The key works only in this folder and its subfolders. You need manage access to the folder. You can also paste the address of the folder."
+msgstr "Avain toimii vain tässä hakemistossa ja sen alihakemistoissa. Tarvitset hakemistoon manage-oikeuden. Voit myös liittää hakemiston osoitteen."
+
+msgid "Invalid folder for the API key."
+msgstr "Virheellinen hakemisto API-avaimelle."
+
+#, python-format
+msgid "Folder %(folder)s not found, or you do not have manage access to it."
+msgstr "Hakemistoa %(folder)s ei löydy, tai sinulla ei ole siihen manage-oikeutta."

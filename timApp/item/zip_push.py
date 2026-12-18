@@ -15,7 +15,7 @@ from timApp.auth.accesshelper import (
     verify_manage_access,
     verify_view_access,
 )
-from timApp.auth.api_key import ZIP_PUSH_SCOPE, verify_api_key
+from timApp.auth.api_key import ZIP_PUSH, ZIP_PUSH_SCOPE, verify_api_key
 from timApp.folder.folder import Folder
 from timApp.item.zip_export import build_folder_zip
 from timApp.item.zip_import import (
@@ -303,23 +303,38 @@ def authenticate_transfer() -> None:
     username = required_text(request.form.get("username"), "username", 256)
     key = required_text(request.form.get("key"), "key", 80)
     pin = required_text(request.form.get("pin"), "PIN", 128)
-    user_id = verify_api_key(username, key, pin, ZIP_PUSH_SCOPE)
-    if user_id is None:
+    verified = verify_api_key(username, key, pin, ZIP_PUSH_SCOPE)
+    if verified is None:
         raise AccessDenied("Invalid API credentials or attempt rate exceeded.")
+    user_id, target = verified
     user = db.session.get(User, user_id)
     if user is None:
         raise AccessDenied("Invalid API credentials or attempt rate exceeded.")
     g.api_user = user
+    g.api_key_target = target
 
 
 def get_remote_folder() -> Folder:
     """Find the existing folder specified in the authenticated request form.
 
+    The folder must be the target folder of the API key or under it.
+
     :return: The requested folder.
+    :raises AccessDenied: If the key does not work in the folder.
     :raises NotExist: If the folder does not exist.
     :raises RouteException: If the folder path is invalid.
     """
     path = folder_path(request.form.get("folder"))
+    target = g.get("api_key_target") or ""
+    if not target:
+        raise AccessDenied(
+            "This API key has no folder, because it was made before keys had "
+            "one. Make a new key for the folder in TIM settings."
+        )
+    if not ZIP_PUSH.allows(target, path):
+        raise AccessDenied(
+            f"This API key works only in the folder {target} and its subfolders."
+        )
     folder = Folder.find_by_path(path)
     if folder is None:
         raise NotExist("Remote folder not found.")
