@@ -158,6 +158,56 @@ def export_with_reference_paths(doc: DocInfo, user: User) -> str:
     return writer.get_text()
 
 
+def translation_zip_path(zip_path: str, lang_id: str) -> str:
+    """Return the path in a ZIP of a translation of a document.
+
+    In TIM a translation is at <document>/<language>, but in a ZIP the
+    document is a file, so the translation is <document>[<language>]
+    beside it. TIM names cannot have brackets, so the name is unambiguous.
+
+    :param zip_path: Path of the document in the ZIP.
+    :param lang_id: Language of the translation, such as en-GB.
+    :return: Such as kissat[en-GB].
+    """
+    return f"{zip_path}[{lang_id}]"
+
+
+def add_translations_to_zip(
+    zf: zipfile.ZipFile,
+    doc: DocInfo,
+    zip_path: str,
+    exclude_re: Pattern[str],
+    user: User,
+    metadata_items: list[dict],
+    base_time: datetime | None,
+) -> None:
+    """Add the translations of a document that the user may copy.
+
+    :param zf: The ZIP.
+    :param doc: The original document.
+    :param zip_path: Path of the document in the ZIP.
+    :param exclude_re: Compiled regex for excluded item paths.
+    :param user: Exporting user.
+    :param metadata_items: Metadata list to which the translations are added.
+    :param base_time: Time of the last sync with the importing side, if any.
+    """
+    for tr in doc.translations:
+        if tr.id == doc.id or not tr.lang_id:
+            continue
+        if exclude_re.search(tr.path) or not user.has_copy_access(tr):
+            continue
+        tr_path = translation_zip_path(zip_path, tr.lang_id)
+        version = tr.document.get_version()
+        zf.writestr(
+            zip_item_info(tr, tr_path),
+            export_with_reference_paths(tr, user).encode("utf-8"),
+        )
+        meta = zip_item_metadata(tr, tr_path, user, base_time, version)
+        meta["translation_of"] = zip_path
+        meta["lang"] = tr.lang_id
+        metadata_items.append(meta)
+
+
 def zip_info_at(path: str, modified: datetime) -> zipfile.ZipInfo:
     """Create a ZIP entry with the given modification time.
 
@@ -327,6 +377,9 @@ def add_folder_to_zip(
         )
         if exported is not None:
             exported[zip_path] = doc
+        add_translations_to_zip(
+            zf, doc, zip_path, exclude_re, user, metadata_items, base_time
+        )
 
     for subfolder in folder.get_all_folders():
         if exclude_re.search(subfolder.path):

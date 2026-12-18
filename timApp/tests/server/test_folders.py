@@ -582,6 +582,64 @@ class FolderCopyTest(TimRouteTest):
         )
         self.assertIn("after", DocEntry.find_by_id(old.id).document.export_markdown())
 
+    def test_zip_translations(self):
+        """A translation is <document>[<language>] in a ZIP, both ways."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-tr")
+        doc = self.create_doc(f"{root_path}/kissat", initial_par="Kissa")
+        tr = self.create_translation(doc, doc_title="Cats", lang="en")
+        tr_par = tr.document.get_paragraphs()[0]
+        tr_par.set_markdown("Cat")
+        tr.document.modify_paragraph_obj(tr_par.get_id(), tr_par)
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        data = self.json_post(f"/zip/{root.id}", {"exclude": ""})
+        assert isinstance(data, bytes)
+        with zipfile.ZipFile(BytesIO(data)) as archive:
+            text = archive.read("kissat[en]").decode()
+            metadata = json.loads(archive.read(ZIP_METADATA_NAME))
+        self.assertIn("Cat", text)
+        self.assertIn('r="tr"', text)
+        meta = next(i for i in metadata["items"] if i["path"] == "kissat[en]")
+        self.assertEqual(
+            ("kissat", "en", "Cats"),
+            (meta["translation_of"], meta["lang"], meta["title"]),
+        )
+
+        # A change in the translation goes back to it.
+        changed = BytesIO()
+        with zipfile.ZipFile(BytesIO(data)) as source, zipfile.ZipFile(
+            changed, "w"
+        ) as out:
+            for info in source.infolist():
+                content = source.read(info)
+                if info.filename == "kissat[en]":
+                    content = content.replace(b"Cat", b"Cats sit")
+                out.writestr(info, content)
+        result = self.post(
+            f"/unzip/{root.id}",
+            data={"file": (BytesIO(changed.getvalue()), "t.zip")},
+        )
+        self.assertEqual([], result["skipped"])
+        self.assertEqual(["kissat[en]"], result["updated_documents"])
+        tr.document.clear_mem_cache()
+        self.assertIn("Cats sit", tr.document.export_markdown())
+
+        # In another folder, the translation is made for the new document.
+        copy = self.create_folder(self.get_personal_item_path("zip-tr-copy"))
+        result = self.post(
+            f"/unzip/{copy['id']}", data={"file": (BytesIO(data), "t.zip")}
+        )
+        self.assertEqual([], result["skipped"])
+        self.assertEqual(["kissat", "kissat[en]"], result["created_documents"])
+        new_doc = DocEntry.find_by_path(f"{copy['path']}/kissat")
+        new_tr = DocEntry.find_by_path(f"{copy['path']}/kissat/en")
+        assert new_doc is not None and new_tr is not None
+        self.assertEqual(new_doc.id, new_tr.src_docid)
+        self.assertNotEqual(new_doc.id, new_tr.id)
+        self.assertEqual("Cats", new_tr.title)
+        self.assertIn("Cat", new_tr.document.export_markdown())
+
     def test_import_zip_restores_rights(self):
         self.login_test1()
         root_path = self.get_personal_item_path("import-rights")

@@ -293,3 +293,12 @@ msgstr "Cartella non valida per la chiave API."
 #, python-format
 msgid "Folder %(folder)s not found, or you do not have manage access to it."
 msgstr "Cartella %(folder)s non trovata, oppure non hai il permesso di gestione su di essa."
+
+msgid "The original document of the translation is not in TIM."
+msgstr "Il documento originale della traduzione non è in TIM."
+
+msgid "Unknown language of the translation."
+msgstr "La lingua della traduzione è sconosciuta."
+
+msgid "Missing manage access to the original document of the translation."
+msgstr "Manca il permesso di gestione del documento originale della traduzione."

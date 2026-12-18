@@ -96,6 +96,78 @@ MISSING_PAR_ATTR = "tim_missing_par"
 MAX_MERGE_ATTEMPTS = 3
 
 
+# A translation in a ZIP: <document>[<language>], see translation_zip_path.
+TRANSLATION_PATH = re.compile(r"(?P<doc>.+)\[(?P<lang>[A-Za-z0-9-]+)\]")
+
+
+def translation_parts(path: str) -> tuple[str, str] | None:
+    """Tell the document and language of a translation path of a ZIP.
+
+    :param path: Path in the ZIP, such as kissat[en-GB].
+    :return: Such as ("kissat", "en-GB"), or None for other paths.
+    """
+    match = TRANSLATION_PATH.fullmatch(path)
+    return (match["doc"], match["lang"]) if match else None
+
+
+def tim_item_path(root_path: str, path: str) -> str:
+    """Return the TIM path of an item of a ZIP.
+
+    :param root_path: TIM path of the imported folder.
+    :param path: Path in the ZIP; kissat[en-GB] is the translation
+        kissat/en-GB.
+    :return: The TIM path.
+    """
+    parts = translation_parts(path)
+    if parts is None:
+        return join_location(root_path, path)
+    return f"{join_location(root_path, parts[0])}/{parts[1]}"
+
+
+def create_zip_translation(
+    source_path: str, lang: str, title: str | None, user: User
+) -> DocInfo:
+    """Create an empty translation of a document for a ZIP import.
+
+    As in creating a translation in TIM, the user needs manage access to
+    the original, and the translation gets its rights.
+
+    :param source_path: TIM path of the original document.
+    :param lang: Language of the translation.
+    :param title: Title of the translation, if any.
+    :param user: Importing user.
+    :return: The translation.
+    :raises ValidationException: If the original or the language is missing.
+    :raises AccessDenied: Without manage access to the original.
+    """
+    # The translation routes import much of TIM, so only when needed.
+    from timApp.document.docentry import create_document_and_block
+    from timApp.document.translation.routes import is_valid_language_id
+    from timApp.document.translation.translation import Translation
+    from timApp.item.copy_rights import copy_rights
+
+    source = DocEntry.find_by_path(source_path, try_translation=False)
+    if not isinstance(source, DocEntry):
+        raise ValidationException(
+            _("The original document of the translation is not in TIM.")
+        )
+    if not is_valid_language_id(lang):
+        raise ValidationException(_("Unknown language of the translation."))
+    if not user.has_manage_access(source):
+        raise AccessDenied(
+            _("Missing manage access to the original document of the translation.")
+        )
+    owner = user.get_personal_group()
+    cite_doc = create_document_and_block(owner)
+    tr = Translation(doc_id=cite_doc.doc_id, src_docid=source.id, lang_id=lang)
+    db.session.add(tr)
+    tr.title = title
+    source.trs.append(tr)
+    copy_rights(source, tr, None, copy_expired=False)
+    db.session.flush()
+    return tr
+
+
 @dataclass
 class ZipEntry:
     path: str
@@ -335,6 +407,9 @@ def delete_documents_deleted_in_zip(
     for path, meta in sorted(metadata.items()):
         if meta.get("type") != "document" or path in in_zip:
             continue
+        # Translations are deleted in TIM, not by leaving them out of a ZIP.
+        if translation_parts(path) is not None:
+            continue
         doc = DocEntry.find_by_path(join_location(root.path, path))
         if doc is None:
             continue
@@ -482,11 +557,13 @@ def read_zip(
                 continue
             path = name[:-1] if info.is_dir() else name
             parts = path.split("/")
+            # A translation, such as kissat[en-GB], is checked by its document.
+            tr_parts = None if info.is_dir() else translation_parts(path)
             if (
                 not path
                 or "\\" in path
                 or any(not part or part in (".", "..") for part in parts)
-                or has_special_chars(path)
+                or has_special_chars(tr_parts[0] if tr_parts else path)
                 or any("." in part for part in parts[:-1])
                 or (info.is_dir() and "." in parts[-1])
                 or (
@@ -1003,6 +1080,8 @@ def import_zip_result(
         while str(parent_path) != ".":
             dirs.setdefault(str(parent_path), None)
             parent_path = parent_path.parent
+    # A new translation needs its original document first.
+    docs.sort(key=lambda e: translation_parts(e.path) is not None)
     imported: list[str] = []
     created_documents: list[str] = []
     updated_documents: list[str] = []
@@ -1086,9 +1165,15 @@ def import_zip_result(
         if any(path.startswith(p + "/") for p in blocked):
             skipped.append({"path": path, "reason": _("Parent folder was skipped.")})
             continue
-        target = join_location(root.path, path)
-        parent = Folder.find_by_path(target.rsplit("/", 1)[0])
+        target = tim_item_path(root.path, path)
+        tr_parts = translation_parts(path)
+        # The folder of the document, also for a translation of it.
+        item_path = join_location(root.path, tr_parts[0] if tr_parts else path)
+        parent = Folder.find_by_path(item_path.rsplit("/", 1)[0])
         doc = DocEntry.find_by_path(target)
+        if tr_parts is not None and doc is not None and doc.path != target:
+            # Without the translation, the path finds the original.
+            doc = None
         if doc is None and (parent is None or not user.can_write_to_folder(parent)):
             skipped.append(
                 {"path": path, "reason": _("Missing edit access to parent folder.")}
@@ -1129,7 +1214,11 @@ def import_zip_result(
             parser.add_missing_attributes()  # type: ignore[no-untyped-call]
             parser.validate_structure().raise_if_has_any_issues()  # type: ignore[no-untyped-call]
             is_new = doc is None
-            if is_new:
+            if is_new and tr_parts is not None:
+                doc = create_zip_translation(
+                    item_path, tr_parts[1], metadata.get(path, {}).get("title"), user
+                )
+            elif is_new:
                 validate_item(target, BlockType.Document)
                 doc = DocEntry.create(
                     target,
