@@ -1082,6 +1082,18 @@ class Rectangle extends Shape {
 
 const auxctx = document.createElement("canvas").getContext("2d")!;
 
+const DEFAULT_FONT_SIZE_PX = 14;
+
+/**
+ * Returns the font size in pixels from a canvas font string.
+ * The size is not always first: e.g. "bold 20px Arial" or "italic 18px serif".
+ * @param font font string as normalized by the canvas (sizes are in px)
+ */
+function fontSizePx(font: string): number {
+    const m = /(\d+(?:\.\d+)?)px/.exec(font);
+    return m ? parseFloat(m[1]) : DEFAULT_FONT_SIZE_PX;
+}
+
 class Textbox extends Shape {
     private lines: string[];
     private textwidth: number;
@@ -1109,7 +1121,7 @@ class Textbox extends Shape {
             (line) => auxctx.measureText(line).width
         );
         this.textwidth = Math.max(...lineWidths);
-        this.textHeight = parseInt(auxctx.font, 10);
+        this.textHeight = fontSizePx(auxctx.font);
 
         const {width, height} = this.size;
         if (this.cornerRadius > width / 2 || this.cornerRadius > height / 2) {
