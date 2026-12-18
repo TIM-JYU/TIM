@@ -27,7 +27,10 @@ from timApp.document.docparagraph import DocParagraph
 from timApp.document.document import Document
 from timApp.document.documentparser import DocumentParser
 from timApp.document.documentwriter import DocumentWriter
-from timApp.document.editing.editrequest import get_pars_from_editor_text
+from timApp.document.editing.editrequest import (
+    get_pars_from_editor_text,
+    verify_reference_access,
+)
 from timApp.document.editing.routes import verify_par_edit_access
 from timApp.document.exceptions import ValidationException
 from timApp.document.preloadoption import PreloadOption
@@ -1126,6 +1129,14 @@ def import_zip_result(
                 old_pars = document.get_paragraphs()
                 for par in old_pars:
                     verify_par_edit_access(par)
+                # A reference that the document has already is not checked,
+                # so that a reference made by someone else does not stop the
+                # import.
+                verify_reference_access(
+                    document,
+                    pars,
+                    {str(p.get_attr("rd")) for p in old_pars if p.get_attr("rd")},
+                )
                 has_merge_issues = False
                 merge_summary: dict[str, int] | None = None
                 if force:

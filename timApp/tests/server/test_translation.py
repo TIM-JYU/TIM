@@ -240,6 +240,22 @@ class TranslationTest(TimTranslationRouteTest):
         self.update_whole_doc(doc, "")
         self.assert_translation_synced(tr_doc, doc)
 
+    def test_translation_sync_area_reference_by_path(self):
+        """An area reference with a document path does not break the sync."""
+        self.login_test1()
+        lib = self.create_doc(initial_par='#- {area="a"}\nA\n#- {area_end="a"}')
+        doc = self.create_doc(initial_par=f'0\n#- {{rd="{lib.id}" ra="a"}}')
+        tr = self.create_translation(doc)
+        # A translator writes the reference with the path of the document.
+        par = tr.document.get_paragraphs()[1]
+        par.set_attr("rd", lib.path)
+        tr.document.modify_paragraph_obj(par.get_id(), par)
+        self.new_par(doc.document, "1")
+        tr.document.clear_mem_cache()
+        refs = [p.get_attr("rd") for p in tr.document.get_paragraphs()]
+        self.assertEqual(3, len(refs))
+        self.assertEqual(lib.id, DocEntry.find_by_rd(str(refs[1])).id)
+
     def test_translation_extraneous_pars(self):
         """Any extraneous blocks (those without "rp" attribute) in translation documents are retained after syncing."""
         self.login_test1()

@@ -131,10 +131,15 @@ def synchronize_translations(doc: DocInfo, edit_result: DocumentEditResult):
                 # Since area citations do not have rp attributes, we need to account for them
                 # by finding the id of the referenced area and use those for the diff
                 tr_ra = p.get_attr("ra")
-                if tr_ra:
-                    for refpar in DocEntry.find_by_id(
-                        int(p.get_attr("rd"))
-                    ).document.get_paragraphs():
+                # rd may be a document id or a path, also relative to the
+                # folder of the translation.
+                ref_doc = (
+                    DocEntry.find_by_rd(str(tr_rd), path=tr.location)
+                    if tr_ra and tr_rd
+                    else None
+                )
+                if ref_doc:
+                    for refpar in ref_doc.document.get_paragraphs():
                         if refpar.get_attr("area") == tr_ra:
                             tr_rp = refpar.id
                 if tr_rp:
