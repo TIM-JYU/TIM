@@ -243,14 +243,26 @@ class ZipAttachmentTest(TimRouteTest):
         root = self.create_folder(root_path)
         archive = {
             "a": "![k](/images/%%docpath%%/kuva.png) ![p](/images/%%docpath%%/puuttuu.png)\n"
-            '#- {nomacros="true"}\n![e](/images/%%docpath%%/esimerkki.png)\n',
+            '#- {nomacros="true"}\n![e](/images/%%docpath%%/esimerkki.png)\n'
+            # Code is an example, not a reference, but an image in a list is.
+            "#-\nEsim. `/files/%%docpath%%/rivi.txt`:\n\n"
+            "    ![c](/images/%%docpath%%/koodi.png)\n\n"
+            "```\n![d](/images/%%docpath%%/aita.png)\n```\n\n"
+            "1. Kohta\n\n    ![l](/images/%%docpath%%/lista.png)\n"
+            # A plugin is in a fence too, but its YAML is not code.
+            '``` {plugin="csPlugin"}\nheader: "![p](/images/%%docpath%%/plugin.png)"\n```\n',
             "kuva.png": PNG,
         }
         result = self.post(
             f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")}
         )
         self.assertEqual(
-            [{"document": "a", "path": "puuttuu.png"}], result["missing_files"]
+            [
+                {"document": "a", "path": "lista.png"},
+                {"document": "a", "path": "plugin.png"},
+                {"document": "a", "path": "puuttuu.png"},
+            ],
+            result["missing_files"],
         )
         # A file that is in TIM already is not missing, though the ZIP
         # does not have it.

@@ -24,6 +24,8 @@ from pathlib import PurePosixPath
 from typing import Any, Callable, Iterable, NamedTuple
 from urllib.parse import urlparse
 
+import commonmark  # type: ignore[import-untyped]
+
 from timApp.document.docentry import DocEntry
 from timApp.document.docinfo import DocInfo
 from timApp.document.document import Document
@@ -269,11 +271,35 @@ def document_references(
     return result
 
 
+def without_code(markdown: str) -> str:
+    """Return the markdown without its code blocks and inline code.
+
+    A reference in code, such as ``![](/images/%%docpath%%/a.png)`` in an
+    example, is not a reference to a file. The links and images keep
+    their addresses, and text and HTML stay as they are.
+
+    :param markdown: Markdown of a block that is not YAML.
+    :return: The text of the block outside code, one piece on each line.
+    """
+    pieces: list[str] = []
+    walker = commonmark.Parser().parse(markdown).walker()
+    while (event := walker.nxt()) is not None:
+        node, entering = event["node"], event["entering"]
+        if not entering or node.t in ("code", "code_block"):
+            continue
+        if node.t in ("link", "image") and node.destination:
+            pieces.append(node.destination)
+        elif node.t in ("text", "html_inline", "html_block") and node.literal:
+            pieces.append(node.literal)
+    return "\n".join(pieces)
+
+
 def expanded_texts(doc: DocInfo, wanted: Callable[[str], bool]) -> list[str]:
     """Return the expanded markdown of the wanted blocks of a document.
 
     Macros are expanded as in viewing the document, with its preambles
-    but without a user; blocks with nomacros keep their text.
+    but without a user; blocks with nomacros keep their text. Code in
+    blocks other than plugins and settings is left out.
 
     :param doc: The document.
     :param wanted: Tells from the markdown of a block whether to expand it;
@@ -284,11 +310,12 @@ def expanded_texts(doc: DocInfo, wanted: Callable[[str], bool]) -> list[str]:
     document = Document(doc.id)
     document.docinfo = doc
     macroinfo = document.get_settings().get_macroinfo(default_view_ctx)
-    return [
-        par.get_expanded_markdown(macroinfo, ignore_errors=True)
-        for par in document.get_paragraphs()
-        if wanted(par.get_markdown())
-    ]
+    texts = []
+    for par in document.get_paragraphs():
+        if wanted(par.get_markdown()):
+            text = par.get_expanded_markdown(macroinfo, ignore_errors=True)
+            texts.append(text if par.is_yaml() else without_code(text))
+    return texts
 
 
 def may_refer_to_file(markdown: str) -> bool:
