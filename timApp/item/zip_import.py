@@ -476,7 +476,8 @@ def read_zip(
     :param files_manifest: Filled with the SHA-1 by path of the files
         manifest of the ZIP, if it has one.
     :param source: Filled with the source of the metadata: the url, folder
-        and user of the export, if the ZIP has them.
+        and user of the export, if the ZIP has them, and the exclusion
+        pattern of the export under "exclude".
     :return: Document and folder entries, and metadata indexed by relative path.
     :raises RouteException: If the archive or its contents are invalid.
     """
@@ -529,6 +530,8 @@ def read_zip(
                     raise RouteException("Unsupported or invalid ZIP metadata.")
                 if source is not None and isinstance(value.get("source"), dict):
                     source.update(value["source"])
+                if source is not None and isinstance(value.get("exclude"), str):
+                    source["exclude"] = value["exclude"]
                 for item in value["items"]:
                     if not isinstance(item, dict) or not isinstance(
                         item.get("path"), str
@@ -879,12 +882,28 @@ def _merge_incoming_paragraphs(
     return content, has_issues, summarize_merge(merge_result)
 
 
+def compile_exclude(exclude: Any) -> re.Pattern[str] | None:
+    """Compile the exclusion pattern of a ZIP's metadata.
+
+    :param exclude: The pattern, or None.
+    :return: The compiled pattern, or None without one.
+    :raises RouteException: If the pattern is invalid.
+    """
+    if not isinstance(exclude, str) or not exclude:
+        return None
+    try:
+        return re.compile(exclude)
+    except re.error as e:
+        raise RouteException(f"Invalid exclusion pattern in ZIP metadata: {e}") from e
+
+
 def _delete_items_missing_from_zip(
     root: Folder,
     keep: set[str],
     user: User,
     skipped: list[dict[str, str]],
     base_time: datetime | None = None,
+    exclude_re: re.Pattern[str] | None = None,
 ) -> list[str]:
     """Move documents and folders under root that are not in the ZIP to the trash.
 
@@ -902,6 +921,8 @@ def _delete_items_missing_from_zip(
     :param skipped: List to which kept items are added.
     :param base_time: Time when the ZIP side and this folder were last the
         same, or None to make the folder exactly like the ZIP.
+    :param exclude_re: Items whose TIM path matches were left out of the
+        ZIP on purpose, so they are kept.
     :return: Deleted paths relative to root; folders end with "/".
     """
     # manage imports this module, so import its helpers only when needed.
@@ -921,6 +942,8 @@ def _delete_items_missing_from_zip(
         rel = folder.path[len(prefix) :]
         if rel in keep or inside_deleted(rel):
             continue
+        if exclude_re is not None and exclude_re.search(folder.path):
+            continue
         if not user.has_ownership(folder):
             skipped.append(
                 {"path": rel + "/", "reason": _("Missing owner access; not deleted.")}
@@ -938,6 +961,8 @@ def _delete_items_missing_from_zip(
     for doc in root.get_all_documents(include_subdirs=True):
         rel = doc.path[len(prefix) :]
         if rel in keep or inside_deleted(rel):
+            continue
+        if exclude_re is not None and exclude_re.search(doc.path):
             continue
         if base_time is not None and not is_unchanged_since(doc.id, base_time):
             if get_base_blocks(doc.id, base_time):
@@ -1069,6 +1094,8 @@ def import_zip_result(
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError) as e:
         raise RouteException(f"Cannot read ZIP archive: {e}") from e
 
+    # Checked before anything is imported.
+    exclude_re = compile_exclude(zip_source.get("exclude"))
     user = get_current_user_object()
     owner = user.get_personal_group()
     if owner is None:
@@ -1415,7 +1442,12 @@ def import_zip_result(
     if force or base_time is not None:
         keep = set(dirs) | {entry.path for entry in docs} | files["documents"]
         deleted = _delete_items_missing_from_zip(
-            root, keep, user, skipped, None if force else base_time
+            root,
+            keep,
+            user,
+            skipped,
+            None if force else base_time,
+            exclude_re,
         )
     if sync_deletions and not force:
         deleted += delete_documents_deleted_in_zip(

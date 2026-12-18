@@ -25,7 +25,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 11
+SCRIPT_VERSION = 12
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -46,6 +46,19 @@ IGNORED_SUFFIXES = (".pyc", ".zip")
 # build_push_zip never sends them.
 REMOTE_COPY_DIR = ".tim-remote"
 LOCAL_BACKUP_DIR = ".tim-local"
+
+
+def exclude_fields(root: Path) -> dict[str, str]:
+    """Return the request fields that keep excluded items out of a pull.
+
+    A ZIP exported with an exclusion pattern stores it in its metadata;
+    TIM is asked to leave the same items out of later pulls.
+
+    :param root: Root directory of the extracted TIM folder.
+    :return: {"exclude": pattern}, or {} without a pattern.
+    """
+    exclude = read_metadata(root).get("exclude")
+    return {"exclude": exclude} if isinstance(exclude, str) and exclude else {}
 
 
 def read_metadata(root: Path) -> dict[str, Any]:
@@ -1075,6 +1088,7 @@ def do_pull(
             "folder": config["folder"],
             # TIM leaves out the files that the local folder has already.
             "files": manifest_json(local_files(root)),
+            **exclude_fields(root),
         },
     )
     if status >= 400:
@@ -1110,6 +1124,7 @@ def do_sync(root: Path, config: dict[str, str], key: str, pin: str) -> bool:
             "pin": pin,
             "folder": config["folder"],
             "files": manifest_json(files),
+            **exclude_fields(root),
         },
         {"file": ("transfer.zip", build_push_zip(root, known, files))},
     )

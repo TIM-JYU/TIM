@@ -662,6 +662,18 @@ class FakeKeyring:
         self.saved[(service, username)] = password
 
 
+class TimSyncExcludeTest(unittest.TestCase):
+    def test_exclusion_pattern_of_metadata_is_sent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual({}, tim_sync.exclude_fields(root))
+            (root / ".tim-metadata.json").write_text(
+                json.dumps({"version": 1, "items": [], "exclude": "drafts"}),
+                encoding="utf-8",
+            )
+            self.assertEqual({"exclude": "drafts"}, tim_sync.exclude_fields(root))
+
+
 class TimSyncCredentialsTest(unittest.TestCase):
     """Keys are kept by folder, because a key works only in its folder."""
 

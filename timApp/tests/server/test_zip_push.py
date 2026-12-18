@@ -975,6 +975,62 @@ class ZipPushTest(TimRouteTest):
         )
         self.assertIn("kuva.png", pull([{"path": "kuva.png", "sha1": sha1, "size": 1}]))
 
+    def test_sync_leaves_out_and_keeps_excluded_items(self):
+        import json
+
+        self.login_test1()
+        dest = self.get_personal_item_path("push-exclude")
+        self.create_folder(dest)
+        self.create_doc(f"{dest}/public", initial_par="Public")
+        self.create_doc(f"{dest}/secret", initial_par="Secret")
+        self.create_folder(f"{dest}/drafts")
+        self.create_doc(f"{dest}/drafts/d", initial_par="Draft")
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "exclude",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )
+        root = Folder.find_by_path(dest)
+        assert root is not None
+        exclude = "secret|drafts"
+        data = self.json_post(f"/zip/{root.id}", {"exclude": exclude})
+        with zipfile.ZipFile(BytesIO(data)) as zf:
+            names = set(zf.namelist())
+            metadata = json.loads(zf.read(".tim-metadata.json"))
+        self.assertEqual(exclude, metadata["exclude"])
+        self.assertIn("public", names)
+        self.assertFalse({"secret", "drafts/d"} & names)
+
+        def request(route: str, zip_data: bytes | None, **extra) -> set[str]:
+            fields = {
+                "username": "testuser1",
+                "key": created["key"],
+                "pin": "test",
+                "folder": dest,
+                **extra,
+            }
+            if zip_data is not None:
+                fields["file"] = (BytesIO(zip_data), "t.zip")
+            archive = self.post(f"/api/zip-transfer/{route}", data=fields)
+            if route == "push":
+                return set()
+            with zipfile.ZipFile(BytesIO(archive)) as zf:
+                return set(zf.namelist())
+
+        # The pattern of the metadata is sent with the pull and the sync.
+        self.assertNotIn("secret", request("pull", None, exclude=exclude))
+        self.assertIn("secret", request("pull", None))
+        self.assertNotIn("secret", request("sync", data, exclude=exclude))
+        # A forced push makes the folder like the ZIP, but keeps what the
+        # ZIP left out on purpose.
+        request("push", data, force="true")
+        self.assertIsNotNone(DocEntry.find_by_path(f"{dest}/secret"))
+        self.assertIsNotNone(DocEntry.find_by_path(f"{dest}/drafts/d"))
+        self.assertIsNotNone(DocEntry.find_by_path(f"{dest}/public"))
+
     def test_sync_pushes_and_returns_the_pull(self):
         import hashlib
         import json

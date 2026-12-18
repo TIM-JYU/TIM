@@ -98,6 +98,9 @@ def build_folder_zip(
             },
             "items": metadata_items,
         }
+        if exclude:
+            # A synced folder leaves the same items out of later pulls.
+            metadata["exclude"] = exclude
         # Without an explicit ZipInfo, writestr would use the server's local
         # time (UTC in containers), which clients read as TIM's local time.
         now = get_current_time()

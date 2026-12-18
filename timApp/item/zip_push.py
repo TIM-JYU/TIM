@@ -422,7 +422,9 @@ def sync_with_local_folder() -> Response:
     except (json.JSONDecodeError, ValueError) as e:
         raise RouteException(f"Invalid file list: {e}") from e
     result = import_zip_result(folder.id, file.stream, sync_deletions=True)
-    archive = build_folder_zip(folder, local_files=local)
+    archive = build_folder_zip(
+        folder, request.form.get("exclude") or None, local_files=local
+    )
     with zipfile.ZipFile(archive, "a", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(SYNC_RESULT_NAME, to_json_str(result))
     archive.seek(0)
@@ -480,6 +482,7 @@ def export_folder() -> Response:
     return send_file(
         build_folder_zip(
             folder,
+            request.form.get("exclude") or None,
             base_time=parse_base_time(request.form.get("base_time")),
             local_files=local,
         ),
