@@ -582,6 +582,40 @@ class FolderCopyTest(TimRouteTest):
             self.assertEqual(timedelta(microseconds=1234567), right.duration)
             self.assertTrue(right.require_confirm)
 
+    def test_zip_reference_by_path(self):
+        """References by document id are exported with the path of the document."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-ref")
+        target = self.create_doc(f"{root_path}/kohde", initial_par="Teksti")
+        self.login_test2()
+        hidden = self.create_doc(self.get_personal_item_path("zip-ref-hidden"))
+        self.login_test1()
+        par_id = target.document.get_paragraphs()[0].get_id()
+        self.create_doc(
+            f"{root_path}/viittaaja",
+            initial_par=f'#- {{rd="{target.id}" rp="{par_id}"}}\n\n'
+            f'#- {{rd="{target.id}" ra="a"}}\n\n'
+            f'#- {{rd="{hidden.id}" rp="{par_id}"}}\n\n'
+            '#- {rd="kurssit/x" ra="b"}',
+        )
+        db.session.commit()
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        data = self.json_post(f"/zip/{root.id}", {"exclude": ""})
+        assert isinstance(data, bytes)
+        with zipfile.ZipFile(BytesIO(data)) as archive:
+            text = archive.read("viittaaja").decode()
+        self.assertIn(f'rd="{target.path}" rp="{par_id}"', text)
+        self.assertIn(f'rd="{target.path}" ra="a"', text)
+        # A document that the user cannot see keeps its id.
+        self.assertIn(f'rd="{hidden.id}"', text)
+        self.assertIn('rd="kurssit/x"', text)
+        # The document in TIM is not changed.
+        self.assertIn(
+            f'rd="{target.id}"',
+            DocEntry.find_by_path(f"{root_path}/viittaaja").document.export_markdown(),
+        )
+
     def test_zip_folder_timestamps(self):
         self.login_test1()
         doc_path = self.get_personal_item_path("zip-times/sub/doc")

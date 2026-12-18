@@ -10,7 +10,9 @@ from re import Pattern
 from flask import current_app
 
 from timApp.auth.sessioninfo import get_current_user_object
+from timApp.document.docentry import DocEntry
 from timApp.document.docinfo import DocInfo
+from timApp.document.documentwriter import DocumentWriter
 from timApp.document.version import Version
 from timApp.document.version_blocks import is_unchanged_since
 from timApp.folder.folder import Folder
@@ -122,6 +124,38 @@ def zip_item_info(item: Item, path: str) -> zipfile.ZipInfo:
     :return: ZIP entry metadata with DOS date_time and UTC extra timestamp.
     """
     return zip_info_at(path, get_item_modified_utc(item))
+
+
+def export_with_reference_paths(doc: DocInfo, user: User) -> str:
+    """Return the markdown of a document with references by path.
+
+    TIM's copy of a reference writes rd="<document id>". The id is
+    different in another TIM, so a reference to a document that the user
+    can see gets its path instead, which works wherever the same path is.
+
+    :param doc: The document to export.
+    :param user: The exporting user.
+    :return: The markdown, as export_markdown gives it.
+    """
+    blocks = [par.dict() for par in doc.document]
+    paths: dict[str, str | None] = {}
+    for block in blocks:
+        attrs = block.get("attrs") or {}
+        ref = attrs.get("rd")
+        if not isinstance(ref, str) or not ref.isdigit():
+            continue
+        if ref not in paths:
+            target = DocEntry.find_by_id(int(ref))
+            paths[ref] = (
+                target.path
+                if target is not None and user.has_view_access(target)
+                else None
+            )
+        if paths[ref]:
+            # A copy, as the dict is the paragraph's own.
+            block["attrs"] = {**attrs, "rd": paths[ref]}
+    writer = DocumentWriter(blocks, export_ids=True)  # type: ignore[no-untyped-call]
+    return writer.get_text()
 
 
 def zip_info_at(path: str, modified: datetime) -> zipfile.ZipInfo:
@@ -286,7 +320,7 @@ def add_folder_to_zip(
         version = doc.document.get_version()
         zf.writestr(
             zip_item_info(doc, zip_path),
-            doc.document.export_markdown().encode("utf-8"),
+            export_with_reference_paths(doc, user).encode("utf-8"),
         )
         metadata_items.append(
             zip_item_metadata(doc, zip_path, user, base_time, version)
