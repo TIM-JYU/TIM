@@ -36,7 +36,12 @@ class ZipPushTest(TimRouteTest):
         self.create_folder(dest)
         folder = Folder.find_by_path(source)
         created = self.json_post(
-            "/settings/personalApiKeys", {"name": "local", "pin": "test"}
+            "/settings/personalApiKeys",
+            {
+                "name": "local",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
         )
         key = created["key"]
         server = make_server("127.0.0.1", 0, app, threaded=True)
@@ -128,7 +133,12 @@ class ZipPushTest(TimRouteTest):
         source_folder = Folder.find_by_path(source)
         archive = self.json_post(f"/zip/{source_folder.id}", {"exclude": ""})
         created = self.json_post(
-            "/settings/personalApiKeys", {"name": "push", "pin": "test"}
+            "/settings/personalApiKeys",
+            {
+                "name": "push",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
         )
         key = created["key"]
         key_id = created["id"]
@@ -167,7 +177,9 @@ class ZipPushTest(TimRouteTest):
         )
         self.assertEqual(self.get("/settings/info")["user"]["name"], "testuser2")
         unlock()
-        push("testuser1", key, "test", "does-not-exist", 404)
+        push("testuser1", key, "test", f"{dest}/does-not-exist", 404)
+        unlock()
+        push("testuser1", key, "test", "does-not-exist", 403)
         unlock()
         push("testuser1", key, "test", other_dest, 403)
 
@@ -203,7 +215,12 @@ class ZipPushTest(TimRouteTest):
         folder = Folder.find_by_path(source)
         archive = self.json_post(f"/zip/{folder.id}", {"exclude": ""})
         key = self.json_post(
-            "/settings/personalApiKeys", {"name": "api", "pin": "test"}
+            "/settings/personalApiKeys",
+            {
+                "name": "api",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
         )["key"]
         client = app.test_client()
 
@@ -233,7 +250,12 @@ class ZipPushTest(TimRouteTest):
         source = self.get_personal_item_path("pull-source")
         self.try_create_doc(f"{source}/doc", initial_par="Private")
         created = self.json_post(
-            "/settings/personalApiKeys", {"name": "pull", "pin": "test"}
+            "/settings/personalApiKeys",
+            {
+                "name": "pull",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
         )
         self.login_test2()
         other = self.get_personal_item_path("other-pull")
@@ -263,7 +285,9 @@ class ZipPushTest(TimRouteTest):
             unlock()
             self.assertEqual(pull(other).status_code, 403)
             unlock()
-            self.assertEqual(pull("missing/folder").status_code, 404)
+            self.assertEqual(pull(f"{source}/missing").status_code, 404)
+            unlock()
+            self.assertEqual(pull("missing/folder").status_code, 403)
             unlock()
             result = pull(source)
             self.assertEqual(result.status_code, 200)
@@ -429,7 +453,12 @@ class ZipPushTest(TimRouteTest):
         self.try_create_doc(f"{dest}/extra")
         folder = Folder.find_by_path(source)
         created = self.json_post(
-            "/settings/personalApiKeys", {"name": "force", "pin": "test"}
+            "/settings/personalApiKeys",
+            {
+                "name": "force",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
         )
         server = make_server("127.0.0.1", 0, app, threaded=True)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -476,7 +505,12 @@ class ZipPushTest(TimRouteTest):
         folder = Folder.find_by_path(local)
         folder_id = folder.id
         created = self.json_post(
-            "/settings/personalApiKeys", {"name": "base", "pin": "test"}
+            "/settings/personalApiKeys",
+            {
+                "name": "base",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
         )
         server = make_server("127.0.0.1", 0, app, threaded=True)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -548,7 +582,12 @@ class ZipPushTest(TimRouteTest):
         self.create_folder(remote)
         folder_id = Folder.find_by_path(local).id
         created = self.json_post(
-            "/settings/personalApiKeys", {"name": "del", "pin": "test"}
+            "/settings/personalApiKeys",
+            {
+                "name": "del",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
         )
         server = make_server("127.0.0.1", 0, app, threaded=True)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -639,7 +678,12 @@ class ZipPushTest(TimRouteTest):
         self.create_folder(remote)
         folder_id = Folder.find_by_path(local).id
         key = self.json_post(
-            "/settings/personalApiKeys", {"name": "conflict", "pin": "test"}
+            "/settings/personalApiKeys",
+            {
+                "name": "conflict",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
         )["key"]
         data = {
             "url": f"http://127.0.0.1:{self.http_sync_server()}",
@@ -692,7 +736,12 @@ class ZipPushTest(TimRouteTest):
         self.create_folder(remote)
         folder_id = Folder.find_by_path(local).id
         key = self.json_post(
-            "/settings/personalApiKeys", {"name": "pull-del", "pin": "test"}
+            "/settings/personalApiKeys",
+            {
+                "name": "pull-del",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
         )["key"]
         data = {
             "url": f"http://127.0.0.1:{self.http_sync_server()}",
@@ -728,7 +777,12 @@ class ZipPushTest(TimRouteTest):
         self.create_folder(remote)
         folder_id = Folder.find_by_path(local).id
         key = self.json_post(
-            "/settings/personalApiKeys", {"name": "fi", "pin": "test"}
+            "/settings/personalApiKeys",
+            {
+                "name": "fi",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
         )["key"]
         data = {
             "url": f"http://127.0.0.1:{self.http_sync_server()}",
@@ -864,7 +918,12 @@ class ZipPushTest(TimRouteTest):
         buf.seek(0)
         self.post(f"/unzip/{folder['id']}", data={"file": (buf, "t.zip")})
         created = self.json_post(
-            "/settings/personalApiKeys", {"name": "files", "pin": "test"}
+            "/settings/personalApiKeys",
+            {
+                "name": "files",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
         )
         files = [
             {"path": "kuva.png", "sha1": hashlib.sha1(png).hexdigest()},
@@ -924,7 +983,12 @@ class ZipPushTest(TimRouteTest):
         dest = self.get_personal_item_path("push-sync")
         self.create_folder(dest)
         created = self.json_post(
-            "/settings/personalApiKeys", {"name": "sync", "pin": "test"}
+            "/settings/personalApiKeys",
+            {
+                "name": "sync",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
         )
         png = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
         local = [

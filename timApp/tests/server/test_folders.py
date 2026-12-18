@@ -69,6 +69,20 @@ class FolderTest(TimRouteTest):
         fname = self.get_personal_item_path("a/b/c/d")
         self.create_folder(fname)
 
+    def test_route_names_not_allowed_at_top_level(self):
+        self.login_test1()
+        self.make_admin(self.current_user)
+        for name in ("view", "manage", "teacher"):
+            self.create_folder(
+                name,
+                expect_status=400,
+                expect_content={
+                    "error": f"The top-level folder cannot be named {name}, "
+                    "because it is a part of TIM addresses."
+                },
+            )
+        self.create_folder(self.get_personal_item_path("view"))
+
     def test_folders(self):
         self.login_test1()
         user = self.current_user

@@ -10959,6 +10959,10 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
           <context context-type="linenumber">43,44</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="copyFolderDestinationChangeName" datatype="html">
+        <source>Destination (change the name to copy):</source>
+        <target state="translated">Kohdekansio (vaihda nimi, jos haluat kopioida):</target>
+      </trans-unit>
       <trans-unit id="3400430107547156831" datatype="html">
         <source> Copying, this might take a while...</source>
         <target state="translated"> Kopioidaan. Tämä voi kestää hetken aikaa...</target>
@@ -11938,6 +11942,14 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
         <source>PIN must contain at least <x id="INTERPOLATION" equiv-text="{{keyInfo.minPinLength}}"/> characters; words are allowed.</source>
         <target state="translated">PINin on oltava vähintään <x id="INTERPOLATION" equiv-text="{{keyInfo.minPinLength}}"/> merkkiä; myös sanat ovat sallittuja.</target>
       </trans-unit>
+      <trans-unit id="personalApiKeysNoTarget" datatype="html">
+        <source>no target, does not work</source>
+        <target state="translated">ei kohdetta, ei toimi</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysScope" datatype="html">
+        <source>Use</source>
+        <target state="translated">Käyttö</target>
+      </trans-unit>
       <trans-unit id="personalApiKeysCreate" datatype="html">
         <source>Create key</source>
         <target state="translated">Luo avain</target>
@@ -12007,8 +12019,8 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
         <target state="translated">Siirto epäonnistui. Tarkista yhteys ja yritä uudelleen.</target>
       </trans-unit>
       <trans-unit id="personalApiKeysZipTransfer" datatype="html">
-        <source>These keys can be used for ZIP push and pull with the key owner's normal permissions. Keep the key and PIN secret.</source>
-        <target state="translated">Näitä avaimia voi käyttää ZIP-siirtoihin molempiin suuntiin avaimen omistajan tavallisilla oikeuksilla. Pidä avain ja PIN salassa.</target>
+        <source>These keys can be used for ZIP push and pull in the key's folder and its subfolders, with the key owner's normal permissions. Keep the key and PIN secret.</source>
+        <target state="translated">Näitä avaimia voi käyttää ZIP-siirtoihin molempiin suuntiin avaimen hakemistossa ja sen alihakemistoissa avaimen omistajan tavallisilla oikeuksilla. Pidä avain ja PIN salassa.</target>
       </trans-unit>
       <trans-unit id="195622268222032897" datatype="html">
         <source>Include a local Python sync script (tim_sync.py) in the downloaded ZIP archive.</source>
@@ -12020,7 +12032,7 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
       </trans-unit>
       <trans-unit id="7927609896647118881" datatype="html">
         <source>Pack python script</source>
-        <target state="new">Pakkaa Python skripti</target>
+        <target state="translated">Pakkaa Python-skripti</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
           <context context-type="linenumber">97,98</context>

@@ -37,6 +37,13 @@ viewmode_routes = {
     ViewRoute.Review,
 }
 
+ITEM_ROUTE_NAMES = frozenset(
+    {route.value for route in ViewRoute if route != ViewRoute.Unknown} | {"manage"}
+)
+"""Routes that start an address of a document or folder, such as /view/a/b.
+They are not allowed as names of items at the top level, so that an address
+can be told from a path without its leading slash."""
+
 DEFAULT_VIEWMODE_TEMPLATE = "view_html"
 
 viewmode_templates = {

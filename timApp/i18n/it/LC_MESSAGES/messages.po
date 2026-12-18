@@ -277,3 +277,19 @@ msgstr ""
 
 msgid "the saved document"
 msgstr ""
+
+msgid "ZIP synchronization"
+msgstr "Sincronizzazione ZIP"
+
+msgid "Folder"
+msgstr "Cartella"
+
+msgid "The key works only in this folder and its subfolders. You need manage access to the folder. You can also paste the address of the folder."
+msgstr "La chiave funziona solo in questa cartella e nelle sue sottocartelle. Serve il permesso di gestione sulla cartella. Puoi anche incollare l'indirizzo della cartella."
+
+msgid "Invalid folder for the API key."
+msgstr "Cartella non valida per la chiave API."
+
+#, python-format
+msgid "Folder %(folder)s not found, or you do not have manage access to it."
+msgstr "Cartella %(folder)s non trovata, oppure non hai il permesso di gestione su di essa."

@@ -2201,6 +2201,10 @@
           <context context-type="linenumber">53,54</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="copyFolderDestinationChangeName" datatype="html">
+        <source>Destination (change the name to copy):</source>
+        <target state="translated">Destinazione (cambia il nome per copiare):</target>
+      </trans-unit>
       <trans-unit id="7918852881700996328" datatype="html">
         <source>You can optionally enter a regular expression to exclude specific documents or folders from being copied.</source>
         <target state="translated">È possibile inserire facoltativamente un'espressione regolare per escludere dalla copia documenti o cartelle specifici.</target>
@@ -11961,6 +11965,14 @@ Separate multiple addresses with commas or write each address on a new line.</so
         <source>PIN must contain at least <x id="INTERPOLATION" equiv-text="{{keyInfo.minPinLength}}"/> characters; words are allowed.</source>
         <target state="translated">Il PIN deve contenere almeno <x id="INTERPOLATION" equiv-text="{{keyInfo.minPinLength}}"/> caratteri; sono consentite anche le parole.</target>
       </trans-unit>
+      <trans-unit id="personalApiKeysNoTarget" datatype="html">
+        <source>no target, does not work</source>
+        <target state="translated">nessuna destinazione, non funziona</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysScope" datatype="html">
+        <source>Use</source>
+        <target state="translated">Uso</target>
+      </trans-unit>
       <trans-unit id="personalApiKeysCreate" datatype="html">
         <source>Create key</source>
         <target state="translated">Crea chiave</target>
@@ -12030,8 +12042,8 @@ Separate multiple addresses with commas or write each address on a new line.</so
         <target state="translated">Trasferimento non riuscito. Controlla la connessione e riprova.</target>
       </trans-unit>
       <trans-unit id="personalApiKeysZipTransfer" datatype="html">
-        <source>These keys can be used for ZIP push and pull with the key owner's normal permissions. Keep the key and PIN secret.</source>
-        <target state="translated">Queste chiavi permettono trasferimenti ZIP in entrambe le direzioni con i normali permessi del proprietario. Mantieni segreti la chiave e il PIN.</target>
+        <source>These keys can be used for ZIP push and pull in the key's folder and its subfolders, with the key owner's normal permissions. Keep the key and PIN secret.</source>
+        <target state="translated">Queste chiavi possono essere usate per i trasferimenti ZIP in entrambe le direzioni nella cartella della chiave e nelle sue sottocartelle, con i normali permessi del proprietario della chiave. Mantieni segreti la chiave e il PIN.</target>
       </trans-unit>
       <trans-unit id="195622268222032897" datatype="html">
         <source>Include a local Python sync script (tim_sync.py) in the downloaded ZIP archive.</source>
