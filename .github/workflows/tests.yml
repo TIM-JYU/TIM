@@ -27,6 +27,10 @@ jobs:
     needs: skip_check
     if: needs.skip_check.outputs.should_skip != 'true'
 
+    env:
+      # Errors are shown without the lines for each container.
+      COMPOSE_PROGRESS: quiet
+
     strategy:
       # A random failure of one job, such as a busy port, must not cancel
       # the others.
