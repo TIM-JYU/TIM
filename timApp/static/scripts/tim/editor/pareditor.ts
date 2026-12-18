@@ -31,6 +31,13 @@ import {markAsUsed, TimStorage, to, to2} from "tim/util/utils";
 import {DialogController} from "tim/ui/dialogController";
 import {showRestampDialog} from "tim/editor/showRestampDialog";
 import {showMessageDialog} from "tim/ui/showMessageDialog";
+import {conflictVersions, lineOffsets} from "tim/editor/conflictnotes";
+import type {IMergeTexts} from "tim/editor/lineorigin";
+import type {DraggableController} from "tim/ui/draggable";
+import type {
+    IConflictApply,
+    ILineRange,
+} from "tim/editor/merge-review.component";
 import {
     fullscreenSupported,
     getFullscreenElement,
@@ -97,6 +104,8 @@ export interface IEditorParams {
         caption: string;
         localSaveTag: string;
         showDelete: boolean;
+        // Whether Save may keep the editor open on the saved blocks.
+        allowStayOpen?: boolean;
         showPlugins: boolean;
         showSettings: boolean;
         showUpload: boolean;
@@ -111,7 +120,26 @@ export interface IEditorParams {
         text: string,
         proofread: boolean
     ) => Promise<IPluginInfoResponse>;
-    saveCb: (text: string, data: IExtraData) => Promise<{error?: string}>;
+    // A result with text replaces the editor text and keeps the editor open,
+    // with a panel that shows the error or message and the difference. Without
+    // text, an error or a message is shown in a dialog and keeps the editor
+    // open, and so does keepOpen.
+    // With stayOpen, a save that is done returns savedText: the saved
+    // blocks as the editor edits them next, with a message if the save was
+    // merged or changed. A merge comes with its texts, for showing whose
+    // each line of the text is.
+    saveCb: (
+        text: string,
+        data: IExtraData,
+        stayOpen: boolean
+    ) => Promise<{
+        savedText?: string;
+        error?: string;
+        message?: string;
+        text?: string;
+        merge?: IMergeTexts;
+        keepOpen?: boolean;
+    }>;
     deleteCb: () => Promise<{error?: string}>;
     unreadCb: () => Promise<void>;
 }
@@ -120,6 +148,10 @@ interface IEditorMenuItem {
     title: string;
     func: (e: Event) => void;
     name: string;
+    // The group of the item in its menu; the heading of the group opens and
+    // closes it, as a submenu that works by a tap too.
+    group?: string;
+    header?: boolean;
 }
 
 interface IEditorMenu {
@@ -230,6 +262,120 @@ class DocumentImportHelp {
     images: string = $localize`Images embedded in the document are automatically uploaded. You will find the appropriate image references at the end of the imported content.`;
 }
 
+// The options in view by default with the editor options closed, and the
+// preview, which is in view only if pinned. Save and Cancel always are.
+// Until plugins can say where their menus go, the plugin menus that have
+// only a few items are groups in the Others menu, so that the Plugins tab
+// has fewer buttons: whole menus by their title, and the items of Others
+// by the start of their name.
+const OTHERS_MENU = "Others";
+const OTHERS_GROUPS_BY_NAME = ["DrawIO", "GeoGebra"];
+const MENUS_IN_OTHERS = [
+    "Calendar",
+    "JSAV",
+    "Pali",
+    "QuantumCircuit",
+    ...OTHERS_GROUPS_BY_NAME,
+];
+
+/**
+ * Moves the small plugin menus of a tab into its Others menu as groups
+ * with headings, after the items of Others that are in no group.
+ */
+function groupPluginMenus(entries: EditorEntry[]): EditorEntry[] {
+    const isMenu = (e: EditorEntry): e is IEditorMenu => "items" in e;
+    const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+    const others = entries.filter(
+        (e): e is IEditorMenu => isMenu(e) && same(e.title, OTHERS_MENU)
+    );
+    if (others.length === 0) {
+        return entries;
+    }
+    const groups = new Map<string, IEditorMenuItem[]>();
+    const addToGroup = (title: string, items: IEditorMenuItem[]) =>
+        groups.set(title, [...(groups.get(title) ?? []), ...items]);
+    const rest: EditorEntry[] = [];
+    for (const e of entries) {
+        const moved = isMenu(e)
+            ? MENUS_IN_OTHERS.find((m) => same(m, e.title))
+            : undefined;
+        if (moved && isMenu(e)) {
+            addToGroup(moved, e.items);
+        } else if (!others.includes(e as IEditorMenu)) {
+            rest.push(e);
+        }
+    }
+    const ungrouped: IEditorMenuItem[] = [];
+    for (const item of others.flatMap((o) => o.items)) {
+        const group = OTHERS_GROUPS_BY_NAME.find((g) =>
+            item.name.toLowerCase().startsWith(g.toLowerCase())
+        );
+        if (group) {
+            addToGroup(group, [item]);
+        } else {
+            ungrouped.push(item);
+        }
+    }
+    const items = [...ungrouped];
+    for (const title of [...groups.keys()].sort((a, b) => a.localeCompare(b))) {
+        items.push(
+            {
+                title: "",
+                name: title,
+                func: () => {},
+                header: true,
+                group: title,
+            },
+            ...groups.get(title)!.map((item) => ({...item, group: title}))
+        );
+    }
+    const at = entries.indexOf(others[0]);
+    const before = rest.filter((e) => entries.indexOf(e) < at);
+    const after = rest.filter((e) => entries.indexOf(e) > at);
+    return [...before, {title: others[0].title, items}, ...after];
+}
+
+// The sizes of the toolbar and of the buttons of the editor.
+const EditorSize = t.keyof({
+    xsmall: null,
+    small: null,
+    normal: null,
+    large: null,
+});
+
+// The toolbar is small by default on a wide screen, where it need not
+// draw the eye, and normal on a phone, to be easy to hit.
+// A screen narrower than this is that of a phone.
+function isPhoneScreen() {
+    return !window.matchMedia("(min-width: 768px)").matches;
+}
+
+function defaultToolbarSize(): t.TypeOf<typeof EditorSize> {
+    return isPhoneScreen() ? "normal" : "small";
+}
+
+// The fewest lines that the editor has, also with little space.
+const MIN_EDITOR_LINES = 5;
+// The most lines that the editor has before it scrolls, where the dialog
+// follows its content.
+const BASIC_EDITOR_MAX_LINES = 28;
+
+const DEFAULT_PINNED_OPTIONS: Record<string, string[]> = {
+    basic: ["advanced", "autocomplete", "unread"],
+    advanced: [
+        "delete",
+        "advanced",
+        "ace",
+        "maximize",
+        "spellcheck",
+        "autocomplete",
+        "wrap",
+        "wrapsettings",
+        "unread",
+        "preview",
+    ],
+};
+
 export class PareditorController extends DialogController<
     {params: IEditorParams},
     IEditorResult
@@ -247,6 +393,53 @@ export class PareditorController extends DialogController<
     private parCount: number;
     private proeditor!: boolean; // $onInit
     private saving: boolean = false;
+    // Whether Save keeps the editor open, remembered for all editors.
+    private stayOpenStorage = new TimStorage("editorStayOpen", t.boolean);
+    stayOpen = this.stayOpenStorage.get() ?? false;
+    // Whether the dialog fills the browser window, remembered for all
+    // editors; unlike the fullscreen of the browser it is not left by
+    // accident, as by Esc or by going back on a phone.
+    private maximizedStorage = new TimStorage("editorMaximized", t.boolean);
+    // On a phone the dialog is maximized by default, as there is no room
+    // to move it.
+    maximized = this.maximizedStorage.get() ?? isPhoneScreen();
+    // Whether the toolbar is hidden to have more room for writing; not
+    // remembered, so that the toolbar is not lost and forgotten.
+    toolbarHidden = false;
+    // Whether the editor is in the fullscreen of the browser.
+    fullscreen = false;
+    private onWindowResize = () => {
+        if (this.maximized) {
+            void this.fitDialog();
+        }
+    };
+    // Whether the text is as it was saved by a save that kept the editor
+    // open, so that Cancel has nothing to cancel and is Close.
+    savedUnchanged = false;
+    // A notice next to Save that a save kept the editor open, for a while:
+    // "conflicts" when the saved text has conflicts that were saved as such.
+    savedNotice?: "saved" | "conflicts";
+    private savedNoticeCount = 0;
+    // Whether the editor options are shown; they are settings made once,
+    // so they are hidden by default.
+    private optionsOpenStorage = new TimStorage("editorOptionsOpen", t.boolean);
+    optionsOpen = this.optionsOpenStorage.get() ?? false;
+    // The options that are in view also with the options closed, chosen
+    // by the user for the basic and the advanced view; the pins to choose
+    // them are shown only while customizing.
+    private pinStorage = new TimStorage(
+        "editorPinnedOptions",
+        t.record(t.string, t.record(t.string, t.boolean))
+    );
+    private pinned = this.pinStorage.get() ?? {};
+    customizing = false;
+    private toolbarSizeStorage = new TimStorage(
+        "editorToolbarSize",
+        EditorSize
+    );
+    toolbarSize = this.toolbarSizeStorage.get() ?? defaultToolbarSize();
+    private buttonSizeStorage = new TimStorage("editorButtonSize", EditorSize);
+    buttonSize = this.buttonSizeStorage.get() ?? "normal";
     private scrollPos?: number;
     private storage!: {
         noteAccess: TimStorage<string>;
@@ -277,12 +470,34 @@ export class PareditorController extends DialogController<
     private lastTab?: string;
     private tabs: IEditorTab[];
     private trdiff?: {old: string; new: string};
+    // Why the merge panel is shown, the texts of a merge, for showing
+    // whose each line of the editor text is, and the editor text, which
+    // the panel follows.
+    mergeReview?: {
+        message: string;
+        merge?: IMergeTexts;
+        // The panel was opened for the conflicts of the text, not for a save.
+        conflict?: boolean;
+        text: string;
+    };
+    private mergeCaption = $localize`:@@parEditorMergeDiffCaption:Changes saved by others meanwhile`;
+    private conflictCaption = $localize`:@@parEditorConflictDiffCaption:Unresolved conflict`;
+
+    get mergeDiffCaption() {
+        return this.mergeReview?.conflict
+            ? this.conflictCaption
+            : this.mergeCaption;
+    }
     private activeAttachments?: IAttachmentData[]; // Attachments (with stamps) currently in the editor.
     private liiteMacroStringBegin = "%%liite("; // Attachment macro with stamping.
     private liiteMacroStringEnd = ")%%"; // TODO: May be confused with other macro endings.
     private perusliiteMacroStringBegin = "%%perusliite("; // Attachment macro without stamping.
     private perusliiteMacroStringEnd = ")%%";
     private lastKnownDialogHeight?: number;
+    // The height of the dialog in the advanced view, where the editor fills
+    // what the other parts leave; in the basic view the dialog follows its
+    // content and the editor has its own height.
+    private advancedDialogHeight?: number;
     private sourceLanguages: ILanguage[] = [];
     private targetLanguages: ILanguage[] = [];
     private documentLanguages: ILanguage[] = [];
@@ -1115,9 +1330,11 @@ ${backTicks}
             "webkitfullscreenchange fullscreenchange MSFullscreenChange",
             (event) => {
                 const editor = element[0];
+                this.fullscreen = getFullscreenElement() === editor;
                 if (!getFullscreenElement()) {
                     editor.removeAttribute("style");
                 }
+                scope.$evalAsync();
             }
         );
 
@@ -1283,9 +1500,14 @@ ${backTicks}
             if (!params.state.down || params.h == null) {
                 return;
             }
+            if (!this.proeditor || this.maximized) {
+                return;
+            }
+            this.advancedDialogHeight = params.h;
             this.lastKnownDialogHeight = params.h;
             this.refreshEditorSize();
         });
+        window.addEventListener("resize", this.onWindowResize);
         const oldMode =
             this.storage.oldMode.get() ??
             (this.getOptions().touchDevice ? "text" : "ace");
@@ -1368,7 +1590,10 @@ ${backTicks}
     }
 
     private refreshEditorSize() {
-        if (this.lastKnownDialogHeight == null) {
+        if (
+            (!this.proeditor && !this.maximized) ||
+            this.lastKnownDialogHeight == null
+        ) {
             return;
         }
         const cont = this.getEditorContainer()[0];
@@ -1385,13 +1610,51 @@ ${backTicks}
                 lh = 15;
             } // TODO: get a better value here
             const lines = remainingSpace / lh;
+            // At least 5 lines, also when there is little space, as on a
+            // phone.
             ace.editor.setOptions({
                 maxLines: Math.max(lines, 10),
-                minLines: Math.min(lines, 5),
+                minLines: MIN_EDITOR_LINES,
             });
         } else if (this.editor?.type == EditorType.Textarea) {
             this.editor.editor.height(Math.max(remainingSpace, 100));
         }
+    }
+
+    /**
+     * Fits the dialog to the view, as the parts of the advanced view change
+     * its height: there the dialog has the height dragged for it and the
+     * editor fills the rest, and in the basic view the dialog follows its
+     * content, so that the resize handle is below the content in both.
+     * Maximized, the dialog fills the window and the editor the rest of it.
+     */
+    async fitDialog() {
+        await $timeout();
+        const dialog = this.element.closest(".modal-dialog");
+        dialog.toggleClass("editor-maximized", this.maximized);
+        if (this.maximized) {
+            this.lastKnownDialogHeight = dialog[0].clientHeight;
+            this.refreshEditorSize();
+            return;
+        }
+        if (!this.proeditor) {
+            dialog.css("height", "auto");
+            const ace = this.isAce();
+            if (ace) {
+                ace.editor.setOptions({
+                    maxLines: BASIC_EDITOR_MAX_LINES,
+                    minLines: MIN_EDITOR_LINES,
+                });
+            } else if (this.editor?.type == EditorType.Textarea) {
+                this.editor.editor.css("height", "");
+            }
+            return;
+        }
+        if (this.advancedDialogHeight != null) {
+            dialog.css("height", this.advancedDialogHeight);
+            this.lastKnownDialogHeight = this.advancedDialogHeight;
+        }
+        this.refreshEditorSize();
     }
 
     $postLink() {
@@ -1400,6 +1663,7 @@ ${backTicks}
 
     $onDestroy() {
         setCurrentEditor(undefined);
+        window.removeEventListener("resize", this.onWindowResize);
     }
 
     getCiteText(): string {
@@ -1512,6 +1776,9 @@ ${backTicks}
                 });
             }
         }
+        for (const tab of this.tabs) {
+            tab.entries = groupPluginMenus(tab.entries);
+        }
     }
 
     getInitialText() {
@@ -1591,10 +1858,18 @@ ${backTicks}
         const editor = this.editor!;
         this.outofdate = true;
         const text = editor.getEditorText();
+        if (this.savedUnchanged && text !== this.resolve.params.initialText) {
+            this.savedUnchanged = false;
+            this.savedNotice = undefined;
+        }
         this.scope.$applyAsync();
         await $timeout(500);
         if (text !== editor.getEditorText()) {
             return;
+        }
+        if (this.mergeReview) {
+            // The panel follows the text and its conflict notes.
+            this.mergeReview = {...this.mergeReview, text};
         }
         const previewDiv = angular.element(".previewcontent");
         this.scrollPos = previewDiv.scrollTop() ?? this.scrollPos;
@@ -1641,6 +1916,8 @@ ${backTicks}
         if (this.trdiff != undefined) {
             await this.compileOriginalPreview();
         }
+        // The preview takes its space from the editor.
+        this.refreshEditorSize();
         this.getEditorContainer().resize();
         this.scope.$applyAsync();
     }
@@ -2089,15 +2366,275 @@ ${backTicks}
         }
         const result = await this.resolve.params.saveCb(
             text,
-            this.getExtraData()
+            this.getExtraData(),
+            this.canStayOpen() && this.stayOpen
         );
-        if (result.error) {
-            await showMessageDialog(result.error);
-            this.saving = false;
+        const message = result.error ?? result.message;
+        if (result.savedText !== undefined) {
+            await this.stayAfterSave(
+                text,
+                result.savedText,
+                message,
+                result.merge
+            );
+            return;
+        }
+        if (result.text !== undefined) {
+            // The save was returned to the editor: the panel tells why and
+            // shows whose each line is, so no dialog needs to be closed.
+            this.editor!.setEditorText(result.text);
+            await this.showMergeReview(message ?? "", result.merge);
+            this.stopSaving();
+            return;
+        }
+        if (message && this.mergeReview) {
+            // The merge panel is open, maybe minimized, and a dialog could
+            // hide it, so the panel tells the message and is shown.
+            this.mergeReview = {...this.mergeReview, message};
+            this.scope.$applyAsync();
+            this.revealMergeReview();
+            this.stopSaving();
+            return;
+        }
+        if (message) {
+            await showMessageDialog(message);
+            this.stopSaving();
+            return;
+        } else if (result.keepOpen) {
+            this.stopSaving();
             return;
         } else {
             this.close({type: "save", text});
         }
+    }
+
+    /**
+     * Shows why a save was returned to the editor, and the editor text with
+     * whose each line is and its conflict notes to pick from.
+     *
+     * @param message Why the panel is shown.
+     * @param merge The texts of a merge, if the save was merged.
+     * @param conflict Whether the panel is for the conflicts of the text.
+     */
+    private async showMergeReview(
+        message: string,
+        merge?: IMergeTexts,
+        conflict = false
+    ) {
+        $injector.loadNewModules([
+            (await import("./merge-review.component")).mergeReviewModule.name,
+        ]);
+        // A new panel, so that it is not minimized even if an earlier one was.
+        this.mergeReview = undefined;
+        this.scope.$applyAsync();
+        await $timeout();
+        this.mergeReview = {
+            message,
+            merge,
+            conflict,
+            text: this.editor?.getEditorText() ?? "",
+        };
+        this.scope.$applyAsync();
+    }
+
+    /** Restores the merge panel if it is minimized and brings it to view. */
+    private revealMergeReview() {
+        const element = document.getElementById("mergereview");
+        if (!element) {
+            return;
+        }
+        // The panel's directive, which has no other handle here; AngularJS
+        // adds controller() to the elements that it wraps.
+        const wrapped = angular.element(element) as unknown as {
+            controller(name: string): DraggableController | undefined;
+        };
+        const panel = wrapped.controller("timDraggableFixed");
+        if (panel?.isMinimized()) {
+            panel.toggleMinimize();
+        }
+        element.scrollIntoView({block: "nearest"});
+    }
+
+    /**
+     * Shows the conflict that a merge left in the opened text, so that it is
+     * seen before editing.
+     */
+    private async showStoredConflict() {
+        const text = this.editor?.getEditorText();
+        if (!text || !conflictVersions(text)) {
+            return;
+        }
+        await this.showMergeReview(
+            $localize`:@@parEditorStoredConflict:The text has conflicts that were saved earlier. Pick the versions below, or edit the conflict lines in the editor, and save. They can be resolved one at a time: the ones not resolved may stay in the text until a later save.`,
+            undefined,
+            true
+        );
+    }
+
+    /**
+     * Puts the versions picked in the panel in the editor.
+     * The picks were made of the text that the panel last got; if the text
+     * changed after that, the panel gets the new text and nothing is done.
+     */
+    applyConflictChoices(change: IConflictApply) {
+        const editor = this.editor;
+        if (!editor || !this.mergeReview) {
+            return;
+        }
+        if (editor.getEditorText() === change.source) {
+            const ace = this.isAce();
+            if (ace) {
+                ace.replaceEditorText(change.text);
+            } else {
+                editor.setEditorText(change.text);
+            }
+        }
+        this.mergeReview = {
+            ...this.mergeReview,
+            text: editor.getEditorText(),
+        };
+        this.scope.$applyAsync();
+        void this.editorChanged();
+        // The button that was clicked may go with the notes, and the text
+        // is checked and saved next.
+        editor.focus();
+    }
+
+    /** Selects the lines of a conflict note in the editor and shows them. */
+    showConflictInText(range: ILineRange) {
+        const editor = this.editor;
+        if (!editor) {
+            return;
+        }
+        const text = editor.getEditorText();
+        editor.setPosition(lineOffsets(text, range.start, range.end));
+        editor.focus();
+    }
+
+    canStayOpen() {
+        return this.getOptions().allowStayOpen ?? false;
+    }
+
+    stayOpenChanged() {
+        this.stayOpenStorage.set(this.stayOpen);
+    }
+
+    toggleOptions() {
+        this.optionsOpen = !this.optionsOpen;
+        this.optionsOpenStorage.set(this.optionsOpen);
+        this.customizing = false;
+        void this.fitDialog();
+        if (!this.optionsOpen) {
+            // Closing the options goes on with the text, and does not leave
+            // the keys to the gear.
+            void this.focusEditor();
+        }
+    }
+
+    sizeChanged() {
+        this.toolbarSizeStorage.set(this.toolbarSize);
+        this.buttonSizeStorage.set(this.buttonSize);
+        void this.fitDialog();
+    }
+
+    private pinMode() {
+        return this.proeditor ? "advanced" : "basic";
+    }
+
+    isPinned(option: string) {
+        const mode = this.pinMode();
+        return (
+            this.pinned[mode]?.[option] ??
+            DEFAULT_PINNED_OPTIONS[mode].includes(option)
+        );
+    }
+
+    /**
+     * Whether an option is in view: all are while the options are open.
+     */
+    showOption(option: string) {
+        return this.optionsOpen || this.isPinned(option);
+    }
+
+    togglePin(option: string) {
+        const mode = this.pinMode();
+        this.pinned = {
+            ...this.pinned,
+            [mode]: {...this.pinned[mode], [option]: !this.isPinned(option)},
+        };
+        this.pinStorage.set(this.pinned);
+        void this.fitDialog();
+    }
+
+    /**
+     * Keeps editing after a save: the text saved becomes the text that the
+     * editor compares with on closing. If the saved text differs from the
+     * text sent, because the save was merged with changes of others or the
+     * blocks got ids, the editor gets it and the panel shows the difference.
+     *
+     * @param sent Text that the user saved.
+     * @param saved The saved blocks as the editor edits them next.
+     * @param message Why the save was merged or changed, if it was.
+     * @param merge The texts of the merge, if the save was merged.
+     */
+    private async stayAfterSave(
+        sent: string,
+        saved: string,
+        message?: string,
+        merge?: IMergeTexts
+    ) {
+        const editor = this.editor!;
+        // The blocks exist now, so they can be deleted.
+        this.getOptions().showDelete = true;
+        // The server's text may end differently, which is no change.
+        const changed = saved.trimEnd() !== sent.trimEnd();
+        if (changed) {
+            const ace = this.isAce();
+            if (ace) {
+                ace.replaceEditorText(saved);
+            } else {
+                editor.setEditorText(saved);
+            }
+        }
+        const hasConflicts = conflictVersions(saved) !== undefined;
+        void this.showSavedNotice(hasConflicts ? "conflicts" : "saved");
+        if (hasConflicts) {
+            await this.showStoredConflict();
+        } else if (message) {
+            await this.showMergeReview(message, changed ? merge : undefined);
+        } else {
+            this.mergeReview = undefined;
+        }
+        // Closing asks about unsaved changes only after new edits.
+        this.resolve.params.initialText = editor.getEditorText();
+        this.savedUnchanged = true;
+        this.stopSaving();
+        void this.editorChanged();
+    }
+
+    /**
+     * Tells for a while that a save kept the editor open, as the editor
+     * looks the same after it; a save with conflicts is told longer.
+     * @param notice Which notice to show.
+     */
+    private async showSavedNotice(notice: "saved" | "conflicts") {
+        const count = ++this.savedNoticeCount;
+        this.savedNotice = notice;
+        this.scope.$applyAsync();
+        await $timeout(notice === "conflicts" ? 8000 : 3000);
+        if (count === this.savedNoticeCount) {
+            this.savedNotice = undefined;
+            this.scope.$applyAsync();
+        }
+    }
+
+    /**
+     * Enables the buttons again after a save that kept the editor open.
+     * The view must be updated, because typing in Ace does not update it.
+     */
+    private stopSaving() {
+        this.saving = false;
+        this.scope.$applyAsync();
     }
 
     isAce(): AceParEditor | undefined {
@@ -2495,6 +3032,16 @@ ${backTicks}
         return fullscreenSupported(this.element[0]);
     }
 
+    toggleToolbar() {
+        this.toolbarHidden = !this.toolbarHidden;
+        void this.fitDialog();
+    }
+
+    toggleMaximized() {
+        this.maximizedStorage.set(this.maximized);
+        void this.fitDialog();
+    }
+
     goFullScreen() {
         const wentFullscreen = toggleFullScreen(this.element[0]);
         if (wentFullscreen) {
@@ -2529,8 +3076,11 @@ ${backTicks}
         }
         let oldeditor;
         const h = (await this.draggable.getSizeAsNum()).h;
-        if (h != null) {
-            this.lastKnownDialogHeight = h;
+        if (h != null && this.advancedDialogHeight == null) {
+            this.advancedDialogHeight = h;
+        }
+        if (this.advancedDialogHeight != null) {
+            this.lastKnownDialogHeight = this.advancedDialogHeight;
         }
         if (this.isAce() || initialMode === "text") {
             oldeditor = this.element.find("#ace_editor");
@@ -2587,7 +3137,7 @@ ${backTicks}
             neweditor
                 .getSession()
                 .setUseWrapMode(this.storage.acewrap.get() ?? false);
-            neweditor.setOptions({maxLines: 28});
+            neweditor.setOptions({maxLines: BASIC_EDITOR_MAX_LINES});
             this.editor.setEditorText(text);
             this.refreshEditorSize();
 
@@ -2650,12 +3200,14 @@ ${backTicks}
         }
         if (initialMode != null) {
             await this.setInitialText();
+            await this.showStoredConflict();
         } else if (this.editor && oldPosition) {
             this.editor.setPosition(oldPosition);
         }
         await this.focusEditor();
         this.getEditorContainer().removeClass("editor-loading");
         this.adjustPreview();
+        await this.fitDialog();
     }
 
     private getEditorContainer() {
@@ -2910,8 +3462,21 @@ parEditorModule.component("timEditorMenu", {
         uib-dropdown-menu
         role="menu"
         aria-labelledby="single-button">
-        <li ng-repeat="item in $ctrl.data.items" role="menuitem">
-            <a title="{{ item.title }}"
+        <li ng-repeat="item in $ctrl.data.items"
+            ng-class="{'editor-menu-group': item.header, 'editor-menu-group-item': item.group && !item.header}"
+            ng-show="item.header || !item.group || $ctrl.openGroups[item.group]"
+            role="menuitem">
+            <a ng-if="item.header"
+               href="#"
+               aria-expanded="{{ !!$ctrl.openGroups[item.group] }}"
+               ng-click="$ctrl.openGroups = $ctrl.openGroups || {};
+                         $ctrl.openGroups[item.group] = !$ctrl.openGroups[item.group];
+                         $event.preventDefault(); $event.stopPropagation()"><span
+                    class="glyphicon"
+                    ng-class="$ctrl.openGroups[item.group] ? 'glyphicon-triangle-bottom' : 'glyphicon-triangle-right'"></span>
+                <span ng-bind-html="item.name"></span></a>
+            <a ng-if="!item.header"
+               title="{{ item.title }}"
                href="#"
                ng-click="item.func($event); $event.preventDefault()"
                ng-bind-html="item.name"></a>

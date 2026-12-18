@@ -1,0 +1,1259 @@
+"""Import documents and folders from a ZIP archive."""
+
+import json
+import re
+import stat
+import struct
+import zipfile
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import PurePosixPath
+from typing import IO, Any
+
+from flask import Response, current_app, request
+
+from timApp.auth.accesshelper import (
+    AccessDenied,
+    get_folder_or_abort,
+    verify_view_access,
+)
+from timApp.auth.sessioninfo import get_current_user_object
+from timApp.auth.accesstype import AccessType
+from timApp.auth.auth_models import BlockAccess
+from timApp.document.conflict_notes import MERGE_NOTE_CLASS, has_conflict_class
+from timApp.document.docentry import DocEntry
+from timApp.document.docinfo import DocInfo
+from timApp.document.docparagraph import DocParagraph
+from timApp.document.document import Document
+from timApp.document.documentparser import DocumentParser
+from timApp.document.documentwriter import DocumentWriter
+from timApp.document.editing.editrequest import (
+    get_pars_from_editor_text,
+    verify_reference_access,
+)
+from timApp.document.editing.routes import verify_par_edit_access
+from timApp.document.exceptions import ValidationException
+from timApp.document.preloadoption import PreloadOption
+from timApp.document.randutils import random_id
+from timApp.document.renameids import check_and_rename_pluginnamehere
+from timApp.document.translation.synchronize_translations import (
+    synchronize_translations,
+)
+from timApp.folder.createopts import FolderCreationOptions
+from timApp.folder.folder import Folder
+from timApp.item.block import BlockType
+from timApp.item.item import Item
+from timApp.item.validation import has_special_chars, validate_item
+from timApp.timdb.exceptions import TimDbException
+from timApp.timdb.sqa import db
+from timApp.user.user import User
+from timApp.user.usergroup import UserGroup
+from timApp.util.flask.requesthelper import RouteException
+from timApp.util.flask.responsehelper import json_response
+from timApp.util.utils import get_current_time, join_location, local_timezone
+
+try:
+    from flask_babel import gettext as _
+except ImportError:  # pragma: no cover
+    from gettext import gettext as _
+
+from timApp.document.in_block_conflicts import (
+    broken_notes_error,
+    drop_resolved_conflict_classes,
+)
+from timApp.document.block_merge import (
+    build_merged_blocks,
+    same_blocks,
+    summarize_merge,
+)
+from timApp.document.block_merge_warnings import MergeSides, missing_block_message
+from timApp.document.version import Version
+from timApp.document.version_blocks import (
+    get_base_blocks,
+    get_version_blocks,
+    is_unchanged_since,
+)
+
+
+ZIP_METADATA_NAME = ".tim-metadata.json"
+ZIP_SYNC_SCRIPT_NAME = "tim_sync.py"
+MAX_ENTRIES = 10000
+MAX_UNCOMPRESSED_SIZE = 100 * 1024 * 1024
+MISSING_PAR_ATTR = "tim_missing_par"
+# How many times a document is read and merged again if another write
+# changes it while it is being imported.
+MAX_MERGE_ATTEMPTS = 3
+
+
+@dataclass
+class ZipEntry:
+    path: str
+    directory: bool
+    modified: datetime | None
+    content: str | None = None
+
+
+def parse_zip_right(right: dict[str, Any]) -> dict[str, Any]:
+    """Validate a ZIP right and convert its timestamps and duration.
+
+    :param right: JSON object describing a group right.
+    :return: Right with parsed access type, timestamps, and duration.
+    :raises RouteException: If the right has invalid fields.
+    """
+    try:
+        group = right["group"]
+        access_type = AccessType[right["type"]]
+        if not isinstance(group, str) or not group:
+            raise ValueError("Invalid group name")
+        result: dict[str, Any] = {"group": group, "type": access_type}
+        for key in ("accessible_from", "accessible_to", "duration_from", "duration_to"):
+            value = right.get(key)
+            if value is not None:
+                if not isinstance(value, str):
+                    raise ValueError(f"Invalid {key}")
+                value = datetime.fromisoformat(value)
+                if value.tzinfo is None:
+                    value = value.replace(tzinfo=timezone.utc)
+            result[key] = value
+        duration = right.get("duration_microseconds")
+        if duration is not None and (type(duration) is not int or duration < 0):
+            raise ValueError("Invalid duration")
+        result["duration"] = (
+            timedelta(microseconds=duration) if duration is not None else None
+        )
+        confirm = right.get("require_confirm")
+        if confirm is not None and not isinstance(confirm, bool):
+            raise ValueError("Invalid confirmation flag")
+        result["require_confirm"] = confirm
+        return result
+    except (KeyError, TypeError, ValueError, OverflowError) as e:
+        raise RouteException(f"Invalid ZIP right: {e}") from e
+
+
+MAX_SOURCE_NAME_LENGTH = 500
+
+
+def folder_display_name(folder_path: str) -> str:
+    """Return a folder of this TIM as host/path, for naming it in marker texts.
+
+    :param folder_path: Folder path.
+    :return: Name such as tim.jyu.fi/users/me/folder.
+    """
+    return display_location(get_tim_origin(), folder_path)
+
+
+def display_location(url: str, folder_path: str) -> str:
+    """Return a TIM folder as host/path without the scheme.
+
+    :param url: TIM address.
+    :param folder_path: Folder path.
+    :return: Name such as tim.jyu.fi/users/me/folder.
+    """
+    host = re.sub(r"^[a-z][a-z0-9+.-]*://", "", url.strip(), flags=re.I).rstrip("/")
+    return f"{host}/{folder_path.strip('/')}" if host else folder_path.strip("/")
+
+
+def get_tim_origin() -> str:
+    """Return this TIM instance's host URL in a normalized, comparable form.
+
+    :return: Lowercase TIM_HOST without trailing slashes, or an empty string.
+    """
+    return str(current_app.config.get("TIM_HOST") or "").strip().rstrip("/").lower()
+
+
+def parse_zip_base_info(item: dict[str, Any]) -> None:
+    """Validate the optional Base identification fields of a ZIP metadata item.
+
+    Converts exported_at to a timezone-aware datetime in place.
+
+    :param item: Metadata item that may contain doc_id, exported_at and origin.
+    :raises RouteException: If a present field has an invalid value.
+    """
+    doc_id = item.get("doc_id")
+    if doc_id is not None and type(doc_id) is not int:
+        raise RouteException("Invalid ZIP metadata doc_id.")
+    origin = item.get("origin")
+    if origin is not None and not isinstance(origin, str):
+        raise RouteException("Invalid ZIP metadata origin.")
+    version = item.get("version")
+    if version is not None:
+        if not (
+            isinstance(version, list)
+            and len(version) == 2
+            and all(type(v) is int for v in version)
+        ):
+            raise RouteException("Invalid ZIP metadata version.")
+        item["version"] = (version[0], version[1])
+    unchanged = item.get("unchanged_since_base")
+    if unchanged is not None and not isinstance(unchanged, bool):
+        raise RouteException("Invalid ZIP metadata unchanged_since_base.")
+    exported_at = item.get("exported_at")
+    if exported_at is None:
+        return
+    try:
+        if not isinstance(exported_at, str):
+            raise ValueError
+        value = datetime.fromisoformat(exported_at)
+    except ValueError as e:
+        raise RouteException("Invalid ZIP metadata exported_at.") from e
+    item["exported_at"] = (
+        value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+    )
+
+
+def get_zip_base_blocks(
+    doc: DocInfo, meta: dict[str, Any]
+) -> list[dict[str, Any]] | None:
+    """Return the Base blocks of a document as they were when the ZIP was exported.
+
+    Base is used only when the metadata identifies this same document on this
+    same TIM instance. Otherwise, the ZIP has no known common ancestor.
+
+    :param doc: Existing target document.
+    :param meta: Metadata item of the document from the ZIP.
+    :return: Base block dictionaries, or None when no usable Base exists.
+    """
+    exported = _exported_from_here(meta)
+    if exported is None or exported.doc_id != doc.id:
+        return None
+    return exported.base_blocks() or None
+
+
+@dataclass(frozen=True)
+class ExportedVersion:
+    """The version of a document of this TIM that a ZIP was exported from.
+
+    The version is exact; ZIPs from before it was saved have only the export
+    time, and then the version active at that time is used.
+    """
+
+    doc_id: int
+    version: Version | None
+    exported_at: datetime | None
+
+    def base_blocks(self) -> list[dict[str, Any]]:
+        """Return the blocks of the exported version, or [] if unknown."""
+        if self.version is not None:
+            return get_version_blocks(self.doc_id, self.version)
+        return get_base_blocks(self.doc_id, self.exported_at)
+
+    def unchanged_since(self) -> bool:
+        """Return whether the document has not changed since the export."""
+        if self.version is not None:
+            doc = Document(self.doc_id)
+            return doc.exists() and doc.get_version() == self.version
+        assert self.exported_at is not None
+        return is_unchanged_since(self.doc_id, self.exported_at)
+
+
+def _exported_from_here(meta: dict[str, Any]) -> ExportedVersion | None:
+    """Return the exported document version if metadata names this TIM.
+
+    :param meta: Metadata item of a document from the ZIP.
+    :return: The exported version, or None.
+    """
+    doc_id, exported_at = meta.get("doc_id"), meta.get("exported_at")
+    version = meta.get("version")
+    if not isinstance(exported_at, datetime):
+        exported_at = None
+    # A version is a pair of integers; anything else is not used.
+    if not (
+        isinstance(version, tuple)
+        and len(version) == 2
+        and all(isinstance(v, int) for v in version)
+    ):
+        version = None
+    else:
+        version = (version[0], version[1])
+    if (
+        not isinstance(doc_id, int)
+        or (exported_at is None and version is None)
+        or meta.get("origin") != get_tim_origin()
+    ):
+        return None
+    return ExportedVersion(doc_id, version, exported_at)
+
+
+def deleted_here_unchanged_in_zip(meta: dict[str, Any], content: str) -> bool:
+    """Return whether a ZIP document is the unchanged export of a deleted document.
+
+    The caller has checked that no document is at the path. If the metadata
+    names a document of this TIM, and the ZIP content is the same as the
+    version that was exported, the document was deleted or moved here after
+    the export. The ZIP side did not change it.
+
+    :param meta: Metadata item of the document from the ZIP.
+    :param content: Document text in the ZIP.
+    :return: True if the document should not be created again.
+    """
+    exported = _exported_from_here(meta)
+    if exported is None:
+        return False
+    base = exported.base_blocks()
+    incoming = DocumentParser(content).get_blocks()
+    return bool(base) and same_blocks(base, incoming)
+
+
+def delete_documents_deleted_in_zip(
+    root: Folder,
+    metadata: dict[str, dict[str, Any]],
+    in_zip: set[str],
+    user: User,
+    skipped: list[dict[str, str]],
+) -> list[str]:
+    """Move documents that the ZIP side deleted after exporting them to the trash.
+
+    The ZIP metadata lists the documents of the last export. A document that
+    is listed but has no file in the ZIP was deleted on the ZIP side. It is
+    moved to the trash only if it is the exported document of this TIM, has
+    not changed here since the export and the user owns it; otherwise it is
+    kept and reported in skipped.
+
+    :param root: Import destination folder.
+    :param metadata: ZIP metadata by relative path.
+    :param in_zip: Relative paths of the documents in the ZIP.
+    :param user: Importing user.
+    :param skipped: List to which kept documents are added.
+    :return: Relative paths of the deleted documents.
+    """
+    from timApp.item.manage import delete_document_to_trash
+
+    deleted: list[str] = []
+    for path, meta in sorted(metadata.items()):
+        if meta.get("type") != "document" or path in in_zip:
+            continue
+        doc = DocEntry.find_by_path(join_location(root.path, path))
+        if doc is None:
+            continue
+        exported = _exported_from_here(meta)
+        reason = None
+        if exported is None or exported.doc_id != doc.id:
+            reason = _(
+                "Missing from the ZIP, but the ZIP was not exported from this "
+                "document; not deleted."
+            )
+        elif not exported.unchanged_since():
+            reason = _(
+                "Deleted in the ZIP but changed here after the export; not deleted."
+            )
+        elif not user.has_ownership(doc):
+            reason = _("Missing owner access; not deleted.")
+        if reason is not None:
+            skipped.append({"path": path, "reason": reason, "url": doc.url_relative})
+            continue
+        delete_document_to_trash(doc)
+        db.session.commit()
+        deleted.append(path)
+    return deleted
+
+
+def zip_modified(info: zipfile.ZipInfo) -> datetime:
+    """Read a ZIP entry's modification time.
+
+    :param info: ZIP entry metadata.
+    :return: UTC timestamp, using Helsinki time when no extended timestamp exists.
+    :raises RouteException: If the timestamp or extra field is invalid.
+    """
+    data = info.extra
+    while data:
+        if len(data) < 4:
+            raise RouteException(f"Invalid ZIP extra field: {info.filename}")
+        tag, size = struct.unpack_from("<HH", data)
+        if len(data) < 4 + size:
+            raise RouteException(f"Invalid ZIP extra field: {info.filename}")
+        field = data[4 : 4 + size]
+        if tag == 0x5455 and field and field[0] & 1:
+            if len(field) < 5:
+                raise RouteException(f"Invalid ZIP timestamp: {info.filename}")
+            return datetime.fromtimestamp(
+                struct.unpack_from("<I", field, 1)[0], timezone.utc
+            )
+        data = data[4 + size :]
+    try:
+        return local_timezone.localize(datetime(*info.date_time)).astimezone(
+            timezone.utc
+        )
+    except ValueError as e:
+        raise RouteException(f"Invalid ZIP timestamp: {info.filename}") from e
+
+
+def read_zip(file: IO[bytes]) -> tuple[list[ZipEntry], dict[str, dict[str, Any]]]:
+    """Validate and read an archive without extracting filesystem paths.
+
+    :param file: Seekable binary ZIP stream.
+    :return: Document and folder entries, and metadata indexed by relative path.
+    :raises RouteException: If the archive or its contents are invalid.
+    """
+    try:
+        archive = zipfile.ZipFile(file)
+    except zipfile.BadZipFile as e:
+        raise RouteException("Invalid ZIP file.") from e
+    with archive:
+        infos = archive.infolist()
+        if (
+            len(infos) > MAX_ENTRIES
+            or sum(i.file_size for i in infos) > MAX_UNCOMPRESSED_SIZE
+        ):
+            raise RouteException("ZIP archive exceeds the import size or entry limit.")
+        paths: set[str] = set()
+        entries: list[ZipEntry] = []
+        metadata: dict[str, dict[str, Any]] = {}
+        for info in infos:
+            name = info.filename
+            if info.flag_bits & 1:
+                raise RouteException("Encrypted ZIP entries are not supported.")
+            if stat.S_ISLNK(info.external_attr >> 16):
+                raise RouteException(f"ZIP symbolic links are not supported: {name}")
+            if name == ZIP_SYNC_SCRIPT_NAME and not info.is_dir():
+                continue
+            if name == ZIP_METADATA_NAME:
+                if name in paths or info.is_dir():
+                    raise RouteException("Duplicate or invalid ZIP metadata file.")
+                paths.add(name)
+                try:
+                    value = json.loads(archive.read(info))
+                except (UnicodeDecodeError, json.JSONDecodeError) as e:
+                    raise RouteException("Invalid ZIP metadata JSON.") from e
+                if (
+                    not isinstance(value, dict)
+                    or value.get("version") != 1
+                    or not isinstance(value.get("items"), list)
+                ):
+                    raise RouteException("Unsupported or invalid ZIP metadata.")
+                for item in value["items"]:
+                    if not isinstance(item, dict) or not isinstance(
+                        item.get("path"), str
+                    ):
+                        raise RouteException("Invalid ZIP metadata item.")
+                    path = item["path"]
+                    if path in metadata or item.get("type") not in (
+                        "document",
+                        "folder",
+                    ):
+                        raise RouteException("Duplicate or invalid ZIP metadata item.")
+                    if "title" in item and not isinstance(item["title"], str):
+                        raise RouteException("Invalid ZIP metadata title.")
+                    parse_zip_base_info(item)
+                    rights = item.get("rights")
+                    if rights is not None and (
+                        not isinstance(rights, list)
+                        or any(
+                            not isinstance(r, dict)
+                            or not isinstance(r.get("group"), str)
+                            or not isinstance(r.get("type"), str)
+                            for r in rights
+                        )
+                    ):
+                        raise RouteException("Invalid ZIP metadata rights.")
+                    if rights is not None:
+                        item["rights"] = [parse_zip_right(r) for r in rights]
+                        keys = [(r["group"], r["type"]) for r in item["rights"]]
+                        if len(keys) != len(set(keys)):
+                            raise RouteException("Duplicate ZIP metadata right.")
+                    metadata[path] = item
+                continue
+            path = name[:-1] if info.is_dir() else name
+            parts = path.split("/")
+            if (
+                not path
+                or "\\" in path
+                or any(not part or part in (".", "..") for part in parts)
+                or has_special_chars(path)
+                or any("." in part for part in parts[:-1])
+                or (info.is_dir() and "." in parts[-1])
+                or (
+                    not info.is_dir()
+                    and (parts[-1].startswith(".") or parts[-1].endswith("."))
+                )
+            ):
+                raise RouteException(f"Invalid TIM path in ZIP: {name}")
+            if path in paths:
+                raise RouteException(f"Duplicate ZIP path: {path}")
+            paths.add(path)
+            content = None
+            if not info.is_dir():
+                try:
+                    content = archive.read(info).decode("utf-8-sig")
+                except UnicodeDecodeError as e:
+                    raise RouteException(f"ZIP document is not UTF-8: {name}") from e
+            entries.append(ZipEntry(path, info.is_dir(), zip_modified(info), content))
+        for entry in entries:
+            meta = metadata.get(entry.path)
+            if meta and meta["type"] != ("folder" if entry.directory else "document"):
+                raise RouteException(f"ZIP metadata type does not match: {entry.path}")
+        return entries, metadata
+
+
+def preserve_missing_paragraphs(
+    incoming: list[dict[str, Any]],
+    existing: list[DocParagraph],
+    delete_missing: bool,
+    sides: MergeSides = MergeSides(),
+) -> tuple[str, bool]:
+    """Keep missing paragraphs and mark them unless deletion is requested.
+
+    :param incoming: Parsed ZIP paragraphs with IDs.
+    :param existing: Current document paragraphs in document order.
+    :param delete_missing: Whether missing non-settings paragraphs may be deleted.
+    :param sides: Names of the sides, for marker texts.
+    :return: Merged editor text and whether missing paragraphs were marked.
+    """
+    incoming_ids = {p["id"] for p in incoming}
+    old_ids = {p.get_id() for p in existing}
+    common_ids = incoming_ids & old_ids
+    missing_ids = old_ids - incoming_ids
+    marked_ids = {
+        p.get_attr(MISSING_PAR_ATTR)
+        for p in existing
+        if p.get_attr(MISSING_PAR_ATTR) in missing_ids
+    }
+    before: dict[str, list[dict[str, Any]]] = {}
+    tail: list[dict[str, Any]] = []
+    settings: list[dict[str, Any]] = []
+    pending: list[dict[str, Any]] = []
+    marked = False
+    for par in existing:
+        par_id = par.get_id()
+        if par_id in common_ids:
+            if pending:
+                before.setdefault(par_id, []).extend(pending)
+                pending = []
+            continue
+        marker_for = par.get_attr(MISSING_PAR_ATTR)
+        if marker_for:
+            if not (delete_missing and marker_for in missing_ids):
+                pending.append(par.dict())
+            continue
+        if par.is_setting():
+            settings.append(par.dict())
+            continue
+        if delete_missing:
+            continue
+        if par_id not in marked_ids:
+            pending.append(
+                {
+                    "id": random_id(),
+                    "attrs": {MISSING_PAR_ATTR: par_id, "classes": [MERGE_NOTE_CLASS]},
+                    "md": missing_block_message(par.dict(), par_id, sides),
+                }
+            )
+        pending.append(par.dict())
+        marked = True
+    tail.extend(pending)
+    merged = settings
+    for new_par in incoming:
+        merged.extend(before.get(new_par["id"], []))
+        merged.append(new_par)
+    merged.extend(tail)
+    return DocumentWriter(merged).get_text(), marked  # type: ignore[no-untyped-call]
+
+
+def add_new_paragraphs(
+    incoming: list[dict[str, Any]],
+    existing: list[DocParagraph],
+    sides: MergeSides = MergeSides(),
+) -> tuple[str, bool]:
+    """Insert ZIP-only paragraphs without modifying or moving existing paragraphs.
+
+    :param incoming: Parsed ZIP paragraphs with stable IDs.
+    :param existing: Current paragraphs in document order.
+    :param sides: Names of the sides, for marker texts.
+    :return: Editor text and whether missing paragraphs were marked.
+    """
+    existing_ids = {p.get_id() for p in existing}
+    incoming_ids = {p["id"] for p in incoming}
+    marked_ids = {p.get_attr(MISSING_PAR_ATTR) for p in existing}
+    before: dict[str, list[dict[str, Any]]] = {}
+    pending: list[dict[str, Any]] = []
+    for par in incoming:
+        if par["id"] in existing_ids:
+            before.setdefault(par["id"], []).extend(pending)
+            pending = []
+        elif not par.get("attrs", {}).get("settings"):
+            pending.append(par)
+    merged: list[dict[str, Any]] = []
+    marked = False
+    for old_par in existing:
+        par_id = old_par.get_id()
+        merged.extend(before.get(par_id, []))
+        if (
+            par_id not in incoming_ids
+            and not old_par.is_setting()
+            and not old_par.get_attr(MISSING_PAR_ATTR)
+        ):
+            marked = True
+            if par_id not in marked_ids:
+                merged.append(
+                    {
+                        "id": random_id(),
+                        "attrs": {
+                            MISSING_PAR_ATTR: par_id,
+                            "classes": [MERGE_NOTE_CLASS],
+                        },
+                        "md": missing_block_message(old_par.dict(), par_id, sides),
+                    }
+                )
+        merged.append(old_par.dict())
+    merged.extend(pending)
+    return DocumentWriter(merged).get_text(), marked  # type: ignore[no-untyped-call]
+
+
+def restore_zip_rights(
+    item: Item, path: str, metadata: dict[str, dict[str, Any]], user: User
+) -> list[dict[str, str]]:
+    """Restore available group rights on a newly created item.
+
+    :param item: Newly created item whose importer remains an owner.
+    :param path: Relative archive path.
+    :param metadata: Metadata indexed by path.
+    :param user: Importing user.
+    :return: Rights that could not be restored and their reasons.
+    """
+    issues = []
+    rights = metadata.get(path, {}).get("rights")
+    if rights is None:
+        if path in metadata:
+            issues.append(
+                {"path": path, "reason": _("ZIP has no rights for this item.")}
+            )
+        return issues
+    for right in rights:
+        group_name = right["group"]
+        group = UserGroup.get_by_name(group_name)
+        if group is None:
+            issues.append(
+                {
+                    "path": path,
+                    "reason": _("Group not found: %(group)s") % {"group": group_name},
+                }
+            )
+            continue
+        access_type = right["type"]
+        if access_type == AccessType.owner:
+            allowed = user.has_ownership(item)
+        else:
+            allowed = user.has_manage_access(item)
+        if not allowed:
+            issues.append(
+                {
+                    "path": path,
+                    "reason": _("Cannot grant %(access)s to %(group)s.")
+                    % {"access": access_type.name, "group": group_name},
+                }
+            )
+            continue
+        key = (group.id, access_type.value)
+        if key in item.block.accesses:
+            continue
+        access = BlockAccess(
+            block=item.block,
+            usergroup=group,
+            type=access_type.value,
+            accessible_from=right["accessible_from"],
+            accessible_to=right["accessible_to"],
+            duration=right["duration"],
+            duration_from=right["duration_from"],
+            duration_to=right["duration_to"],
+            require_confirm=right["require_confirm"],
+        )
+        item.block.accesses[key] = access
+    return issues
+
+
+def import_zip(folder_id: int) -> Response:
+    """Import permitted entries from the uploaded ZIP.
+
+    :param folder_id: Destination folder ID.
+    :return: JSON response with import results and source owners.
+    :raises RouteException: If the uploaded archive is missing or invalid.
+    :raises AccessDenied: If the user lacks required access to the destination.
+    """
+    root = get_folder_or_abort(folder_id)
+    verify_view_access(root)
+    file = request.files.get("file")
+    if not file or not file.filename:
+        raise RouteException("ZIP file missing.")
+    source_name = request.form.get("source_name") or None
+    if source_name is not None and len(source_name) > MAX_SOURCE_NAME_LENGTH:
+        raise RouteException("Invalid source_name option.")
+    options = {}
+    for name in ("delete_missing", "force", "sync_deletions"):
+        value = request.form.get(name, "false")
+        if value not in ("true", "false"):
+            raise RouteException(f"Invalid {name} option.")
+        options[name] = value == "true"
+    return import_zip_stream(
+        folder_id,
+        file.stream,
+        options["delete_missing"],
+        options["force"],
+        parse_base_time(request.form.get("base_time")),
+        source_name,
+        options["sync_deletions"],
+    )
+
+
+def parse_base_time(value: str | None) -> datetime | None:
+    """Parse the optional base_time field of a ZIP import request.
+
+    :param value: ISO 8601 time, or None or empty if the field was not given.
+    :return: Timezone-aware time, or None.
+    :raises RouteException: If the value is not a valid time.
+    """
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as e:
+        raise RouteException("Invalid base_time option.") from e
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
+
+
+def _merge_incoming_paragraphs(
+    incoming_blocks: list[dict[str, Any]],
+    existing_pars: list[DocParagraph],
+    delete_missing: bool,
+    base_blocks: list[dict[str, Any]] | None = None,
+    sides: MergeSides = MergeSides(),
+) -> tuple[str, bool, dict[str, int]]:
+    """Merge incoming ZIP blocks with existing document paragraphs.
+
+    Runs 3-way block merging, optionally removes blocks absent from the
+    incoming archive when deletion is requested, and serializes the result
+    for the document writer.
+
+    :param incoming_blocks: Parsed block dictionaries from the incoming ZIP.
+    :param existing_pars: Current document paragraphs in document order.
+    :param delete_missing: Whether blocks absent from incoming may be dropped.
+    :param base_blocks: Blocks of the version the ZIP was exported from.
+    :param sides: Names of the sides, for marker texts.
+    :return: Tuple of serialized editor text, whether warnings/conflicts
+        occurred, and counts of the changes (see summarize_merge).
+    """
+    tim_blocks = [par.dict() for par in existing_pars]
+    if base_blocks is None:
+        base_blocks = []
+
+    final_blocks, warning_blocks, merge_result = build_merged_blocks(
+        base_blocks=base_blocks,
+        tim_blocks=tim_blocks,
+        incoming_blocks=incoming_blocks,
+        sides=sides,
+    )
+
+    merged_blocks = list(final_blocks)
+    if delete_missing:
+        incoming_ids = {
+            str(block["id"]) for block in incoming_blocks if block.get("id")
+        }
+        merged_blocks = [
+            block
+            for block in merged_blocks
+            if not block.get("id") or str(block["id"]) in incoming_ids
+        ]
+
+    # Order warning blocks are already placed inside final_blocks.
+    content = DocumentWriter(merged_blocks).get_text()  # type: ignore[no-untyped-call]
+    has_issues = bool(
+        warning_blocks or merge_result.content_conflicts or merge_result.order_conflicts
+    )
+    return content, has_issues, summarize_merge(merge_result)
+
+
+def _delete_items_missing_from_zip(
+    root: Folder,
+    keep: set[str],
+    user: User,
+    skipped: list[dict[str, str]],
+    base_time: datetime | None = None,
+) -> list[str]:
+    """Move documents and folders under root that are not in the ZIP to the trash.
+
+    Without base_time (force), everything missing is moved and a folder is
+    moved with its contents. With base_time, the ZIP side deleted a document
+    only if the document existed then; so only documents unchanged since
+    base_time are moved. A document changed since then is kept and reported
+    as a conflict, one created since then is a new document of this side and
+    is kept silently. Folders are not moved, because they have no versions.
+    Items the user does not own are kept and reported in skipped.
+
+    :param root: Import destination folder.
+    :param keep: Paths relative to root of all documents and folders in the ZIP.
+    :param user: Importing user.
+    :param skipped: List to which kept items are added.
+    :param base_time: Time when the ZIP side and this folder were last the
+        same, or None to make the folder exactly like the ZIP.
+    :return: Deleted paths relative to root; folders end with "/".
+    """
+    # manage imports this module, so import its helpers only when needed.
+    from timApp.item.manage import delete_document_to_trash, delete_folder_to_trash
+
+    prefix = root.path + "/"
+    deleted: list[str] = []
+    deleted_folders: list[str] = []
+
+    def inside_deleted(item_path: str) -> bool:
+        return any(item_path.startswith(f + "/") for f in deleted_folders)
+
+    folders = (
+        Folder.get_all_in_path(root.path, recurse=True) if base_time is None else []
+    )
+    for folder in sorted(folders, key=lambda f: f.path):
+        rel = folder.path[len(prefix) :]
+        if rel in keep or inside_deleted(rel):
+            continue
+        if not user.has_ownership(folder):
+            skipped.append(
+                {"path": rel + "/", "reason": _("Missing owner access; not deleted.")}
+            )
+            continue
+        try:
+            delete_folder_to_trash(folder)
+        except (AccessDenied, RouteException) as e:
+            db.session.rollback()
+            skipped.append({"path": rel + "/", "reason": str(e)})
+            continue
+        db.session.commit()
+        deleted_folders.append(rel)
+        deleted.append(rel + "/")
+    for doc in root.get_all_documents(include_subdirs=True):
+        rel = doc.path[len(prefix) :]
+        if rel in keep or inside_deleted(rel):
+            continue
+        if base_time is not None and not is_unchanged_since(doc.id, base_time):
+            if get_base_blocks(doc.id, base_time):
+                skipped.append(
+                    {
+                        "path": rel,
+                        "reason": _(
+                            "Deleted on the other side but changed here "
+                            "after the last sync; not deleted."
+                        ),
+                        "url": doc.url_relative,
+                    }
+                )
+            continue
+        if not user.has_ownership(doc):
+            skipped.append(
+                {"path": rel, "reason": _("Missing owner access; not deleted.")}
+            )
+            continue
+        delete_document_to_trash(doc)
+        db.session.commit()
+        deleted.append(rel)
+    return deleted
+
+
+def _earliest_export_time(metadata: dict[str, dict[str, Any]]) -> str | None:
+    """Return the earliest export time in the ZIP metadata.
+
+    The earliest time is used because a document exported later in the same
+    ZIP can only be newer, so the folder had at least this content then.
+
+    :param metadata: Metadata items by path, with exported_at as datetime.
+    :return: ISO 8601 time, or None if the metadata has no export times.
+    """
+    times = [
+        item["exported_at"]
+        for item in metadata.values()
+        if isinstance(item.get("exported_at"), datetime)
+    ]
+    return min(times).isoformat() if times else None
+
+
+def import_zip_stream(
+    folder_id: int,
+    stream: IO[bytes],
+    delete_missing: bool = False,
+    force: bool = False,
+    base_time: datetime | None = None,
+    source_name: str | None = None,
+    sync_deletions: bool = False,
+) -> Response:
+    """Import a seekable ZIP stream and return the result as a JSON response.
+
+    See import_zip_result for the parameters.
+
+    :return: JSON response with import results and source owners.
+    """
+    return json_response(
+        import_zip_result(
+            folder_id,
+            stream,
+            delete_missing,
+            force,
+            base_time,
+            source_name,
+            sync_deletions,
+        )
+    )
+
+
+def import_zip_result(
+    folder_id: int,
+    stream: IO[bytes],
+    delete_missing: bool = False,
+    force: bool = False,
+    base_time: datetime | None = None,
+    source_name: str | None = None,
+    sync_deletions: bool = False,
+) -> dict[str, Any]:
+    """Import a seekable ZIP stream using the current user's permissions.
+
+    Existing items are checked individually and imports may be partial.
+
+    :param folder_id: Existing destination folder ID.
+    :param stream: Seekable binary ZIP stream.
+    :param delete_missing: Delete missing non-settings paragraphs instead of marking them.
+    :param force: Make the folder exactly like the ZIP: documents get the ZIP
+        content without merging, and documents and folders not in the ZIP are
+        moved to the trash.
+    :param base_time: Use the version of each existing document at this time
+        as the Base of the 3-way merge, instead of the Base identified by the
+        ZIP metadata. A document without a version at that time has no Base.
+        Documents missing from the ZIP that are unchanged since base_time are
+        moved to the trash, because the ZIP side deleted them. Documents
+        missing here that the ZIP marks unchanged_since_base are not created
+        again, because this side deleted them; they are listed in
+        not_recreated.
+    :param source_name: Name of the folder the ZIP came from, such as
+        tim.jyu.fi/users/me/folder. If given, marker texts name both folders
+        instead of calling them TIM and the ZIP.
+    :param sync_deletions: Propagate document deletions with the Base that
+        the ZIP metadata has for each document, as tim_sync asks: a document listed in the
+        metadata but missing from the ZIP is moved to the trash if unchanged
+        here since the export, and a document deleted here is not created
+        again if the ZIP has it unchanged (see not_recreated).
+    :return: Import results and source owners, the earliest export time in
+        the ZIP metadata as exported_at (or None), and the time when the
+        import ended as imported_at, both as ISO 8601 text.
+    :raises RouteException: If the archive is invalid.
+    :raises AccessDenied: If the user lacks required access to the root.
+    """
+    root = get_folder_or_abort(folder_id)
+    verify_view_access(root)
+    # Another TIM names its folder as host/path; a ZIP of a person, such as
+    # from tim_sync or an upload, has no name.
+    sides = (
+        MergeSides(
+            folder_display_name(root.path),
+            source_name,
+            source=source_name.split("/", 1)[0],
+        )
+        if source_name
+        else MergeSides(source="zip")
+    )
+    try:
+        entries, metadata = read_zip(stream)
+    except (zipfile.BadZipFile, NotImplementedError, RuntimeError) as e:
+        raise RouteException(f"Cannot read ZIP archive: {e}") from e
+
+    user = get_current_user_object()
+    owner = user.get_personal_group()
+    if owner is None:
+        raise AccessDenied("A personal group is required to import documents.")
+    dirs: dict[str, ZipEntry | None] = {}
+    docs: list[ZipEntry] = []
+    for entry in entries:
+        if entry.directory:
+            dirs[entry.path] = entry
+        else:
+            docs.append(entry)
+        parent_path = PurePosixPath(entry.path).parent
+        while str(parent_path) != ".":
+            dirs.setdefault(str(parent_path), None)
+            parent_path = parent_path.parent
+    imported: list[str] = []
+    created_documents: list[str] = []
+    updated_documents: list[str] = []
+    unchanged_documents: list[str] = []
+    created_folders: list[str] = []
+    skipped: list[dict[str, str]] = []
+    marked: list[str] = []
+    summary: dict[str, dict[str, int]] = {}
+    partial: list[dict[str, str]] = []
+    rights_issues: list[dict[str, str]] = []
+    not_recreated: list[str] = []
+    blocked: set[str] = set()
+    for path in sorted(dirs, key=lambda p: (p.count("/"), p)):
+        if any(path.startswith(p + "/") for p in blocked):
+            skipped.append({"path": path, "reason": _("Parent folder was skipped.")})
+            blocked.add(path)
+            continue
+        target = join_location(root.path, path)
+        parent = Folder.find_by_path(target.rsplit("/", 1)[0])
+        existing = Folder.find_by_path(target)
+        if existing:
+            if not user.has_view_access(existing):
+                skipped.append(
+                    {"path": path, "reason": _("Missing view access to folder.")}
+                )
+                blocked.add(path)
+                continue
+        else:
+            if parent is None or not user.can_write_to_folder(parent):
+                skipped.append(
+                    {"path": path, "reason": _("Missing edit access to parent folder.")}
+                )
+                blocked.add(path)
+                continue
+            if DocEntry.find_by_path(target):
+                skipped.append(
+                    {"path": path, "reason": _("A document exists at this path.")}
+                )
+                blocked.add(path)
+                continue
+            validate_item(target, BlockType.Folder)
+            meta = metadata.get(path, {})
+            existing = Folder.create(
+                target,
+                owner,
+                title=meta.get("title"),
+                creation_opts=FolderCreationOptions(
+                    get_templates_rights_from_parent=False
+                ),
+            )
+            db.session.flush()
+            directory_entry = dirs[path]
+            if directory_entry is not None:
+                block = existing.block
+                assert block is not None
+                block.modified = directory_entry.modified
+            rights_issues.extend(restore_zip_rights(existing, path, metadata, user))
+            db.session.commit()
+            imported.append(path + "/")
+            created_folders.append(path)
+    for entry in docs:
+        path = entry.path
+        if any(path.startswith(p + "/") for p in blocked):
+            skipped.append({"path": path, "reason": _("Parent folder was skipped.")})
+            continue
+        target = join_location(root.path, path)
+        parent = Folder.find_by_path(target.rsplit("/", 1)[0])
+        doc = DocEntry.find_by_path(target)
+        if doc is None and (parent is None or not user.can_write_to_folder(parent)):
+            skipped.append(
+                {"path": path, "reason": _("Missing edit access to parent folder.")}
+            )
+            continue
+        if (
+            doc is None
+            and base_time is not None
+            and not force
+            and metadata.get(path, {}).get("unchanged_since_base") is True
+        ):
+            # The ZIP side has not changed the document since the last sync,
+            # so it is missing here because it was deleted here.
+            not_recreated.append(path)
+            continue
+        if (
+            doc is None
+            and sync_deletions
+            and not force
+            and entry.content is not None
+            and deleted_here_unchanged_in_zip(metadata.get(path, {}), entry.content)
+        ):
+            not_recreated.append(path)
+            continue
+        if doc is not None and not user.has_edit_access(doc):
+            skipped.append(
+                {"path": path, "reason": _("Missing edit access to document.")}
+            )
+            continue
+        if doc is None and Folder.find_by_path(target):
+            skipped.append({"path": path, "reason": _("A folder exists at this path.")})
+            continue
+        assert entry.content is not None and entry.modified is not None
+        try:
+            parser = DocumentParser(entry.content)
+            blocks = parser.get_blocks()
+            stable_ids = all(p.get("id") for p in blocks)
+            parser.add_missing_attributes()  # type: ignore[no-untyped-call]
+            parser.validate_structure().raise_if_has_any_issues()  # type: ignore[no-untyped-call]
+            is_new = doc is None
+            if is_new:
+                validate_item(target, BlockType.Document)
+                doc = DocEntry.create(
+                    target,
+                    owner,
+                    title=metadata.get(path, {}).get("title")
+                    or path.rsplit("/", 1)[-1],
+                )
+                db.session.flush()
+                rights_issues.extend(restore_zip_rights(doc, path, metadata, user))
+            assert doc is not None
+            document = doc.document_as_current_user
+            document.preload_option = PreloadOption.all
+            original = document.export_markdown()
+            old_modified = doc.block.modified or doc.block.created
+            if old_modified.tzinfo is None:
+                old_modified = old_modified.replace(tzinfo=timezone.utc)
+            if is_new or force:
+                base_blocks = None
+            elif base_time is not None:
+                base_blocks = get_base_blocks(doc.id, base_time) or None
+            else:
+                base_blocks = get_zip_base_blocks(doc, metadata.get(path, {}))
+            older = (
+                base_blocks is None
+                and not force
+                and not is_new
+                and original != entry.content
+                and entry.modified < old_modified
+            )
+            if older and not stable_ids:
+                skipped.append(
+                    {
+                        "path": path,
+                        "reason": _(
+                            "ZIP is older and contains blocks without IDs; cannot safely import additions."
+                        ),
+                        "url": doc.url_relative,
+                    }
+                )
+                continue
+            # Another write (a push or the block editor) may change the
+            # document while it is merged here. Then the merge is done again
+            # from the new TIM content, so that write is kept or marked.
+            for attempt in range(MAX_MERGE_ATTEMPTS):
+                if attempt:
+                    document.clear_mem_cache()
+                    original = document.export_markdown()
+                read_version = document.get_version()
+                pars = get_pars_from_editor_text(
+                    document,
+                    entry.content,
+                    break_on_elements=True,
+                    skip_access_check=True,
+                )
+                old_pars = document.get_paragraphs()
+                for par in old_pars:
+                    verify_par_edit_access(par)
+                # A reference that the document has already is not checked,
+                # so that a reference made by someone else does not stop the
+                # import.
+                verify_reference_access(
+                    document,
+                    pars,
+                    {str(p.get_attr("rd")) for p in old_pars if p.get_attr("rd")},
+                )
+                has_merge_issues = False
+                merge_summary: dict[str, int] | None = None
+                if force:
+                    content = DocumentWriter(parser.get_blocks()).get_text()  # type: ignore[no-untyped-call]
+                elif base_blocks is not None:
+                    # Same document exported from this TIM: real 3-way merge.
+                    # Deletions follow MERGE_TABLE, so delete_missing is not applied.
+                    (
+                        content,
+                        has_merge_issues,
+                        merge_summary,
+                    ) = _merge_incoming_paragraphs(
+                        blocks, old_pars, False, base_blocks, sides
+                    )
+                elif older:
+                    content, _marked = add_new_paragraphs(blocks, old_pars, sides)
+                else:
+                    content, _marked = preserve_missing_paragraphs(
+                        blocks, old_pars, delete_missing, sides
+                    )
+                merged_parser = DocumentParser(content)
+                merged_parser.validate_structure().raise_if_has_any_issues()  # type: ignore[no-untyped-call]
+                # Without the conflict class, conflict lines are text.
+                broken = broken_notes_error(
+                    [
+                        str(b.get("md") or "")
+                        for b in merged_parser.get_blocks()
+                        if has_conflict_class((b.get("attrs") or {}).get("classes"))
+                    ]
+                )
+                if broken:
+                    raise ValidationException(broken)
+                if Document(doc.id).get_version() == read_version:
+                    break
+            else:
+                raise TimDbException(
+                    "The document changed in TIM during the import; try again."
+                )
+        except (AccessDenied, ValidationException, TimDbException) as e:
+            db.session.rollback()
+            skipped.append({"path": path, "reason": str(e)})
+            continue
+        _old, _new, result = document.update(content, original, True)
+        drop_resolved_conflict_classes(document)
+        check_and_rename_pluginnamehere(pars, document)
+        synchronize_translations(doc, result)
+        title = metadata.get(path, {}).get("title")
+        title_changed = (
+            not is_new
+            and title is not None
+            and (force or entry.modified > old_modified)
+            and doc.title != title
+        )
+        if title_changed:
+            doc.title = title
+        if is_new or not result.empty:
+            doc.block.modified = (
+                entry.modified if is_new else max(old_modified, entry.modified)
+            )
+        db.session.commit()
+        imported.append(path)
+        if older:
+            partial.append(
+                {
+                    "path": path,
+                    "url": doc.url_relative,
+                    "reason": _(
+                        "ZIP is older; only new blocks were imported. Existing blocks were not modified or removed."
+                    ),
+                }
+            )
+        if is_new:
+            created_documents.append(path)
+        elif not result.empty or title_changed:
+            updated_documents.append(path)
+        else:
+            unchanged_documents.append(path)
+        if merge_summary is not None and any(merge_summary.values()):
+            summary[path] = merge_summary
+        if has_merge_issues or any(
+            p.get("attrs", {}).get(MISSING_PAR_ATTR) for p in merged_parser.get_blocks()
+        ):
+            marked.append(path)
+    deleted: list[str] = []
+    if force or base_time is not None:
+        keep = set(dirs) | {entry.path for entry in docs}
+        deleted = _delete_items_missing_from_zip(
+            root, keep, user, skipped, None if force else base_time
+        )
+    if sync_deletions and not force:
+        deleted += delete_documents_deleted_in_zip(
+            root, metadata, {entry.path for entry in docs}, user, skipped
+        )
+    owners = [
+        {
+            "path": path,
+            "owners": [
+                r["group"] for r in item["rights"] if r["type"] == AccessType.owner
+            ],
+        }
+        for path, item in metadata.items()
+        if item.get("rights") is not None
+    ]
+    return {
+        "imported": imported,
+        "created_documents": created_documents,
+        "updated_documents": updated_documents,
+        "unchanged_documents": unchanged_documents,
+        "created_folders": created_folders,
+        "deleted": deleted,
+        "not_recreated": not_recreated,
+        "skipped": skipped,
+        "marked": marked,
+        "summary": summary,
+        "partial": partial,
+        "rights_issues": rights_issues,
+        "source_owners": owners,
+        "exported_at": _earliest_export_time(metadata),
+        "imported_at": get_current_time().isoformat(),
+    }

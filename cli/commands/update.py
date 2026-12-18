@@ -1,5 +1,6 @@
 from argparse import ArgumentParser
-from subprocess import PIPE
+import time
+from subprocess import DEVNULL, PIPE, TimeoutExpired
 from typing import Optional, Set
 
 from cli.commands.i18n.compile import compile_translations
@@ -8,6 +9,7 @@ from cli.commands.rust import build_rust
 from cli.commands.up import up
 from cli.config import get_config
 from cli.docker.run import run_compose, get_compose_cmd
+from cli.util.errors import CLIError
 from cli.util.logging import log_info, log_warning, log_error
 from cli.util.proc import run_cmd
 
@@ -56,14 +58,59 @@ def full_light() -> None:
 
 
 def _stop_services(except_services: Set[str]) -> None:
+    """Stop running services except those needed during the update."""
     log_info("Stopping TIM first")
     run_compose(["stop", "tim"])
     services_cmd = get_compose_cmd(["ps", "--services"])
     res = run_cmd(services_cmd, stdout=PIPE, encoding="utf-8")
     services = set(res.stdout.splitlines())
     services -= except_services
-    log_info(f"Stopping services")
-    run_compose(["stop", *services])
+    if services:
+        log_info("Stopping services")
+        run_compose(["stop", *sorted(services)])
+
+
+def _start_postgresql() -> None:
+    """Start PostgreSQL and wait up to 60 seconds for TCP connections."""
+    log_info("Starting PostgreSQL and waiting for it to be ready")
+    run_compose(["up", "-d", "postgresql"])
+    deadline = time.monotonic() + 60
+    cmd = get_compose_cmd(
+        [
+            "exec",
+            "-T",
+            "postgresql",
+            "pg_isready",
+            "-h",
+            "127.0.0.1",
+            "-U",
+            "postgres",
+            "-t",
+            "2",
+        ]
+    )
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise CLIError(
+                "PostgreSQL did not become ready within 60 seconds; "
+                "check its logs with ./tim dc logs postgresql."
+            )
+        try:
+            result = run_cmd(
+                cmd,
+                check=False,
+                stdout=DEVNULL,
+                stderr=DEVNULL,
+                timeout=min(remaining, 5),
+            )
+            if result.returncode == 0:
+                return
+        except TimeoutExpired:
+            pass
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(1, remaining))
 
 
 def _migrate_db() -> None:
@@ -86,6 +133,7 @@ def _migrate_db() -> None:
 def db() -> None:
     """Update the TIM database and backend. Causes downtime."""
     _stop_services({"postgresql", "caddy"})
+    _start_postgresql()
     _migrate_db()
 
     log_info("Starting everything up")
@@ -100,7 +148,7 @@ def all() -> None:
     run_compose(["pull"])
 
     log_info("Updating TIM database")
-    run_compose(["up", "-d", "postgresql"])
+    _start_postgresql()
     _migrate_db()
 
     log_info("Rebuilding Rust dependencies")

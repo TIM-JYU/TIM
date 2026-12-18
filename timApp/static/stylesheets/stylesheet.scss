@@ -473,6 +473,23 @@ div.error {
     }
 }
 
+.par:has(.previewErrorSummary) {
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    margin-bottom: 6px;
+}
+
+.previewErrorSummary {
+    padding: 6px 12px;
+    margin-bottom: 8px;
+    border-radius: 4px;
+    font-size: 0.95em;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
 .note {
     font-size: 0.7em;
     background: $note-bg;
@@ -574,6 +591,57 @@ div.error {
     }
 }
 
+
+// The merge and conflict panel of the editor scrolls by itself. Attached,
+// it is low enough to keep the editor in view below it; detached, it
+// follows the size that the user drags.
+#mergereview {
+    .draggable-content > .border {
+        overflow-y: auto;
+        max-height: 90vh;
+        height: inherit;
+    }
+
+    &.draggable-attached .draggable-content > .border {
+        max-height: 40vh;
+    }
+
+    &.draggable-detached > .draggable-content {
+        height: inherit;
+    }
+
+    // On the manage page.
+    .merge-review-close {
+        margin: 0 0.5em 0.5em;
+    }
+
+    // Detached on the manage page, above the form fields that Bootstrap
+    // lifts (z-index 2-3) but below the menus of the top bar. The
+    // draggable sets its z-index inline.
+    &.manage-merge-review.draggable-detached {
+        z-index: 999 !important;
+    }
+}
+
+// A block with an unresolved conflict; its notes are not rendered, see
+// timApp/document/conflict_notes.py. A new conflict is not saved, but it
+// shows in the preview. Only the editors of the document see conflicts
+// (doc-editable, set by the view for them), as the HTML of the blocks is
+// the same for all users; the preview is shown only to an editor.
+.doc-editable,
+.previewcontent {
+    .tim-conflict,
+    .tim-conflict-new {
+        border-left: 4px solid $conflict-border-color;
+        padding-left: 0.5em;
+    }
+}
+
+// The notes of a merge that are blocks of their own, about a conflict or
+// a missing block, are for the editors.
+.paragraphs:not(.doc-editable) .tim-merge-note {
+    display: none;
+}
 
 .previewDiv {
     min-width: 50%;
@@ -960,6 +1028,265 @@ pareditor {
 
 .editButtonArea {
     margin-bottom: 0.6em;
+    // The options go on the row of the buttons as far as they fit, so that
+    // a phone screen does not lose a row.
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3em;
+    // A little room before Save, so that the row does not look cramped.
+    padding-left: 0.3em;
+
+    // Its parts wrap one by one on the row.
+    .editorOptions {
+        display: contents;
+    }
+
+    .editor-option {
+        margin: 0 0.3em;
+        white-space: nowrap;
+
+        label {
+            margin: 0;
+        }
+    }
+
+    // Shown only while customizing: a pinned option is in view also with
+    // the options closed.
+    .editor-pin {
+        border: none;
+        background: none;
+        padding: 0 0.2em;
+        color: #bbb;
+        transform: rotate(45deg);
+
+        &.pinned {
+            color: #333;
+            transform: none;
+        }
+    }
+
+    .editor-options-toggle {
+        line-height: 1;
+        padding: 0.25em 0.35em;
+        background-color: unset;
+
+        // Open, it looks pressed down.
+        &.active {
+            box-shadow: inset 2px 2px 2px rgba(0, 0, 0, 0.6);
+        }
+    }
+
+    .editor-sizes {
+        flex-basis: 100%;
+    }
+
+    .editor-wrap {
+        margin-left: auto;
+        white-space: nowrap;
+        // Room for three digits, as no line is longer than 999.
+        .editor-wrap-length {
+            width: calc(3ch + 8px);
+        }
+    }
+
+    .hidingButtonArea {
+        margin-bottom: 0;
+    }
+}
+
+// The sizes of the toolbar and of the main buttons of the block editor;
+// normal is the size of the buttons and tabs elsewhere. The toolbar size
+// covers also the tabs inside a tab (Upload), the buttons of the TeX tab
+// and Mark as unread.
+@mixin editor-toolbar-size($tab-padding, $button-padding, $font-size) {
+    .nav-tabs > li > a {
+        padding: $tab-padding;
+        font-size: $font-size;
+    }
+
+    .editorButton,
+    .formula-editor-tab .timButton,
+    &.editor-unread-area .timButton {
+        padding: $button-padding;
+        font-size: $font-size;
+    }
+
+    // The buttons that hide and show the toolbar; normal keeps the size.
+    &.editor-toolbar-toggle {
+        font-size: $font-size;
+    }
+}
+
+.editor-toolbar-xsmall {
+    @include editor-toolbar-size(2px 7px, 1px 5px, 11px);
+}
+
+.editor-toolbar-small {
+    @include editor-toolbar-size(4px 10px, 2px 8px, 13px);
+}
+
+.editor-toolbar-large {
+    @include editor-toolbar-size(12px 18px, 9px 15px, 17px);
+}
+
+.editor-buttons-xsmall .editor-main-button {
+    padding: 1px 5px;
+    font-size: 11px;
+}
+
+.editor-buttons-small .editor-main-button {
+    padding: 2px 8px;
+    font-size: 13px;
+}
+
+.editor-buttons-large .editor-main-button {
+    padding: 9px 15px;
+    font-size: 17px;
+}
+
+// A long menu of the editor toolbar, as Others with its groups, scrolls.
+pareditor .tab-pane .dropdown-menu {
+    max-height: 60vh;
+    overflow-y: auto;
+
+    // A group is a submenu that opens below its heading.
+    .editor-menu-group {
+        border-top: 1px solid #e5e5e5;
+
+        > a {
+            font-weight: bold;
+        }
+
+        .glyphicon {
+            font-size: 0.8em;
+            margin-right: 0.3em;
+        }
+    }
+
+    .editor-menu-group-item > a {
+        padding-left: 2.2em;
+    }
+}
+
+// The block editor dialog is at least as tall as its content, so that the
+// resize handle at its bottom does not cover the buttons when the content
+// is taller than the height saved for the dialog.
+// The button that hides the toolbar of the block editor is at its top
+// right corner, and the button that shows it again over the editor.
+pareditor {
+    .editor-toolbar-area,
+    #editorbox {
+        position: relative;
+    }
+
+    .editor-toolbar-area > uib-tabset > .nav-tabs {
+        padding-right: 2em;
+    }
+
+    .editor-toolbar-toggle {
+        position: absolute;
+        top: 0;
+        right: 0;
+        z-index: 5;
+        line-height: 1;
+        padding: 0.25em 0.35em;
+    }
+
+    // Left of the scroll bar of the editor, but on a phone at the edge,
+    // where the text has no room to lose.
+    .editor-toolbar-show {
+        right: 1.2em;
+        opacity: 0.7;
+
+        @media (max-width: 767px) {
+            right: 0;
+        }
+    }
+
+    // The previews fill the width, side by side if there are two.
+    #previews > .previewDiv {
+        flex: 1 1 50%;
+    }
+}
+
+// The notice that a save kept the block editor open fades out at its end
+// and gives its room back, so that no gap is left before it is removed.
+// Empty, it is no item of the row, so that it leaves no gap there.
+.editor-saved-notice:empty {
+    display: none;
+}
+
+.editor-saved-notice > span {
+    display: inline-block;
+    overflow: hidden;
+    vertical-align: middle;
+    padding: 0.2em 0.5em;
+    border-radius: 3px;
+    white-space: nowrap;
+    animation: editor-saved-fade 3s forwards;
+
+    &.editor-saved-saved {
+        background-color: #dff0d8;
+        color: #3c763d;
+    }
+
+    &.editor-saved-conflicts {
+        background-color: #fcf8e3;
+        color: #8a6d3b;
+        animation-duration: 8s;
+    }
+}
+
+@keyframes editor-saved-fade {
+    0%,
+    75% {
+        opacity: 1;
+        max-width: 30em;
+    }
+
+    95% {
+        opacity: 0;
+        max-width: 30em;
+        padding: 0.2em 0.5em;
+    }
+
+    100% {
+        opacity: 0;
+        max-width: 0;
+        padding: 0;
+    }
+}
+
+.modal-dialog:has(pareditor) {
+    min-height: fit-content;
+}
+
+// The block editor maximized fills the browser window, over the position
+// and the size dragged for it, which stay for when it is not maximized.
+// dvh leaves out the address bar of a phone.
+.modal-dialog.editor-maximized {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    width: 100vw !important;
+    max-width: none;
+    height: 100vh !important;
+    height: 100dvh !important;
+    min-height: 0;
+    margin: 0;
+    transform: none;
+
+    > .draghandle,
+    > .resizehandle {
+        display: none !important;
+    }
+
+    > .modal-content {
+        height: 100%;
+        overflow: auto;
+        border-radius: 0;
+    }
 }
 
 .editorButton {

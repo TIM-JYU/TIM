@@ -4,7 +4,7 @@ from timApp.tests.server.timroutetest import TimRouteTest
 class DocSettingsTest(TimRouteTest):
     def test_invalid_settings(self):
         self.login_test1()
-        d = self.create_doc(initial_par="""#- {settings=""}\nx""")
+        d = self.try_create_doc(initial_par="""#- {settings=""}\nx""")
         t = self.get(d.url, as_tree=True)
         self.assert_content(
             t, ["Invalid settings: Invalid YAML: Markup must not be a mere string."]
@@ -12,7 +12,7 @@ class DocSettingsTest(TimRouteTest):
 
     def test_invalid_multiline_settings(self):
         self.login_test1()
-        d = self.create_doc(
+        d = self.try_create_doc(
             initial_par="""
 #- {settings=""}
 a: |!!
@@ -32,7 +32,7 @@ The quick brown fox jumps over the lazy dog.
 
     def test_input_format_change(self):
         self.login_test1()
-        d = self.create_doc(
+        d = self.try_create_doc(
             initial_par="""
 .. image:: images/hi.png
         """
@@ -45,7 +45,7 @@ The quick brown fox jumps over the lazy dog.
 
     def test_no_visible_settings_on_save(self):
         self.login_test1()
-        d = self.create_doc(
+        d = self.try_create_doc(
             initial_par="""
 #- {settings=""}
 
@@ -84,7 +84,7 @@ a: c
 
     def test_settings_merge(self):
         self.login_test1()
-        d = self.create_doc(
+        d = self.try_create_doc(
             settings={
                 "themes": ["hide_focus"],
             }

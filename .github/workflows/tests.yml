@@ -27,7 +27,14 @@ jobs:
     needs: skip_check
     if: needs.skip_check.outputs.should_skip != 'true'
 
+    env:
+      # Errors are shown without the lines for each container.
+      COMPOSE_PROGRESS: quiet
+
     strategy:
+      # A random failure of one job, such as a busy port, must not cancel
+      # the others.
+      fail-fast: false
       matrix:
         test_module:
           - unit
@@ -83,7 +90,9 @@ jobs:
           docker info
           docker compose --version
       - name: Set up
-        run: ./tim setup --no-interactive --no-install --profile test
+        # Tests reach Caddy inside Docker; port 443 of some runners is taken
+        # by GitHub's outbound-proxy on 127.0.0.2.
+        run: ./tim setup --no-interactive --no-install --profile test --https-port 8443
       - name: Download images
         run: ./tim dc pull --quiet
       - name: Install dependencies
@@ -94,6 +103,11 @@ jobs:
         run: ./tim js --target ${{ matrix.test_module }}
       - name: Install TIM Rust library
         run: ./tim rust
+      - name: Compile server translations
+        run: ./tim i18n compile
+      - name: Show what listens on ports 80 and 443
+        # Caddy sometimes fails to start because the port is in use.
+        run: sudo ss -ltnp '( sport = :80 or sport = :443 )' || true
       - name: Run tests
         run: ./tim test --dc-up --chunk=${{ matrix.chunk || '' }} ${{ matrix.test_module }}
         timeout-minutes: 40

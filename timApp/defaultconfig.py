@@ -46,6 +46,13 @@ COMPRESS_MIMETYPES = [
 ]
 COMPRESS_MIN_SIZE = 50
 DEBUG = False
+# ZIP push normally allows only public HTTPS destinations. Private networks
+# must be explicitly listed as IP addresses or CIDR networks.
+ZIP_PUSH_ALLOW_HTTP = False
+ZIP_PUSH_ALLOWED_NETWORKS = []
+# Minimum PIN length of new personal API keys. A key copied from another TIM
+# keeps the PIN set there.
+API_KEY_MIN_PIN_LENGTH = 6
 FILES_PATH = "/tim_files"
 LOG_DIR = "/service/tim_logs/"
 LOG_FILE = "timLog.log"

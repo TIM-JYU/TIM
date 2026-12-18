@@ -29,6 +29,9 @@ def clear_session() -> None:
 
 
 def get_current_user_object() -> User:
+    api_user = g.get("api_user")
+    if api_user is not None:
+        return api_user
     if not hasattr(g, "user"):
         curr_id = get_current_user_id()
         u: User | None = db.session.get(
@@ -77,11 +80,13 @@ def user_context_with_logged_in_or_anon() -> UserContext:
 
 
 def get_other_users() -> dict[str, dict[str, str]]:
+    if g.get("api_user") is not None:
+        return {}
     return session.get("other_users", {})
 
 
 def get_other_users_as_list() -> list[dict[str, str]]:
-    return list(session.get("other_users", {}).values())
+    return list(get_other_users().values())
 
 
 def get_session_users() -> list[dict]:
@@ -115,11 +120,17 @@ def get_session_usergroup_ids() -> list[int]:
 
 
 def get_current_user_id() -> int:
+    api_user = g.get("api_user")
+    if api_user is not None:
+        return api_user.id
     uid = session.get("user_id")
     return uid if uid is not None else 0
 
 
 def get_current_user_name() -> str:
+    api_user = g.get("api_user")
+    if api_user is not None:
+        return api_user.name
     if not logged_in():
         return "Anonymous"
     name = session.get("user_name")
@@ -131,6 +142,8 @@ def get_current_user_name() -> str:
 
 
 def get_current_session_id() -> str | None:
+    if g.get("api_user") is not None:
+        return None
     return session.get("session_id", None)
 
 
@@ -153,6 +166,8 @@ def save_last_page() -> None:
 def get_restored_context_user() -> User:
     from timApp.auth.login import RESTORE_CONTEXT_KEY
 
+    if g.get("api_user") is not None:
+        return get_current_user_object()
     # Look up in the restore context if the original user is an admin
     if RESTORE_CONTEXT_KEY in session:
         user_id = session[RESTORE_CONTEXT_KEY]["user_id"]

@@ -1,0 +1,290 @@
+import json
+import re
+import struct
+import zipfile
+from datetime import datetime, timezone
+from io import BytesIO
+from pathlib import Path
+from re import Pattern
+
+from flask import current_app
+
+from timApp.auth.sessioninfo import get_current_user_object
+from timApp.document.version import Version
+from timApp.document.version_blocks import is_unchanged_since
+from timApp.folder.folder import Folder
+from timApp.item.item import Item
+from timApp.item.zip_import import ZIP_METADATA_NAME, get_tim_origin
+from timApp.user.user import User
+from timApp.util.flask.requesthelper import RouteException
+from timApp.util.utils import get_current_time, local_timezone
+
+
+def get_item_modified_utc(item: Item) -> datetime:
+    """Return the item's modification timestamp normalized to UTC.
+
+    :param item: Document or folder whose modification time is read.
+    :return: Modification timestamp in UTC, falling back to creation time.
+    """
+    block = item.block
+    modified = block.modified or block.created
+    if modified.tzinfo is None:
+        return modified.replace(tzinfo=timezone.utc)
+    return modified.astimezone(timezone.utc)
+
+
+def get_pattern(exclude: str | None) -> Pattern[str]:
+    if not exclude:
+        exclude = "a^"
+    try:
+        return re.compile(exclude)
+    except re.error:
+        raise RouteException(f"Wrong pattern format: {exclude}")
+
+
+def build_folder_zip(
+    f: Folder,
+    exclude: str | None = None,
+    include_script: bool = False,
+    base_time: datetime | None = None,
+) -> BytesIO:
+    """Build a folder ZIP with item metadata and permitted content.
+
+    The caller must check manage access to the root folder. Nested items are
+    filtered by the current user's copy and view permissions.
+
+    :param f: Source folder.
+    :param exclude: Optional regular expression for excluded paths.
+    :param include_script: Whether to include the local sync script in the archive.
+    :param base_time: Time of the last sync with the importing side, if any.
+        Documents unchanged since then get unchanged_since_base in the
+        metadata, so the importer can tell that it deleted them itself.
+    :return: Seekable ZIP stream positioned at the beginning.
+    :raises RouteException: If the exclusion pattern or an archive path is invalid.
+    """
+    compiled = get_pattern(exclude)
+
+    memory_file = BytesIO()
+    with zipfile.ZipFile(memory_file, "w", zipfile.ZIP_DEFLATED) as zf:
+        user = get_current_user_object()
+        metadata_items = [zip_item_metadata(f, "", user)]
+        add_folder_to_zip(zf, f, compiled, user, metadata_items, base_time=base_time)
+        host = (current_app.config.get("TIM_HOST") or "").rstrip("/")
+        metadata = {
+            "version": 1,
+            "source": {
+                "url": host,
+                "folder": f.path,
+                "user": user.name,
+            },
+            "items": metadata_items,
+        }
+        # Without an explicit ZipInfo, writestr would use the server's local
+        # time (UTC in containers), which clients read as TIM's local time.
+        now = get_current_time()
+        zf.writestr(
+            zip_info_at(ZIP_METADATA_NAME, now),
+            json.dumps(metadata, ensure_ascii=False, indent=2),
+        )
+        if include_script:
+            script_path = Path(__file__).resolve().with_name("tim_sync.py")
+            zf.writestr(
+                zip_info_at("tim_sync.py", now),
+                script_path.read_text(encoding="utf-8"),
+            )
+
+    memory_file.seek(0)
+    return memory_file
+
+
+def zip_item_info(item: Item, path: str) -> zipfile.ZipInfo:
+    """Create a ZIP entry with the item's modification time.
+
+    :param item: Document or folder to export.
+    :param path: Entry path inside the ZIP archive.
+    :return: ZIP entry metadata with DOS date_time and UTC extra timestamp.
+    """
+    return zip_info_at(path, get_item_modified_utc(item))
+
+
+def zip_info_at(path: str, modified: datetime) -> zipfile.ZipInfo:
+    """Create a ZIP entry with the given modification time.
+
+    The DOS date_time is in TIM's local timezone regardless of the server's
+    timezone, and the UTC time is also stored as an extended timestamp.
+
+    :param path: Entry path inside the ZIP archive.
+    :param modified: Timezone-aware modification time.
+    :return: ZIP entry metadata with DOS date_time and UTC extra timestamp.
+    """
+    local_time = modified.astimezone(local_timezone)
+    if local_time.year < 1980:
+        date_time = (1980, 1, 1, 0, 0, 0)
+    elif local_time.year > 2107:
+        date_time = (2107, 12, 31, 23, 59, 58)
+    else:
+        date_time = (
+            local_time.year,
+            local_time.month,
+            local_time.day,
+            local_time.hour,
+            local_time.minute,
+            local_time.second,
+        )
+    info = zipfile.ZipInfo(path, date_time)
+    info.compress_type = zipfile.ZIP_DEFLATED
+    if path.endswith("/"):
+        info.external_attr = (0o40775 << 16) | 0x10
+    timestamp = int(modified.timestamp())
+    if 0 <= timestamp <= 0xFFFFFFFF:
+        info.extra = struct.pack("<HHBI", 0x5455, 5, 1, timestamp)
+    return info
+
+
+def zip_item_rights(item: Item, user: User) -> list[dict] | None:
+    """Return exported rights for an item, or None if the user cannot manage it.
+
+    :param item: Document or folder whose access rights are read.
+    :param user: User performing the export.
+    :return: Sorted list of serialized right dictionaries, or None.
+    """
+    if not user.has_manage_access(item):
+        return None
+    rights: list[dict] = []
+    for access in item.block.accesses.values():
+        duration = access.duration
+        rights.append(
+            {
+                "group": access.usergroup.name,
+                "type": access.access_type.name,
+                "accessible_from": (
+                    access.accessible_from.isoformat()
+                    if access.accessible_from is not None
+                    else None
+                ),
+                "accessible_to": (
+                    access.accessible_to.isoformat()
+                    if access.accessible_to is not None
+                    else None
+                ),
+                "duration_microseconds": (
+                    (duration.days * 86400 + duration.seconds) * 1000000
+                    + duration.microseconds
+                    if duration is not None
+                    else None
+                ),
+                "duration_from": (
+                    access.duration_from.isoformat()
+                    if access.duration_from is not None
+                    else None
+                ),
+                "duration_to": (
+                    access.duration_to.isoformat()
+                    if access.duration_to is not None
+                    else None
+                ),
+                "require_confirm": access.require_confirm,
+            }
+        )
+    rights.sort(key=lambda right: (right["group"], right["type"]))
+    return rights
+
+
+def zip_item_metadata(
+    item: Item,
+    path: str,
+    user: User,
+    base_time: datetime | None = None,
+    version: Version | None = None,
+) -> dict:
+    """Build metadata dictionary for a ZIP item, including last_modified for docs.
+
+    :param item: Document or folder being exported.
+    :param path: Relative path of the item inside the ZIP archive.
+    :param user: User performing the export.
+    :param base_time: Time of the last sync with the importing side, if any.
+    :param version: Version of the document whose text was exported; read
+        before the text, so that it is never newer than the text.
+    :return: Metadata dictionary stored in .tim-metadata.json.
+    """
+    meta: dict = {
+        "path": path,
+        "type": "folder" if isinstance(item, Folder) else "document",
+        "title": item.title,
+        "rights": zip_item_rights(item, user),
+    }
+    if not isinstance(item, Folder):
+        meta["last_modified"] = get_item_modified_utc(item).isoformat()
+        # Identify the exported document version for a later 3-way merge:
+        # version of document doc_id on origin is Base. Without version, as
+        # in older ZIPs, the version active at exported_at is Base.
+        meta["doc_id"] = item.id
+        meta["exported_at"] = get_current_time().isoformat()
+        meta["origin"] = get_tim_origin()
+        if version is not None:
+            meta["version"] = list(version)
+        if base_time is not None and is_unchanged_since(item.id, base_time):
+            meta["unchanged_since_base"] = True
+    return meta
+
+
+def add_folder_to_zip(
+    zf: zipfile.ZipFile,
+    folder: Folder,
+    exclude_re: Pattern[str],
+    user: User,
+    metadata_items: list[dict],
+    base_path: str = "",
+    base_time: datetime | None = None,
+) -> None:
+    """Add folder contents recursively to ZIP while preserving folder structure.
+
+    :param zf: Open ZIP file handle.
+    :param folder: Folder to export.
+    :param exclude_re: Compiled regex for excluded item paths.
+    :param user: User performing the export (for access checks).
+    :param metadata_items: Metadata entries for exported items.
+    :param base_path: Parent path inside ZIP for current recursion level.
+    :param base_time: Time of the last sync with the importing side, if any.
+    :return: None
+    """
+    import posixpath
+
+    if base_path:
+        zf.writestr(zip_item_info(folder, f"{base_path}/"), b"")
+        metadata_items.append(zip_item_metadata(folder, base_path, user))
+
+    for doc in folder.get_all_documents(include_subdirs=False):
+        if exclude_re.search(doc.path):
+            continue
+        if not user.has_copy_access(doc):
+            continue
+        zip_path = (
+            posixpath.join(base_path, doc.short_name) if base_path else doc.short_name
+        )
+        if zip_path == ZIP_METADATA_NAME:
+            raise RouteException(f"ZIP metadata name conflicts with {doc.path}")
+        version = doc.document.get_version()
+        zf.writestr(
+            zip_item_info(doc, zip_path),
+            doc.document.export_markdown().encode("utf-8"),
+        )
+        metadata_items.append(
+            zip_item_metadata(doc, zip_path, user, base_time, version)
+        )
+
+    for subfolder in folder.get_all_folders():
+        if exclude_re.search(subfolder.path):
+            continue
+        if not user.has_view_access(subfolder):
+            continue
+        sub_path = (
+            posixpath.join(base_path, subfolder.short_name)
+            if base_path
+            else subfolder.short_name
+        )
+        if sub_path == ZIP_METADATA_NAME:
+            raise RouteException(f"ZIP metadata name conflicts with {subfolder.path}")
+        add_folder_to_zip(
+            zf, subfolder, exclude_re, user, metadata_items, sub_path, base_time
+        )

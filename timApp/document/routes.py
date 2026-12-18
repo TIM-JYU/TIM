@@ -1,14 +1,12 @@
 from dataclasses import dataclass
-from typing import Optional
 
-from flask import Response, request
+from flask import Response
 
 from timApp.auth.accesshelper import (
     get_doc_or_abort,
     verify_edit_access,
     can_see_par_source,
     verify_copy_access,
-    AccessDenied,
 )
 from timApp.auth.sessioninfo import get_current_user_object
 from timApp.document.docparagraph import DocParagraph
@@ -16,12 +14,14 @@ from timApp.document.document import Document
 from timApp.document.documentversion import DocumentVersion
 from timApp.timdb.exceptions import TimDbException
 from timApp.util.flask.requesthelper import NotExist
-from timApp.util.flask.responsehelper import json_response, ok_response
+from timApp.util.flask.responsehelper import json_response
 from timApp.util.flask.typedblueprint import TypedBlueprint
 
 doc_bp = TypedBlueprint("document", __name__, url_prefix="")
 
 
+# The parameter name format is the query parameter name, so it cannot be renamed.
+# noinspection PyShadowingBuiltins
 @doc_bp.get("/download/<int:doc_id>")
 def download_document(doc_id: int, format: str = "md", with_tl: bool = False):
     d = get_doc_or_abort(doc_id)
@@ -29,13 +29,14 @@ def download_document(doc_id: int, format: str = "md", with_tl: bool = False):
     return return_doc_content(d.document, format, with_tl)
 
 
-def return_doc_content(d: Document, format: str = "md", with_tl: bool = False):
-    if format == "json":
+def return_doc_content(d: Document, doc_format: str = "md", with_tl: bool = False):
+    if doc_format == "json":
         return json_response(d.export_raw_data())
     else:
         return Response(d.export_markdown(with_tl=with_tl), mimetype="text/plain")
 
 
+# noinspection PyShadowingBuiltins
 @doc_bp.get("/download/<int:doc_id>/<int:major>/<int:minor>")
 def download_document_version(doc_id: int, major: int, minor: int, format: str = "md"):
     d = get_doc_or_abort(doc_id)
@@ -93,6 +94,9 @@ def get_block_schema(args: GetBlockModel):
 
 def get_block_2(args: GetBlockModel):
     d = get_doc_or_abort(args.doc_id)
+    # The editor sends the version back when saving, so that changes saved
+    # meanwhile by others can be merged instead of overwritten.
+    version = list(d.document.get_version())
     area_start = args.area_start
     area_end = args.area_end
     if area_start and area_end:
@@ -100,8 +104,8 @@ def get_block_2(args: GetBlockModel):
         try:
             section = d.document.export_section(area_start, area_end)
         except TimDbException as e:
-            raise NotExist("Area not found. It may have been deleted.")
-        return json_response({"text": section})
+            raise NotExist("Area not found. It may have been deleted.") from e
+        return json_response({"text": section, "version": version})
     else:
         try:
             p = d.document.get_paragraph(args.par_id)
@@ -116,8 +120,10 @@ def get_block_2(args: GetBlockModel):
             else:
                 par = p
         except TimDbException as e:
-            raise NotExist("Paragraph not found. It may have been deleted.")
+            raise NotExist("Paragraph not found. It may have been deleted.") from e
         if args.use_exported:
-            return json_response({"text": par.get_exported_markdown()})
+            return json_response(
+                {"text": par.get_exported_markdown(), "version": version}
+            )
         else:
-            return json_response({"text": par.get_markdown()})
+            return json_response({"text": par.get_markdown(), "version": version})

@@ -7,8 +7,9 @@ Default configuration for TIM.
 from enum import Enum
 
 
-CURRENT_REVISION = 1
+CURRENT_REVISION = 3
 
+# noinspection HttpUrlsUsage
 DEFAULT_CONFIG = {
     "__meta__": {
         "revision": (
@@ -46,6 +47,12 @@ With this, you can self-host custom images if need-be.
         ),
     },
     "tim": {
+        "is_healthcheck_enabled": (
+            "yes",
+            """
+Enable the Docker healthcheck for the TIM container.
+""",
+        ),
         "host": (
             "http://localhost",
             """
@@ -87,6 +94,19 @@ The maximum jitter to add to the gunicorn_max_requests setting.
         ),
     },
     "caddy": {
+        "is_enabled": (
+            "yes",
+            """
+Start this instance's Caddy service with the normal Compose profiles.
+""",
+        ),
+        "proxy_network": (
+            "",
+            """
+Optional existing external Docker network for a front reverse proxy.
+Caddy joins it with the alias <compose.project_name>-caddy.
+""",
+        ),
         "domains": (
             "http://",
             """
@@ -152,6 +172,28 @@ Size for /dev/shm for PostgreSQL container in bytes.
         ),
     },
     "csplugin": {
+        "uhome_mount": (
+            "",
+            """
+Optional Docker bind mount for csplugin's /tmp, including mount options.
+When empty, use the project-specific directory under /tmp.
+""",
+        ),
+        "uhome_base": (
+            "",
+            """
+Optional Docker host path used for task container home directories.
+This must refer to the same directory as the source of uhome_mount.
+When empty, use the project-specific directory under /tmp.
+""",
+        ),
+        "is_seccomp_unconfined": (
+            "no",
+            """
+Disable the default seccomp profile for csplugin. This weakens container
+isolation and should only be enabled when necessary.
+""",
+        ),
         "is_cassandra_enabled": (
             "no",
             """

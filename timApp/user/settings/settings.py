@@ -17,6 +17,18 @@ from timApp.auth.accesshelper import (
     verify_view_access,
     get_doc_or_abort,
 )
+from timApp.auth.api_key import (
+    MAX_KEY_NAME_LENGTH,
+    MAX_PIN_LENGTH,
+    PersonalApiKey,
+    create_api_key,
+    export_api_key,
+    import_api_key,
+    SCOPES,
+    ZIP_PUSH_SCOPE,
+    min_pin_length,
+    parse_exported_api_key,
+)
 from timApp.auth.get_user_rights_for_item import get_user_rights_for_item
 from timApp.auth.sessioninfo import get_current_user_object, clear_session
 from timApp.document.docentry import DocEntry
@@ -68,6 +80,197 @@ def show() -> str:
 @settings_page.get("/get")
 def get_settings() -> Response:
     return json_response(get_current_user_object().get_prefs())
+
+
+@settings_page.get("/personalApiKeys")
+def list_personal_api_keys() -> Response:
+    """List the current user's key metadata and validation limits, without secrets."""
+    user = get_current_user_object()
+    keys = db.session.scalars(
+        select(PersonalApiKey).filter_by(user_id=user.id).order_by(PersonalApiKey.id)
+    ).all()
+    return json_response(
+        {
+            "keys": [
+                {
+                    "id": k.id,
+                    "name": k.name,
+                    "prefix": k.prefix,
+                    "created": k.created.isoformat(),
+                    "scope": k.scope,
+                    "target": k.target,
+                }
+                for k in keys
+            ],
+            "scopes": [
+                {
+                    "name": s.name,
+                    "title": str(s.title),
+                    "targetLabel": str(s.target_label),
+                    "targetHelp": str(s.target_help),
+                }
+                for s in SCOPES.values()
+            ],
+            "minPinLength": min_pin_length(),
+            "maxPinLength": MAX_PIN_LENGTH,
+            "maxNameLength": MAX_KEY_NAME_LENGTH,
+        }
+    )
+
+
+@settings_page.post("/personalApiKeys")
+def add_personal_api_key(
+    name: str, pin: str, target: str = "", scope: str = ZIP_PUSH_SCOPE
+) -> Response:
+    """Create a personal key and return its secret once in a non-cacheable response.
+
+    :param name: Display name for the key.
+    :param pin: PIN used with the key.
+    :param target: What the key may be used for in its scope, such as the
+        folder of a ZIP transfer key; the scope checks it.
+    :param scope: Name of the use of the key (see SCOPES).
+    :return: Key metadata and the full key.
+    :raises RouteException: If the name, PIN, scope or target is invalid.
+    """
+    name = validate_personal_api_key_name(name)
+    key_scope = SCOPES.get(scope)
+    if key_scope is None:
+        raise RouteException("Invalid API key scope")
+    try:
+        target = key_scope.parse_target(target)
+        key_scope.check_target(get_current_user_object(), target)
+    except ValueError as e:
+        raise RouteException(str(e)) from e
+    min_length = min_pin_length()
+    if not min_length <= len(pin) <= MAX_PIN_LENGTH:
+        raise RouteException(
+            f"PIN must be between {min_length} and {MAX_PIN_LENGTH} characters"
+        )
+    key, secret = create_api_key(
+        get_current_user_object(), name, pin, target, key_scope.name
+    )
+    db.session.commit()
+    response = json_response(
+        {
+            "id": key.id,
+            "name": key.name,
+            "prefix": key.prefix,
+            "created": key.created.isoformat(),
+            "scope": key.scope,
+            "target": key.target,
+            "key": secret,
+        }
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+def validate_personal_api_key_name(name: str) -> str:
+    """Strip and validate a personal API key's display name.
+
+    :param name: Proposed display name.
+    :return: The stripped name.
+    :raises RouteException: If the name is empty or too long.
+    """
+    name = name.strip()
+    if not name or len(name) > MAX_KEY_NAME_LENGTH:
+        raise RouteException("Invalid API key name")
+    return name
+
+
+@settings_page.put("/personalApiKeys/<int:key_id>")
+def rename_personal_api_key(key_id: int, name: str) -> Response:
+    """Rename a key owned by the current user.
+
+    :param key_id: Key ID.
+    :param name: New display name.
+    :return: The validated name.
+    :raises NotExist: If the user does not own the key or it does not exist.
+    :raises RouteException: If the name is invalid.
+    """
+    name = validate_personal_api_key_name(name)
+    key = db.session.scalar(
+        select(PersonalApiKey).filter_by(
+            id=key_id, user_id=get_current_user_object().id
+        )
+    )
+    if key is None:
+        raise NotExist()
+    key.name = name
+    db.session.commit()
+    return json_response({"name": key.name})
+
+
+@settings_page.get("/personalApiKeys/<int:key_id>/export")
+def export_personal_api_key(key_id: int) -> Response:
+    """Return the text that adds the same key to another TIM.
+
+    :param key_id: Key ID.
+    :return: JSON with the text, in a non-cacheable response.
+    :raises NotExist: If the user does not own the key or it does not exist.
+    """
+    key = db.session.scalar(
+        select(PersonalApiKey).filter_by(
+            id=key_id, user_id=get_current_user_object().id
+        )
+    )
+    if key is None:
+        raise NotExist()
+    response = json_response(
+        {"text": export_api_key(key, get_current_user_object().name)}
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@settings_page.post("/personalApiKeys/import")
+def import_personal_api_key(text: str, name: str = "") -> Response:
+    """Add a key copied from another TIM for the current user.
+
+    The key works here with the same secret and PIN as on the other TIM.
+
+    :param text: Text from export_personal_api_key.
+    :param name: Display name, or empty to use the copied name.
+    :return: Key metadata.
+    :raises RouteException: If the text or name is invalid or the key exists.
+    """
+    try:
+        data = parse_exported_api_key(text)
+        name = validate_personal_api_key_name(name or data["name"])
+        key = import_api_key(get_current_user_object(), name, data)
+    except ValueError as e:
+        raise RouteException(str(e)) from e
+    db.session.commit()
+    return json_response(
+        {
+            "id": key.id,
+            "name": key.name,
+            "prefix": key.prefix,
+            "created": key.created.isoformat(),
+            "scope": key.scope,
+            "target": key.target,
+        }
+    )
+
+
+@settings_page.delete("/personalApiKeys/<int:key_id>")
+def delete_personal_api_key(key_id: int) -> Response:
+    """Delete a key owned by the current user.
+
+    :param key_id: Key ID.
+    :return: Success response.
+    :raises NotExist: If the user does not own the key or it does not exist.
+    """
+    key = db.session.scalar(
+        select(PersonalApiKey).filter_by(
+            id=key_id, user_id=get_current_user_object().id
+        )
+    )
+    if key is None:
+        raise NotExist()
+    db.session.delete(key)
+    db.session.commit()
+    return ok_response()
 
 
 @settings_page.get("/quickThemes")

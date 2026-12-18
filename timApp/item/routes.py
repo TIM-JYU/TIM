@@ -98,7 +98,7 @@ from timApp.folder.folder_view import try_return_folder
 from timApp.item.block import BlockType, Block
 from timApp.item.blockrelevance import BlockRelevance
 from timApp.item.item import Item
-from timApp.item.manage import do_copy_folder, CopyOptions
+from timApp.item.folder_copy import do_copy_folder, CopyOptions
 from timApp.item.partitioning import (
     get_piece_size_from_cookie,
     decide_view_range,
@@ -1455,7 +1455,7 @@ def create_item_direct(
             index_page.title = item_title
         preamble = DocEntry.find_by_path(df.path + "/templates/preambles/preamble")
         if preamble:
-            macros = preamble.document.get_settings().get_dict().get("macros", {})
+            macros = preamble.document.get_settings().get_yaml_block().get("macros", {})
             macros["homepath"] = df.path
             preamble.document.add_setting("macros", macros)
         db.session.commit()

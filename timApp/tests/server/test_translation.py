@@ -140,7 +140,7 @@ class TranslationTest(TimTranslationRouteTest):
         doc_title = "test"
         t = self.create_translation(doc, doc_title, lang)
         d = t.document
-        self.assertEqual("b", d.get_settings().get_dict()["a"])
+        self.assertEqual("b", d.get_settings().get_yaml_block()["a"])
         self.get(t.url)
 
     def test_translation_content(self):
@@ -153,7 +153,7 @@ class TranslationTest(TimTranslationRouteTest):
         tr_pars = tr_doc.get_paragraphs()
         plugin_tr_par = tr_pars[1]
         old_md = self.get(f"/getBlock/{tr_doc.doc_id}/{plugin_tr_par.get_id()}")
-        self.assertEqual({}, tr_doc.get_settings().get_dict())
+        self.assertEqual({}, tr_doc.get_settings().get_yaml_block())
 
         self.assertFalse(tr_pars[0].is_setting())
         for p in tr_pars:  # type DocParagraph
@@ -240,6 +240,22 @@ class TranslationTest(TimTranslationRouteTest):
         self.update_whole_doc(doc, "")
         self.assert_translation_synced(tr_doc, doc)
 
+    def test_translation_sync_area_reference_by_path(self):
+        """An area reference with a document path does not break the sync."""
+        self.login_test1()
+        lib = self.create_doc(initial_par='#- {area="a"}\nA\n#- {area_end="a"}')
+        doc = self.create_doc(initial_par=f'0\n#- {{rd="{lib.id}" ra="a"}}')
+        tr = self.create_translation(doc)
+        # A translator writes the reference with the path of the document.
+        par = tr.document.get_paragraphs()[1]
+        par.set_attr("rd", lib.path)
+        tr.document.modify_paragraph_obj(par.get_id(), par)
+        self.new_par(doc.document, "1")
+        tr.document.clear_mem_cache()
+        refs = [p.get_attr("rd") for p in tr.document.get_paragraphs()]
+        self.assertEqual(3, len(refs))
+        self.assertEqual(lib.id, DocEntry.find_by_rd(str(refs[1])).id)
+
     def test_translation_extraneous_pars(self):
         """Any extraneous blocks (those without "rp" attribute) in translation documents are retained after syncing."""
         self.login_test1()
@@ -303,13 +319,15 @@ class TranslationTest(TimTranslationRouteTest):
         settings_id = orig_pars[0].get_id()
         self.assertEqual(tr_pars[0].get_attr("rp"), settings_id)
         tr_settings = DocSettings.from_paragraph(tr_pars[0])
-        self.assertEqual(tr_settings.get_dict(), {})
-        self.assertEqual(t.document.get_settings().get_dict(), {"a": "b"})
+        self.assertEqual(tr_settings.get_yaml_block(), {})
+        self.assertEqual(t.document.get_settings().get_yaml_block(), {"a": "b"})
 
         d.document.set_settings({"a": "b", "c": "d"})
         tr_pars[0].set_markdown(YamlBlock(values={"c": "x"}).to_markdown())
         tr_pars[0].save()
-        self.assertEqual(t.document.get_settings().get_dict(), {"a": "b", "c": "x"})
+        self.assertEqual(
+            t.document.get_settings().get_yaml_block(), {"a": "b", "c": "x"}
+        )
 
     def test_translation_ignored_src_doc(self):
         self.login_test1()

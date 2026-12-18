@@ -8,6 +8,7 @@ from flask import current_app
 from timApp.auth.accesshelper import AccessDenied
 from timApp.auth.sessioninfo import logged_in, get_current_user_object
 from timApp.document.docentry import DocEntry
+from timApp.document.viewcontext import ITEM_ROUTE_NAMES
 from timApp.folder.createopts import FolderCreationOptions
 from timApp.folder.folder import Folder
 from timApp.item.block import BlockType
@@ -42,6 +43,11 @@ def validate_item(
 
     if not all(part for part in segments):
         raise RouteException(f"The {item_type_str} path cannot have empty parts.")
+
+    if segments[0] in ITEM_ROUTE_NAMES:
+        raise RouteException(
+            f"The top-level {item_type_str} cannot be named {segments[0]}, because it is a part of TIM addresses."
+        )
 
     if any("." in part for part in segments[:-1]):
         raise RouteException(f"Item path segment cannot have dots.")

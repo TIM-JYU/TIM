@@ -74,10 +74,33 @@ import type {
     IParResponse,
     ITags,
 } from "tim/document/editing/edittypes";
-import {EditType, extraDataForServer} from "tim/document/editing/edittypes";
+import {
+    EditType,
+    extraDataForServer,
+    isParNotSaved,
+} from "tim/document/editing/edittypes";
+import type {IParNotSavedResponse} from "tim/document/editing/edittypes";
+import {showConfirm} from "tim/ui/showConfirmDialog";
 import type {ICreateItemDialogParams} from "tim/item/showCreateItemDialog";
 import {showCreateItem} from "tim/item/showCreateItemDialog";
 import {Users} from "tim/user/userService";
+import type {IMergeTexts} from "tim/editor/lineorigin";
+
+/**
+ * Returns the texts of a merge of a save, for showing whose each line of
+ * the text is, or undefined if the save was not merged.
+ *
+ * @param mine The text that the user saved.
+ * @param r The response to the save.
+ */
+function mergeTexts(
+    mine: string,
+    r: {base_text?: string; theirs_text?: string}
+): IMergeTexts | undefined {
+    return r.theirs_text !== undefined
+        ? {mine, theirs: r.theirs_text, base: r.base_text}
+        : undefined;
+}
 
 export interface IParEditorOptions {
     forcedClasses?: string[];
@@ -481,6 +504,9 @@ export class EditingHandler {
         const caption =
             params.type === EditType.Edit ? "Edit paragraph" : "Add paragraph";
         let url: string;
+        // What the editor edits; after a save that keeps the editor open,
+        // the saved blocks.
+        let position = params;
         const ctx = params.type === EditType.Edit ? params.pars : undefined;
         const parNextId = getNextId(params);
 
@@ -539,6 +565,8 @@ export class EditingHandler {
             const r = await this.getBlock(ctx, ctx.forceIds);
             if (r.ok) {
                 initialText = r.result.data.text;
+                extraData.version = r.result.data.version;
+                extraData.opened_version = r.result.data.version;
             } else {
                 await showMessageDialog(
                     `Failed to open editor: ${r.result.data.error}`
@@ -583,6 +611,14 @@ This will delete the whole ${
 (If you only want to remove selected text, use backspace.)`,
                 localSaveTag: options.localSaveTag ?? "par",
                 showDelete: options.showDelete,
+                // Chat messages and edit buttons change the text around
+                // the save, so the editor would not show what was saved.
+                allowStayOpen:
+                    !isChatMessage &&
+                    !(
+                        documentglobals().docSettings.edit_buttons &&
+                        options.localSaveTag === "addBelow"
+                    ),
                 showUpload: true,
                 showImageUpload: true,
                 showDocumentImport: true,
@@ -606,7 +642,7 @@ This will delete the whole ${
                 if (!r.ok) {
                     return {error: r.result.data.error};
                 } else {
-                    this.handleDelete(params);
+                    this.handleDelete(position);
                 }
                 return {};
             },
@@ -626,7 +662,7 @@ This will delete the whole ${
                 }
                 return r.result.data;
             },
-            saveCb: async (text, data) => {
+            saveCb: async (text, data, stayOpen) => {
                 if (
                     documentglobals().docSettings.edit_buttons &&
                     isChatMessage
@@ -639,47 +675,138 @@ This will delete the whole ${
                 ) {
                     text = text + this.getEditButtonsText();
                 }
-                const r = await to(
-                    $http.post<IParResponse>(url, {
+                let r = await to(
+                    $http.post<IParResponse | IParNotSavedResponse>(url, {
                         text,
                         ...extraDataForServer(data),
                         view: getViewName(),
                     })
                 );
+                if (r.ok && isParNotSaved(r.result.data)) {
+                    const notSaved = r.result.data;
+                    // The next save is based on the current version.
+                    data.version = notSaved.version;
+                    extraData.version = notSaved.version;
+                    // The difference shows moved blocks as deleted, so
+                    // tell that they are only elsewhere.
+                    const movedOut = notSaved.moved_out?.length
+                        ? " " +
+                          $localize`:@@parEditorMovedOut:Others moved these blocks out of the area, and they stay where they were moved: ${notSaved.moved_out.join(
+                              ", "
+                          )}:blocks:.`
+                        : "";
+                    if (notSaved.conflicts) {
+                        return {
+                            error:
+                                $localize`:@@parEditorMergedConflicts:Someone else changed these blocks after you opened the editor. Nothing was saved yet: the editor now has both changes, and the conflicts are marked in the text. Resolve them, delete the markings and save again.` +
+                                movedOut,
+                            text: notSaved.editor_text ?? undefined,
+                            merge: mergeTexts(text, notSaved),
+                        };
+                    }
+                    if (notSaved.merged) {
+                        return {
+                            message:
+                                $localize`:@@parEditorMergedReview:Someone else changed these blocks after you opened the editor. Nothing was saved yet: the editor now has your changes merged with theirs, and the difference shows what they changed. Check the text and save again.` +
+                                movedOut,
+                            text: notSaved.editor_text ?? undefined,
+                            merge: mergeTexts(text, notSaved),
+                        };
+                    }
+                    if (
+                        !notSaved.confirm_delete ||
+                        !(await showConfirm(
+                            $localize`:@@parEditorConfirmDeleteTitle:Delete blocks added by others?`,
+                            $localize`:@@parEditorConfirmDelete:You are deleting blocks that someone else added or moved to this area while you were editing: ${notSaved.confirm_delete.join(
+                                ", "
+                            )}:blocks:. Delete them?`
+                        ))
+                    ) {
+                        return {keepOpen: true};
+                    }
+                    r = await to(
+                        $http.post<IParResponse | IParNotSavedResponse>(url, {
+                            text,
+                            ...extraDataForServer(data),
+                            confirm_delete: true,
+                            view: getViewName(),
+                        })
+                    );
+                    if (r.ok && isParNotSaved(r.result.data)) {
+                        return {
+                            error: $localize`:@@parEditorChangedAgain:The blocks were changed again; try saving again.`,
+                        };
+                    }
+                }
                 if (!r.ok) {
                     return {error: r.result.data.error};
-                } else {
-                    const saveData = r.result.data;
-                    if (
-                        saveData.duplicates &&
-                        saveData.duplicates.length > 0 &&
-                        saveData.new_par_ids != null
-                    ) {
-                        const res = await to2(
-                            showRenameDialog({
-                                duplicates: saveData.duplicates,
-                                extraData,
-                                new_par_ids: saveData.new_par_ids,
-                                original_par: saveData.original_par,
-                            })
-                        );
-                        if (res.ok && !isManageResponse(res.result)) {
-                            this.addSavedParToDom(res.result, params);
-                        } else {
-                            this.addSavedParToDom(saveData, params);
-                        }
-                    } else {
-                        this.addSavedParToDom(saveData, params);
+                }
+                const saveData = r.result.data as IParResponse;
+                let domData = saveData;
+                if (
+                    saveData.duplicates &&
+                    saveData.duplicates.length > 0 &&
+                    saveData.new_par_ids != null
+                ) {
+                    const res = await to2(
+                        showRenameDialog({
+                            duplicates: saveData.duplicates,
+                            extraData,
+                            new_par_ids: saveData.new_par_ids,
+                            original_par: saveData.original_par,
+                        })
+                    );
+                    if (res.ok && !isManageResponse(res.result)) {
+                        domData = res.result;
                     }
-                    if (saveData.warnings && saveData.warnings.length > 0) {
-                        const chs = "Changes made:<br>\n" + saveData.warnings;
-                        await showMessageDialog(chs);
+                }
+                const mergedMessage = saveData.merged
+                    ? $localize`:@@parEditorMerged:Someone else changed these blocks after you opened the editor. Your changes were merged with theirs.`
+                    : undefined;
+                const movedSaved = saveData.moved_saved?.join(", ");
+                const movedMessage = movedSaved
+                    ? $localize`:@@parEditorMovedSaved:Others moved these blocks out of the area, and they were saved where they were moved: ${movedSaved}:blocks:. Reload the page to see them there.`
+                    : undefined;
+                if (stayOpen && saveData.par_ids?.length) {
+                    await this.savedParsToDom(domData, position);
+                    const next = await this.editSavedPars(
+                        saveData.par_ids,
+                        extraData
+                    );
+                    if (next) {
+                        position = next.position;
+                        url = "/postParagraph/";
+                        const warnings = saveData.warnings
+                            ? $localize`:@@parEditorChangesMade:Changes made:` +
+                              " " +
+                              saveData.warnings.replace(/<[^>]*>/g, " ")
+                            : undefined;
+                        return {
+                            savedText: next.text,
+                            merge: mergeTexts(text, saveData),
+                            message: [mergedMessage, movedMessage, warnings]
+                                .filter((m) => m)
+                                .join(" "),
+                        };
                     }
+                    // The saved blocks were not found: the editor closes.
+                    return {};
+                }
+                this.addSavedParToDom(domData, position);
+                if (saveData.warnings && saveData.warnings.length > 0) {
+                    const chs = "Changes made:<br>\n" + saveData.warnings;
+                    await showMessageDialog(chs);
+                }
+                const message = [mergedMessage, movedMessage]
+                    .filter((m) => m)
+                    .join(" ");
+                if (message) {
+                    await showMessageDialog(message);
                 }
                 return {};
             },
             unreadCb: async () => {
-                await handleUnread(params);
+                await handleUnread(position);
             },
         });
         const awaited = await this.editorLoad;
@@ -692,7 +819,7 @@ This will delete the whole ${
 
     private async getBlock(sel: ParSelection, forceIds: boolean = false) {
         return await to(
-            $http.get<{text: string}>(
+            $http.get<{text: string; version: [number, number]}>(
                 `/getBlock/${this.viewctrl.docId}/${sel.start.originalPar.id}`,
                 {
                     params:
@@ -871,7 +998,50 @@ auto_number_headings: 0${CURSOR}
     }
 
     addSavedParToDom(data: IParResponse, position: EditPosition) {
-        void this.viewctrl.updateDocument(async () => {
+        void this.savedParsToDom(data, position);
+    }
+
+    /**
+     * Makes an editor that stays open after a save edit the saved blocks:
+     * its next save is based on their version and replaces them, and it gets
+     * their text from the server, which has any changes that the save was
+     * merged with. Blocks that a save split from one get their ids in the
+     * text, as when an area is edited.
+     *
+     * @param ids The saved blocks, in order.
+     * @param extraData The data of the editor, changed in place.
+     * @returns What the editor edits now and its text, or undefined if the
+     *     blocks are not on the page.
+     */
+    private async editSavedPars(ids: string[], extraData: IExtraData) {
+        const find = (id: string) =>
+            getParContainerElem().querySelector(`.par[id="${CSS.escape(id)}"]`);
+        const first = find(ids[0]);
+        const last = find(ids[ids.length - 1]);
+        if (!first || !last) {
+            return undefined;
+        }
+        const pars = getMinimalUnbrokenSelection(
+            createParContext(first),
+            createParContext(last)
+        );
+        const multiple = ids.length > 1;
+        pars.forceIds = multiple;
+        const r = await this.getBlock(pars, multiple);
+        if (!r.ok) {
+            return undefined;
+        }
+        extraData.par = pars.start;
+        extraData.area_start = multiple ? ids[0] : undefined;
+        extraData.area_end = multiple ? ids[ids.length - 1] : undefined;
+        extraData.version = r.result.data.version;
+        extraData.opened_version = r.result.data.version;
+        const position: EditPosition = {type: EditType.Edit, pars};
+        return {position, text: r.result.data.text};
+    }
+
+    private savedParsToDom(data: IParResponse, position: EditPosition) {
+        return this.viewctrl.updateDocument(async () => {
             let par: JQuery;
             let action: (e: JQuery, c: JQuery) => void;
             switch (position.type) {

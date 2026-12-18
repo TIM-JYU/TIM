@@ -42,6 +42,8 @@ except ImportError:
 
 logger = tim_logger.getChild("health")
 
+SLOW_QUERY_THRESHOLD = timedelta(seconds=1)
+
 
 def check_pgsql() -> CheckStatus:
     """
@@ -54,7 +56,6 @@ def check_pgsql() -> CheckStatus:
 
     Returns DEGRADED if database is slow or connection pool is nearly exhausted.
     """
-    SLOW_QUERY_THRESHOLD = timedelta(seconds=1)
 
     try:
         start_time = time.time()
@@ -96,6 +97,10 @@ def check_pgsql() -> CheckStatus:
         return CheckStatus.error
 
 
+HIGH_MEMORY_THRESHOLD = 0.9  # 90% of max memory
+REPLICATION_LAG_THRESHOLD = 1024 * 1024 * 10  # 10MB replication lag in bytes
+
+
 def check_redis() -> CheckStatus:
     """
     Check Redis/KeyDB connectivity and health.
@@ -106,14 +111,11 @@ def check_redis() -> CheckStatus:
     - :object:`CheckStatus.ERROR`: Redis is unreachable or returns errors.
 
     """
-    SLOW_QUERY_THRESHOLD = timedelta(seconds=1)  # A silly number, adjust as needed
-    HIGH_MEMORY_THRESHOLD = 0.9  # 90% of max memory
-    REPLICATION_LAG_THRESHOLD = 1024 * 1024 * 10  # 10MB replication lag in bytes
 
-    def _replication_check(rclient: redis.Redis = rclient) -> CheckStatus:
+    def _replication_check(_rclient: redis.Redis = rclient) -> CheckStatus:
         try:
             # Notice: the default redis-py type hints are incomplete/wrong – we're using synchronous client
-            replication: Dict[str, Any] = rclient.info("replication")  # type: ignore[assignment]
+            replication: Dict[str, Any] = _rclient.info("replication")  # type: ignore[assignment]
             role = replication.get("role", "unknown")
 
             # Only check replication metrics if this is a replica
@@ -146,9 +148,9 @@ def check_redis() -> CheckStatus:
                 logger.debug("Redis replication - role: %s", role)
 
             return CheckStatus.ok
-        except (KeyError, RedisError) as e:
+        except (KeyError, RedisError) as err:
             # Replication info not critical, log but don't fail
-            logger.debug("Could not retrieve Redis replication info: %s", e)
+            logger.debug("Could not retrieve Redis replication info: %s", err)
             return CheckStatus.skipped
 
     try:
@@ -210,6 +212,9 @@ def check_redis() -> CheckStatus:
         return CheckStatus.error
 
 
+CELERY_PING_TIMEOUT = timedelta(seconds=2)
+
+
 def check_celery() -> CheckStatus:
     """
     Check Celery worker status.
@@ -218,9 +223,8 @@ def check_celery() -> CheckStatus:
     - At least one worker is active
     - Workers are responsive (via ping)
 
-    Returns ERROR if no workers are available or they don't respond.
+    Returns ERROR if no workers are available, or they don't respond.
     """
-    CELERY_PING_TIMEOUT = timedelta(seconds=2)
 
     try:
         # Create a minimal Celery instance for inspection only
@@ -254,12 +258,12 @@ def check_celery() -> CheckStatus:
 
 def check_dumbo_service() -> CheckStatus:
     """
-    Check Dumbo markdown converter service health.
+    Check Dumbo Markdown converter service health.
 
-    Performs a simple markdown conversion test to verify:
+    Performs a simple Markdown conversion test to verify:
     - Service is reachable
     - Service responds correctly
-    - Service can process markdown
+    - Service can process Markdown
 
     Returns ERROR if service is unreachable or fails to convert.
     """
@@ -292,6 +296,9 @@ def check_dumbo_service() -> CheckStatus:
         return CheckStatus.error
 
 
+MAX_RAM_USAGE_RATIO = 0.80  # Warn if workers use 80%+ of total system RAM
+
+
 def check_gunicorn() -> CheckStatus:
     """
     Check Gunicorn worker health and request queue depth.
@@ -300,8 +307,6 @@ def check_gunicorn() -> CheckStatus:
     - At least one gunicorn worker process is running
     - Workers are not using excessive memory
     """
-
-    MAX_RAM_USAGE_RATIO = 0.80  # Warn if workers use 80%+ of total system RAM
 
     if not HAS_PSUTIL:
         logger.debug("psutil not available, skipping gunicorn health check")
@@ -361,6 +366,7 @@ def check_gunicorn() -> CheckStatus:
         logger.error("Gunicorn health check failed: %s", e)
         return CheckStatus.error
 
+    # noinspection PyUnreachableCode
     return CheckStatus.ok
 
 
@@ -371,14 +377,12 @@ def _get_writable_paths() -> Set[str]:
     from timApp.util.utils import cache_folder_path
     from timApp.util.utils import temp_folder_path
 
-    paths = set(
-        [
-            current_app.config.get("FILES_PATH", None),
-            current_app.config.get("LOG_DIR", None),
-            cache_folder_path,
-            temp_folder_path,
-        ]
-    )
+    paths = {
+        current_app.config.get("FILES_PATH", None),
+        current_app.config.get("LOG_DIR", None),
+        cache_folder_path,
+        temp_folder_path,
+    }
     return {str(p) for p in paths if p is not None}
 
 
@@ -412,6 +416,9 @@ def check_writable() -> CheckStatus:
     return CheckStatus.ok
 
 
+DISK_SPACE_THRESHOLD = 0.2  # 20% free space
+
+
 def check_disk_space() -> CheckStatus:
     """
     Check if there is sufficient disk space available in writable directories.
@@ -419,8 +426,6 @@ def check_disk_space() -> CheckStatus:
     Returns DEGRADED if free space is below threshold, otherwise OK.
     """
     import shutil
-
-    DISK_SPACE_THRESHOLD = 0.2  # 20% free space
 
     paths = _get_writable_paths()
     for path in paths:
@@ -451,6 +456,7 @@ def check_page(route: str) -> bool:
 
     Expects HTTP 200 and presence of "TIM" in the response.
     """
+    # noinspection PyBroadException
     try:
         with current_app.test_client() as client:
             response = client.get(route)

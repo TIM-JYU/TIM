@@ -84,3 +84,4 @@ SECURITY_INFO = {
     "extra_canonical_hosts": ["https://tim"],
     "security_policy_url": "https://tim/security_policy",
 }
+API_KEY_MIN_PIN_LENGTH = 4

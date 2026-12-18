@@ -845,7 +845,7 @@ table:
         # TimTable loads differently than most of the plugins, ensure answer browsing works
         self.login_browser_quick_test1()
         self.login_test1()
-        d = self.create_doc(
+        d = self.try_create_doc(
             initial_par="""
 ``` {plugin="timTable" #tabletask}
 task: true
@@ -861,12 +861,18 @@ table:
         self.goto_document(d)
         td = self.find_element_avoid_staleness("#tabletask td")
         td.click()
+        self.wait_until_present_and_vis("tim-table-editor-toolbar-dialog")
         td.click()
+        self.wait_until_present_and_vis("#tabletask .buttonAcceptEdit")
         ActionChains(self.drv).send_keys("Hello").perform()
         self.find_element("tim-table-editor-toolbar-dialog .glyphicon-minus").click()
         self.find_element("#tabletask .buttonAcceptEdit").click()
         self.find_element("#tabletask .csRunMenu button").click()
+        self.wait_until_present_and_vis("answerbrowser .prevAnswer")
+
+        td = self.find_element_avoid_staleness("#tabletask td")
         td.click()
+        self.wait_until_present_and_vis("#tabletask .buttonAcceptEdit")
         ActionChains(self.drv).send_keys("Bye").perform()
         self.find_element("#tabletask .buttonAcceptEdit").click()
         self.find_element("#tabletask .csRunMenu button").click()

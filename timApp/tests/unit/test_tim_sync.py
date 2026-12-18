@@ -1,0 +1,634 @@
+import contextlib
+import io
+import json
+import os
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+from timApp.item import tim_sync
+
+
+class TimSyncTest(unittest.TestCase):
+    def test_build_push_zip_excludes_script_and_dotfiles(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".tim-metadata.json").write_text(
+                json.dumps({"version": 1, "items": []}), encoding="utf-8"
+            )
+            (root / ".hidden").write_text("{}", encoding="utf-8")
+            (root / "tim_sync.py").write_text("print('sync')", encoding="utf-8")
+            (root / "doc.md").write_text("# Hello", encoding="utf-8")
+            sub = root / "sub"
+            sub.mkdir()
+            (sub / "nested.md").write_text("Nested", encoding="utf-8")
+
+            raw = tim_sync.build_push_zip(root)
+            with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+                names = set(zf.namelist())
+                self.assertIn(".tim-metadata.json", names)
+                self.assertIn("doc.md", names)
+                self.assertIn("sub/", names)
+                self.assertIn("sub/nested.md", names)
+                self.assertNotIn("tim_sync.py", names)
+                self.assertNotIn(".hidden", names)
+
+    def test_extract_pull_zip_preserves_script(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tim_sync.py").write_text("local-script", encoding="utf-8")
+            (root / "doc.md").write_text("old", encoding="utf-8")
+
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("doc.md", "new-with-id")
+                zf.writestr("tim_sync.py", "overwrite-attempt")
+
+            updated, backed_up = tim_sync.extract_pull_zip(root, buf.getvalue())
+            self.assertEqual(["doc.md"], updated)
+            self.assertEqual([], backed_up)
+            self.assertEqual(
+                (root / "doc.md").read_text(encoding="utf-8"), "new-with-id"
+            )
+            self.assertEqual(
+                (root / "tim_sync.py").read_text(encoding="utf-8"), "local-script"
+            )
+
+    def test_extract_pull_zip_keeps_protected_files_and_metadata(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "sub").mkdir()
+            (root / "sub" / "doc").write_text("local edit", encoding="utf-8")
+            (root / "other").write_text("old", encoding="utf-8")
+            old_item = {"path": "sub/doc", "doc_id": 5, "exported_at": "old"}
+            (root / ".tim-metadata.json").write_text(
+                json.dumps({"version": 1, "items": [old_item]}), encoding="utf-8"
+            )
+
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("sub/", "")
+                zf.writestr("sub/doc", "tim version")
+                zf.writestr("other", "new")
+                zf.writestr(
+                    ".tim-metadata.json",
+                    json.dumps(
+                        {
+                            "version": 1,
+                            "source": {"url": "https://tim.example"},
+                            "items": [
+                                {"path": "sub/doc", "doc_id": 5, "exported_at": "new"},
+                                {"path": "other", "doc_id": 6, "exported_at": "new"},
+                            ],
+                        }
+                    ),
+                )
+
+            updated, backed_up = tim_sync.extract_pull_zip(
+                root, buf.getvalue(), {"sub/doc"}
+            )
+
+            self.assertEqual(["other"], updated)
+            self.assertEqual([], backed_up)
+            self.assertEqual(
+                "local edit", (root / "sub" / "doc").read_text(encoding="utf-8")
+            )
+            self.assertEqual(
+                "tim version",
+                (root / ".tim-remote" / "sub" / "doc").read_text(encoding="utf-8"),
+            )
+            self.assertEqual("new", (root / "other").read_text(encoding="utf-8"))
+            metadata = json.loads(
+                (root / ".tim-metadata.json").read_text(encoding="utf-8")
+            )
+            items = {i["path"]: i for i in metadata["items"]}
+            self.assertEqual(old_item, items["sub/doc"])
+            self.assertEqual("new", items["other"]["exported_at"])
+            self.assertEqual("https://tim.example", metadata["source"]["url"])
+
+            raw = tim_sync.build_push_zip(root)
+            with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+                self.assertFalse(
+                    any(n.startswith(".tim-remote") for n in zf.namelist())
+                )
+
+    def test_not_fully_pushed_paths(self):
+        raw = json.dumps(
+            {
+                "skipped": [{"path": "a", "reason": "x"}, "bad"],
+                "partial": [{"path": "b", "reason": "y"}],
+                "marked": ["c"],
+            }
+        ).encode("utf-8")
+        self.assertEqual(({"a"}, {"b"}), tim_sync.not_fully_pushed_paths(raw))
+        self.assertEqual((set(), set()), tim_sync.not_fully_pushed_paths(b"[]"))
+        self.assertEqual((set(), set()), tim_sync.not_fully_pushed_paths(b"not json"))
+
+    def test_extract_pull_zip_backs_up_partially_pushed_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a").write_text("local edit", encoding="utf-8")
+            (root / "same").write_text("unchanged", encoding="utf-8")
+            (root / ".tim-metadata.json").write_text(
+                json.dumps({"version": 1, "items": [{"path": "a"}]}),
+                encoding="utf-8",
+            )
+            new_metadata = {
+                "version": 1,
+                "items": [{"path": "a", "doc_id": 1, "exported_at": "new"}],
+            }
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("a", "tim version")
+                zf.writestr("same", "unchanged")
+                zf.writestr(".tim-metadata.json", json.dumps(new_metadata))
+
+            updated, backed_up = tim_sync.extract_pull_zip(
+                root, buf.getvalue(), backup={"a", "same"}
+            )
+
+            self.assertEqual(["a"], updated)
+            self.assertEqual(["a"], backed_up)
+            self.assertEqual("tim version", (root / "a").read_text(encoding="utf-8"))
+            self.assertEqual(
+                "local edit",
+                (root / ".tim-local" / "a").read_text(encoding="utf-8"),
+            )
+            self.assertFalse((root / ".tim-local" / "same").exists())
+            metadata = json.loads(
+                (root / ".tim-metadata.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(new_metadata, metadata)
+
+    def test_extract_pull_zip_skips_unchanged_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            same = root / "same"
+            same.write_text("unchanged", encoding="utf-8")
+            os.utime(same, (1_000_000, 1_000_000))
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("same", "unchanged")
+                zf.writestr("new", "added in TIM")
+                zf.writestr(".tim-metadata.json", '{"version": 1, "items": []}')
+
+            updated, backed_up = tim_sync.extract_pull_zip(root, buf.getvalue())
+
+            self.assertEqual(["new"], updated)
+            self.assertEqual([], backed_up)
+            self.assertEqual(1_000_000, same.stat().st_mtime)
+            self.assertTrue((root / ".tim-metadata.json").is_file())
+
+    def test_get_source_config_reads_metadata(self):
+        cfg = tim_sync.get_source_config(
+            {
+                "version": 1,
+                "source": {
+                    "url": "https://tim.example/",
+                    "folder": "/kurssi/sivu/",
+                    "user": "vesal",
+                },
+                "items": [],
+            }
+        )
+        self.assertEqual(
+            cfg,
+            {
+                "url": "https://tim.example",
+                "folder": "kurssi/sivu",
+                "username": "vesal",
+            },
+        )
+        self.assertIsNone(tim_sync.get_source_config({"version": 1, "items": []}))
+
+    def test_encode_multipart_includes_fields_and_file(self):
+        ctype, body = tim_sync.encode_multipart(
+            {"username": "vesal", "folder": "kurssi"},
+            {"file": ("transfer.zip", b"PK\x03\x04")},
+        )
+        self.assertTrue(ctype.startswith("multipart/form-data; boundary="))
+        self.assertIn(b'name="username"\r\n\r\nvesal\r\n', body)
+        self.assertIn(b'name="folder"\r\n\r\nkurssi\r\n', body)
+        self.assertIn(b'filename="transfer.zip"', body)
+        self.assertIn(b"PK\x03\x04", body)
+
+    @staticmethod
+    def _push_output(data, config=None) -> str:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            tim_sync.print_push_result(json.dumps(data).encode("utf-8"), config)
+        return out.getvalue()
+
+    def test_print_push_result_counts_and_issues(self):
+        output = self._push_output(
+            {
+                "imported": ["a", "b", "c", "sub/"],
+                "created_documents": ["a"],
+                "updated_documents": ["b", "c"],
+                "unchanged_documents": ["d"],
+                "created_folders": ["sub"],
+                "skipped": [{"path": "x", "reason": "Missing edit access."}],
+                "partial": [{"path": "c", "reason": "ZIP is older.", "url": "/view/c"}],
+                "rights_issues": [{"path": "a", "reason": "Group not found: g"}],
+                "marked": [],
+            }
+        )
+        self.assertIn(
+            "Push completed: 2 updated, 1 created, 1 unchanged, "
+            "1 folders created, 1 skipped.",
+            output,
+        )
+        self.assertIn("Skipped: x: Missing edit access.", output)
+        self.assertIn("Partial: c: ZIP is older.", output)
+        self.assertIn("Rights: a: Group not found: g", output)
+        self.assertNotIn("TODO", output)
+
+    def test_print_push_result_marked_documents_and_pull_hint(self):
+        output = self._push_output(
+            {"updated_documents": ["sub/doc"], "marked": ["sub/doc"]},
+            {"url": "https://tim.example", "folder": "kurssi", "username": "u"},
+        )
+        self.assertIn("sub/doc: https://tim.example/view/kurssi/sub/doc", output)
+        self.assertIn("run pull", output)
+
+    def test_print_push_result_merge_summary(self):
+        output = self._push_output(
+            {
+                "updated_documents": ["a", "b"],
+                "summary": {
+                    "b": {
+                        "changed": 0,
+                        "added": 0,
+                        "deleted": 0,
+                        "moved": 0,
+                        "conflicts": 0,
+                    },
+                    "a": {
+                        "changed": 1,
+                        "added": 2,
+                        "deleted": 0,
+                        "moved": 1,
+                        "conflicts": 1,
+                    },
+                },
+            }
+        )
+        self.assertIn("  a: 1 changed, 2 added, 1 moved, 1 conflict\n", output)
+        self.assertNotIn("  b:", output)
+
+    def test_print_push_result_non_json(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            tim_sync.print_push_result(b"not json")
+        self.assertEqual("Push succeeded.\n", out.getvalue())
+
+    def test_split_urls_normalizes_and_drops_duplicates(self):
+        self.assertEqual(
+            ["https://a.example", "https://b.example"],
+            tim_sync.split_urls(
+                " https://a.example/, https://b.example ,,https://a.example"
+            ),
+        )
+
+    def test_get_source_config_with_several_urls(self):
+        cfg = tim_sync.get_source_config(
+            {
+                "source": {
+                    "url": "https://a.example/, https://b.example",
+                    "folder": "kurssi",
+                    "user": "u",
+                }
+            }
+        )
+        assert cfg is not None
+        self.assertEqual("https://a.example,https://b.example", cfg["url"])
+
+    def test_do_push_sends_force_only_when_given(self):
+        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        with tempfile.TemporaryDirectory() as tmp:
+            for force in (False, True):
+                with mock.patch.object(
+                    tim_sync, "post_multipart", return_value=(200, b"{}")
+                ) as post, contextlib.redirect_stdout(io.StringIO()):
+                    tim_sync.do_push(Path(tmp), config, "k", "p", force)
+                fields = post.call_args.args[2]
+                self.assertEqual(force, fields.get("force") == "true")
+                self.assertEqual(force, "force" in fields)
+                # Deletions follow the per-document Base only without force.
+                self.assertEqual(not force, fields.get("sync_deletions") == "true")
+
+    def test_do_push_returns_documents_deleted_in_tim(self):
+        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        body = json.dumps({"not_recreated": ["gone"], "skipped": []}).encode()
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.object(
+                tim_sync, "post_multipart", return_value=(200, body)
+            ), contextlib.redirect_stdout(io.StringIO()) as out:
+                _, _, deleted = tim_sync.do_push(Path(tmp), config, "k", "p")
+        self.assertEqual({"gone"}, deleted)
+        self.assertIn("Not created again in TIM", out.getvalue())
+
+    def test_pull_moves_files_deleted_in_tim_to_backup(self):
+        """Only the files the push reported, and only if TIM still lacks them."""
+        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("gone", "back", "other"):
+                (root / name).write_text(name, encoding="utf-8")
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr(".tim-metadata.json", '{"version": 1, "items": []}')
+                zf.writestr("back", "back")
+            with mock.patch.object(
+                tim_sync, "post_multipart", return_value=(200, buf.getvalue())
+            ), contextlib.redirect_stdout(io.StringIO()):
+                tim_sync.do_pull(
+                    root, config, "k", "p", deleted_in_tim={"gone", "back", "../x"}
+                )
+            self.assertFalse((root / "gone").exists())
+            backup = root / tim_sync.LOCAL_BACKUP_DIR / "gone"
+            self.assertEqual("gone", backup.read_text(encoding="utf-8"))
+            self.assertTrue((root / "back").exists())
+            self.assertTrue((root / "other").exists())
+
+    def test_print_push_result_lists_deleted(self):
+        output = self._push_output({"deleted": ["sub/", "old"]})
+        self.assertIn("Moved to the TIM trash", output)
+        self.assertIn("  sub/\n  old\n", output)
+
+
+class TimSyncForcePullTest(unittest.TestCase):
+    """Tests for making the local folder exactly like TIM."""
+
+    def test_force_pull_replaces_and_moves_local_only_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "changed").write_text("local", encoding="utf-8")
+            (root / "same").write_text("same", encoding="utf-8")
+            (root / "local-only").write_text("mine", encoding="utf-8")
+            (root / "gone").mkdir()
+            (root / "gone" / "inner").write_text("x", encoding="utf-8")
+            (root / ".git").mkdir()
+            (root / ".git" / "config").write_text("git", encoding="utf-8")
+            (root / "tim_sync.py").write_text("script", encoding="utf-8")
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr(".tim-metadata.json", '{"version": 1, "items": []}')
+                zf.writestr("changed", "tim")
+                zf.writestr("same", "same")
+                zf.writestr("sub/", "")
+                zf.writestr("sub/new", "new")
+            raw = buf.getvalue()
+
+            updated, backed_up = tim_sync.extract_pull_zip(
+                root, raw, protected={"changed"}, force=True
+            )
+            removed = tim_sync.remove_local_only_files(
+                root,
+                {n.rstrip("/") for n in zipfile.ZipFile(io.BytesIO(raw)).namelist()},
+            )
+
+            self.assertEqual(["changed", "sub/new"], updated)
+            self.assertEqual(["changed"], backed_up)
+            self.assertEqual(["gone/inner", "local-only"], removed)
+            self.assertEqual("tim", (root / "changed").read_text(encoding="utf-8"))
+            local = root / tim_sync.LOCAL_BACKUP_DIR
+            self.assertEqual("local", (local / "changed").read_text(encoding="utf-8"))
+            self.assertEqual("mine", (local / "local-only").read_text(encoding="utf-8"))
+            self.assertEqual(
+                "x", (local / "gone" / "inner").read_text(encoding="utf-8")
+            )
+            self.assertFalse((root / "local-only").exists())
+            self.assertFalse((root / "gone").exists())
+            self.assertTrue((root / "sub").is_dir())
+            self.assertTrue((root / ".git" / "config").is_file())
+            self.assertTrue((root / "tim_sync.py").is_file())
+            self.assertFalse((root / tim_sync.REMOTE_COPY_DIR).exists())
+
+
+class TimSyncSelfUpdateTest(unittest.TestCase):
+    """Tests for replacing the script with a newer version from TIM."""
+
+    def run_update(self, response, old_text="old script"):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "tim_sync.py"
+            script.write_text(old_text, encoding="utf-8")
+            with (
+                mock.patch.object(tim_sync, "__file__", str(script)),
+                mock.patch.object(tim_sync, "post_multipart", **response) as post,
+                contextlib.redirect_stdout(io.StringIO()) as out,
+            ):
+                updated = tim_sync.update_script("https://tim.example")
+            old = script.with_name("tim_sync.py.old")
+            return (
+                updated,
+                script.read_text(encoding="utf-8"),
+                old.read_text(encoding="utf-8") if old.exists() else None,
+                post,
+                out.getvalue(),
+            )
+
+    @staticmethod
+    def reply(version, script):
+        body = json.dumps({"version": version, "script": script}).encode()
+        return {"return_value": (200, body)}
+
+    def test_newer_script_replaces_the_running_one(self):
+        version = tim_sync.SCRIPT_VERSION + 1
+        updated, text, old, post, _ = self.run_update(self.reply(version, "new"))
+        self.assertTrue(updated)
+        self.assertEqual("new", text)
+        self.assertEqual("old script", old)
+        self.assertEqual(
+            {"version": str(tim_sync.SCRIPT_VERSION)}, post.call_args.args[2]
+        )
+
+    def test_same_or_older_version_is_kept(self):
+        for version in (tim_sync.SCRIPT_VERSION, tim_sync.SCRIPT_VERSION - 1):
+            updated, text, old, _, _ = self.run_update(self.reply(version, "other"))
+            self.assertFalse(updated)
+            self.assertEqual("old script", text)
+            self.assertIsNone(old)
+
+    def test_failed_check_does_not_stop_the_sync(self):
+        for response in (
+            {"side_effect": OSError("no network")},
+            {"return_value": (404, b"Not found")},
+            {"return_value": (200, b"not json")},
+        ):
+            updated, text, _, _, out = self.run_update(response)
+            self.assertFalse(updated)
+            self.assertEqual("old script", text)
+            self.assertIn("Could not check for a newer tim_sync.py", out)
+
+    def test_main_reruns_the_updated_script(self):
+        metadata = {"source": {"url": "https://a.example", "folder": "f", "user": "u"}}
+        with (
+            mock.patch("sys.argv", ["tim_sync.py", "--pull"]),
+            mock.patch.object(tim_sync, "read_metadata", return_value=metadata),
+            mock.patch.object(tim_sync, "update_script", return_value=True),
+            mock.patch.object(tim_sync, "do_pull") as pull,
+            mock.patch.object(tim_sync.subprocess, "run") as run,
+        ):
+            run.return_value.returncode = 0
+            with self.assertRaises(SystemExit):
+                tim_sync.main()
+        pull.assert_not_called()
+        command = run.call_args.args[0]
+        self.assertEqual(["--pull", "--no-self-update"], command[2:])
+
+
+class TimSyncMainTest(unittest.TestCase):
+    """Tests for the rules of main: which targets are pushed and when to pull."""
+
+    @staticmethod
+    def run_main(args, url="https://a.example", answer="y"):
+        metadata = {"source": {"url": url, "folder": "f", "user": "u"}}
+        out = io.StringIO()
+        with (
+            mock.patch("sys.argv", ["tim_sync.py", *args]),
+            mock.patch.object(tim_sync, "read_metadata", return_value=metadata),
+            mock.patch.object(tim_sync, "update_script", return_value=False),
+            mock.patch.object(tim_sync, "get_credentials", return_value=("k", "p")),
+            mock.patch.object(
+                tim_sync, "do_push", return_value=(set(), set(), set())
+            ) as push,
+            mock.patch.object(tim_sync, "do_pull") as pull,
+            mock.patch("builtins.input", return_value=answer) as ask,
+            contextlib.redirect_stdout(out),
+        ):
+            error = None
+            try:
+                tim_sync.main()
+            except SystemExit as e:
+                error = str(e)
+        return push, pull, ask, error, out.getvalue()
+
+    @staticmethod
+    def pushed_urls(push):
+        return [c.args[1]["url"] for c in push.call_args_list]
+
+    def test_one_url_pushes_and_pulls(self):
+        push, pull, ask, error, _ = self.run_main([])
+        self.assertIsNone(error)
+        self.assertEqual(["https://a.example"], self.pushed_urls(push))
+        pull.assert_called_once()
+        ask.assert_not_called()
+
+    def test_several_urls_force_push_to_all_without_pull(self):
+        """Only the pulled-from TIM shares a base, so the others get a force push."""
+        push, pull, ask, error, out = self.run_main(
+            [], url="https://a.example,https://b.example"
+        )
+        self.assertIsNone(error)
+        self.assertEqual(
+            ["https://a.example", "https://b.example"], self.pushed_urls(push)
+        )
+        self.assertTrue(all(c.args[4] for c in push.call_args_list))
+        ask.assert_called_once()
+        pull.assert_not_called()
+        self.assertIn("the push is forced", out)
+        self.assertIn("== https://b.example ==", out)
+
+    def test_several_urls_force_push_can_be_cancelled(self):
+        push, _, _, error, _ = self.run_main(
+            ["--push"], url="https://a.example,https://b.example", answer="n"
+        )
+        self.assertEqual("Cancelled.", error)
+        push.assert_not_called()
+
+    def test_url_selects_one_for_a_normal_sync(self):
+        for wanted in ("https://b.example/", "b.example"):
+            push, pull, ask, error, _ = self.run_main(
+                ["--url", wanted], url="https://a.example,https://b.example"
+            )
+            self.assertIsNone(error)
+            self.assertEqual(["https://b.example"], self.pushed_urls(push))
+            # A normal sync: do_push is called without force.
+            self.assertEqual(4, len(push.call_args.args))
+            pull.assert_called_once()
+            self.assertEqual("https://b.example", pull.call_args.args[1]["url"])
+            ask.assert_not_called()
+
+    def test_url_must_match_one(self):
+        urls = "https://tentti1.example,https://tentti2.example"
+        _, _, _, error, _ = self.run_main(["--url", "other"], url=urls)
+        assert error is not None
+        self.assertIn("matches none", error)
+        _, _, _, error, _ = self.run_main(["--url", "tentti"], url=urls)
+        assert error is not None
+        self.assertIn("matches several", error)
+
+    def test_pull_with_several_urls_is_an_error(self):
+        push, pull, _, error, _ = self.run_main(
+            ["--pull"], url="https://a.example,https://b.example"
+        )
+        assert error is not None
+        self.assertIn("only with one TIM URL", error)
+        self.assertIn("--url", error)
+        push.assert_not_called()
+        pull.assert_not_called()
+
+    def test_pull_force_asks_and_does_not_push(self):
+        push, pull, ask, error, _ = self.run_main(["--pull", "--force"])
+        self.assertIsNone(error)
+        ask.assert_called_once()
+        push.assert_not_called()
+        self.assertTrue(pull.call_args.kwargs["force"])
+
+    def test_pull_force_with_several_urls_is_an_error(self):
+        _, pull, _, error, _ = self.run_main(
+            ["--pull", "--force"], url="https://a.example,https://b.example"
+        )
+        assert error is not None
+        self.assertIn("only with one TIM URL", error)
+        pull.assert_not_called()
+
+    def test_force_asks_and_never_pulls(self):
+        push, pull, ask, error, _ = self.run_main(["--force"])
+        self.assertIsNone(error)
+        ask.assert_called_once()
+        self.assertTrue(push.call_args.args[4])
+        pull.assert_not_called()
+
+    def test_force_cancelled(self):
+        push, _, _, error, _ = self.run_main(["--force"], answer="n")
+        self.assertEqual("Cancelled.", error)
+        push.assert_not_called()
+
+    def test_force_yes_does_not_ask(self):
+        push, _, ask, error, _ = self.run_main(["--force", "--yes"])
+        self.assertIsNone(error)
+        ask.assert_not_called()
+        push.assert_called_once()
+
+    def test_failed_target_does_not_stop_others(self):
+        def push_side_effect(_root, config, *_args):
+            if config["url"] == "https://a.example":
+                raise OSError("connection refused")
+            return set(), set()
+
+        metadata = {
+            "source": {
+                "url": "https://a.example,https://b.example",
+                "folder": "f",
+                "user": "u",
+            }
+        }
+        with (
+            mock.patch("sys.argv", ["tim_sync.py", "--yes"]),
+            mock.patch.object(tim_sync, "read_metadata", return_value=metadata),
+            mock.patch.object(tim_sync, "update_script", return_value=False),
+            mock.patch.object(tim_sync, "get_credentials", return_value=("k", "p")),
+            mock.patch.object(
+                tim_sync, "do_push", side_effect=push_side_effect
+            ) as push,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            with self.assertRaises(SystemExit) as cm:
+                tim_sync.main()
+        self.assertEqual(2, push.call_count)
+        self.assertIn("https://a.example", str(cm.exception))
+        self.assertNotIn("https://b.example", str(cm.exception))

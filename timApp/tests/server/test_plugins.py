@@ -1378,7 +1378,8 @@ a
         r = self.get(d.url, as_tree=True).cssselect(".parContent")
         self.assertTrue(r[0].cssselect("tim-video"))
         self.assertEqual(
-            "Plugin showVideo error:YAML is malformed: a", r[1].text_content().strip()
+            "Plugin showVideo error:YAML is malformed: Markup must not be a mere string.",
+            r[1].text_content().strip(),
         )
 
     def test_nonexistent_plugin(self):

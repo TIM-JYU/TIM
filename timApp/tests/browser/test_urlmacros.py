@@ -1,6 +1,3 @@
-import time
-from typing import Optional
-
 from timApp.document.docinfo import DocInfo
 from timApp.tests.browser.browsertest import BrowserTest
 
@@ -9,7 +6,7 @@ class UrlMacroTest(BrowserTest):
     def test_urlmacros(self):
         self.login_browser_quick_test1()
         self.login_test1()
-        d = self.create_doc(
+        d = self.try_create_doc(
             initial_par="""
 #- {#p nocache=true}
 Macro is: %%m%%.
@@ -56,7 +53,7 @@ print("Hello World")
 
     def test_numeric_urlmacro_default(self):
         self.login_test1()
-        d = self.create_doc(
+        d = self.try_create_doc(
             initial_par="""
 %%m1%% %%m2%%
         """,

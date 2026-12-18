@@ -139,16 +139,20 @@ export class HeaderComponent implements OnInit {
     }
 
     sanitizeSearch(): string {
+        if (getViewName() === "manage") {
+            return "";
+        }
+
         if (getViewName() != "review") {
             return location.search;
-        } else {
-            const urlParams = getUrlParams();
-            urlParams.delete("b");
-            urlParams.delete("size");
-            urlParams.delete("area");
-            const str = urlParams.toString();
-            return `${str.length > 0 ? "?" : ""}${str}`;
         }
+
+        const urlParams = getUrlParams();
+        urlParams.delete("b");
+        urlParams.delete("size");
+        urlParams.delete("area");
+        const str = urlParams.toString();
+        return `${str.length > 0 ? "?" : ""}${str}`;
     }
 
     getMainCourseDocPath() {

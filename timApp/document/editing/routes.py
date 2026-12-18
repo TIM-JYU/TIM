@@ -4,7 +4,12 @@ import os
 import re
 import tempfile
 import zipfile
+import dataclasses
+import json
 from dataclasses import field
+from typing import Any, Callable, TypeVar
+
+from flask_babel import gettext as _
 from flask import Blueprint, render_template
 from flask import current_app
 from flask import request
@@ -58,6 +63,23 @@ from timApp.document.translation.synchronize_translations import (
 from timApp.document.translation.translation import Translation
 from timApp.document.validationresult import DoValidation, list_to_html
 from timApp.document.version import Version
+from timApp.document.version_blocks import get_version_blocks
+from timApp.document.block_merge import same_contents
+from timApp.document.conflict_notes import (
+    CONFLICT_CLASS,
+    NEW_CONFLICT_CLASS,
+    has_conflict_class,
+    has_conflict_notes,
+)
+from timApp.document.in_block_conflicts import (
+    broken_notes_error,
+    drop_resolved_conflict_classes,
+)
+from timApp.document.block_merge_warnings import CONFLICT_ATTR, MergeSides
+from timApp.document.document import Document, MISSING_AREA_END_PAR_ID
+from timApp.document.documentparseroptions import DocumentParserOptions
+from timApp.document.documentwriter import DocumentWriter
+from timApp.document.documentparser import DocumentParser
 from timApp.document.viewcontext import ViewRoute, ViewContext, default_view_ctx
 from timApp.document.yamlblock import YamlBlock
 from timApp.item.block import BlockType
@@ -92,11 +114,445 @@ from timApp.util.utils import (
     strip_not_allowed,
     get_g_errors,
     clear_g_errors,
+    add_g_error,
 )
 from timApp.util.utils import temp_folder_path
 from tim_common.marshmallow_dataclass import dataclass
 
 edit_page = Blueprint("edit_page", __name__, url_prefix="")  # TODO: Better URL prefix.
+
+
+def parse_editor_version(value: Any) -> Version | None:
+    """Parse the document version that an editor loaded.
+
+    :param value: A changelog entry with "ver", or a [major, minor] list.
+    :return: The version, or None if it is missing or invalid.
+    """
+    if isinstance(value, dict):
+        value = value.get("ver")
+    if (
+        isinstance(value, (list, tuple))
+        and len(value) == 2
+        and all(isinstance(v, int) and not isinstance(v, bool) for v in value)
+    ):
+        return value[0], value[1]
+    return None
+
+
+def editor_sides() -> MergeSides:
+    """Return the side names of merges of editor saves, in the user's language."""
+    return MergeSides(
+        here_text=_("the saved document"),
+        there_text=_("your editor"),
+        there_first=True,
+    )
+
+
+def merge_editor_text(
+    doc: Document, content: str, base_version: Version
+) -> tuple[str, str, str, bool] | None:
+    """Merge an editor's full text with changes saved after it was loaded.
+
+    The 3-way merge is the same as in ZIP import: Base is the loaded version,
+    TIM is the saved document and Incoming is the editor text. Conflicts get
+    red TODO markers instead of losing either change.
+
+    :param doc: Document to save.
+    :param content: Full text from the editor.
+    :param base_version: Version that the editor loaded.
+    :return: Merged text, the saved text it was merged with, the loaded
+        version's text and whether conflicts were marked; or None if the
+        loaded version is not found.
+        With conflicts the caller does not save, but returns the merged text
+        to the editor for the user to resolve.
+    """
+    from timApp.item.zip_import import MAX_MERGE_ATTEMPTS, _merge_incoming_paragraphs
+
+    base_blocks = get_version_blocks(doc.doc_id, base_version)
+    if not base_blocks:
+        return None
+    parser = DocumentParser(content)
+    blocks = parser.get_blocks()
+    parser.add_missing_attributes()
+    sides = editor_sides()
+    for attempt in range(MAX_MERGE_ATTEMPTS):
+        if attempt:
+            doc.clear_mem_cache()
+        read_version = doc.get_version()
+        saved = doc.export_markdown()
+        merged, has_issues, _summary = _merge_incoming_paragraphs(
+            blocks, doc.get_paragraphs(), False, base_blocks, sides
+        )
+        if Document(doc.doc_id).get_version() == read_version:
+            merged = mark_new_conflicts(merged, doc)
+            return merged, saved, blocks_text(base_blocks), has_issues
+    raise RouteException(_("The document changed during the save; try again."))
+
+
+def one_block_editor_text(text: str, par_id: str) -> str:
+    """Write a merged text in the form that the editor of one block uses.
+
+    The editor of one block gets its block without its ID and without an
+    atom fence, as getBlock exports one paragraph, and its save does not
+    split the first block at headings. The save gives the first block the
+    ID of the edited block anyway. Other blocks keep their IDs, so that
+    they are not split into the first block.
+
+    :param text: Merged text in the form of a whole document.
+    :param par_id: ID of the edited block.
+    :return: The text for the editor, or text if its first block is not par_id.
+    """
+    blocks = DocumentParser(text).get_blocks()
+    if not blocks or blocks[0].get("id") != par_id:
+        return text
+    first = DocumentWriter([blocks[0]], export_ids=False).get_text(
+        DocumentParserOptions.single_paragraph()
+    )
+    rest = DocumentWriter(blocks[1:]).get_text()
+    return (first.strip("\n") + "\n" + rest).strip("\n")
+
+
+def blocks_text(blocks: list[dict[str, Any]]) -> str:
+    """Write blocks as an editor text, without their hashes.
+
+    :param blocks: Block dictionaries, as for merging.
+    :return: The text as the manage page shows a document.
+    """
+    return DocumentWriter(
+        [{k: v for k, v in b.items() if k not in ("t", "expected_t")} for b in blocks]
+    ).get_text()
+
+
+def same_editor_text(first: str, second: str) -> bool:
+    """Return whether two editor texts have the same blocks, ignoring IDs.
+
+    :param first: Editor text.
+    :param second: Editor text.
+    :return: True if the blocks have the same Markdown and attributes.
+    """
+    return same_contents(
+        DocumentParser(first).get_blocks(), DocumentParser(second).get_blocks()
+    )
+
+
+def _is_note_block(block: dict[str, Any]) -> bool:
+    """Return whether a block has conflict notes or is a note about a block."""
+    from timApp.item.zip_import import MISSING_PAR_ATTR
+
+    attrs = block.get("attrs") or {}
+    return (
+        has_conflict_notes(str(block.get("md") or ""))
+        or bool(attrs.get(CONFLICT_ATTR))
+        or bool(attrs.get(MISSING_PAR_ATTR))
+    )
+
+
+def mark_new_conflicts(text: str, doc: Document) -> str:
+    """Give the notes that a merge returns to an editor the new conflict class.
+
+    A note that the document already has as such stays as it is: it was
+    saved earlier, for example by a ZIP import, and may be saved again.
+
+    :param text: Merged text in the form of a whole document.
+    :param doc: Document that the text was merged with.
+    :return: The text with the new conflict class on its new notes.
+    """
+    saved = {p.get_id(): _block_dict(p) for p in doc.get_paragraphs()}
+    blocks = DocumentParser(text).get_blocks()
+    changed = False
+    for block in blocks:
+        if not _is_note_block(block):
+            continue
+        old = saved.get(str(block.get("id")))
+        if old is not None and same_contents([block], [old]):
+            continue
+        # The other conflict classes, such as the source of the conflict,
+        # stay.
+        attrs = dict(block.get("attrs") or {})
+        attrs["classes"] = [
+            *(
+                c
+                for c in attrs.get("classes") or []
+                if c not in (CONFLICT_CLASS, NEW_CONFLICT_CLASS)
+            ),
+            NEW_CONFLICT_CLASS,
+        ]
+        block["attrs"] = attrs
+        changed = True
+    return DocumentWriter(blocks).get_text() if changed else text
+
+
+def abort_if_new_merge_notes(editor_pars: list[DocParagraph]) -> None:
+    """Refuse a save that has new conflicts or broken conflict lines.
+
+    A merge of the editor text returns its conflicts to the editor with the
+    new conflict class, for a person to resolve, so they are not saved.
+    Conflicts saved earlier, such as by a ZIP import, may stay until someone
+    resolves them, and a person may change a new conflict to such a one.
+
+    :param editor_pars: Blocks of the editor text.
+    """
+    # Without the conflict class, conflict lines are text like any other.
+    broken = broken_notes_error(
+        [p.md for p in editor_pars if has_conflict_class(p.classes)]
+    )
+    if broken:
+        raise RouteException(broken)
+    # A block whose notes were deleted is resolved, and the save drops its
+    # class.
+    new_targets = [
+        p.get_attr(CONFLICT_ATTR) or p.get_id()
+        for p in editor_pars
+        if p.has_class(NEW_CONFLICT_CLASS) and _is_note_block(_block_dict(p))
+    ]
+    if new_targets:
+        raise RouteException(
+            _(
+                "The text has unresolved notes about the blocks %(blocks)s. "
+                "Combine the changes and delete the notes before saving."
+            )
+            % {"blocks": ", ".join(dict.fromkeys(new_targets))}
+        )
+
+
+def _block_dict(par: DocParagraph) -> dict[str, Any]:
+    """Return a block dictionary of a paragraph for merging."""
+    return {
+        "id": par.get_id(),
+        "md": par.get_markdown(),
+        "attrs": dict(par.get_attrs()),
+        "t": par.get_hash(),
+    }
+
+
+def _section_blocks(
+    blocks: list[dict[str, Any]], first_id: str, last_id: str
+) -> list[dict[str, Any]] | None:
+    """Return the blocks from first_id to last_id, or None if either is missing."""
+    ids = [b["id"] for b in blocks]
+    if first_id not in ids:
+        return None
+    start = ids.index(first_id)
+    if last_id == MISSING_AREA_END_PAR_ID:
+        return blocks[start:]
+    if last_id not in ids[start:]:
+        return None
+    return blocks[start : ids.index(last_id, start) + 1]
+
+
+def _block_title(block: dict[str, Any]) -> str:
+    """Return a short plain-text description of a block for dialogs."""
+    for line in str(block.get("md") or "").splitlines():
+        line = line.strip().lstrip("#").strip()
+        if line:
+            return line if len(line) <= 60 else line[:57] + "..."
+    return str(block.get("id"))
+
+
+T = TypeVar("T")
+
+
+def moved_out_ids(
+    doc: Document,
+    editor_pars: list[DocParagraph],
+    first_id: str,
+    last_id: str,
+    opened_version: Version | None,
+) -> list[str]:
+    """Return the blocks of an area editor that others moved out of the area.
+
+    Such a block was in the area when the editor was opened and is in the
+    editor text, but it is now elsewhere in the document. Its changes are
+    saved where it is, not in the area, which would make a copy of it. A
+    block with the ID of a block that was never in the area is not one of
+    them, so that text pasted with IDs does not change blocks elsewhere.
+
+    :param doc: Document to save.
+    :param editor_pars: Blocks of the editor text.
+    :param first_id: ID of the first block of the area.
+    :param last_id: ID of the last block of the area.
+    :param opened_version: Version when the editor was opened.
+    :return: IDs of the blocks in the order of the editor text.
+    """
+    if opened_version is None:
+        return []
+    opened = _section_blocks(
+        get_version_blocks(doc.doc_id, opened_version), first_id, last_id
+    )
+    try:
+        current = {p.get_id() for p in doc.get_section(first_id, last_id)}
+    except TimDbException:
+        return []
+    if not opened:
+        return []
+    opened_ids = {b["id"] for b in opened}
+    elsewhere = set(doc.get_par_ids()) - current
+    return [
+        p.get_id()
+        for p in editor_pars
+        if p.get_id() in opened_ids and p.get_id() in elsewhere
+    ]
+
+
+def _in_editor_order(
+    items: list[T],
+    extra: dict[str, T],
+    editor_ids: list[str],
+    id_of: Callable[[T], str],
+) -> list[T]:
+    """Insert items to a list of blocks where the editor text has them.
+
+    Each extra item goes after the nearest block before it in the editor
+    text that the list has, or first if there is none.
+
+    :param items: Blocks of an area.
+    :param extra: Blocks to insert, by ID.
+    :param editor_ids: IDs of the blocks of the editor text.
+    :param id_of: Function that gives the ID of an item.
+    :return: The blocks with the extra ones inserted.
+    """
+    result = list(items)
+    for i, block_id in enumerate(editor_ids):
+        if block_id not in extra:
+            continue
+        ids = [id_of(b) for b in result]
+        at = 0
+        for previous in reversed(editor_ids[:i]):
+            if previous in ids:
+                at = ids.index(previous) + 1
+                break
+        result.insert(at, extra[block_id])
+    return result
+
+
+@dataclasses.dataclass
+class SectionMerge:
+    """Result of merging a block editor save with changes saved meanwhile."""
+
+    # Blocks to save, as editor text, or None when there is nothing to merge.
+    text: str | None = None
+    has_conflicts: bool = False
+    # Blocks that the save would delete although the editor never showed them.
+    unseen_deleted: list[str] = dataclasses.field(default_factory=list)
+    # Blocks that others moved out of the area; they stay where they were
+    # moved, although the merged area no longer has them.
+    moved_out: list[str] = dataclasses.field(default_factory=list)
+    # The area as the editor loaded it and as others saved it, for showing
+    # whose each line of the text is; None when nothing was merged.
+    base_text: str | None = None
+    theirs_text: str | None = None
+
+
+@dataclasses.dataclass
+class MergedBlocks:
+    """Blocks of a block editor save merged with changes saved meanwhile."""
+
+    pars: list[DocParagraph]
+    # The area as the editor loaded it and as others saved it.
+    review: dict[str, str]
+
+
+def merge_editor_section(
+    doc: Document,
+    editor_pars: list[DocParagraph],
+    current_pars: list[DocParagraph],
+    first_id: str,
+    last_id: str,
+    base_version: Version | None,
+    opened_version: Version | None,
+    hidden_id: str | None = None,
+    moved: list[str] | None = None,
+) -> SectionMerge:
+    """Merge a block editor save with changes saved after the editor opened.
+
+    Only the edited block or area is compared: if it is the same as in the
+    version the editor loaded, the save is done as before, whatever changed
+    elsewhere. Otherwise the 3-way merge of ZIP import is done for the area.
+
+    Blocks that someone else added or moved into the area after the editor
+    opened are not deleted without confirmation, because the user may not
+    know them.
+
+    :param doc: Document to save.
+    :param editor_pars: Blocks of the editor text.
+    :param current_pars: Blocks of the area in the document now.
+    :param first_id: ID of the first block of the area.
+    :param last_id: ID of the last block of the area.
+    :param base_version: Version that the editor text is based on.
+    :param opened_version: Version when the editor was opened.
+    :param hidden_id: ID of the block of a one-block editor, which the
+        editor does not show, or None.
+    :param moved: Blocks of the editor text that others moved out of the
+        area (see moved_out_ids). They are merged as if they were where the
+        editor text has them, and the save puts them where they are.
+    :return: The merge result.
+    """
+    from timApp.item.zip_import import _merge_incoming_paragraphs
+
+    result = SectionMerge()
+    moved_set = set(moved or [])
+    editor_ids = [p.get_id() for p in editor_pars]
+    if moved_set:
+        current_pars = _in_editor_order(
+            current_pars,
+            {i: doc.get_paragraph(i) for i in moved_set},
+            editor_ids,
+            lambda p: p.get_id(),
+        )
+    current = [_block_dict(p) for p in current_pars]
+    final_ids = editor_ids
+    outside: set[str] = set()
+    if base_version is not None and base_version != doc.get_version():
+        base_all = get_version_blocks(doc.doc_id, base_version)
+        base = _section_blocks(base_all, first_id, last_id)
+        if base is not None:
+            # A block moved out of the area is still elsewhere in the
+            # document, so it is not restored here.
+            outside = set(doc.get_par_ids()) - {b["id"] for b in current}
+            result.moved_out = [
+                _block_title(b)
+                for b in base
+                if b["id"] in outside or b["id"] in moved_set
+            ]
+            base_ids = {b["id"] for b in base}
+            base = _in_editor_order(
+                base,
+                {
+                    b["id"]: b
+                    for b in base_all
+                    if b["id"] in moved_set and b["id"] not in base_ids
+                },
+                editor_ids,
+                lambda b: str(b["id"]),
+            )
+        same = base is not None and [(b["id"], b["t"]) for b in base] == [
+            (b["id"], b["t"]) for b in current
+        ]
+        if base is not None and not same:
+            sides = dataclasses.replace(editor_sides(), hidden_id=hidden_id)
+            text, has_issues, _summary = _merge_incoming_paragraphs(
+                [_block_dict(p) for p in editor_pars], current_pars, False, base, sides
+            )
+            parsed = DocumentParser(text).get_blocks()
+            if any(b.get("id") in outside for b in parsed):
+                has_issues = True
+            result.text = mark_new_conflicts(text, doc)
+            result.has_conflicts = has_issues
+            result.base_text = blocks_text(base)
+            result.theirs_text = blocks_text(current)
+            final_ids = [str(b.get("id")) for b in parsed]
+    if opened_version is not None and opened_version != base_version:
+        opened = _section_blocks(
+            get_version_blocks(doc.doc_id, opened_version), first_id, last_id
+        )
+        seen = {b["id"] for b in opened or []}
+        kept = set(final_ids)
+        result.unseen_deleted = [
+            _block_title(b)
+            for b in current
+            if b["id"] not in kept and b["id"] not in seen
+        ]
+    return result
 
 
 @edit_page.post("/update/<int:doc_id>")
@@ -110,6 +566,7 @@ def update_document(doc_id):
     # timdb = get_timdb()
     docinfo = get_doc_or_abort(doc_id)
     verify_edit_access(docinfo)
+    base_version: Version | None = None
     if "file" in request.files:
         file = request.files["file"]
         content = validate_uploaded_document_content(file)
@@ -129,6 +586,7 @@ def update_document(doc_id):
         content = request_json["fulltext"]
         original = request_json["original"]
         strict_validation = not request_json.get("ignore_warnings", False)
+        base_version = parse_editor_version(request_json.get("version"))
 
     if original is None:
         raise RouteException("Missing parameter: original")
@@ -137,17 +595,43 @@ def update_document(doc_id):
     doc = docinfo.document_as_current_user
     doc.preload_option = PreloadOption.all
     ver_before = doc.get_version()
+    merged = False
+    has_conflicts = False
     try:
+        if base_version is not None and base_version != ver_before:
+            # Someone else saved the document after the editor loaded it.
+            merge = merge_editor_text(doc, content, base_version)
+            if merge is not None:
+                merged_text, original, base_text, has_conflicts = merge
+                merged = True
+                if has_conflicts or not same_editor_text(merged_text, content):
+                    # A person is present, so they resolve the conflicts or
+                    # review the merge in the editor before anything is saved.
+                    return json_response(
+                        {
+                            "versions": doc.get_changelog(),
+                            "fulltext": original,
+                            "editor_text": merged_text,
+                            # For showing whose each line of the text is.
+                            "base_text": base_text,
+                            "duplicates": [],
+                            "merged": True,
+                            "conflicts": has_conflicts,
+                            "saved": False,
+                        }
+                    )
         # To verify view rights for possible referenced paragraphs, we call this first:
         editor_pars = get_pars_from_editor_text(
             doc, content, break_on_elements=True, skip_access_check=True
         )
+        abort_if_new_merge_notes(editor_pars)
 
         # TODO: Access check should be more fine-grained. Should only check pars that were actually edited.
         for p in doc.get_paragraphs():
             verify_par_edit_access(p)
 
         _, _, edit_result = doc.update(content, original, strict_validation)
+        drop_resolved_conflict_classes(doc)
         check_and_rename_pluginnamehere(editor_pars, doc)
         """
         old_pars = doc.get_paragraphs()
@@ -170,7 +654,9 @@ def update_document(doc_id):
     except (TimDbException, ValidationException) as e:
         raise RouteException(str(e))
     pars = doc.get_paragraphs()
-    return manage_response(docinfo, pars, ver_before)
+    return manage_response(
+        docinfo, pars, ver_before, merged=merged, has_conflicts=has_conflicts
+    )
 
 
 def import_template(docinfo: DocInfo, template: DocInfo):
@@ -239,7 +725,13 @@ def import_template(docinfo: DocInfo, template: DocInfo):
     return manage_response(docinfo, pars, ver_before)
 
 
-def manage_response(docentry: DocInfo, pars: list[DocParagraph], ver_before: Version):
+def manage_response(
+    docentry: DocInfo,
+    pars: list[DocParagraph],
+    ver_before: Version,
+    merged: bool = False,
+    has_conflicts: bool = False,
+):
     doc = docentry.document_as_current_user
     chg = doc.get_changelog()
     notify_doc_watchers(
@@ -248,7 +740,16 @@ def manage_response(docentry: DocInfo, pars: list[DocParagraph], ver_before: Ver
     duplicates = check_duplicates(pars, doc)
     db.session.commit()
     return json_response(
-        {"versions": chg, "fulltext": doc.export_markdown(), "duplicates": duplicates}
+        {
+            "versions": chg,
+            "fulltext": doc.export_markdown(),
+            "duplicates": duplicates,
+            # Whether the text was merged with changes saved meanwhile, and
+            # whether the merge marked conflicts.
+            "merged": merged,
+            "conflicts": has_conflicts,
+            "saved": True,
+        }
     )
 
 
@@ -478,6 +979,39 @@ def modify_paragraph_common(doc_id: int, md: str, par_id: str, par_next_id: str 
         )
     except ValidationException as e:
         raise RouteException(str(e))
+    if not editing_area and editor_pars:
+        # The first block is the edited one, so that the merge compares it
+        # with the same block and not as a new one, and its saved notes are
+        # known.
+        editor_pars[0].set_id(par_id)
+    abort_if_new_merge_notes(editor_pars)
+    # A block whose conflict notes were deleted is resolved.
+    drop_resolved_conflict_classes(None, editor_pars)
+    (version_raw, opened_raw, confirm_delete) = verify_json_params(
+        "version", "opened_version", "confirm_delete", require=False
+    )
+    moved: list[str] = []
+    moved_titles: list[str] = []
+    if editing_area:
+        assert area_start is not None and area_end is not None
+        moved = moved_out_ids(
+            doc, editor_pars, area_start, area_end, parse_editor_version(opened_raw)
+        )
+    merge_response = merge_block_editor_save(
+        doc,
+        editor_pars,
+        par_id,
+        area_start if editing_area else None,
+        area_end if editing_area else None,
+        parse_editor_version(version_raw),
+        parse_editor_version(opened_raw),
+        bool(confirm_delete),
+        moved,
+    )
+    if isinstance(merge_response, MergedBlocks):
+        editor_pars = merge_response.pars
+    elif merge_response is not None:
+        return merge_response
 
     # editor_pars = check_and_rename_pluginnamehere(editor_pars, doc)
 
@@ -501,10 +1035,22 @@ def modify_paragraph_common(doc_id: int, md: str, par_id: str, par_next_id: str 
                 verify_par_edit_access(p)
             # Then check all editor pars are included in set of current pars
             # if not, then user should have normal edit right
+            # Blocks that others moved out of the area are saved where
+            # they are.
+            moved_pars = [p for p in editor_pars if p.get_id() in moved]
+            moved_titles = [_block_title(_block_dict(p)) for p in moved_pars]
+            editor_pars = [p for p in editor_pars if p.get_id() not in moved]
             verify_area_structure_edit_access(docinfo, curr_section, editor_pars)
+            for p in moved_pars:
+                verify_par_edit_access(doc.get_paragraph(p.get_id()))
             new_start, new_end, edit_result = doc.update_section(
                 editor_pars, area_start, area_end, do_validation=DoValidation.NONE
             )
+            for p in moved_pars:
+                if p.is_different_from(doc.get_paragraph(p.get_id())):
+                    edit_result.changed.append(
+                        doc.modify_paragraph_obj(par_id=p.get_id(), p=p)
+                    )
             pars = doc.get_section(new_start, new_end)
         except (ValidationException, TimDbException) as e:
             raise RouteException(str(e))
@@ -581,7 +1127,7 @@ def modify_paragraph_common(doc_id: int, md: str, par_id: str, par_next_id: str 
             par=pars[0] if pars else None,
             old_version=edit_request.old_doc_version,
         )
-    return par_response(
+    response = par_response(
         pars,
         docinfo,
         spellcheck=False,
@@ -589,6 +1135,129 @@ def modify_paragraph_common(doc_id: int, md: str, par_id: str, par_next_id: str 
         edit_request=edit_request,
         edit_result=edit_result,
     )
+    if isinstance(merge_response, MergedBlocks) or moved_titles:
+        response_json = response.get_json()
+        if isinstance(merge_response, MergedBlocks):
+            response_json["merged"] = True
+            response_json.update(merge_response.review)
+        if moved_titles:
+            # The view shows only the area, so the user is told where the
+            # blocks went.
+            response_json["moved_saved"] = moved_titles
+        response.set_data(json.dumps(response_json))
+    return response
+
+
+def merge_block_editor_save(
+    doc: Document,
+    editor_pars: list[DocParagraph],
+    par_id: str,
+    area_start: str | None,
+    area_end: str | None,
+    base_version: Version | None,
+    opened_version: Version | None,
+    confirm_delete: bool,
+    moved: list[str] | None = None,
+) -> MergedBlocks | Response | None:
+    """Merge a block editor save with changes saved after the editor opened.
+
+    :param doc: Document to save.
+    :param editor_pars: Blocks of the editor text.
+    :param par_id: Edited block, when no area is edited.
+    :param area_start: First block of the edited area, or None.
+    :param area_end: Last block of the edited area, or None.
+    :param base_version: Version that the editor text is based on.
+    :param opened_version: Version when the editor was opened.
+    :param confirm_delete: Whether the user confirmed deleting blocks that
+        others added to the area meanwhile.
+    :param moved: Blocks of the editor text that others moved out of the
+        area (see moved_out_ids).
+    :return: None to save the editor blocks as such, merged blocks to save
+        instead, or a response that returns the merge to the editor. The
+        merged blocks and the response have the area as the editor loaded
+        it and as others saved it, for showing whose each line is.
+    """
+    if base_version is None:
+        return None
+    if area_start is not None and area_end is not None:
+        try:
+            current = doc.get_section(area_start, area_end)
+        except TimDbException:
+            # The area was deleted; the save reports it as before.
+            return None
+        first_id, last_id = area_start, area_end
+    else:
+        if not doc.has_paragraph(par_id):
+            return None
+        current = [doc.get_paragraph(par_id)]
+        first_id = last_id = par_id
+    one_block = area_start is None or area_end is None
+    merge = merge_editor_section(
+        doc,
+        editor_pars,
+        current,
+        first_id,
+        last_id,
+        base_version,
+        opened_version,
+        par_id if one_block else None,
+        moved,
+    )
+    # The merged text in the form of a whole document, and the text for
+    # the editor.
+    merged_text = merge.text
+    editor_text = merge.text
+    review = {
+        "base_text": merge.base_text or "",
+        "theirs_text": merge.theirs_text or "",
+    }
+    if merge.text is not None and one_block:
+        editor_text = one_block_editor_text(merge.text, par_id)
+        review = {k: one_block_editor_text(v, par_id) for k, v in review.items()}
+    version = list(doc.get_version())
+    if merge.has_conflicts:
+        # A person is present, so conflicts are resolved in the editor.
+        return json_response(
+            {
+                "saved": False,
+                "conflicts": True,
+                "editor_text": editor_text,
+                "moved_out": merge.moved_out,
+                "version": version,
+                **review,
+            }
+        )
+    if merge.unseen_deleted and not confirm_delete:
+        return json_response(
+            {
+                "saved": False,
+                "confirm_delete": merge.unseen_deleted,
+                "editor_text": editor_text,
+                "moved_out": merge.moved_out,
+                "version": version,
+                **review,
+            }
+        )
+    if merged_text is None:
+        return None
+    pars = get_pars_from_editor_text(
+        doc, merged_text, break_on_elements=True, skip_access_check=True
+    )
+    if not same_contents(
+        [_block_dict(p) for p in pars], [_block_dict(p) for p in editor_pars]
+    ):
+        # The user reviews the merge in the editor before it is saved.
+        return json_response(
+            {
+                "saved": False,
+                "merged": True,
+                "editor_text": editor_text,
+                "moved_out": merge.moved_out,
+                "version": version,
+                **review,
+            }
+        )
+    return MergedBlocks(pars, review)
 
 
 def mark_as_translated(p: DocParagraph):
@@ -639,15 +1308,26 @@ def preview_paragraphs(doc_id):
         edit_result = DocumentEditResult(just_preview=True)
         if doc.vr:
             edit_result.warnings = doc.vr.get_as_html()
-        return par_response(
-            blocks,
-            docinfo,
-            proofread,
-            edit_request=edit_request,
-            edit_result=edit_result,
-            extra_doc_settings=extra_doc_settings,
-            show_errors=True,
-        )
+        try:
+            return par_response(
+                blocks,
+                docinfo,
+                proofread,
+                edit_request=edit_request,
+                edit_result=edit_result,
+                extra_doc_settings=extra_doc_settings,
+                show_errors=True,
+            )
+        except Exception as e:
+            err_blocks = [DocParagraph.create(doc=doc, md="", html=get_error_html(e))]
+            return par_response(
+                err_blocks,
+                docinfo,
+                edit_request=None,
+                edit_result=DocumentEditResult(just_preview=True),
+                extra_doc_settings=None,
+                show_errors=True,
+            )
     else:
         comment_html = md_to_html(text)
         if proofread:
@@ -708,17 +1388,36 @@ def par_response(
     user_ctx = user_context_with_logged_in(None)
     doc = docu.document
     new_doc_version = doc.get_version()
+    temp_inserted = False
+    temp_pars = []
+    preview = False
 
-    # try:
-    settings = doc.get_settings(show_errors=show_errors)
-    # except Exception as e:
-    #    pass  # TODO: How to get the error visible?
-    #    return json_response(
-    #        {"message": f"Failed to get document settings: {e}"}, status_code=400
-    #    )
+    # When previewing, update modified paragraphs in the document BEFORE reading settings,
+    # so edits to a settings block take effect immediately.
+    if edit_request and edit_request.preview and not update_cache:
+        preview = True
+        temp_pars = edit_request.get_pars()
+        if edit_request.par and len(temp_pars) == 1:
+            temp_pars[0].id = edit_request.par
+        doc.replace_temporary_pars(temp_pars, edit_request.context_par)
+        temp_inserted = True
+
+    broken_blocks: list[int] = []
+    rec_error: Exception | None = None
+
+    try:
+        settings = doc.get_settings(show_errors=show_errors)
+    except Exception as e:
+        if preview:
+            rec_error = e
+        else:
+            add_g_error(str(e))
+        settings = doc.get_settings(show_errors=False)
 
     if extra_doc_settings:
-        settings = DocSettings(doc, settings.get_dict().merge_with(extra_doc_settings))
+        settings = DocSettings(
+            doc, settings.get_yaml_block().merge_with(extra_doc_settings)
+        )
 
     if edit_result and not edit_result.just_preview:
         preview = False
@@ -738,6 +1437,56 @@ def par_response(
             hide_names_requested=is_hide_names(),
             partial=partial_doc_pars,
         )
+
+    # Check which blocks contain errors when editing multiple blocks so a compact summary
+    # can be shown at the top of the preview area.
+    if preview and edit_request and len(temp_pars) > 1:
+        for idx, p in enumerate(temp_pars, start=1):
+            if p.is_setting():
+                if p.get_attr("settings") == "rec":
+                    # noinspection PyBroadException
+                    try:
+                        ds = DocSettings.from_paragraph(p)
+                        ds.check_recursive_settings()
+                    except Exception:
+                        broken_blocks.append(idx)
+                else:
+                    # noinspection PyBroadException
+                    try:
+                        DocSettings.from_paragraph(p)
+                    except Exception:
+                        broken_blocks.append(idx)
+            elif p.is_plugin():
+                # noinspection PyBroadException
+                try:
+                    Plugin.from_paragraph(p, view_ctx, user=user_ctx)
+                except Exception:
+                    broken_blocks.append(idx)
+
+    if broken_blocks:
+        links = [
+            f'<a href="#preview-error-block-{b}" style="color: inherit; text-decoration: underline;">{b}</a>'
+            for b in broken_blocks
+        ]
+        if len(links) == 1:
+            summary_msg = f"Error in block {links[0]}"
+        else:
+            summary_msg = f"Errors in blocks: {', '.join(links)}"
+        err_par = DocParagraph.create(
+            doc=doc,
+            md="",
+            html=f'<div class="error previewErrorSummary" ng-non-bindable=""><strong>{summary_msg}</strong></div>',
+        )
+        pars = [err_par] + list(pars)
+
+    elif rec_error and preview and len(temp_pars) == 0:
+        err_par = DocParagraph.create(
+            doc=doc,
+            md="",
+            html=get_error_html(str(rec_error)),
+        )
+        pars = [err_par] + list(pars)
+
     if update_cache:
         changed_pars = DocParagraph.preload_htmls(
             doc.get_paragraphs(include_preamble=True),
@@ -757,7 +1506,8 @@ def par_response(
                 for p in pars:
                     assert p.doc is doc
                 doc.version = edit_request.old_doc_version
-            doc.insert_temporary_pars(edit_request.get_pars(), ctx)
+            if not temp_inserted:
+                doc.insert_temporary_pars(edit_request.get_pars(), ctx)
 
         DocParagraph.preload_htmls(
             pars, settings, view_ctx, context_par=ctx, persist=update_cache
@@ -822,6 +1572,39 @@ def par_response(
             p.output = r.new_html
 
     final_texts = post_process_result.texts
+    if preview and edit_request and len(temp_pars) > 1:
+        block_num_by_id = {
+            tp.id: idx for idx, tp in enumerate(temp_pars, start=1) if tp.id
+        }
+        block_num_by_md = {
+            tp.get_markdown(): idx for idx, tp in enumerate(temp_pars, start=1)
+        }
+        for final_p in final_texts:
+            b_num = block_num_by_id.get(final_p.id) or block_num_by_md.get(
+                final_p.md or ""
+            )
+            if not b_num:
+                continue
+            for attr in ("output", "html"):
+                val = getattr(final_p, attr, None)
+                if not isinstance(val, str):
+                    continue
+                err_pos = val.find('class="error"')
+                if err_pos == -1:
+                    err_pos = val.find("class='error'")
+                if err_pos != -1:
+                    gt_pos = val.find(">", err_pos)
+                    if gt_pos != -1:
+                        anchor = f'<span id="preview-error-block-{b_num}" style="scroll-margin-top: 44px;"></span>'
+                        setattr(
+                            final_p,
+                            attr,
+                            val[: gt_pos + 1]
+                            + f"{anchor}Block {b_num}: "
+                            + val[gt_pos + 1 :],
+                        )
+                        break
+
     errors = get_g_errors()
     warnings = ""
     if edit_result and edit_result.warnings:
@@ -870,6 +1653,11 @@ def par_response(
                 else None
             ),
             "new_par_ids": edit_result.new_par_ids if edit_result else None,
+            # The saved blocks in order, so that an editor that stays open
+            # edits them next.
+            "par_ids": (
+                [p.get_id() for p in pars] if edit_request and not preview else None
+            ),
             "warnings": warnings,
         }
     )

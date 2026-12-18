@@ -1,9 +1,11 @@
 import time
 
 from selenium.common.exceptions import StaleElementReferenceException
+from selenium.webdriver import ActionChains
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.remote.webelement import WebElement
-
+from selenium.webdriver.support import expected_conditions as ec
 from timApp.tests.browser.browsertest import BrowserTest
 
 
@@ -11,7 +13,7 @@ class AreasTest(BrowserTest):
     def test_areas(self):
         self.login_browser_quick_test1()
         self.login_test1()
-        ref = self.create_doc(
+        ref = self.try_create_doc(
             initial_par="""
 #- {id=hP7jT8DiV9al}
 par 13
@@ -31,7 +33,7 @@ par 18
 par 21
         """
         )
-        d = self.create_doc(
+        d = self.try_create_doc(
             initial_par="""
 #-
 par 1
@@ -77,12 +79,15 @@ par 22
 #- {{area_end=a4}}
 """
         )
+        self.post("/settings/save/parmenupos/0")
         self.goto_document(d)
-        self.use_left_menu()
+        # self.use_left_menu()
 
         # open collapsed areas
         self.find_element_by_text("par 10", staleness_attempts=10).click()
+        self.find_element_by_text("par 11", staleness_attempts=20)
         self.find_element_by_text("par 17", staleness_attempts=10).click()
+        self.find_element_by_text("par 18", staleness_attempts=20)
 
         pars = self.drv.find_elements(By.CSS_SELECTOR, ".par")
         norm_par_choices = [
@@ -197,6 +202,7 @@ par 22
 
         menu = self.open_menu(pars[1])
         self.find_element(".parEditButton", parent=menu).click()
+        self.wait_until_text_present("tim-popup-menu-dialog", "Start selection")
         self.close_menu(menu)
 
         # These are clickable only in edit mode.
@@ -237,7 +243,7 @@ par 22
 
     def test_area_delete_par(self):
         self.login_test1()
-        d = self.create_doc(
+        d = self.try_create_doc(
             initial_par="""
 #- {area="a"}
 
@@ -251,17 +257,24 @@ par 2
         """
         )
         self.login_browser_quick_test1()
+        self.post("/settings/save/parmenupos/1")
         self.goto_document(d)
         # self.use_left_menu()
         # FIXME: There should be a consistent indicator for refreshing the page
-        time.sleep(2)
+        self.find_element_by_text("par 1", staleness_attempts=20)
         pars = self.find_par_elems()
         menu = self.open_menu2(pars[2])
         self.find_element_by_text("Edit", element="button", parent=menu).click()
         self.wait_until_present_and_vis("pareditor")
         old_len = len(pars)
         self.wait_for_editor_load()
-        self.find_element_by_text("Delete", element="button").click()
+        # Delete is behind the editor options; saving an empty text deletes
+        # the block as it does.
+        ActionChains(self.drv).key_down(Keys.CONTROL).send_keys("a").key_up(
+            Keys.CONTROL
+        ).send_keys(Keys.DELETE).perform()
+        self.find_element("pareditor .editButtonArea button.save").click()
+        self.wait.until(ec.alert_is_present())
         self.drv.switch_to.alert.accept()
         self.wait_until_hidden("pareditor")
         pars = self.find_par_elems()
@@ -269,7 +282,7 @@ par 2
 
     def test_cut_two_areas(self):
         self.login_test1()
-        d = self.create_doc(
+        d = self.try_create_doc(
             initial_par="""
 par1
 
@@ -292,8 +305,9 @@ par4
         """
         )
         self.login_browser_quick_test1()
+        self.post("/settings/save/parmenupos/0")
         self.goto_document(d)
-        self.use_left_menu()
+        # self.use_left_menu()
 
         # Select across 2 areas.
         menu = self.select_pars(".par2", ".par3", toggle_edit=True)
@@ -309,7 +323,7 @@ par4
 
     def test_edit_multiple_in_area(self):
         self.login_test1()
-        d = self.create_doc(
+        d = self.try_create_doc(
             initial_par="""
 #- {.par1}
 par1
@@ -346,12 +360,15 @@ par8
         """
         )
         self.login_browser_quick_test1()
+        self.post("/settings/save/parmenupos/0")
         self.goto_document(d)
-        self.use_left_menu()
+        # self.use_left_menu()
         self.disable_ace()
 
         # Start and end inside a non-collapsible area.
         menu = self.select_pars(".par3", ".par4", toggle_edit=True)
+        if menu is None:
+            self.fail("Menu not found for selection")
         self.edit_selection_and_save(menu)
         pars = self.find_par_elems()
         self.check_par_texts(
@@ -373,9 +390,12 @@ par8
         )
 
         self.find_element("div.areatitle").click()
+        self.wait_until_text_present(".par5", "par5")
 
         # Start and end inside a collapsible area.
         menu = self.select_pars(".par6", ".par7")
+        if menu is None:
+            self.fail("Menu not found for selection")
         self.edit_selection_and_save(menu)
         pars = self.find_par_elems()
         self.check_par_texts(
@@ -398,7 +418,7 @@ par8
 
     def test_edit_selection_collapsible(self):
         self.login_test1()
-        d = self.create_doc(
+        d = self.try_create_doc(
             initial_par="""
 #- {.par1}
 par1
@@ -419,15 +439,19 @@ par4
         """
         )
         self.login_browser_quick_test1()
+        self.post("/settings/save/parmenupos/0")
         self.goto_document(d)
-        self.use_left_menu()
         self.disable_ace()
         self.find_element("div.areatitle").click()
+        self.wait_until_text_present(".par2", "par2")
 
         # Start outside a collapsible area, end inside.
         menu = self.select_pars(".par1", ".par3", toggle_edit=True)
+        if menu is None:
+            self.fail("Menu not found for selection")
         self.edit_selection_and_save(menu)
-        self.find_element("div.areatitle").click()
+        self.find_element_avoid_staleness("div.areatitle", click=True)
+        self.find_element_by_text("paredit2", staleness_attempts=20)
         pars = self.find_par_elems()
         self.check_par_texts(
             pars,
@@ -447,7 +471,7 @@ par4
         ).click()
         self.wait_for_editor_load()
         txtelem = self.find_element(".editorContainer textarea")
-        txt = txtelem.get_attribute("value")
+        txt = txtelem.get_attribute("value") or ""
         txtelem.clear()
         txtelem.send_keys(txt.replace("par", "paredit"))
         self.save_editor()
@@ -459,6 +483,9 @@ par4
                 menu = self.open_menu(self.find_element(start))
                 if toggle_edit:
                     self.find_element(".parEditButton").click()
+                    self.wait_until_text_present(
+                        "tim-popup-menu-dialog", "Start selection"
+                    )
                 self.find_element_by_text(
                     "Start selection", element="button", parent=menu
                 ).click()

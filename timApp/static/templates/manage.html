@@ -304,7 +304,43 @@
             <form id="fullDocumentEditor">
                 <div id="documentEditorDiv">
                     <div class="doc-error" ng-if="$ctrl.errors" ng-bind-html="$ctrl.errors"></div>
-                    <textarea on-save="$ctrl.saveDocument()" id="doctext" class="form-control" ng-model="$ctrl.fulltext" rows="50"></textarea>
+                    <!-- The merge panel of the block editor; see parEditor.html. -->
+                    <!-- Closing hides the panel, so that its picks are kept. -->
+                    <div ng-if="$ctrl.mergeReview"
+                         ng-show="!$ctrl.mergeReviewHidden"
+                         class="halfsize manage-merge-review"
+                         tim-draggable-fixed
+                         anchor="fixed"
+                         detachable="true"
+                         can-minimize="true"
+                         force-maximized="true"
+                         initial-size="$ctrl.mergeReviewSize"
+                         caption="{{$ctrl.mergeDiffCaption}}"
+                         save="manageMergeReview"
+                         id="mergereview">
+                        <div class="draggable-content">
+                            <div class="border background">
+                                <tim-merge-review [message]="$ctrl.mergeReview.message"
+                                                  [mine]="$ctrl.mergeReview.merge.mine"
+                                                  [theirs]="$ctrl.mergeReview.merge.theirs"
+                                                  [base]="$ctrl.mergeReview.merge.base"
+                                                  [text]="$ctrl.mergeReview.text"
+                                                  (show)="$ctrl.showConflictInText($event)"
+                                                  (save)="$ctrl.saveDocument()"
+                                                  (chosen)="$ctrl.applyConflictChoices($event)">
+                                </tim-merge-review>
+                                <p class="merge-review-close">
+                                    <button type="button" class="btn btn-default btn-xs"
+                                            ng-click="$ctrl.closeMergeReview()">{{ $ctrl.closeLabel }}</button>
+                                </p>
+                            </div>
+                        </div>
+                    </div>
+                    <p ng-if="$ctrl.mergeReview && $ctrl.mergeReviewHidden">
+                        <button type="button" class="btn btn-default btn-xs"
+                                ng-click="$ctrl.showHiddenMergeReview()">{{ $ctrl.showMergeReviewLabel }}</button>
+                    </p>
+                    <textarea on-save="$ctrl.saveDocument()" id="doctext" class="form-control" ng-model="$ctrl.fulltext" ng-change="$ctrl.fullTextChanged()" rows="50"></textarea>
                     <button id="documentEditorSaveButton" class="timButton"
                             ng-disabled="!$ctrl.hasTextChanged() || $ctrl.saving"
                             ng-click="$ctrl.saveDocument()">Save
@@ -452,6 +488,9 @@
     </div>
     <bootstrap-panel title="Copy contents" ng-if="$ctrl.item.rights.copy" show-heading-anchors="true" anchor-id="copy">
         <tim-copy-folder></tim-copy-folder>
+    </bootstrap-panel>
+    <bootstrap-panel title="Import ZIP" ng-if="$ctrl.item.rights.editable" show-heading-anchors="true" anchor-id="import-zip">
+        <tim-import-folder></tim-import-folder>
     </bootstrap-panel>
     <div ng-if="$ctrl.item.rights.manage" class="panel panel-default">
         <div class="panel-heading" id="misc">Other actions

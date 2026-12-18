@@ -94,7 +94,7 @@ class PreviewTest(TimRouteTest):
         t = self.create_translation(d)
         p = t.document.get_paragraphs()[0]
         md = f'#- {{r="tr" rd="{p.get_attr("rd")}" rp="{p.get_attr("rp")}"}}\n'
-        self.get(f"/getBlock/{t.id}/{p.get_id()}", expect_content={"text": md})
+        self.get(f"/getBlock/{t.id}/{p.get_id()}", json_key="text", expect_content=md)
         e = self.post_preview(t, text=md, json_key="texts", as_tree=True)
         self.assert_content(e, ["The referenced document does not exist."])
 

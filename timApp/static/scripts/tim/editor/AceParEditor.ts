@@ -776,6 +776,17 @@ export class AceParEditor extends BaseParEditor implements IEditor {
         this.editor.getSession().setValue(text);
     }
 
+    /**
+     * Replaces the text so that Ctrl+Z restores it, unlike setEditorText,
+     * which resets the undo history.
+     */
+    replaceEditorText(text: string) {
+        const cursor = this.editor.getCursorPosition();
+        this.editor.session.getDocument().setValue(text);
+        this.editor.moveCursorToPosition(cursor);
+        this.editor.clearSelection();
+    }
+
     getPosition(): SelectionRange {
         const r = this.editor.selection.getRange();
         return [

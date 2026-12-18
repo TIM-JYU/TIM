@@ -1,0 +1,903 @@
+from datetime import timedelta
+from io import BytesIO
+import threading
+import zipfile
+from unittest.mock import patch
+
+from werkzeug.serving import make_server
+from timApp.auth.api_key import PersonalApiKey
+from timApp.document.conflict_notes import strip_conflict_notes
+from timApp.document.docentry import DocEntry
+from timApp.folder.folder import Folder
+from timApp.item.zip_import import MISSING_PAR_ATTR
+from timApp.item.zip_push_network import valid_import_result
+from timApp.tests.server.timroutetest import TimRouteTest
+from timApp.timdb.sqa import db
+from timApp.tim_app import app
+from timApp.util.utils import get_current_time
+
+
+class ZipPushTest(TimRouteTest):
+    def test_sync_script_is_sent_only_to_older_versions(self):
+        from timApp.item import tim_sync
+
+        current = tim_sync.SCRIPT_VERSION
+        older = self.post("/api/zip-transfer/script", data={"version": current - 1})
+        self.assertEqual(current, older["version"])
+        self.assertIn("SCRIPT_VERSION = ", older["script"])
+        same = self.post("/api/zip-transfer/script", data={"version": current})
+        self.assertEqual({"version": current, "script": None}, same)
+
+    def test_local_http_push_end_to_end(self):
+        self.login_test1()
+        source = self.get_personal_item_path("http-source")
+        dest = self.get_personal_item_path("http-destination")
+        self.try_create_doc(f"{source}/doc", initial_par="End to end")
+        self.create_folder(dest)
+        folder = Folder.find_by_path(source)
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "local",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )
+        key = created["key"]
+        server = make_server("127.0.0.1", 0, app, threaded=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with self.temp_config(
+                {
+                    "ZIP_PUSH_ALLOW_HTTP": True,
+                    "ZIP_PUSH_ALLOWED_NETWORKS": ["127.0.0.1"],
+                }
+            ):
+                response = self.json_post(
+                    f"/manage/zip-push/{folder.id}",
+                    {
+                        "url": f"http://127.0.0.1:{server.server_port}",
+                        "folder": dest,
+                        "username": "testuser1",
+                        "key": key,
+                        "pin": "test",
+                    },
+                )
+                source_doc = DocEntry.try_find_by_path(f"{source}/doc")
+                removed_id = source_doc.document.get_paragraphs()[0].id
+                source_doc.document.delete_paragraph(removed_id)
+                source_doc.block.modified = get_current_time() + timedelta(seconds=2)
+                db.session.commit()
+                saved = db.session.get(PersonalApiKey, created["id"])
+                db.session.refresh(saved)
+                saved.last_auth_attempt = get_current_time() - timedelta(seconds=6)
+                db.session.commit()
+                pushed_again = self.json_post(
+                    f"/manage/zip-push/{folder.id}",
+                    {
+                        "url": f"http://127.0.0.1:{server.server_port}",
+                        "folder": dest,
+                        "username": "testuser1",
+                        "key": key,
+                        "pin": "test",
+                    },
+                )
+                self.assertEqual(pushed_again["marked"], ["doc"])
+                self.try_create_doc(f"{dest}/remote", initial_par="Return trip")
+                saved = db.session.get(PersonalApiKey, created["id"])
+                db.session.refresh(saved)
+                saved.last_auth_attempt = get_current_time() - timedelta(seconds=6)
+                db.session.commit()
+                pulled = self.json_post(
+                    f"/manage/zip-push/{folder.id}/pull",
+                    {
+                        "url": f"http://127.0.0.1:{server.server_port}",
+                        "folder": dest,
+                        "username": "testuser1",
+                        "key": key,
+                        "pin": "test",
+                    },
+                )
+            self.assertEqual(response["created_documents"], ["doc"])
+            self.assertEqual(pulled["created_documents"], ["remote"])
+            self.assertEqual(pulled["marked"], ["doc"])
+            source_doc = DocEntry.try_find_by_path(f"{source}/doc")
+            self.assertTrue(
+                any(
+                    p.get_attr(MISSING_PAR_ATTR) == removed_id
+                    for p in source_doc.document.get_paragraphs()
+                )
+            )
+            self.assertIn(
+                "Return trip",
+                DocEntry.try_find_by_path(
+                    f"{source}/remote"
+                ).document.export_markdown(),
+            )
+            self.assertIn(
+                "End to end",
+                DocEntry.try_find_by_path(f"{dest}/doc").document.export_markdown(),
+            )
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
+    def test_receive_uses_key_owner_not_browser_session(self):
+        self.login_test1()
+        source = self.get_personal_item_path("push-source")
+        dest = self.get_personal_item_path("push-dest")
+        self.try_create_doc(f"{source}/doc", initial_par="Push test")
+        self.create_folder(dest)
+        source_folder = Folder.find_by_path(source)
+        archive = self.json_post(f"/zip/{source_folder.id}", {"exclude": ""})
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "push",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )
+        key = created["key"]
+        key_id = created["id"]
+
+        def unlock():
+            saved = db.session.get(PersonalApiKey, key_id)
+            db.session.refresh(saved)
+            saved.last_auth_attempt = get_current_time() - timedelta(seconds=6)
+            db.session.commit()
+
+        def push(username, candidate, pin, target, status=200):
+            return self.post(
+                "/api/zip-transfer/push",
+                data={
+                    "username": username,
+                    "key": candidate,
+                    "pin": pin,
+                    "folder": target,
+                    "file": (BytesIO(archive), "test.zip"),
+                },
+                expect_status=status,
+            )
+
+        self.login_test2()
+        other_dest = self.get_personal_item_path("other")
+        self.create_folder(other_dest)
+        push("testuser1", key, "wrong", dest, 403)
+        push("testuser1", key, "test", dest, 403)
+        self.assertIsNone(DocEntry.find_by_path(f"{dest}/doc"))
+        unlock()
+        result = push("testuser1", key, "test", dest)
+        self.assertEqual(result["created_documents"], ["doc"])
+        self.assertIn(
+            "Push test",
+            DocEntry.try_find_by_path(f"{dest}/doc").document.export_markdown(),
+        )
+        self.assertEqual(self.get("/settings/info")["user"]["name"], "testuser2")
+        unlock()
+        push("testuser1", key, "test", f"{dest}/does-not-exist", 404)
+        unlock()
+        push("testuser1", key, "test", "does-not-exist", 403)
+        unlock()
+        push("testuser1", key, "test", other_dest, 403)
+
+    def test_source_requires_manage_and_forwards_zip(self):
+        self.login_test1()
+        source = self.get_personal_item_path("push-origin")
+        self.try_create_doc(f"{source}/doc", initial_par="contents")
+        folder = Folder.find_by_path(source)
+        data = {
+            "url": "https://example.com",
+            "folder": "some/destination",
+            "username": "remote",
+            "key": "key",
+            "pin": "secret",
+        }
+        with patch(
+            "timApp.item.zip_push.send_zip_push",
+            return_value={"created_documents": ["doc"]},
+        ) as send:
+            response = self.json_post(f"/manage/zip-push/{folder.id}", data)
+            self.assertEqual(response["created_documents"], ["doc"])
+            self.assertTrue(send.call_args.args[5].startswith(b"PK"))
+            self.login_test2()
+            self.json_post(f"/manage/zip-push/{folder.id}", data, expect_status=403)
+            self.assertEqual(send.call_count, 1)
+
+    def test_api_without_browser_login_or_csrf_token(self):
+        self.login_test1()
+        source = self.get_personal_item_path("api-source")
+        dest = self.get_personal_item_path("api-destination")
+        self.try_create_doc(f"{source}/doc", initial_par="API test")
+        self.create_folder(dest)
+        folder = Folder.find_by_path(source)
+        archive = self.json_post(f"/zip/{folder.id}", {"exclude": ""})
+        key = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "api",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )["key"]
+        client = app.test_client()
+
+        def push(username):
+            return client.post(
+                "/api/zip-transfer/push",
+                data={
+                    "username": username,
+                    "key": key,
+                    "pin": "test",
+                    "folder": dest,
+                    "file": (BytesIO(archive), "test.zip"),
+                },
+            )
+
+        with self.temp_config({"WTF_CSRF_ENABLED": True}):
+            self.assertEqual(push("not-a-user").status_code, 403)
+            self.assertIsNone(DocEntry.find_by_path(f"{dest}/doc"))
+            response = push("testuser1")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.get_json()["created_documents"], ["doc"])
+            with client.session_transaction() as browser_session:
+                self.assertFalse(browser_session.get("user_id"))
+
+    def test_pull_requires_remote_manage_and_valid_credentials(self):
+        self.login_test1()
+        source = self.get_personal_item_path("pull-source")
+        self.try_create_doc(f"{source}/doc", initial_par="Private")
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "pull",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )
+        self.login_test2()
+        other = self.get_personal_item_path("other-pull")
+        self.create_folder(other)
+        client = app.test_client()
+
+        def unlock():
+            saved = db.session.get(PersonalApiKey, created["id"])
+            db.session.refresh(saved)
+            saved.last_auth_attempt = get_current_time() - timedelta(seconds=6)
+            db.session.commit()
+
+        def pull(path, pin="test"):
+            return client.post(
+                "/api/zip-transfer/pull",
+                data={
+                    "username": "testuser1",
+                    "key": created["key"],
+                    "pin": pin,
+                    "folder": path,
+                },
+            )
+
+        with self.temp_config({"WTF_CSRF_ENABLED": True}):
+            self.assertEqual(pull(source, "wrong").status_code, 403)
+            self.assertEqual(pull(source).status_code, 403)
+            unlock()
+            self.assertEqual(pull(other).status_code, 403)
+            unlock()
+            self.assertEqual(pull(f"{source}/missing").status_code, 404)
+            unlock()
+            self.assertEqual(pull("missing/folder").status_code, 403)
+            unlock()
+            result = pull(source)
+            self.assertEqual(result.status_code, 200)
+            self.assertEqual(result.mimetype, "application/zip")
+            self.assertTrue(result.data.startswith(b"PK"))
+            with client.session_transaction() as browser_session:
+                self.assertFalse(browser_session.get("user_id"))
+
+    def test_pull_checks_local_access_before_remote_request(self):
+        self.login_test1()
+        self.create_folder(self.get_personal_item_path("private-pull"))
+        folder = Folder.find_by_path(self.get_personal_item_path("private-pull"))
+        self.login_test2()
+        with patch("timApp.item.zip_push.pull_zip") as pull:
+            self.json_post(
+                f"/manage/zip-push/{folder.id}/pull",
+                {
+                    "url": "https://example.com",
+                    "folder": "some/folder",
+                    "username": "remote",
+                    "key": "key",
+                    "pin": "test",
+                },
+                expect_status=403,
+            )
+            pull.assert_not_called()
+
+    def transfer_data(self, **extra) -> dict:
+        return {
+            "url": "https://example.com",
+            "folder": "some/destination",
+            "username": "remote",
+            "key": "key",
+            "pin": "secret",
+            **extra,
+        }
+
+    def test_force_is_forwarded_to_remote_push(self):
+        self.login_test1()
+        source = self.get_personal_item_path("force-push-origin")
+        self.try_create_doc(f"{source}/doc", initial_par="contents")
+        folder = Folder.find_by_path(source)
+        with patch(
+            "timApp.item.zip_push.send_zip_push",
+            return_value={"created_documents": [], "deleted": ["extra"]},
+        ) as send:
+            self.json_post(f"/manage/zip-push/{folder.id}", self.transfer_data())
+            self.assertFalse(send.call_args.kwargs["force"])
+            response = self.json_post(
+                f"/manage/zip-push/{folder.id}", self.transfer_data(force=True)
+            )
+            self.assertTrue(send.call_args.kwargs["force"])
+            self.assertEqual(["extra"], response["deleted"])
+            self.json_post(
+                f"/manage/zip-push/{folder.id}",
+                self.transfer_data(force="yes"),
+                expect_status=400,
+            )
+            self.assertEqual(2, send.call_count)
+
+    def test_force_pull_makes_local_folder_like_remote(self):
+        self.login_test1()
+        remote = self.get_personal_item_path("force-pull-remote")
+        local = self.get_personal_item_path("force-pull-local")
+        self.try_create_doc(f"{remote}/doc", initial_par="remote text")
+        self.try_create_doc(f"{local}/doc", initial_par="local text")
+        self.try_create_doc(f"{local}/only-local")
+        remote_folder = Folder.find_by_path(remote)
+        local_folder = Folder.find_by_path(local)
+        archive = self.json_post(f"/zip/{remote_folder.id}", {"exclude": ""})
+
+        with patch("timApp.item.zip_push.pull_zip", return_value=archive):
+            result = self.json_post(
+                f"/manage/zip-push/{local_folder.id}/pull",
+                self.transfer_data(force=True),
+            )
+
+        self.assertEqual(["only-local"], result["deleted"])
+        self.assertIsNone(DocEntry.find_by_path(f"{local}/only-local"))
+        self.assertEqual(
+            ["remote text"],
+            [
+                p.get_markdown()
+                for p in DocEntry.try_find_by_path(
+                    f"{local}/doc"
+                ).document.get_paragraphs()
+            ],
+        )
+
+    def test_sync_pushes_then_pulls(self):
+        self.login_test1()
+        local = self.get_personal_item_path("sync-local")
+        self.try_create_doc(f"{local}/doc", initial_par="local text")
+        folder = Folder.find_by_path(local)
+        archive = self.json_post(f"/zip/{folder.id}", {"exclude": ""})
+        calls = []
+
+        def send(*args, **kwargs):
+            calls.append(("push", kwargs["force"]))
+            return {"created_documents": ["doc"]}
+
+        def pull(*args, **kwargs):
+            calls.append(("pull", None))
+            return archive
+
+        with (
+            patch("timApp.item.zip_push.send_zip_push", side_effect=send),
+            patch("timApp.item.zip_push.pull_zip", side_effect=pull),
+        ):
+            result = self.json_post(
+                f"/manage/zip-push/{folder.id}/sync", self.transfer_data()
+            )
+            self.assertEqual([("push", False), ("pull", None)], calls)
+            self.assertEqual({"created_documents": ["doc"]}, result["push"])
+            self.assertEqual(["doc"], result["pull"]["unchanged_documents"])
+
+            self.json_post(
+                f"/manage/zip-push/{folder.id}/sync",
+                self.transfer_data(force=True),
+                expect_status=400,
+            )
+            self.login_test2()
+            self.json_post(
+                f"/manage/zip-push/{folder.id}/sync",
+                self.transfer_data(),
+                expect_status=403,
+            )
+            self.assertEqual(2, len(calls))
+
+    def test_remote_result_fields_are_validated(self):
+        base = {
+            name: []
+            for name in (
+                "created_documents",
+                "updated_documents",
+                "unchanged_documents",
+                "created_folders",
+                "marked",
+                "skipped",
+                "partial",
+                "rights_issues",
+                "source_owners",
+            )
+        }
+        self.assertTrue(valid_import_result(base))
+        self.assertTrue(
+            valid_import_result(
+                {**base, "deleted": ["a"], "summary": {"doc": {"changed": 1}}}
+            )
+        )
+        self.assertFalse(valid_import_result({**base, "deleted": [1]}))
+        self.assertFalse(
+            valid_import_result({**base, "summary": {"doc": {"changed": "1"}}})
+        )
+        self.assertFalse(valid_import_result({**base, "summary": []}))
+
+    def test_local_http_force_push_trashes_remote_extras(self):
+        """Force reaches the remote TIM over HTTP and trashes items not pushed."""
+        self.login_test1()
+        source = self.get_personal_item_path("http-force-source")
+        dest = self.get_personal_item_path("http-force-destination")
+        self.try_create_doc(f"{source}/doc", initial_par="pushed")
+        self.try_create_doc(f"{dest}/extra")
+        folder = Folder.find_by_path(source)
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "force",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )
+        server = make_server("127.0.0.1", 0, app, threaded=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with self.temp_config(
+                {
+                    "ZIP_PUSH_ALLOW_HTTP": True,
+                    "ZIP_PUSH_ALLOWED_NETWORKS": ["127.0.0.1"],
+                }
+            ):
+                result = self.json_post(
+                    f"/manage/zip-push/{folder.id}",
+                    {
+                        "url": f"http://127.0.0.1:{server.server_port}",
+                        "folder": dest,
+                        "username": "testuser1",
+                        "key": created["key"],
+                        "pin": "test",
+                        "force": True,
+                    },
+                )
+            self.assertEqual(["doc"], result["created_documents"])
+            self.assertEqual(["extra"], result["deleted"])
+            self.assertIsNone(DocEntry.find_by_path(f"{dest}/extra"))
+            self.assertIsNotNone(DocEntry.find_by_path(f"{dest}/doc"))
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
+    def test_sync_uses_last_sync_as_base(self):
+        """A block deleted locally stays deleted, and a remote change comes back.
+
+        Without a Base, the remote kept the deleted block with a TODO note and
+        the pull brought it back.
+        """
+        self.login_test1()
+        local = self.get_personal_item_path("base-local")
+        remote = self.get_personal_item_path("base-remote")
+        doc = self.try_create_doc(f"{local}/doc")
+        a, b, c = (doc.document.add_paragraph(t) for t in ("a", "b", "c"))
+        self.create_folder(remote)
+        folder = Folder.find_by_path(local)
+        folder_id = folder.id
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "base",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )
+        server = make_server("127.0.0.1", 0, app, threaded=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        data = {
+            "url": f"http://127.0.0.1:{server.server_port}",
+            "folder": remote,
+            "username": "testuser1",
+            "key": created["key"],
+            "pin": "test",
+        }
+        try:
+            with self.temp_config(
+                {
+                    "ZIP_PUSH_ALLOW_HTTP": True,
+                    "ZIP_PUSH_ALLOWED_NETWORKS": ["127.0.0.1"],
+                }
+            ):
+                result = self.json_post(
+                    f"/manage/zip-push/{folder_id}", {**data, "force": True}
+                )
+                self.assertTrue(result["sync_state_saved"])
+
+                DocEntry.try_find_by_path(f"{local}/doc").document.delete_paragraph(
+                    b.id
+                )
+                DocEntry.try_find_by_path(f"{remote}/doc").document.modify_paragraph(
+                    c.id, "c remote"
+                )
+
+                result = self.json_post(f"/manage/zip-push/{folder_id}/sync", data)
+            self.assertEqual([], result["push"]["marked"])
+            self.assertEqual([], result["pull"]["marked"])
+            self.assertTrue(result["pull"]["sync_state_saved"])
+            for path in (local, remote):
+                pars = DocEntry.try_find_by_path(
+                    f"{path}/doc"
+                ).document.get_paragraphs()
+                self.assertEqual(
+                    [(a.id, "a"), (c.id, "c remote")],
+                    [(p.id, p.get_markdown()) for p in pars],
+                    path,
+                )
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
+    def test_import_rejects_invalid_base_time(self):
+        self.login_test1()
+        root = self.get_personal_item_path("bad-base-time")
+        self.try_create_doc(f"{root}/doc")
+        folder = Folder.find_by_path(root)
+        archive = self.json_post(f"/zip/{folder.id}", {"exclude": ""})
+        self.post(
+            f"/unzip/{folder.id}",
+            data={"file": (BytesIO(archive), "z.zip"), "base_time": "yesterday"},
+            expect_status=400,
+            expect_content={"error": "Invalid base_time option."},
+        )
+
+    def test_sync_deletes_documents_deleted_on_the_other_side(self):
+        """Document deletions follow the 3-way rule, like block deletions."""
+        self.login_test1()
+        local = self.get_personal_item_path("del-local")
+        remote = self.get_personal_item_path("del-remote")
+        for name in ("keep", "gone", "conflict", "gone-remote"):
+            self.try_create_doc(f"{local}/{name}", initial_par=name)
+        self.create_folder(remote)
+        folder_id = Folder.find_by_path(local).id
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "del",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )
+        server = make_server("127.0.0.1", 0, app, threaded=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        data = {
+            "url": f"http://127.0.0.1:{server.server_port}",
+            "folder": remote,
+            "username": "testuser1",
+            "key": created["key"],
+            "pin": "test",
+        }
+        try:
+            with self.temp_config(
+                {
+                    "ZIP_PUSH_ALLOW_HTTP": True,
+                    "ZIP_PUSH_ALLOWED_NETWORKS": ["127.0.0.1"],
+                }
+            ):
+                self.json_post(f"/manage/zip-push/{folder_id}", {**data, "force": True})
+                # Deleted locally and unchanged remotely: deleted remotely too.
+                self.json_delete(
+                    f"/documents/{DocEntry.try_find_by_path(f'{local}/gone').id}"
+                )
+                # Deleted locally but changed remotely: kept and restored here.
+                self.json_delete(
+                    f"/documents/{DocEntry.try_find_by_path(f'{local}/conflict').id}"
+                )
+                DocEntry.try_find_by_path(f"{remote}/conflict").document.add_paragraph(
+                    "remote change"
+                )
+                # Deleted remotely and unchanged locally: not created again there.
+                self.json_delete(
+                    f"/documents/{DocEntry.try_find_by_path(f'{remote}/gone-remote').id}"
+                )
+                # Created remotely after the last sync: comes here, is not deleted.
+                self.try_create_doc(f"{remote}/new", initial_par="new remote")
+
+                result = self.json_post(f"/manage/zip-push/{folder_id}/sync", data)
+
+            self.assertEqual(["gone"], result["push"]["deleted"])
+            self.assertEqual(["gone-remote"], result["push"]["not_recreated"])
+            self.assertEqual(["gone-remote"], result["pull"]["deleted"])
+            self.assertEqual(
+                ["conflict"], [item["path"] for item in result["push"]["skipped"]]
+            )
+            for path in (local, remote):
+                self.assertIsNone(DocEntry.find_by_path(f"{path}/gone"), path)
+                self.assertIsNone(DocEntry.find_by_path(f"{path}/gone-remote"), path)
+                self.assertIsNotNone(DocEntry.find_by_path(f"{path}/keep"), path)
+                self.assertIsNotNone(DocEntry.find_by_path(f"{path}/new"), path)
+                self.assertIn(
+                    "remote change",
+                    DocEntry.try_find_by_path(
+                        f"{path}/conflict"
+                    ).document.export_markdown(),
+                    path,
+                )
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
+    def http_sync_server(self):
+        """Start this TIM on a local HTTP port as the remote TIM of a test."""
+        server = make_server("127.0.0.1", 0, app, threaded=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+
+        def stop():
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
+        self.addCleanup(stop)
+        return server.server_port
+
+    def test_sync_conflict_leaves_folders_the_same(self):
+        """The pull of a sync takes the remote merge result instead of merging again.
+
+        Before, the pull saw the same conflict the other way round, added a
+        second marker and kept its own version, so the folders differed.
+        """
+        self.login_test1()
+        local = self.get_personal_item_path("conflict-local")
+        remote = self.get_personal_item_path("conflict-remote")
+        doc = self.try_create_doc(f"{local}/doc")
+        p1 = doc.document.add_paragraph("## title")
+        self.create_folder(remote)
+        folder_id = Folder.find_by_path(local).id
+        key = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "conflict",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )["key"]
+        data = {
+            "url": f"http://127.0.0.1:{self.http_sync_server()}",
+            "folder": remote,
+            "username": "testuser1",
+            "key": key,
+            "pin": "test",
+        }
+        with self.temp_config(
+            {"ZIP_PUSH_ALLOW_HTTP": True, "ZIP_PUSH_ALLOWED_NETWORKS": ["127.0.0.1"]}
+        ):
+            self.json_post(f"/manage/zip-push/{folder_id}", {**data, "force": True})
+            DocEntry.try_find_by_path(f"{local}/doc").document.modify_paragraph(
+                p1.id, "## local title"
+            )
+            DocEntry.try_find_by_path(f"{remote}/doc").document.modify_paragraph(
+                p1.id, "## remote title"
+            )
+            result = self.json_post(f"/manage/zip-push/{folder_id}/sync", data)
+
+        self.assertEqual(["doc"], result["push"]["marked"])
+        texts = {
+            path: [
+                p.get_markdown()
+                for p in DocEntry.try_find_by_path(
+                    f"{path}/doc"
+                ).document.get_paragraphs()
+            ]
+            for path in (local, remote)
+        }
+        self.assertEqual(texts[remote], texts[local])
+        self.assertEqual(1, len(texts[local]))
+        self.assertEqual("## remote title", strip_conflict_notes(texts[local][0]))
+        self.assertIn("\n## local title", texts[local][0])
+        # The note names both folders, so it reads right in both of them.
+        self.assertIn(f"the version of `localhost/{remote}`", texts[local][0])
+        self.assertIn(
+            f"after ======= the version of `localhost/{local}`", texts[local][0]
+        )
+        # The class names the other TIM, which is here the same host.
+        for path in (local, remote):
+            par = DocEntry.try_find_by_path(f"{path}/doc").document.get_paragraphs()[0]
+            self.assertTrue(par.has_class("tim-conflict-from-localhost"), path)
+
+    def test_pull_does_not_recreate_document_deleted_here(self):
+        self.login_test1()
+        local = self.get_personal_item_path("pull-del-local")
+        remote = self.get_personal_item_path("pull-del-remote")
+        self.try_create_doc(f"{local}/doc", initial_par="text")
+        self.create_folder(remote)
+        folder_id = Folder.find_by_path(local).id
+        key = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "pull-del",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )["key"]
+        data = {
+            "url": f"http://127.0.0.1:{self.http_sync_server()}",
+            "folder": remote,
+            "username": "testuser1",
+            "key": key,
+            "pin": "test",
+        }
+        with self.temp_config(
+            {"ZIP_PUSH_ALLOW_HTTP": True, "ZIP_PUSH_ALLOWED_NETWORKS": ["127.0.0.1"]}
+        ):
+            self.json_post(f"/manage/zip-push/{folder_id}", {**data, "force": True})
+            self.json_delete(
+                f"/documents/{DocEntry.try_find_by_path(f'{local}/doc').id}"
+            )
+            result = self.json_post(f"/manage/zip-push/{folder_id}/pull", data)
+
+        self.assertEqual(["doc"], result["not_recreated"])
+        self.assertIsNone(DocEntry.find_by_path(f"{local}/doc"))
+        self.assertIsNotNone(DocEntry.find_by_path(f"{remote}/doc"))
+
+    def test_markers_use_the_language_of_the_importing_user(self):
+        """The remote TIM writes markers in the API key owner's language."""
+        self.login_test1()
+        prefs = self.test_user_1.get_prefs()
+        prefs.language = "fi"
+        self.test_user_1.set_prefs(prefs)
+        db.session.commit()
+        local = self.get_personal_item_path("fi-local")
+        remote = self.get_personal_item_path("fi-remote")
+        doc = self.try_create_doc(f"{local}/doc")
+        p1 = doc.document.add_paragraph("## title")
+        self.create_folder(remote)
+        folder_id = Folder.find_by_path(local).id
+        key = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "fi",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )["key"]
+        data = {
+            "url": f"http://127.0.0.1:{self.http_sync_server()}",
+            "folder": remote,
+            "username": "testuser1",
+            "key": key,
+            "pin": "test",
+        }
+        with self.temp_config(
+            {"ZIP_PUSH_ALLOW_HTTP": True, "ZIP_PUSH_ALLOWED_NETWORKS": ["127.0.0.1"]}
+        ):
+            self.json_post(f"/manage/zip-push/{folder_id}", {**data, "force": True})
+            DocEntry.try_find_by_path(f"{local}/doc").document.modify_paragraph(
+                p1.id, "## local title"
+            )
+            DocEntry.try_find_by_path(f"{remote}/doc").document.modify_paragraph(
+                p1.id, "## remote title"
+            )
+            self.json_post(f"/manage/zip-push/{folder_id}", data)
+            # Another push in English does not add a second marker.
+            prefs.language = "en-US"
+            self.test_user_1.set_prefs(prefs)
+            db.session.commit()
+            self.json_post(f"/manage/zip-push/{folder_id}", data)
+
+        md = DocEntry.try_find_by_path(f"{remote}/doc").document.export_markdown()
+        self.assertIn(
+            f"RISTIRIITA: rivit |||||||-riviin asti ovat kohteen `localhost/{remote}`",
+            md,
+        )
+        self.assertIn(f"=======-rivin jälkeiset kohteen `localhost/{local}`", md)
+        self.assertEqual(1, md.count("<<<<<<< [conflict]"))
+
+    def tim_sync_upload(self, folder_id, archive, drop=(), replace=None):
+        """Upload an exported ZIP as tim_sync pushes it after local edits.
+
+        :param drop: Files deleted locally; their metadata items stay.
+        :param replace: New contents of files edited locally.
+        """
+        replace = replace or {}
+        source = zipfile.ZipFile(BytesIO(archive))
+        out = BytesIO()
+        with zipfile.ZipFile(out, "w") as zf:
+            for info in source.infolist():
+                if info.filename in drop:
+                    continue
+                zf.writestr(info, replace.get(info.filename, source.read(info)))
+        return self.post(
+            f"/unzip/{folder_id}",
+            data={
+                "file": (BytesIO(out.getvalue()), "sync.zip"),
+                "sync_deletions": "true",
+            },
+        )
+
+    def test_tim_sync_deletes_documents_deleted_locally(self):
+        self.login_test1()
+        path = self.get_personal_item_path("sync-local-delete")
+        for name in ("keep", "gone", "changed"):
+            self.try_create_doc(f"{path}/{name}", initial_par=name)
+        folder_id = Folder.find_by_path(path).id
+        archive = self.json_post(f"/zip/{folder_id}", {"exclude": ""})
+        DocEntry.try_find_by_path(f"{path}/changed").document.add_paragraph(
+            "changed in TIM"
+        )
+
+        result = self.tim_sync_upload(folder_id, archive, drop=("gone", "changed"))
+
+        self.assertEqual(["gone"], result["deleted"])
+        self.assertEqual(["changed"], [item["path"] for item in result["skipped"]])
+        self.assertIsNone(DocEntry.find_by_path(f"{path}/gone"))
+        self.assertIsNotNone(DocEntry.find_by_path(f"{path}/changed"))
+        self.assertIsNotNone(DocEntry.find_by_path(f"{path}/keep"))
+
+    def test_zip_upload_without_sync_deletions_deletes_nothing(self):
+        self.login_test1()
+        path = self.get_personal_item_path("upload-no-delete")
+        self.try_create_doc(f"{path}/a", initial_par="a")
+        self.try_create_doc(f"{path}/b", initial_par="b")
+        folder_id = Folder.find_by_path(path).id
+        archive = zipfile.ZipFile(
+            BytesIO(self.json_post(f"/zip/{folder_id}", {"exclude": ""}))
+        )
+        out = BytesIO()
+        with zipfile.ZipFile(out, "w") as zf:
+            for info in archive.infolist():
+                if info.filename != "b":
+                    zf.writestr(info, archive.read(info))
+        result = self.post(
+            f"/unzip/{folder_id}", data={"file": (BytesIO(out.getvalue()), "x.zip")}
+        )
+        self.assertEqual([], result["deleted"])
+        self.assertIsNotNone(DocEntry.find_by_path(f"{path}/b"))
+
+    def test_tim_sync_does_not_recreate_documents_deleted_in_tim(self):
+        self.login_test1()
+        path = self.get_personal_item_path("sync-tim-delete")
+        for name in ("gone", "edited"):
+            self.try_create_doc(f"{path}/{name}", initial_par=name)
+        folder_id = Folder.find_by_path(path).id
+        archive = self.json_post(f"/zip/{folder_id}", {"exclude": ""})
+        for name in ("gone", "edited"):
+            self.json_delete(
+                f"/documents/{DocEntry.try_find_by_path(f'{path}/{name}').id}"
+            )
+        edited = zipfile.ZipFile(BytesIO(archive)).read("edited").decode()
+
+        result = self.tim_sync_upload(
+            folder_id,
+            archive,
+            replace={"edited": (edited + "\n#- \nedited locally\n").encode()},
+        )
+
+        self.assertEqual(["gone"], result["not_recreated"])
+        self.assertIsNone(DocEntry.find_by_path(f"{path}/gone"))
+        doc = DocEntry.find_by_path(f"{path}/edited")
+        assert doc is not None
+        self.assertIn("edited locally", doc.document.export_markdown())

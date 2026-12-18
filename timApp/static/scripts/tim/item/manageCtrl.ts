@@ -1,4 +1,5 @@
 import type {IController, IFormController, IHttpResponse} from "angular";
+import * as iots from "io-ts";
 import {timApp} from "tim/app";
 import {
     isManageResponse,
@@ -13,14 +14,21 @@ import {
     updateTranslatorLanguages,
 } from "tim/document/languages";
 import type {IManageResponse} from "tim/document/editing/edittypes";
+import {conflictVersions, lineOffsets} from "tim/editor/conflictnotes";
+import type {IMergeTexts} from "tim/editor/lineorigin";
+import type {
+    IConflictApply,
+    ILineRange,
+} from "tim/editor/merge-review.component";
 import type {IGroup} from "tim/user/IUser";
 import {Users} from "tim/user/userService";
 import {manageglobals} from "tim/util/globals";
-import {$http} from "tim/util/ngimport";
+import {$http, $injector, $rootScope, $timeout} from "tim/util/ngimport";
 import {
     capitalizeFirstLetter,
     clone,
     markAsUsed,
+    TimStorage,
     to,
     to2,
 } from "tim/util/utils";
@@ -36,6 +44,11 @@ import type {
 import {redirectToItem, getItemTypeName} from "tim/item/IItem";
 
 markAsUsed(snv, tem);
+
+// The key under which the draggable merge panel keeps its place and size.
+const MERGE_REVIEW_KEY = "manageMergeReview";
+// How long typing must pause before the merge panel follows the text.
+const TEXT_FOLLOW_MS = 500;
 
 export interface IAlias {
     name: string;
@@ -91,6 +104,26 @@ export class PermCtrl implements IController {
     private objName: string;
     private progress?: number;
     private result?: boolean;
+    // What the merge panel shows: why it is shown, the texts of a merge,
+    // for showing whose each line of the text is, and the text, which the
+    // panel follows. As in the block editor.
+    private mergeReview?: {
+        message: string;
+        merge?: IMergeTexts;
+        conflict: boolean;
+        text: string;
+    };
+    // Whether the user closed the panel; it is kept, with its picks, so that
+    // it can be shown again.
+    private mergeReviewHidden = false;
+    private mergeReviewSize = {
+        width: `${Math.round(window.innerWidth * 0.5)}px`,
+        height: null,
+    };
+    private textFollowTimer?: number;
+    private mergeCaption = $localize`:@@parEditorMergeDiffCaption:Changes saved by others meanwhile`;
+    private conflictCaption = $localize`:@@parEditorConflictDiffCaption:Unresolved conflict`;
+    private closeLabel = $localize`:@@manageMergeReviewClose:Close`;
 
     constructor() {
         this.newTranslation = {
@@ -124,6 +157,7 @@ export class PermCtrl implements IController {
         } else {
             this.errors = this.item.errors;
             this.updateFullText(this.item.fulltext);
+            void this.showStoredConflict();
             if (this.item.rights.manage) {
                 await this.getAliases();
                 await this.getTranslations();
@@ -598,6 +632,7 @@ export class PermCtrl implements IController {
         }
         this.errors = undefined;
         this.saving = true;
+        const sent = this.fulltext ?? "";
         const r = await to<
             IHttpResponse<IManageResponse>,
             {data: {error: string; is_warning?: boolean}}
@@ -623,6 +658,7 @@ export class PermCtrl implements IController {
             this.updateFullText(data.fulltext);
             d.versions = data.versions;
             this.saving = false;
+            await this.showMergeNotice(data, sent);
         } else {
             const data = r.result.data;
             this.saving = false;
@@ -641,6 +677,175 @@ export class PermCtrl implements IController {
         }
     }
 
+    /**
+     * Shows in the merge panel what a merge with changes that someone else
+     * saved after this page loaded the document did to the text sent, or
+     * the conflict notes left in the saved text; otherwise closes it.
+     *
+     * @param data The response to the save.
+     * @param sent The text that the user saved.
+     */
+    private async showMergeNotice(data: IManageResponse, sent: string) {
+        if (!data.merged) {
+            await this.showStoredConflict();
+            return;
+        }
+        if (data.saved === false && data.editor_text !== undefined) {
+            // The saved text becomes the base of the next save, and the
+            // editor gets the merged text, with notes on any conflicts.
+            this.fulltext = data.editor_text.trim();
+            await this.showMergeReview(
+                data.conflicts
+                    ? $localize`:@@manageMergedConflicts:The document was changed by someone else after you opened it, partly in the same blocks. Nothing was saved yet: the editor now has both changes, and the conflicts are marked in the text. Resolve them, delete the markings and save again.`
+                    : $localize`:@@manageMergedReview:The document was changed by someone else after you opened it. Nothing was saved yet: the editor now has your changes merged with theirs. Check the text and save again.`,
+                {mine: sent, theirs: data.fulltext, base: data.base_text}
+            );
+            return;
+        }
+        // Both made the same changes, so the text is as the user saved it.
+        await this.showMergeReview(
+            $localize`:@@manageMerged:The document was changed by someone else after you opened it. Your changes were merged with theirs.`
+        );
+    }
+
+    /**
+     * Shows the merge panel, detached and beside the text the first time,
+     * so that the text stays in view.
+     *
+     * @param message Why the panel is shown.
+     * @param merge The texts of a merge, if the save was merged.
+     */
+    private async showMergeReview(message: string, merge?: IMergeTexts) {
+        $injector.loadNewModules([
+            (await import("tim/editor/merge-review.component"))
+                .mergeReviewModule.name,
+        ]);
+        const detached = new TimStorage(
+            MERGE_REVIEW_KEY + "detach",
+            iots.boolean
+        );
+        if (detached.get() === undefined) {
+            detached.set(true);
+            new TimStorage(
+                MERGE_REVIEW_KEY,
+                iots.type({top: iots.string, left: iots.string})
+            ).set({
+                top: "60px",
+                left: `${Math.round(window.innerWidth * 0.45)}px`,
+            });
+        }
+        // A new panel, so that it is not minimized even if an earlier one was.
+        this.mergeReview = undefined;
+        this.mergeReviewHidden = false;
+        await $timeout();
+        const text = this.fulltext ?? "";
+        this.mergeReview = {
+            message,
+            merge,
+            conflict: conflictVersions(text) !== undefined,
+            text,
+        };
+        $rootScope.$applyAsync();
+    }
+
+    /**
+     * Shows the conflict notes of the text, so that they are seen before
+     * editing, or closes the panel if there are none.
+     */
+    private async showStoredConflict() {
+        const text = this.fulltext ?? "";
+        if (!conflictVersions(text)) {
+            this.mergeReview = undefined;
+            return;
+        }
+        await this.showMergeReview(
+            $localize`:@@parEditorStoredConflict:The text has conflicts that were saved earlier. Pick the versions below, or edit the conflict lines in the editor, and save. They can be resolved one at a time: the ones not resolved may stay in the text until a later save.`
+        );
+    }
+
+    get mergeDiffCaption() {
+        return this.mergeReview?.conflict
+            ? this.conflictCaption
+            : this.mergeCaption;
+    }
+
+    closeMergeReview() {
+        this.mergeReviewHidden = true;
+    }
+
+    showHiddenMergeReview() {
+        this.mergeReviewHidden = false;
+    }
+
+    get showMergeReviewLabel() {
+        return this.mergeReview?.conflict
+            ? $localize`:@@manageShowConflicts:Show the conflicts`
+            : $localize`:@@manageShowMerge:Show the merge`;
+    }
+
+    /** Lets the merge panel follow the text after typing pauses. */
+    fullTextChanged() {
+        if (!this.mergeReview) {
+            return;
+        }
+        window.clearTimeout(this.textFollowTimer);
+        this.textFollowTimer = window.setTimeout(() => {
+            if (this.mergeReview) {
+                this.mergeReview = {
+                    ...this.mergeReview,
+                    text: this.fulltext ?? "",
+                };
+                $rootScope.$applyAsync();
+            }
+        }, TEXT_FOLLOW_MS);
+    }
+
+    /**
+     * Selects the lines of a conflict note in the text area and scrolls them
+     * to its top. Wrapped lines make line counts wrong, so the height of the
+     * text before the note is measured in a hidden copy of the text area.
+     */
+    showConflictInText(range: ILineRange) {
+        const area = document.getElementById("doctext");
+        if (!(area instanceof HTMLTextAreaElement)) {
+            return;
+        }
+        const [start, end] = lineOffsets(area.value, range.start, range.end);
+        const copy = area.cloneNode() as HTMLTextAreaElement;
+        copy.style.position = "absolute";
+        copy.style.visibility = "hidden";
+        copy.style.height = "0";
+        copy.style.width = `${area.clientWidth}px`;
+        copy.value = area.value.substring(0, start);
+        area.parentElement?.appendChild(copy);
+        const above = copy.scrollHeight;
+        copy.remove();
+        area.focus({preventScroll: true});
+        area.setSelectionRange(start, end);
+        const lineHeight = parseFloat(getComputedStyle(area).lineHeight) || 20;
+        area.scrollTop = Math.max(0, above - 2 * lineHeight);
+        area.scrollIntoView({block: "nearest"});
+    }
+
+    /**
+     * Puts the versions picked in the panel in the text. The picks were made
+     * of the text that the panel last got; if the text changed after that,
+     * the panel gets the new text and nothing is done.
+     */
+    applyConflictChoices(change: IConflictApply) {
+        if (!this.mergeReview) {
+            return;
+        }
+        if ((this.fulltext ?? "") === change.source) {
+            this.fulltext = change.text;
+        }
+        this.mergeReview = {...this.mergeReview, text: this.fulltext ?? ""};
+        $rootScope.$applyAsync();
+        // The button that was clicked may go with the notes, and the text
+        // is checked and saved next.
+        document.getElementById("doctext")?.focus({preventScroll: true});
+    }
+
     async saveDocumentWithWarnings() {
         const d = this.itemAsDocument();
         this.saving = true;
@@ -655,8 +860,10 @@ export class PermCtrl implements IController {
         this.saving = false;
         if (r.ok) {
             const data = r.result.data;
+            const sent = this.fulltext ?? "";
             this.updateFullText(data.fulltext);
             d.versions = data.versions;
+            await this.showMergeNotice(data, sent);
         } else {
             await showMessageDialog(r.result.data.error);
         }

@@ -1,4 +1,12 @@
-<uib-tabset ng-show="$ctrl.proeditor" active="$ctrl.activeTab">
+<!-- The toolbar can be hidden to have more room for writing, as on a
+     phone; the button to show it again is over the editor. It is not
+     remembered, so that the toolbar is not lost and forgotten. -->
+<div class="editor-toolbar-area">
+<button type="button" class="btn btn-default editor-toolbar-toggle" ng-class="'editor-toolbar-' + $ctrl.toolbarSize" ng-show="$ctrl.proeditor && !$ctrl.toolbarHidden"
+        ng-disabled="$ctrl.formulaEditorOpen"
+        title="Hide the toolbar" aria-label="Hide the toolbar"
+        ng-click="$ctrl.toggleToolbar()"><span class="glyphicon glyphicon-chevron-up"></span></button>
+<uib-tabset ng-show="$ctrl.proeditor && !$ctrl.toolbarHidden" active="$ctrl.activeTab" ng-class="'editor-toolbar-' + $ctrl.toolbarSize">
     <uib-tab ng-repeat="t in $ctrl.getVisibleTabs()" heading="{{ t.name }}" index="$ctrl.getTabIndex(t)">
         <div ng-if="t.name === 'TeX' && $ctrl.editor" class="formula-editor-tab">
             <cs-formula-editor-loader
@@ -117,24 +125,180 @@
     </uib-tab>
 
 </uib-tabset>
+</div>
 <div id="editorflex" class="stacked" ng-hide="$ctrl.activeTab == 'tex' && $ctrl.formulaEditorOpen">
     <div id="editorbox">
+        <button type="button" class="btn btn-default editor-toolbar-toggle editor-toolbar-show"
+                ng-class="'editor-toolbar-' + $ctrl.toolbarSize"
+                ng-show="$ctrl.proeditor && $ctrl.toolbarHidden"
+                title="Show the toolbar" aria-label="Show the toolbar"
+                ng-click="$ctrl.toggleToolbar()"><span class="glyphicon glyphicon-chevron-down"></span></button>
         <div class="editorContainer">
         </div>
-        <div class="editButtonArea">
-            <button class="timButton save" ng-disabled="$ctrl.saving" title="Save (Ctrl-S)"
+        <div class="editButtonArea" ng-class="'editor-buttons-' + $ctrl.buttonSize">
+            <!-- The sizes are chosen while customizing, as the pins, on a row
+                 of their own above the buttons and below the toolbar that
+                 they change. -->
+            <div class="editor-sizes" ng-show="$ctrl.customizing">
+            <span class="editor-option" ng-show="$ctrl.customizing && $ctrl.proeditor">
+            <label class="font-weight-normal" title="The size of the toolbar above the editor">Toolbar
+                <select ng-model="$ctrl.toolbarSize" ng-change="$ctrl.sizeChanged()">
+                    <option value="xsmall">Extra small</option>
+                    <option value="small">Small</option>
+                    <option value="normal">Normal</option>
+                    <option value="large">Large</option>
+                </select></label>
+            </span>
+            <span class="editor-option" ng-show="$ctrl.customizing">
+            <label class="font-weight-normal" title="The size of the Save, Cancel and Delete buttons">Buttons
+                <select ng-model="$ctrl.buttonSize" ng-change="$ctrl.sizeChanged()">
+                    <option value="xsmall">Extra small</option>
+                    <option value="small">Small</option>
+                    <option value="normal">Normal</option>
+                    <option value="large">Large</option>
+                </select></label>
+            </span>
+            </div>
+            <button class="timButton save editor-main-button" ng-disabled="$ctrl.saving" title="Save (Ctrl-S)"
                     ng-click="$ctrl.saveClicked()">Save
             </button>
-            <button class="timButton" ng-disabled="$ctrl.saving" ng-click="$ctrl.cancelClicked()">Cancel</button>
-            <span ng-show="$ctrl.proeditor">
-        <button class="btn btn-danger" ng-disabled="$ctrl.saving" ng-show="$ctrl.getOptions().showDelete"
-                ng-click="$ctrl.deleteClicked()">Delete</button>
-        </span>
-            <div class="hidingButtonArea">
-                <button class="timButton" ng-disabled="$ctrl.saving" ng-show="$ctrl.showUnread()"
+            <button class="timButton editor-main-button" ng-disabled="$ctrl.saving" ng-click="$ctrl.cancelClicked()">{{ $ctrl.savedUnchanged ? "Close" : "Cancel" }}</button>
+            <!-- After a save that kept the editor open, for a while. -->
+            <span class="editor-saved-notice" role="status" aria-live="polite"><span
+                    ng-if="$ctrl.savedNotice" ng-class="'editor-saved-' + $ctrl.savedNotice">&#10003; {{
+                    $ctrl.savedNotice === "conflicts" ? "Saved, with unresolved conflicts" : "Saved" }}</span></span>
+            <span class="editor-option" ng-show="$ctrl.proeditor && $ctrl.getOptions().showDelete && $ctrl.showOption('delete')">
+            <button type="button" class="editor-pin" ng-if="$ctrl.customizing"
+                    ng-class="{pinned: $ctrl.isPinned('delete')}" ng-click="$ctrl.togglePin('delete')"
+                    title="Always visible" aria-label="Always visible"
+                    aria-pressed="{{ $ctrl.isPinned('delete') }}"><span class="glyphicon glyphicon-pushpin"></span></button>
+            <button class="btn btn-danger editor-main-button" ng-disabled="$ctrl.saving"
+                    ng-click="$ctrl.deleteClicked()">Delete</button>
+            </span>
+            <!-- Settings made once are behind a toggle; the options pinned
+                 for the view stay in view, on the row of the buttons as far
+                 as they fit. The pins are shown only while customizing. -->
+            <div class="editorOptions">
+            <button type="button" class="btn btn-default editor-options-toggle"
+                    ng-class="{active: $ctrl.optionsOpen}"
+                    title="Editor options"
+                    aria-label="Editor options"
+                    aria-expanded="{{ $ctrl.optionsOpen }}"
+                    ng-click="$ctrl.toggleOptions()"><span class="glyphicon glyphicon-cog"></span></button>
+            <button type="button" class="btn btn-default editor-options-toggle" ng-show="$ctrl.optionsOpen"
+                    ng-class="{active: $ctrl.customizing}"
+                    title="Choose the options that are always visible"
+                    aria-label="Choose the options that are always visible"
+                    aria-pressed="{{ $ctrl.customizing }}"
+                    ng-click="$ctrl.customizing = !$ctrl.customizing"><span class="glyphicon glyphicon-pushpin"></span></button>
+            <span class="editor-option" ng-show="$ctrl.showOption('advanced')">
+            <button type="button" class="editor-pin" ng-if="$ctrl.customizing"
+                    ng-class="{pinned: $ctrl.isPinned('advanced')}" ng-click="$ctrl.togglePin('advanced')"
+                    title="Always visible" aria-label="Always visible"
+                    aria-pressed="{{ $ctrl.isPinned('advanced') }}"><span class="glyphicon glyphicon-pushpin"></span></button>
+            <label class="font-weight-normal" title="Show more options to editor"><input type="checkbox"
+                                                                         ng-model="$ctrl.proeditor"
+                                                                         ng-change="$ctrl.fitDialog()"/> Advanced view</label>
+            </span>
+            <span class="editor-option" ng-show="$ctrl.proeditor && $ctrl.showOption('ace')">
+            <button type="button" class="editor-pin" ng-if="$ctrl.customizing"
+                    ng-class="{pinned: $ctrl.isPinned('ace')}" ng-click="$ctrl.togglePin('ace')"
+                    title="Always visible" aria-label="Always visible"
+                    aria-pressed="{{ $ctrl.isPinned('ace') }}"><span class="glyphicon glyphicon-pushpin"></span></button>
+            <label class="font-weight-normal" title="Change editor between Ace and normal textarea">
+                <input type="checkbox" ng-checked="$ctrl.isAce()" ng-click="$ctrl.changeEditor()"> Ace editor</label>
+            </span>
+            <span class="editor-option" ng-show="$ctrl.showOption('maximize')">
+            <button type="button" class="editor-pin" ng-if="$ctrl.customizing"
+                    ng-class="{pinned: $ctrl.isPinned('maximize')}" ng-click="$ctrl.togglePin('maximize')"
+                    title="Always visible" aria-label="Always visible"
+                    aria-pressed="{{ $ctrl.isPinned('maximize') }}"><span class="glyphicon glyphicon-pushpin"></span></button>
+            <label class="font-weight-normal" title="Fill the browser window with the editor; remembered">
+                <input type="checkbox" ng-model="$ctrl.maximized" ng-change="$ctrl.toggleMaximized()"> Maximize</label>
+            </span>
+            <span class="editor-option" ng-show="$ctrl.fullscreenSupported() && $ctrl.showOption('fullscreen')">
+            <button type="button" class="editor-pin" ng-if="$ctrl.customizing"
+                    ng-class="{pinned: $ctrl.isPinned('fullscreen')}" ng-click="$ctrl.togglePin('fullscreen')"
+                    title="Always visible" aria-label="Always visible"
+                    aria-pressed="{{ $ctrl.isPinned('fullscreen') }}"><span class="glyphicon glyphicon-pushpin"></span></button>
+            <label class="font-weight-normal"><input type="checkbox" ng-checked="$ctrl.fullscreen" ng-click="$ctrl.goFullScreen()"> Fullscreen</label>
+            </span>
+            <span class="editor-option" ng-show="$ctrl.proeditor && $ctrl.showOption('spellcheck')">
+            <button type="button" class="editor-pin" ng-if="$ctrl.customizing"
+                    ng-class="{pinned: $ctrl.isPinned('spellcheck')}" ng-click="$ctrl.togglePin('spellcheck')"
+                    title="Always visible" aria-label="Always visible"
+                    aria-pressed="{{ $ctrl.isPinned('spellcheck') }}"><span class="glyphicon glyphicon-pushpin"></span></button>
+            <label class="font-weight-normal" title="Check the spelling of Finnish text"><input type="checkbox" ng-model="$ctrl.spellcheck"
+                                                     ng-change="$ctrl.editorChanged()"/> Spell check (fi)</label>
+            </span>
+            <span class="editor-option" ng-show="$ctrl.isAce() && $ctrl.showOption('autocomplete')">
+            <button type="button" class="editor-pin" ng-if="$ctrl.customizing"
+                    ng-class="{pinned: $ctrl.isPinned('autocomplete')}" ng-click="$ctrl.togglePin('autocomplete')"
+                    title="Always visible" aria-label="Always visible"
+                    aria-pressed="{{ $ctrl.isPinned('autocomplete') }}"><span class="glyphicon glyphicon-pushpin"></span></button>
+            <label class="font-weight-normal"><input type="checkbox" ng-model="$ctrl.autocomplete"/> Autocomplete</label>
+            </span>
+            <span class="editor-option" ng-show="$ctrl.canStayOpen() && $ctrl.showOption('stayOpen')">
+            <button type="button" class="editor-pin" ng-if="$ctrl.customizing"
+                    ng-class="{pinned: $ctrl.isPinned('stayOpen')}" ng-click="$ctrl.togglePin('stayOpen')"
+                    title="Always visible" aria-label="Always visible"
+                    aria-pressed="{{ $ctrl.isPinned('stayOpen') }}"><span class="glyphicon glyphicon-pushpin"></span></button>
+            <label class="font-weight-normal" title="Save keeps the editor open on the saved blocks">
+                <input type="checkbox" ng-model="$ctrl.stayOpen" ng-change="$ctrl.stayOpenChanged()"/> Stay in editor</label>
+            </span>
+            <span class="editor-option" ng-repeat="tag in $ctrl.getOptions().tags"
+                  ng-show="$ctrl.showOption('tag:' + tag.name)">
+            <button type="button" class="editor-pin" ng-if="$ctrl.customizing"
+                    ng-class="{pinned: $ctrl.isPinned('tag:' + tag.name)}" ng-click="$ctrl.togglePin('tag:' + tag.name)"
+                    title="Always visible" aria-label="Always visible"
+                    aria-pressed="{{ $ctrl.isPinned('tag:' + tag.name) }}"><span class="glyphicon glyphicon-pushpin"></span></button>
+            <label class="font-weight-normal">
+                <input type="checkbox" ng-model="$ctrl.getExtraData().tags[tag.name]"/> {{ tag.desc }}
+            </label>
+            </span>
+            </div>
+            <!-- At the right edge, as it is about the text of the editor. -->
+            <!-- The button and the settings of wrapping are pinned apart, so
+                 that the settings can be in view without the button. -->
+            <span class="font-weight-normal editor-option editor-wrap"
+                  ng-show="$ctrl.showOption('wrap') || $ctrl.showOption('wrapsettings')" title="Put 0 to no wrap">
+            <button type="button" class="editor-pin" ng-if="$ctrl.customizing"
+                    ng-class="{pinned: $ctrl.isPinned('wrap')}" ng-click="$ctrl.togglePin('wrap')"
+                    title="Always visible" aria-label="Always visible"
+                    aria-pressed="{{ $ctrl.isPinned('wrap') }}"><span class="glyphicon glyphicon-pushpin"></span></button>
+            <button class="timButton btn-xs" title="Click to reformat text for given line length"
+                    ng-show="$ctrl.showOption('wrap')"
+                    ng-click="$ctrl.editor.forceWrap(true)">Wrap
+            </button>
+            <button type="button" class="editor-pin" ng-if="$ctrl.customizing"
+                    ng-class="{pinned: $ctrl.isPinned('wrapsettings')}" ng-click="$ctrl.togglePin('wrapsettings')"
+                    title="Always visible" aria-label="Always visible"
+                    aria-pressed="{{ $ctrl.isPinned('wrapsettings') }}"><span class="glyphicon glyphicon-pushpin"></span></button>
+            <span ng-show="$ctrl.showOption('wrapsettings')">
+            <input type="checkbox" title="Check for automatic wrapping" ng-model="$ctrl.wrap.auto"/>
+            <input type="text" class="editor-wrap-length" title="Choose line length for text.  0=no wrap"
+                   ng-pattern="/[-0-9]*/" maxlength="3"
+                   ng-model="$ctrl.wrap.n" size="2"/>
+            </span>
+            </span>
+            <div class="hidingButtonArea editor-unread-area editor-option" ng-class="'editor-toolbar-' + $ctrl.toolbarSize"
+                 ng-show="$ctrl.showUnread() && $ctrl.showOption('unread')">
+                <button type="button" class="editor-pin" ng-if="$ctrl.customizing"
+                        ng-class="{pinned: $ctrl.isPinned('unread')}" ng-click="$ctrl.togglePin('unread')"
+                        title="Always visible" aria-label="Always visible"
+                        aria-pressed="{{ $ctrl.isPinned('unread') }}"><span class="glyphicon glyphicon-pushpin"></span></button>
+                <button class="timButton" ng-disabled="$ctrl.saving"
                         ng-click="$ctrl.unreadClicked()" style="right: 2px;">Mark as unread
                 </button>
             </div>
+            <!-- The preview is below the editor: its pin is here, last, and only it. -->
+            <span class="editor-option" ng-show="$ctrl.customizing">
+            <button type="button" class="editor-pin" ng-if="$ctrl.customizing"
+                    ng-class="{pinned: $ctrl.isPinned('preview')}" ng-click="$ctrl.togglePin('preview')"
+                    title="Always visible" aria-label="Always visible"
+                    aria-pressed="{{ $ctrl.isPinned('preview') }}"><span class="glyphicon glyphicon-pushpin"></span></button>
+            <span title="The preview of the block below the editor">Preview</span>
+            </span>
         </div>
         <div class="choices" ng-show="$ctrl.getOptions().choices">
             <div ng-repeat="choice in $ctrl.getOptions().choices" title="{{ choice.title }}">
@@ -144,33 +308,6 @@
                            ng-value="opt.value"/>{{ opt.desc }}&nbsp;
                 </label>
             </div>
-        </div>
-        <div class="editorOptions"><!--="inline-flex"-->
-            <label class="font-weight-normal margin-5-right" title="Show more options to editor"><input type="checkbox"
-                                                                                                        ng-model="$ctrl.proeditor"/>
-                Advanced view </label>
-            <span ng-show="$ctrl.proeditor">
-            <label class="font-weight-normal margin-5-right" title="Change editor between Ace and normal textarea">
-                <input type="checkbox" ng-checked="$ctrl.isAce()" ng-click="$ctrl.changeEditor()"> Ace editor</label>
-            <label class="font-weight-normal margin-5-right" ng-show="$ctrl.fullscreenSupported()"><input
-                    type="checkbox" ng-click="$ctrl.goFullScreen()"> Fullscreen </label>
-            <label class="font-weight-normal margin-5-right"><input type="checkbox" ng-model="$ctrl.spellcheck"
-                                                                    ng-change="$ctrl.editorChanged()"/> Check spelling (in Finnish)</label>
-        </span>
-            <label class="font-weight-normal margin-5-right" ng-show="$ctrl.isAce()"><input type="checkbox"
-                                                                                            ng-model="$ctrl.autocomplete"/>
-                Autocomplete </label>
-            <label class="font-weight-normal margin-5-right" ng-repeat="tag in $ctrl.getOptions().tags">
-                <input type="checkbox" ng-model="$ctrl.getExtraData().tags[tag.name]"/> {{ tag.desc }}
-            </label>
-            <span class="pull-right font-weight-normal" title="Put 0 to no wrap">
-            <button class="timButton btn-xs" title="Click to reformat text for given line length"
-                    ng-click="$ctrl.editor.forceWrap(true)">Wrap
-            </button>
-            <input type="checkbox" title="Check for automatic wrapping" ng-model="$ctrl.wrap.auto"/>
-            <input type="text" title="Choose line length for text.  0=no wrap" ng-pattern="/[-0-9]*/"
-                   ng-model="$ctrl.wrap.n" size="2"/>
-        </span>
         </div>
     </div>
     <!--
@@ -194,9 +331,36 @@
                     beside the editor </label>
             </div>
             <div class="diff border">
+                <!-- TODO: semantic-diff compiles the diff with AngularJS, so {{ }}
+                     in the texts is evaluated; add skipAngularCompilingOnDiff: true. -->
                 <pre semantic-diff left-obj="$ctrl.trdiff.old" right-obj="$ctrl.trdiff.new" options="{ interLineDiff: true, ignoreTrailingNewLines: true }"></pre>
                 <a href="{{ $ctrl.getSourceDocumentLink() }}"><i class="glyphicon glyphicon-link"></i></a>
             </div>
+        </div>
+    </div>
+</div>
+<div ng-if="$ctrl.mergeReview"
+     class="halfsize"
+     tim-draggable-fixed
+     detachable="true"
+     can-minimize="true"
+     force-maximized="true"
+     caption="{{$ctrl.mergeDiffCaption}}"
+     save="{{$ctrl.getOptions().localSaveTag}}MergeReview"
+     id="mergereview">
+    <div class="draggable-content">
+        <!-- The theme's background, as in the previews. -->
+        <div class="border background">
+            <tim-merge-review [message]="$ctrl.mergeReview.message"
+                              [mine]="$ctrl.mergeReview.merge.mine"
+                              [theirs]="$ctrl.mergeReview.merge.theirs"
+                              [base]="$ctrl.mergeReview.merge.base"
+                              [text]="$ctrl.mergeReview.text"
+                              [line-numbers]="!!$ctrl.isAce()"
+                              (show)="$ctrl.showConflictInText($event)"
+                              (save)="$ctrl.saveClicked()"
+                              (chosen)="$ctrl.applyConflictChoices($event)">
+            </tim-merge-review>
         </div>
     </div>
 </div>
@@ -207,7 +371,7 @@
          caption="Current Block {{ $ctrl.getPreviewCaption() }}"
          save="{{$ctrl.getOptions().localSaveTag}}Preview"
          class="previewDiv"
-         ng-show="$ctrl.proeditor"
+         ng-show="$ctrl.isPinned('preview')"
          id="currpreview">
         <div class="preview-warnings" ng-bind-html="$ctrl.warnings"></div>
         <div class="draggable-content">

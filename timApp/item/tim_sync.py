@@ -1,0 +1,1202 @@
+#!/usr/bin/env python3
+"""Local synchronization script for TIM folder ZIP exports."""
+
+import argparse
+import getpass
+import http.client
+import io
+import json
+import os
+import subprocess
+import sys
+import urllib.parse
+import uuid
+import zipfile
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+try:
+    import keyring  # type: ignore[import-not-found]
+except ImportError:
+    keyring = None  # type: ignore[assignment]
+
+# Raise this whenever this script changes, so that TIM can update older
+# copies (see update_script).
+SCRIPT_VERSION = 1
+METADATA_FILE = ".tim-metadata.json"
+SCRIPT_FILE = Path(__file__).name
+IGNORED_TOP_NAMES = {
+    SCRIPT_FILE,
+    ".git",
+    "__pycache__",
+    ".venv",
+}
+IGNORED_SUFFIXES = (".pyc", ".zip")
+# TIM versions of documents that a push skipped, and previous local versions
+# of documents that a push imported only partially. Hidden, so
+# build_push_zip never sends them.
+REMOTE_COPY_DIR = ".tim-remote"
+LOCAL_BACKUP_DIR = ".tim-local"
+
+
+def read_metadata(root: Path) -> dict[str, Any]:
+    """Read TIM ZIP metadata from the working directory if present.
+
+    If .tim-metadata.json does not exist yet, return an initial metadata
+    dictionary so synchronization can start from a local folder.
+
+    :param root: Root directory of the local or extracted TIM folder.
+    :return: Parsed metadata dictionary or an initial empty structure.
+    """
+    path = root / METADATA_FILE
+    if not path.is_file():
+        return {"version": 1, "items": []}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise SystemExit(f"Invalid {METADATA_FILE} in {root}: expected JSON object.")
+    return data
+
+
+def save_metadata(root: Path, metadata: dict[str, Any]) -> None:
+    """Save metadata back to .tim-metadata.json.
+
+    :param root: Root directory of the extracted TIM folder.
+    :param metadata: Metadata dictionary to persist.
+    """
+    path = root / METADATA_FILE
+    path.write_text(
+        json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
+def get_source_config(metadata: dict[str, Any]) -> dict[str, str] | None:
+    """Extract sync connection settings from .tim-metadata.json.
+
+    :param metadata: Parsed .tim-metadata.json content.
+    :return: Dictionary with url, folder, username or None if incomplete.
+        url may hold several comma-separated URLs; see split_urls.
+    """
+    source = metadata.get("source")
+    if not isinstance(source, dict):
+        return None
+    url = ",".join(split_urls(str(source.get("url") or "")))
+    folder = normalize_remote_folder(str(source.get("folder") or ""))
+    username = str(source.get("user") or "").strip()
+    if not (url and folder and username):
+        return None
+    return {"url": url, "folder": folder, "username": username}
+
+
+def keyring_service(url: str) -> str:
+    """Return the keyring service name for a TIM server URL.
+
+    :param url: Base URL of the TIM server.
+    :return: Service identifier for keyring.
+    """
+    return f"tim-zip-sync:{url.rstrip('/')}"
+
+
+def load_credentials(url: str, username: str) -> tuple[str, str] | None:
+    """Load API key and PIN from the OS keyring if available.
+
+    :param url: Base URL of the TIM server.
+    :param username: TIM username.
+    :return: Tuple of (api_key, pin) or None.
+    """
+    if keyring is None:
+        return None
+    raw = keyring.get_password(keyring_service(url), username)
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+        key = data.get("key")
+        pin = data.get("pin")
+        if isinstance(key, str) and isinstance(pin, str) and key and pin:
+            return key, pin
+    except json.JSONDecodeError:
+        return None
+    return None
+
+
+def save_credentials(url: str, username: str, key: str, pin: str) -> bool:
+    """Store API key and PIN in the OS keyring if available.
+
+    :param url: Base URL of the TIM server.
+    :param username: TIM username.
+    :param key: Personal API key.
+    :param pin: Key PIN.
+    :return: True if saved to keyring, False if keyring is unavailable.
+    """
+    if keyring is None:
+        return False
+    payload = json.dumps({"key": key, "pin": pin})
+    keyring.set_password(keyring_service(url), username, payload)
+    return True
+
+
+def prompt_value(label: str, default: str = "") -> str:
+    """Prompt for a text value with an optional default.
+
+    :param label: Prompt label shown to the user.
+    :param default: Default value used when input is empty.
+    :return: Entered or default value.
+    """
+    suffix = f" [{default}]" if default else ""
+    while True:
+        try:
+            value = input(f"{label}{suffix}: ").strip()
+        except KeyboardInterrupt as exc:
+            raise SystemExit("\nCancelled.") from exc
+        if value:
+            return value
+        if default:
+            return default
+
+
+def prompt_credentials(default_key: str | None = None) -> tuple[str, str]:
+    """Prompt for API key and PIN without echoing PIN.
+
+    :param default_key: Optional existing API key suggested when pressing Enter.
+    :return: Tuple of (api_key, pin).
+    """
+    suffix = f" [{default_key}]" if default_key else ""
+    while True:
+        try:
+            key = input(f"API key{suffix}: ").strip()
+        except KeyboardInterrupt as exc:
+            raise SystemExit("\nCancelled.") from exc
+        if key:
+            break
+        if default_key:
+            key = default_key
+            break
+    while True:
+        try:
+            pin = getpass.getpass("PIN: ").strip()
+        except KeyboardInterrupt as exc:
+            raise SystemExit("\nCancelled.") from exc
+        if pin:
+            break
+    return key, pin
+
+
+def normalize_base_url(raw_url: str) -> str:
+    """Normalize a TIM base URL by stripping surrounding whitespace and trailing slashes.
+
+    :param raw_url: Raw URL string.
+    :return: Normalized base URL.
+    """
+    return raw_url.strip().rstrip("/")
+
+
+def split_urls(value: str) -> list[str]:
+    """Split a comma-separated list of TIM base URLs and normalize each.
+
+    :param value: One URL or several URLs separated by commas.
+    :return: Normalized non-empty URLs in the given order, without duplicates.
+    """
+    urls: list[str] = []
+    for part in value.split(","):
+        url = normalize_base_url(part)
+        if url and url not in urls:
+            urls.append(url)
+    return urls
+
+
+def get_credentials(
+    url: str, username: str, cache: dict[str, tuple[str, str]]
+) -> tuple[str, str]:
+    """Return the API key and PIN for a TIM server, asking for them if needed.
+
+    :param url: Base URL of the TIM server.
+    :param username: TIM username.
+    :param cache: Credentials already entered in this run, by URL; updated.
+    :return: Tuple of (api_key, pin).
+    """
+    if url in cache:
+        return cache[url]
+    creds = load_credentials(url, username)
+    if creds is None:
+        print(f"Credentials for {url} (user: {username})")
+        creds = prompt_credentials()
+        if save_credentials(url, username, *creds):
+            print("Saved credentials to OS keyring.")
+        else:
+            print(
+                "Install 'keyring' (pip install keyring) to store API key "
+                "and PIN in your OS keyring."
+            )
+    cache[url] = creds
+    return creds
+
+
+def normalize_remote_folder(raw_folder: str) -> str:
+    """Normalize a folder path or pasted TIM URL into a clean relative folder path.
+
+    Strips scheme/host if a full URL is pasted, removes leading /view/ or
+    /manage/ prefixes, and trims leading or trailing slashes.
+
+    :param raw_folder: Raw folder path or pasted TIM URL.
+    :return: Normalized folder path without leading or trailing slashes.
+    """
+    value = raw_folder.strip()
+    if not value:
+        return ""
+    parsed = urllib.parse.urlsplit(value)
+    if parsed.scheme in ("http", "https") and parsed.netloc:
+        value = parsed.path
+
+    value = value.strip("/")
+    if value in ("view", "manage"):
+        return ""
+    if value.startswith("view/"):
+        value = value[len("view/") :]
+    elif value.startswith("manage/"):
+        value = value[len("manage/") :]
+    return value.strip("/")
+
+
+def parse_tim_url_input(raw_url: str) -> tuple[str, str]:
+    """Split a pasted TIM URL into base URL and suggested folder path.
+
+    :param raw_url: Raw URL or base URL entered by the user.
+    :return: Tuple of (base_url, suggested_folder_path).
+    """
+    cleaned = raw_url.strip()
+    parsed = urllib.parse.urlsplit(cleaned)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return normalize_base_url(cleaned), ""
+
+    base_url = normalize_base_url(f"{parsed.scheme}://{parsed.netloc}")
+    suggested_folder = normalize_remote_folder(parsed.path)
+    return base_url, suggested_folder
+
+
+def setup_sync(
+    root: Path, metadata: dict[str, Any]
+) -> tuple[dict[str, str], dict[str, tuple[str, str]]]:
+    """Interactively configure server details and credentials.
+
+    Several TIM URLs can be given separated by commas, for example for
+    pushing the same tasks to several exam servers. They share the remote
+    folder and username, but each has its own API key and PIN.
+
+    :param root: Root directory of the local or extracted TIM folder.
+    :param metadata: Parsed .tim-metadata.json content.
+    :return: Tuple of (config, credentials by URL).
+    """
+    source = metadata.get("source")
+    if not isinstance(source, dict):
+        source = {}
+        metadata["source"] = source
+
+    default_url = ",".join(split_urls(str(source.get("url") or "")))
+    default_folder = normalize_remote_folder(str(source.get("folder") or ""))
+    default_user = str(source.get("user") or "").strip()
+
+    raw_url = prompt_value("TIM URL (several separated by commas)", default_url)
+    parsed = [parse_tim_url_input(part) for part in raw_url.split(",") if part.strip()]
+    url = ",".join(split_urls(",".join(u for u, _ in parsed)))
+    if not url:
+        raise SystemExit("No TIM URL given.")
+    parsed_folder = parsed[0][1]
+    if url != raw_url.strip():
+        print(f"Used URL: {url}")
+
+    suggested_folder = default_folder or parsed_folder
+    raw_folder = prompt_value("Remote folder path", suggested_folder)
+    folder = normalize_remote_folder(raw_folder)
+    if folder != raw_folder.strip():
+        print(f"Used path: {folder}")
+
+    username = prompt_value("Username", default_user)
+
+    creds: dict[str, tuple[str, str]] = {}
+    saved = True
+    for target in split_urls(url):
+        if "," in url:
+            print(f"Credentials for {target}")
+        existing_creds = load_credentials(target, username)
+        default_key = existing_creds[0] if existing_creds else None
+        creds[target] = prompt_credentials(default_key=default_key)
+        saved = save_credentials(target, username, *creds[target]) and saved
+
+    source["url"] = url
+    source["folder"] = folder
+    source["user"] = username
+    save_metadata(root, metadata)
+
+    config = {"url": url, "folder": folder, "username": username}
+    if saved:
+        print(f"Updated {METADATA_FILE} and saved credentials to OS keyring.")
+    else:
+        print(
+            f"Updated {METADATA_FILE}. "
+            "Install 'keyring' (pip install keyring) to store API key and PIN "
+            "in your OS keyring."
+        )
+    return config, creds
+
+
+def should_ignore(rel_path: Path) -> bool:
+    """Return True if a relative path should be excluded from push archives.
+
+    :param rel_path: Path relative to the sync root.
+    :return: True when the path is local tooling or temporary data.
+    """
+    parts = rel_path.parts
+    if not parts:
+        return True
+    if parts[0] in IGNORED_TOP_NAMES:
+        return True
+    if any(part.startswith(".") and part != METADATA_FILE for part in parts):
+        return True
+    if rel_path.name.endswith(IGNORED_SUFFIXES):
+        return True
+    return False
+
+
+def build_push_zip(root: Path) -> bytes:
+    """Create an in-memory ZIP archive of local TIM content for pushing.
+
+    :param root: Root directory of the extracted TIM folder.
+    :return: Raw ZIP file bytes.
+    """
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for current, dirs, files in os.walk(root):
+            cur_path = Path(current)
+            rel_dir = cur_path.relative_to(root)
+            dirs[:] = sorted(d for d in dirs if not should_ignore(rel_dir / d))
+            if rel_dir != Path("."):
+                zinfo = zipfile.ZipInfo(rel_dir.as_posix() + "/")
+                mtime = datetime.fromtimestamp(cur_path.stat().st_mtime)
+                zinfo.date_time = (
+                    mtime.year,
+                    mtime.month,
+                    mtime.day,
+                    mtime.hour,
+                    mtime.minute,
+                    mtime.second,
+                )
+                zf.writestr(zinfo, b"")
+            for filename in sorted(files):
+                file_path = cur_path / filename
+                rel_file = file_path.relative_to(root)
+                if should_ignore(rel_file):
+                    continue
+                zinfo = zipfile.ZipInfo(rel_file.as_posix())
+                mtime = datetime.fromtimestamp(file_path.stat().st_mtime)
+                zinfo.date_time = (
+                    mtime.year,
+                    mtime.month,
+                    mtime.day,
+                    mtime.hour,
+                    mtime.minute,
+                    mtime.second,
+                )
+                zf.writestr(zinfo, file_path.read_bytes())
+    return buf.getvalue()
+
+
+def encode_multipart(
+    fields: dict[str, str], files: dict[str, tuple[str, bytes]] | None = None
+) -> tuple[str, bytes]:
+    """Encode form fields and optional files as multipart/form-data.
+
+    :param fields: Form text fields.
+    :param files: Optional mapping of field name to (filename, content).
+    :return: Tuple of (Content-Type header value, encoded body bytes).
+    """
+    boundary = f"----timsync-{uuid.uuid4().hex}"
+    body = io.BytesIO()
+    for name, value in fields.items():
+        body.write(f"--{boundary}\r\n".encode("utf-8"))
+        body.write(
+            f'Content-Disposition: form-data; name="{name}"\r\n\r\n'.encode("utf-8")
+        )
+        body.write(value.encode("utf-8"))
+        body.write(b"\r\n")
+    if files:
+        for name, (filename, content) in files.items():
+            body.write(f"--{boundary}\r\n".encode("utf-8"))
+            body.write(
+                f'Content-Disposition: form-data; name="{name}"; filename="{filename}"\r\n'
+                "Content-Type: application/zip\r\n\r\n".encode("utf-8")
+            )
+            body.write(content)
+            body.write(b"\r\n")
+    body.write(f"--{boundary}--\r\n".encode("utf-8"))
+    return f"multipart/form-data; boundary={boundary}", body.getvalue()
+
+
+def post_multipart(
+    base_url: str,
+    endpoint: str,
+    fields: dict[str, str],
+    files: dict[str, tuple[str, bytes]] | None = None,
+) -> tuple[int, bytes]:
+    """Send a multipart POST request to TIM using the standard library.
+
+    :param base_url: Base URL of the TIM server.
+    :param endpoint: API path relative to the base URL.
+    :param fields: Form fields to send.
+    :param files: Optional files to upload.
+    :return: Tuple of (HTTP status code, response body bytes).
+    """
+    parsed = urllib.parse.urlsplit(base_url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise SystemExit(f"Invalid TIM URL: {base_url}")
+    """
+    if parsed.scheme == "http":
+        print(
+            "WARNING: Using unencrypted HTTP; API key, PIN and content are sent in clear text.",
+            file=sys.stderr,
+        )
+    """
+    content_type, body = encode_multipart(fields, files)
+    conn_cls = (
+        http.client.HTTPSConnection
+        if parsed.scheme == "https"
+        else http.client.HTTPConnection
+    )
+    prefix = parsed.path.rstrip("/")
+    conn = conn_cls(parsed.netloc, timeout=60)
+    try:
+        conn.request(
+            "POST",
+            f"{prefix}{endpoint}",
+            body=body,
+            headers={
+                "Content-Type": content_type,
+                "Content-Length": str(len(body)),
+            },
+        )
+        resp = conn.getresponse()
+        return resp.status, resp.read()
+    finally:
+        conn.close()
+
+
+def _merge_pulled_metadata(root: Path, pulled: bytes, protected: set[str]) -> bytes:
+    """Keep the local metadata items of protected paths in pulled metadata.
+
+    A protected document keeps its local file, so it must also keep its old
+    Base (doc_id/exported_at). Otherwise, the next push would treat TIM's
+    newer changes as reverted by the local file.
+
+    :param root: Root directory of the local TIM folder.
+    :param pulled: Metadata file content from the pulled ZIP.
+    :param protected: Relative paths whose local files are kept.
+    :return: Metadata file content to write.
+    """
+    try:
+        data = json.loads(pulled.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return pulled
+    if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+        return pulled
+    local_items = read_metadata(root).get("items")
+    local_by_path = {
+        item["path"]: item
+        for item in (local_items if isinstance(local_items, list) else [])
+        if isinstance(item, dict) and isinstance(item.get("path"), str)
+    }
+    items = [
+        item
+        for item in data["items"]
+        if not (isinstance(item, dict) and item.get("path") in protected)
+    ]
+    items.extend(local_by_path[p] for p in sorted(protected) if p in local_by_path)
+    data["items"] = items
+    return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+
+def _back_up(root: Path, name: str, data: bytes) -> None:
+    """Write a previous local version of a file under LOCAL_BACKUP_DIR."""
+    copy = root / LOCAL_BACKUP_DIR / name
+    copy.parent.mkdir(parents=True, exist_ok=True)
+    copy.write_bytes(data)
+
+
+def remove_local_only_files(root: Path, keep: set[str]) -> list[str]:
+    """Move synchronized local files that are not in keep under LOCAL_BACKUP_DIR.
+
+    Only files that a push would send are considered. Folders left empty
+    and not in keep are removed.
+
+    :param root: Root directory of the local TIM folder.
+    :param keep: Relative paths of the pulled files and folders (folders
+        without a trailing slash).
+    :return: Relative paths of the moved files.
+    """
+    moved: list[str] = []
+    folders: list[Path] = []
+    for current, dirs, files in os.walk(root):
+        cur_path = Path(current)
+        rel_dir = cur_path.relative_to(root)
+        dirs[:] = sorted(d for d in dirs if not should_ignore(rel_dir / d))
+        if rel_dir != Path("."):
+            folders.append(rel_dir)
+        for name in sorted(files):
+            rel = rel_dir / name
+            if should_ignore(rel) or rel.as_posix() in keep:
+                continue
+            path = cur_path / name
+            _back_up(root, rel.as_posix(), path.read_bytes())
+            path.unlink()
+            moved.append(rel.as_posix())
+    for rel_dir in reversed(folders):
+        path = root / rel_dir
+        if rel_dir.as_posix() not in keep and not any(path.iterdir()):
+            path.rmdir()
+    return sorted(moved)
+
+
+def remove_local_files(root: Path, paths: set[str]) -> list[str]:
+    """Move the given local files under LOCAL_BACKUP_DIR.
+
+    :param root: Root directory of the local TIM folder.
+    :param paths: Relative file paths; missing files and paths outside root
+        are ignored.
+    :return: Relative paths of the moved files.
+    """
+    moved: list[str] = []
+    resolved_root = root.resolve()
+    for rel in sorted(paths):
+        path = (root / rel).resolve()
+        if resolved_root not in path.parents or not path.is_file():
+            continue
+        _back_up(root, rel, path.read_bytes())
+        path.unlink()
+        moved.append(rel)
+    return moved
+
+
+def extract_pull_zip(
+    root: Path,
+    zip_bytes: bytes,
+    protected: set[str] | None = None,
+    backup: set[str] | None = None,
+    force: bool = False,
+) -> tuple[list[str], list[str]]:
+    """Extract pulled TIM content into the working directory.
+
+    Only files whose content differs are written, so unchanged files keep
+    their modification times. Files of protected paths are not overwritten;
+    their TIM version is written under REMOTE_COPY_DIR instead, and their
+    metadata items are kept. Files of backup paths are updated normally, but
+    a differing local version is first copied under LOCAL_BACKUP_DIR.
+
+    :param root: Root directory of the local TIM folder.
+    :param zip_bytes: Raw ZIP archive bytes received from TIM.
+    :param protected: Relative document paths whose local files must be kept.
+    :param backup: Relative document paths whose local files are backed up.
+    :param force: Back up and update every differing file, ignoring
+        protected and backup.
+    :return: Paths of updated content files (not the metadata file or remote
+        copies) and the paths that were backed up.
+    """
+    protected = set() if force else protected or set()
+    backup = backup or set()
+    backed_up: list[str] = []
+    updated: list[str] = []
+    resolved_root = root.resolve()
+    with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+        for info in zf.infolist():
+            name = info.filename
+            if name == SCRIPT_FILE:
+                continue
+            target = (root / name).resolve()
+            if target != resolved_root and resolved_root not in target.parents:
+                raise SystemExit(f"Unsafe path in pulled ZIP: {name}")
+            if info.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            data = zf.read(info)
+            if name == METADATA_FILE and protected:
+                data = _merge_pulled_metadata(root, data, protected)
+            elif name in protected:
+                target = root / REMOTE_COPY_DIR / name
+            local = target.read_bytes() if target.is_file() else None
+            if local == data:
+                continue
+            if (
+                local is not None
+                and name != METADATA_FILE
+                and (force or name in backup)
+            ):
+                _back_up(root, name, local)
+                backed_up.append(name)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            ts = datetime(*info.date_time).timestamp()
+            os.utime(target, (ts, ts))
+            if name != METADATA_FILE and name not in protected:
+                updated.append(name)
+    return updated, backed_up
+
+
+def _result_list(data: dict[str, Any], key: str) -> list[Any]:
+    """Return a list field of a push response, or an empty list if it is missing."""
+    value = data.get(key)
+    return value if isinstance(value, list) else []
+
+
+def _issue_text(item: Any) -> str:
+    """Format a {path, reason} item of a push response."""
+    if isinstance(item, dict):
+        return f"{item.get('path', '?')}: {item.get('reason', '')}"
+    return str(item)
+
+
+def _summary_text(counts: Any) -> str:
+    """Format the nonzero merge counts of one document, e.g. '1 changed, 2 moved'."""
+    if not isinstance(counts, dict):
+        return ""
+    parts = []
+    for key, singular in (
+        ("changed", "changed"),
+        ("added", "added"),
+        ("deleted", "deleted"),
+        ("moved", "moved"),
+        ("conflicts", "conflict"),
+    ):
+        value = counts.get(key)
+        if isinstance(value, int) and value > 0:
+            label = singular + "s" if key == "conflicts" and value != 1 else singular
+            parts.append(f"{value} {label}")
+    return ", ".join(parts)
+
+
+def print_push_result(raw: bytes, config: dict[str, str] | None = None) -> None:
+    """Print a concise summary of a ZIP push response.
+
+    Lists skipped and partially imported items, rights that could not be
+    restored, and documents that got red TODO blocks for conflicts or
+    missing blocks.
+
+    :param raw: JSON response bytes from TIM.
+    :param config: Sync configuration used to build document links, if given.
+    """
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        print("Push succeeded.")
+        return
+    if not isinstance(data, dict):
+        print("Push succeeded.")
+        return
+    created = len(_result_list(data, "created_documents"))
+    updated = len(_result_list(data, "updated_documents"))
+    unchanged = len(_result_list(data, "unchanged_documents"))
+    folders = len(_result_list(data, "created_folders"))
+    skipped = _result_list(data, "skipped")
+    print(
+        f"Push completed: {updated} updated, {created} created, "
+        f"{unchanged} unchanged, {folders} folders created, {len(skipped)} skipped."
+    )
+    summary = data.get("summary")
+    if isinstance(summary, dict):
+        for path, counts in sorted(summary.items()):
+            text = _summary_text(counts)
+            if text:
+                print(f"  {path}: {text}")
+    deleted = _result_list(data, "deleted")
+    if deleted:
+        print("Moved to the TIM trash (not in the local folder):")
+        for path in deleted:
+            print(f"  {path}")
+    not_recreated = _result_list(data, "not_recreated")
+    if not_recreated:
+        print("Not created again in TIM, because they were deleted there:")
+        for path in not_recreated:
+            print(f"  {path}")
+    for label, key in (
+        ("Skipped", "skipped"),
+        ("Partial", "partial"),
+        ("Rights", "rights_issues"),
+    ):
+        for item in _result_list(data, key):
+            print(f"  {label}: {_issue_text(item)}")
+
+    marked = _result_list(data, "marked")
+    if not marked:
+        return
+    print("Red TODO blocks (conflicts or missing blocks) were added or remain in:")
+    for path in marked:
+        if config and config.get("url") and config.get("folder"):
+            print(f"  {path}: {config['url']}/view/{config['folder']}/{path}")
+        else:
+            print(f"  {path}")
+    print(
+        "Resolve the TODO blocks in TIM, then run pull before editing these "
+        "documents locally. Otherwise, the same conflicts appear on the next push."
+    )
+
+
+def not_fully_pushed_paths(raw: bytes) -> tuple[set[str], set[str]]:
+    """Return paths that a push skipped and paths it imported only partially.
+
+    Skipped files contain local changes that are not in TIM at all, so a
+    following pull must keep them. Partially imported files got their new
+    blocks into TIM; a pull may update them, but their local version is
+    backed up first.
+
+    :param raw: JSON response bytes from a push.
+    :return: Tuple of (skipped paths, partially imported paths).
+    """
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return set(), set()
+    if not isinstance(data, dict):
+        return set(), set()
+
+    def paths(key: str) -> set[str]:
+        return {
+            item["path"]
+            for item in _result_list(data, key)
+            if isinstance(item, dict) and isinstance(item.get("path"), str)
+        }
+
+    skipped = paths("skipped")
+    return skipped, paths("partial") - skipped
+
+
+def deleted_in_tim_paths(raw: bytes) -> set[str]:
+    """Return the paths that a push did not create again because TIM deleted them.
+
+    :param raw: JSON response bytes from a push.
+    :return: Relative document paths.
+    """
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return set()
+    if not isinstance(data, dict):
+        return set()
+    return {p for p in _result_list(data, "not_recreated") if isinstance(p, str)}
+
+
+def do_push(
+    root: Path, config: dict[str, str], key: str, pin: str, force: bool = False
+) -> tuple[set[str], set[str], set[str]]:
+    """Package and push the local folder to TIM.
+
+    :param root: Root directory of the extracted TIM folder.
+    :param config: Sync configuration dictionary with a single URL.
+    :param key: Personal API key.
+    :param pin: Key PIN.
+    :param force: Make the TIM folder exactly like the local folder: no
+        merging, and items missing locally are moved to the TIM trash.
+        Without force, deletions are synchronized per document: a document
+        deleted locally is moved to the TIM trash if TIM has not changed it
+        since the last pull, and a document deleted in TIM is not created
+        again if its local file has not changed.
+    :return: Tuple of (skipped paths, partially imported paths, paths
+        deleted in TIM whose local files are unchanged).
+    """
+    archive = build_push_zip(root)
+    fields = {
+        "username": config["username"],
+        "key": key,
+        "pin": pin,
+        "folder": config["folder"],
+    }
+    if force:
+        fields["force"] = "true"
+    else:
+        fields["sync_deletions"] = "true"
+    status, body = post_multipart(
+        config["url"],
+        "/api/zip-transfer/push",
+        fields,
+        {"file": ("transfer.zip", archive)},
+    )
+    if status >= 400:
+        raise SystemExit(
+            f"Push failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
+        )
+    print_push_result(body, config)
+    skipped, partial = not_fully_pushed_paths(body)
+    return skipped, partial, deleted_in_tim_paths(body)
+
+
+def do_pull(
+    root: Path,
+    config: dict[str, str],
+    key: str,
+    pin: str,
+    protected: set[str] | None = None,
+    backup: set[str] | None = None,
+    force: bool = False,
+    deleted_in_tim: set[str] | None = None,
+) -> None:
+    """Pull the latest folder ZIP from TIM and extract it locally.
+
+    :param root: Root directory of the extracted TIM folder.
+    :param config: Sync configuration dictionary.
+    :param key: Personal API key.
+    :param pin: Key PIN.
+    :param protected: Paths whose local files are kept (skipped by the push).
+    :param backup: Paths whose local files are backed up before updating.
+    :param force: Make the local folder exactly like TIM. Differing and
+        local-only files are moved under LOCAL_BACKUP_DIR.
+    :param deleted_in_tim: Paths that the push reported deleted in TIM; their
+        local files are moved under LOCAL_BACKUP_DIR if TIM still lacks them.
+    """
+    status, body = post_multipart(
+        config["url"],
+        "/api/zip-transfer/pull",
+        {
+            "username": config["username"],
+            "key": key,
+            "pin": pin,
+            "folder": config["folder"],
+        },
+    )
+    if status >= 400:
+        raise SystemExit(
+            f"Pull failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
+        )
+    updated, backed_up = extract_pull_zip(root, body, protected, backup, force)
+    removed: list[str] = []
+    with zipfile.ZipFile(io.BytesIO(body), "r") as zf:
+        keep = {name.rstrip("/") for name in zf.namelist()}
+    if force:
+        removed = remove_local_only_files(root, keep)
+    elif deleted_in_tim:
+        removed = remove_local_files(root, deleted_in_tim - keep)
+    print(
+        f"Pull completed: {len(updated)} "
+        f"{'file' if len(updated) == 1 else 'files'} updated."
+    )
+    for path in updated:
+        print(f"  {path}")
+    if protected:
+        print(
+            "Kept local files that the push skipped; "
+            f"their TIM versions are in {REMOTE_COPY_DIR}/:"
+        )
+        for path in sorted(protected):
+            print(f"  {path}")
+    if backed_up:
+        reason = (
+            "Replaced local changes"
+            if force
+            else "Updated partially pushed files from TIM"
+        )
+        print(f"{reason}; the previous local versions are in {LOCAL_BACKUP_DIR}/:")
+        for path in backed_up:
+            print(f"  {path}")
+    if removed:
+        print(f"Moved files that are not in TIM to {LOCAL_BACKUP_DIR}/:")
+        for path in removed:
+            print(f"  {path}")
+
+
+def update_script(base_url: str) -> bool:
+    """Replace this script with a newer version from TIM, if there is one.
+
+    The running script is replaced wherever it is, also outside the synced
+    folder; its previous version is kept with the suffix ".old". A failed
+    check, such as with a TIM without the check, does not stop the sync.
+
+    :param base_url: Base URL of the TIM server.
+    :return: True if the script was replaced.
+    """
+    try:
+        status, body = post_multipart(
+            base_url, "/api/zip-transfer/script", {"version": str(SCRIPT_VERSION)}
+        )
+        if status != 200:
+            raise ValueError(f"HTTP {status}")
+        data = json.loads(body)
+    except (OSError, ValueError) as e:
+        print(f"Could not check for a newer {Path(__file__).name} ({e}); continuing.")
+        return False
+    version, text = data.get("version"), data.get("script")
+    if not isinstance(version, int) or version <= SCRIPT_VERSION:
+        return False
+    if not isinstance(text, str):
+        return False
+    script = Path(__file__).resolve()
+    new = script.with_name(script.name + ".new")
+    new.write_text(text, encoding="utf-8")
+    old = script.with_name(script.name + ".old")
+    old.write_bytes(script.read_bytes())
+    os.replace(new, script)
+    print(
+        f"{script.name} was updated from version {SCRIPT_VERSION} to {version}; "
+        f"the previous version is {old.name}."
+    )
+    return True
+
+
+def rerun_updated_script() -> None:
+    """Run the same command again with the updated script, and exit."""
+    command = [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]]
+    raise SystemExit(subprocess.run([*command, "--no-self-update"]).returncode)
+
+
+def print_status(root: Path, metadata: dict) -> int:
+    """Print current sync target configuration and credential presence.
+
+    :param root: Root directory of the local or extracted TIM folder.
+    :param metadata: Parsed .tim-metadata.json content.
+    :return: Process exit code.
+    """
+    metadata_path = root / METADATA_FILE
+    print(f"Local folder: {root.resolve()}")
+    if not metadata_path.exists():
+        print(f"Metadata ({METADATA_FILE}): not found")
+        return 0
+
+    source = (
+        metadata.get("source", {}) if isinstance(metadata.get("source"), dict) else {}
+    )
+    raw_url = str(source.get("url") or "").strip()
+    raw_folder = str(source.get("folder") or "").strip()
+    username = str(source.get("user") or "").strip()
+    config = get_source_config(metadata)
+
+    print(f"Metadata ({METADATA_FILE}): found")
+    print(f"  Target URL:    {config['url'] if config else (raw_url or '<not set>')}")
+    print(
+        f"  Remote folder: {config['folder'] if config else (raw_folder or '<not set>')}"
+    )
+    print(f"  Username:      {username or '<not set>'}")
+
+    items = metadata.get("items")
+    if isinstance(items, list):
+        print(f"  Tracked items: {len(items)}")
+
+    if config:
+        urls = split_urls(config["url"])
+        if len(urls) > 1:
+            print(
+                "  Several URLs: push is always forced; select one with --url "
+                "to merge with it."
+            )
+        for url in urls:
+            label = f" ({url})" if len(urls) > 1 else ""
+            creds = load_credentials(url, config["username"])
+            if creds:
+                api_key, pin = creds
+                print(
+                    f"  Keyring{label}: found "
+                    f"(key={api_key}, pin={'set' if pin else 'missing'})"
+                )
+            else:
+                print(f"  Keyring{label}: not found for this URL and username")
+    return 0
+
+
+def select_url(urls: list[str], wanted: str) -> str:
+    """Return the configured URL that --url names.
+
+    :param urls: Configured TIM URLs.
+    :param wanted: Full URL, or a part of one that matches only one URL,
+        such as a host name.
+    :return: The selected URL.
+    :raises SystemExit: If no URL or several URLs match.
+    """
+    normalized = wanted.strip().rstrip("/").lower()
+    exact = [u for u in urls if u.lower() == normalized]
+    matches = exact or [u for u in urls if normalized and normalized in u.lower()]
+    if len(matches) == 1:
+        return matches[0]
+    configured = ", ".join(urls)
+    if not matches:
+        raise SystemExit(f"--url {wanted} matches none of: {configured}")
+    raise SystemExit(f"--url {wanted} matches several of: {', '.join(matches)}")
+
+
+def confirm_force(config: dict[str, str], urls: list[str], pull: bool = False) -> bool:
+    """Ask before a force push or pull, which overwrites and deletes items.
+
+    :param config: Sync configuration dictionary.
+    :param urls: TIM servers involved.
+    :param pull: Whether the local folder is changed instead of TIM.
+    :return: True if the user confirmed.
+    """
+    if pull:
+        print(
+            f"Force pull makes this local folder exactly like {config['folder']} on "
+            f"{urls[0]}. Local changes and files that are not in TIM are moved "
+            f"to {LOCAL_BACKUP_DIR}/."
+        )
+    else:
+        print(
+            f"Force push makes the folder {config['folder']} exactly like this "
+            "local folder on:"
+        )
+        for url in urls:
+            print(f"  {url}")
+        print(
+            "Changes made in TIM are overwritten, and documents and folders that "
+            "are not in the local folder are moved to the TIM trash."
+        )
+    try:
+        answer = input("Continue? [y/N]: ").strip().lower()
+    except KeyboardInterrupt as exc:
+        raise SystemExit("\nCancelled.") from exc
+    return answer == "y"
+
+
+def main() -> None:
+    """Run local TIM folder synchronization.
+
+    Without options, pushes the local folder and then pulls from TIM. With
+    several TIM URLs, force pushes to all of them, because the metadata gives
+    a common base only with the TIM the files were pulled from. --url
+    selects one of them for a normal push and pull.
+    """
+    parser = argparse.ArgumentParser(
+        description="Synchronize a local or extracted TIM folder."
+    )
+    parser.add_argument(
+        "--status",
+        action="store_true",
+        help="Show configured sync target, user, and keyring status",
+    )
+    parser.add_argument(
+        "--setup", action="store_true", help="Reconfigure connection and credentials"
+    )
+    parser.add_argument(
+        "--push", action="store_true", help="Only push local changes to TIM"
+    )
+    parser.add_argument(
+        "--pull", action="store_true", help="Only pull latest files from TIM"
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Push without merging and move items missing locally to the TIM "
+        "trash; never pulls. With --pull: make the local folder exactly like "
+        f"TIM, moving local changes to {LOCAL_BACKUP_DIR}/",
+    )
+    parser.add_argument(
+        "--url",
+        help="Use only this one of several configured TIM URLs (or a unique part "
+        "of it, such as the host name), with normal merging",
+    )
+    parser.add_argument(
+        "--yes",
+        action="store_true",
+        help="Do not ask before a force push or pull",
+    )
+    parser.add_argument(
+        "--no-self-update",
+        action="store_true",
+        help="Do not replace this script with a newer version from TIM",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {SCRIPT_VERSION}",
+    )
+    try:
+        args = parser.parse_args()
+
+        if args.push and args.pull:
+            raise SystemExit(
+                "Cannot combine --push and --pull; omit both to push and then pull."
+            )
+
+        root = Path.cwd()
+        metadata = read_metadata(root)
+
+        if args.status:
+            print_status(root, metadata)
+            return
+
+        config = get_source_config(metadata)
+        creds: dict[str, tuple[str, str]] = {}
+
+        # Before anything else, so that the whole run, also a pull of
+        # metadata in a newer form, is done by the newest script.
+        if config is not None and not args.no_self_update:
+            check_url = split_urls(config["url"])[0]
+            if args.url:
+                check_url = select_url(split_urls(config["url"]), args.url)
+            if update_script(check_url):
+                rerun_updated_script()
+
+        if config is None or args.setup:
+            config, creds = setup_sync(root, metadata)
+            if not args.push and not args.pull and not args.force:
+                answer = input("Setup complete. Synchronize now? [y/N]: ")
+                if answer.strip().lower() != "y":
+                    return
+
+        urls = split_urls(config["url"])
+        if args.url:
+            urls = [select_url(urls, args.url)]
+            config = dict(config, url=urls[0])
+        several = len(urls) > 1
+        if args.pull and several:
+            raise SystemExit(
+                "--pull works only with one TIM URL; this folder has "
+                f"{len(urls)}: {', '.join(urls)}. Select one with --url."
+            )
+        if several and not args.force:
+            # Only the TIM the files were pulled from shares a base with
+            # them, so a merge would mostly add TODO notes to the others.
+            print(
+                "This folder has several TIM URLs, so the push is forced. To "
+                "merge with one of them instead, select it with --url."
+            )
+            args.force = True
+        if (
+            args.force
+            and not args.yes
+            and not confirm_force(config, urls, pull=args.pull)
+        ):
+            raise SystemExit("Cancelled.")
+
+        if args.pull:
+            key, pin = get_credentials(urls[0], config["username"], creds)
+            do_pull(root, config, key, pin, force=args.force)
+            return
+
+        if not (args.push or args.force or several):
+            target = dict(config, url=urls[0])
+            key, pin = get_credentials(urls[0], config["username"], creds)
+            skipped, partial, deleted_in_tim = do_push(root, target, key, pin)
+            do_pull(
+                root,
+                target,
+                key,
+                pin,
+                skipped,
+                partial,
+                deleted_in_tim=deleted_in_tim,
+            )
+            return
+
+        failed: list[str] = []
+        for url in urls:
+            target = dict(config, url=url)
+            key, pin = get_credentials(url, config["username"], creds)
+            if several:
+                print(f"== {url} ==")
+            try:
+                do_push(root, target, key, pin, args.force)
+            except (SystemExit, OSError) as e:
+                if not several:
+                    raise
+                print(f"Push failed: {e}")
+                failed.append(url)
+        if failed:
+            raise SystemExit(f"Push failed for: {', '.join(failed)}")
+    except KeyboardInterrupt as exc:
+        raise SystemExit("\nCancelled.") from exc
+
+
+if __name__ == "__main__":
+    main()

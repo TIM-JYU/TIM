@@ -1,0 +1,404 @@
+"""Explicit ZIP transfer endpoints."""
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from io import BytesIO
+from pathlib import Path
+from typing import Any
+
+from flask import Blueprint, Response, current_app, g, request, send_file
+
+from timApp.auth.accesshelper import (
+    AccessDenied,
+    get_folder_or_abort,
+    verify_logged_in,
+    verify_manage_access,
+    verify_view_access,
+)
+from timApp.auth.api_key import ZIP_PUSH, ZIP_PUSH_SCOPE, verify_api_key
+from timApp.folder.folder import Folder
+from timApp.item.zip_export import build_folder_zip
+from timApp.item.zip_import import (
+    display_location,
+    folder_display_name,
+    import_zip,
+    import_zip_result,
+    parse_base_time,
+)
+from timApp.item.zip_push_network import pull_zip, send_zip_push
+from timApp.item.zip_sync_state import find_sync_state, save_sync_state
+from timApp.tim_app import csrf
+from timApp.timdb.sqa import db
+from timApp.user.user import User
+from timApp.util.flask.requesthelper import NotExist, RouteException
+from timApp.util.flask.responsehelper import json_response
+from timApp.util.utils import get_current_time
+
+zip_push = Blueprint("zip_push", __name__)
+
+
+def required_text(value: object, field: str, max_length: int) -> str:
+    """Validate a required nonempty text field with a maximum length.
+
+    :param value: Untrusted field value.
+    :param field: Field name used in the error message.
+    :param max_length: Maximum accepted character count.
+    :return: The validated string.
+    :raises RouteException: If the value is invalid.
+    """
+    if not isinstance(value, str) or not value or len(value) > max_length:
+        raise RouteException(f"Invalid {field}.")
+    return value
+
+
+def folder_path(value: object) -> str:
+    """Validate a nonempty TIM folder path without empty, dot or parent segments.
+
+    :param value: Untrusted path.
+    :return: The validated path.
+    :raises RouteException: If the path is invalid.
+    """
+    path = required_text(value, "folder", 1024)
+    if any(part in ("", ".", "..") for part in path.split("/")):
+        raise RouteException("Invalid folder path.")
+    return path
+
+
+@dataclass
+class TransferRequest:
+    """A validated push, pull or sync request from the manage page."""
+
+    url: str
+    folder: str
+    username: str
+    key: str
+    pin: str
+    force: bool
+
+
+def read_transfer_request(name: str) -> TransferRequest:
+    """Read and validate the JSON body of a manage page transfer request.
+
+    :param name: Request name used in the error message, such as "push".
+    :return: The validated request.
+    :raises RouteException: If the request or a field is invalid.
+    """
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        raise RouteException(f"Invalid {name} request.")
+    force = data.get("force", False)
+    if not isinstance(force, bool):
+        raise RouteException("Invalid force option.")
+    return TransferRequest(
+        url=required_text(data.get("url"), "address", 2048),
+        folder=folder_path(data.get("folder")),
+        username=required_text(data.get("username"), "username", 256),
+        key=required_text(data.get("key"), "key", 80),
+        pin=required_text(data.get("pin"), "PIN", 128),
+        force=force,
+    )
+
+
+def _parse_time(value: object) -> datetime | None:
+    """Parse an ISO 8601 time from an import result, or return None."""
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
+
+
+def _record_sync(
+    folder: Folder,
+    req: TransferRequest,
+    result: dict[str, Any],
+    local_time: datetime | None,
+    remote_time: datetime | None,
+) -> None:
+    """Save when the folders were the same, if the transfer made them so.
+
+    The state is not saved if an item was skipped, because the folders are
+    then not the same and a later merge would treat the difference as a
+    change. The result gets sync_state_saved telling which happened.
+
+    :param folder: Local folder.
+    :param req: Validated transfer request.
+    :param result: Import result to which sync_state_saved is added.
+    :param local_time: The time on the local clock, or None if unknown.
+    :param remote_time: The time on the remote clock, or None if unknown.
+    """
+    saved = (
+        local_time is not None and remote_time is not None and not result.get("skipped")
+    )
+    if saved:
+        assert local_time is not None and remote_time is not None
+        save_sync_state(folder.id, req.url, req.folder, local_time, remote_time)
+    result["sync_state_saved"] = saved
+
+
+def push_to_remote(
+    source: Folder, req: TransferRequest, force: bool
+) -> tuple[dict, datetime]:
+    """Export a local folder and push it to the remote TIM of the request.
+
+    Without force, the remote TIM merges against its version from the last
+    time the folders were the same, and the ZIP marks the documents not
+    changed here since then. After a force push the folders are the same
+    again, so that time is saved.
+
+    :param source: Local source folder; the caller checks manage access.
+    :param req: Validated transfer request.
+    :param force: Whether the remote imports the archive in force mode.
+    :return: Validated remote import result and the local export time.
+    :raises RouteException: If the transfer fails.
+    """
+    # Force ignores the last sync: the destination becomes like the source.
+    state = None if force else find_sync_state(source.id, req.url, req.folder)
+    exported_at = get_current_time()
+    archive = build_folder_zip(
+        source, base_time=state.local_synced_at if state else None
+    ).getvalue()
+    result = send_zip_push(
+        req.url,
+        req.username,
+        req.key,
+        req.pin,
+        req.folder,
+        archive,
+        current_app.config["ZIP_PUSH_ALLOW_HTTP"],
+        current_app.config["ZIP_PUSH_ALLOWED_NETWORKS"],
+        force=force,
+        base_time=state.remote_synced_at if state else None,
+        source_name=folder_display_name(source.path),
+    )
+    if force:
+        _record_sync(
+            source, req, result, exported_at, _parse_time(result.get("imported_at"))
+        )
+    return result, exported_at
+
+
+def pull_from_remote(
+    destination: Folder,
+    req: TransferRequest,
+    force: bool,
+    record: bool,
+    local_base_time: datetime | None = None,
+) -> dict[str, Any]:
+    """Pull the remote folder of the request and import it into a local folder.
+
+    Without force, the import merges against the local version from the last
+    time the folders were the same, and the remote ZIP marks the documents
+    not changed there since then.
+
+    :param destination: Local destination folder; the caller checks access.
+    :param req: Validated transfer request.
+    :param force: Make the local folder exactly like the remote one.
+    :param record: Save the time when the folders were the same after the
+        import; true after force and after a sync.
+    :param local_base_time: Local Base time to use instead of the last sync.
+        In a sync it is the time of the push, because the remote result
+        already contains the local content of that time.
+    :return: Local import result.
+    :raises RouteException: If the transfer or import fails.
+    """
+    state = None if force else find_sync_state(destination.id, req.url, req.folder)
+    base_time = (local_base_time or state.local_synced_at) if state else None
+    archive = pull_zip(
+        req.url,
+        req.username,
+        req.key,
+        req.pin,
+        req.folder,
+        current_app.config["ZIP_PUSH_ALLOW_HTTP"],
+        current_app.config["ZIP_PUSH_ALLOWED_NETWORKS"],
+        current_app.config["MAX_CONTENT_LENGTH"] or 50 * 1024 * 1024,
+        base_time=state.remote_synced_at if state else None,
+    )
+    result = import_zip_result(
+        destination.id,
+        BytesIO(archive),
+        force=force,
+        base_time=base_time,
+        source_name=display_location(req.url, req.folder),
+    )
+    if record:
+        _record_sync(
+            destination,
+            req,
+            result,
+            _parse_time(result.get("imported_at")),
+            _parse_time(result.get("exported_at")),
+        )
+    return result
+
+
+@zip_push.post("/manage/zip-push/<int:folder_id>")
+def send_folder(folder_id: int) -> Response:
+    """Export a managed local folder and push it to a remote TIM.
+
+    With force, the remote folder is made exactly like the local one.
+
+    :param folder_id: Local source folder ID.
+    :return: Remote ZIP import result.
+    :raises AccessDenied: If the user lacks required access.
+    :raises RouteException: If the request or transfer fails.
+    """
+    verify_logged_in()
+    req = read_transfer_request("push")
+    source = get_folder_or_abort(folder_id)
+    verify_manage_access(source)
+    return json_response(push_to_remote(source, req, req.force)[0])
+
+
+@zip_push.post("/manage/zip-push/<int:folder_id>/pull")
+def pull_folder(folder_id: int) -> Response:
+    """Pull a remote folder ZIP and import it as the current local user.
+
+    With force, the local folder is made exactly like the remote one.
+
+    :param folder_id: Existing local destination folder ID.
+    :return: Local ZIP import result.
+    :raises AccessDenied: If the user lacks required access.
+    :raises RouteException: If the request, transfer or import fails.
+    """
+    verify_logged_in()
+    req = read_transfer_request("pull")
+    destination = get_folder_or_abort(folder_id)
+    verify_view_access(destination)
+    return json_response(pull_from_remote(destination, req, req.force, req.force))
+
+
+@zip_push.post("/manage/zip-push/<int:folder_id>/sync")
+def sync_folder(folder_id: int) -> Response:
+    """Push a local folder to a remote TIM and then pull the merged result back.
+
+    Like tim_sync, force is not allowed here: use push or pull with force.
+
+    :param folder_id: Local folder ID.
+    :return: JSON with the remote import result as push and the local import
+        result as pull.
+    :raises AccessDenied: If the user lacks required access.
+    :raises RouteException: If the request or a transfer fails.
+    """
+    verify_logged_in()
+    req = read_transfer_request("sync")
+    if req.force:
+        raise RouteException("Force is not allowed in sync; use push or pull.")
+    folder = get_folder_or_abort(folder_id)
+    verify_manage_access(folder)
+    pushed, pushed_at = push_to_remote(folder, req, False)
+    pulled = pull_from_remote(folder, req, False, True, pushed_at)
+    return json_response({"push": pushed, "pull": pulled})
+
+
+def authenticate_transfer() -> None:
+    """Authenticate form credentials and set the request-local API user.
+
+    :raises AccessDenied: If authentication fails or the attempt is rate-limited.
+    :raises RouteException: If a credential field is invalid.
+    """
+    username = required_text(request.form.get("username"), "username", 256)
+    key = required_text(request.form.get("key"), "key", 80)
+    pin = required_text(request.form.get("pin"), "PIN", 128)
+    verified = verify_api_key(username, key, pin, ZIP_PUSH_SCOPE)
+    if verified is None:
+        raise AccessDenied("Invalid API credentials or attempt rate exceeded.")
+    user_id, target = verified
+    user = db.session.get(User, user_id)
+    if user is None:
+        raise AccessDenied("Invalid API credentials or attempt rate exceeded.")
+    g.api_user = user
+    g.api_key_target = target
+
+
+def get_remote_folder() -> Folder:
+    """Find the existing folder specified in the authenticated request form.
+
+    The folder must be the target folder of the API key or under it.
+
+    :return: The requested folder.
+    :raises AccessDenied: If the key does not work in the folder.
+    :raises NotExist: If the folder does not exist.
+    :raises RouteException: If the folder path is invalid.
+    """
+    path = folder_path(request.form.get("folder"))
+    target = g.get("api_key_target") or ""
+    if not target:
+        raise AccessDenied(
+            "This API key has no folder, because it was made before keys had "
+            "one. Make a new key for the folder in TIM settings."
+        )
+    if not ZIP_PUSH.allows(target, path):
+        raise AccessDenied(
+            f"This API key works only in the folder {target} and its subfolders."
+        )
+    folder = Folder.find_by_path(path)
+    if folder is None:
+        raise NotExist("Remote folder not found.")
+    return folder
+
+
+@zip_push.post("/api/zip-transfer/push")
+@csrf.exempt
+def receive_folder() -> Response:
+    """Authenticate the API request and import its ZIP using the key owner's rights.
+
+    :return: ZIP import result.
+    :raises AccessDenied: If authentication or authorization fails.
+    :raises RouteException: If the request or archive is invalid.
+    """
+    authenticate_transfer()
+    folder = get_remote_folder()
+    return import_zip(folder.id)
+
+
+@zip_push.post("/api/zip-transfer/script")
+@csrf.exempt
+def sync_script() -> Response:
+    """Return the version of tim_sync.py and, if newer than the caller's, the script.
+
+    No credentials are needed: the script is the same for everyone, and the
+    check is made before tim_sync asks for them.
+
+    :return: JSON with the version, and the script text or None.
+    """
+    from timApp.item import tim_sync
+
+    try:
+        caller = int(request.form.get("version", ""))
+    except ValueError:
+        caller = 0
+    newer = tim_sync.SCRIPT_VERSION > caller
+    return json_response(
+        {
+            "version": tim_sync.SCRIPT_VERSION,
+            "script": (
+                Path(tim_sync.__file__).read_text(encoding="utf-8") if newer else None
+            ),
+        }
+    )
+
+
+@zip_push.post("/api/zip-transfer/pull")
+@csrf.exempt
+def export_folder() -> Response:
+    """Authenticate and export a remote folder if the key owner can manage it.
+
+    :return: ZIP archive response.
+    :raises AccessDenied: If authentication or authorization fails.
+    :raises RouteException: If the request or export is invalid.
+    """
+    authenticate_transfer()
+    folder = get_remote_folder()
+    verify_manage_access(folder)
+    return send_file(
+        build_folder_zip(
+            folder, base_time=parse_base_time(request.form.get("base_time"))
+        ),
+        mimetype="application/zip",
+        as_attachment=True,
+        download_name="transfer.zip",
+    )
