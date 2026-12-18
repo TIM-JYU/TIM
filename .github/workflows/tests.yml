@@ -28,6 +28,9 @@ jobs:
     if: needs.skip_check.outputs.should_skip != 'true'
 
     strategy:
+      # A random failure of one job, such as a busy port, must not cancel
+      # the others.
+      fail-fast: false
       matrix:
         test_module:
           - unit
@@ -94,6 +97,9 @@ jobs:
         run: ./tim js --target ${{ matrix.test_module }}
       - name: Install TIM Rust library
         run: ./tim rust
+      - name: Show what listens on ports 80 and 443
+        # Caddy sometimes fails to start because the port is in use.
+        run: sudo ss -ltnp '( sport = :80 or sport = :443 )' || true
       - name: Run tests
         run: ./tim test --dc-up --chunk=${{ matrix.chunk || '' }} ${{ matrix.test_module }}
         timeout-minutes: 40
