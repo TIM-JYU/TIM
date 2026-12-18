@@ -525,6 +525,63 @@ class FolderCopyTest(TimRouteTest):
         self.assertIn("before", denied.document.export_markdown())
         self.assertIsNone(DocEntry.find_by_path(f"{root_path}/new"))
 
+    def test_reference_needs_view_access(self):
+        """A reference by id or by path needs view access, also in a ZIP."""
+        self.login_test1()
+        secret = self.create_doc(
+            self.get_personal_item_path("ref-secret"), initial_par="S"
+        )
+        pid = secret.document.get_paragraphs()[0].get_id()
+        root_path = self.get_personal_item_path("ref-import")
+        a = self.create_doc(f"{root_path}/a", initial_par="before")
+        old = self.create_doc(
+            f"{root_path}/old", initial_par=f'#- {{rd="{secret.id}" rp="{pid}"}}'
+        )
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        group = self.test_user_2.get_personal_group()
+        for item in (root, a, old):
+            grant_access(group, item, AccessType.edit)
+        # Older than the ZIP, so that its blocks without ids are additions.
+        for doc in (a, old):
+            doc.block.modified = datetime(2000, 1, 1, tzinfo=timezone.utc)
+        db.session.commit()
+        root_id = root.id
+        secret_path, secret_id = secret.path, secret.id
+        self.login_test2()
+        own = self.create_doc(self.get_personal_item_path("ref-own"))
+        for rd in (secret_path, str(secret_id), "../test-user-1/ref-secret"):
+            self.new_par(
+                own.document,
+                f'#- {{rd="{rd}" rp="{pid}"}}',
+                expect_status=400,
+                expect_content={
+                    "error": f"You don't have view access to document {rd}"
+                },
+            )
+        data = BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr("a", f'#- {{rd="{secret_path}" rp="{pid}"}}\n')
+            # A reference that the document has already does not stop it.
+            archive.writestr(
+                "old", f'#- {{rd="{secret_id}" rp="{pid}"}}\n\n#-\nafter\n'
+            )
+        result = self.post(
+            f"/unzip/{root_id}",
+            data={"file": (BytesIO(data.getvalue()), "test.zip")},
+        )
+        self.assertEqual(["old"], result["imported"])
+        self.assertEqual(
+            [
+                {
+                    "path": "a",
+                    "reason": f"You don't have view access to document {secret_path}",
+                }
+            ],
+            result["skipped"],
+        )
+        self.assertIn("after", DocEntry.find_by_id(old.id).document.export_markdown())
+
     def test_import_zip_restores_rights(self):
         self.login_test1()
         root_path = self.get_personal_item_path("import-rights")
