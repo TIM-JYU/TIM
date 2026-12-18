@@ -16,7 +16,7 @@ import uuid
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, TypeVar
 
 try:
     import keyring  # type: ignore[import-not-found]
@@ -25,7 +25,8 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 10
+SCRIPT_VERSION = 11
+T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
 FILES_MANIFEST_NAME = ".tim-files.json"
@@ -96,43 +97,62 @@ def get_source_config(metadata: dict[str, Any]) -> dict[str, str] | None:
     return {"url": url, "folder": folder, "username": username}
 
 
-def keyring_service(url: str) -> str:
-    """Return the keyring service name for a TIM server URL.
+def keyring_service(url: str, folder: str) -> str:
+    """Return the keyring service name for a folder of a TIM server.
+
+    A key works only in its folder and the subfolders, so keys are kept
+    by folder.
 
     :param url: Base URL of the TIM server.
+    :param folder: TIM folder path.
     :return: Service identifier for keyring.
     """
-    return f"tim-zip-sync:{url.rstrip('/')}"
+    return f"tim-zip-sync:{url.rstrip('/')}|{folder.strip('/')}"
 
 
-def load_credentials(url: str, username: str) -> tuple[str, str] | None:
-    """Load API key and PIN from the OS keyring if available.
+def folder_and_parents(folder: str) -> list[str]:
+    """Return a folder and the folders above it, nearest first.
+
+    :param folder: TIM folder path, such as a/b.
+    :return: Such as ["a/b", "a", ""].
+    """
+    parts = [part for part in folder.strip("/").split("/") if part]
+    return ["/".join(parts[:i]) for i in range(len(parts), -1, -1)]
+
+
+def load_credentials(url: str, username: str, folder: str) -> tuple[str, str] | None:
+    """Load the API key and PIN of a folder from the OS keyring if available.
+
+    A key saved for a folder above is found too, as it works also here.
 
     :param url: Base URL of the TIM server.
     :param username: TIM username.
+    :param folder: TIM folder path.
     :return: Tuple of (api_key, pin) or None.
     """
     if keyring is None:
         return None
-    raw = keyring.get_password(keyring_service(url), username)
-    if not raw:
-        return None
-    try:
-        data = json.loads(raw)
+    for candidate in folder_and_parents(folder):
+        raw = keyring.get_password(keyring_service(url, candidate), username)
+        if not raw:
+            continue
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
         key = data.get("key")
         pin = data.get("pin")
         if isinstance(key, str) and isinstance(pin, str) and key and pin:
             return key, pin
-    except json.JSONDecodeError:
-        return None
     return None
 
 
-def save_credentials(url: str, username: str, key: str, pin: str) -> bool:
-    """Store API key and PIN in the OS keyring if available.
+def save_credentials(url: str, username: str, folder: str, key: str, pin: str) -> bool:
+    """Store the API key and PIN of a folder in the OS keyring if available.
 
     :param url: Base URL of the TIM server.
     :param username: TIM username.
+    :param folder: TIM folder path.
     :param key: Personal API key.
     :param pin: Key PIN.
     :return: True if saved to keyring, False if keyring is unavailable.
@@ -140,8 +160,23 @@ def save_credentials(url: str, username: str, key: str, pin: str) -> bool:
     if keyring is None:
         return False
     payload = json.dumps({"key": key, "pin": pin})
-    keyring.set_password(keyring_service(url), username, payload)
+    keyring.set_password(keyring_service(url, folder), username, payload)
     return True
+
+
+WRONG_FOLDER_KEY_ERRORS = (
+    "This API key works only in the folder",
+    "This API key has no folder",
+)
+
+
+def is_wrong_folder_key(message: str) -> bool:
+    """Tell whether TIM refused a key because it is for another folder.
+
+    :param message: Error message of a failed request.
+    :return: True for a key of another folder or without a folder.
+    """
+    return any(text in message for text in WRONG_FOLDER_KEY_ERRORS)
 
 
 def prompt_value(label: str, default: str = "") -> str:
@@ -214,22 +249,25 @@ def split_urls(value: str) -> list[str]:
 
 
 def get_credentials(
-    url: str, username: str, cache: dict[str, tuple[str, str]]
+    url: str, username: str, folder: str, cache: dict[str, tuple[str, str]]
 ) -> tuple[str, str]:
-    """Return the API key and PIN for a TIM server, asking for them if needed.
+    """Return the API key and PIN for a folder of a TIM server.
+
+    Asks for them if none is saved for the folder or a folder above it.
 
     :param url: Base URL of the TIM server.
     :param username: TIM username.
+    :param folder: TIM folder path.
     :param cache: Credentials already entered in this run, by URL; updated.
     :return: Tuple of (api_key, pin).
     """
     if url in cache:
         return cache[url]
-    creds = load_credentials(url, username)
+    creds = load_credentials(url, username, folder)
     if creds is None:
-        print(f"Credentials for {url} (user: {username})")
+        print(f"Credentials for {url}, folder {folder} (user: {username})")
         creds = prompt_credentials()
-        if save_credentials(url, username, *creds):
+        if save_credentials(url, username, folder, *creds):
             print("Saved credentials to OS keyring.")
         else:
             print(
@@ -238,6 +276,38 @@ def get_credentials(
             )
     cache[url] = creds
     return creds
+
+
+def run_with_key(
+    url: str,
+    config: dict[str, str],
+    cache: dict[str, tuple[str, str]],
+    action: Callable[[str, str], T],
+) -> T:
+    """Run an action with the key of the folder, asking for another if needed.
+
+    TIM refuses a key of another folder before it changes anything, so
+    the action is run again with the key that the user gives.
+
+    :param url: Base URL of the TIM server.
+    :param config: Sync configuration with username and folder.
+    :param cache: Credentials already entered in this run, by URL; updated.
+    :param action: Called with the API key and PIN.
+    :return: What the action returns.
+    """
+    username, folder = config["username"], config["folder"]
+    key, pin = get_credentials(url, username, folder, cache)
+    try:
+        return action(key, pin)
+    except SystemExit as e:
+        if not is_wrong_folder_key(str(e)):
+            raise
+        print(e)
+        print(f"Give a key made for the folder {folder} or a folder above it.")
+        cache[url] = prompt_credentials()
+        if save_credentials(url, username, folder, *cache[url]):
+            print("Saved credentials to OS keyring.")
+        return action(*cache[url])
 
 
 def normalize_remote_folder(raw_folder: str) -> str:
@@ -326,10 +396,10 @@ def setup_sync(
     for target in split_urls(url):
         if "," in url:
             print(f"Credentials for {target}")
-        existing_creds = load_credentials(target, username)
+        existing_creds = load_credentials(target, username, folder)
         default_key = existing_creds[0] if existing_creds else None
         creds[target] = prompt_credentials(default_key=default_key)
-        saved = save_credentials(target, username, *creds[target]) and saved
+        saved = save_credentials(target, username, folder, *creds[target]) and saved
 
     source["url"] = url
     source["folder"] = folder
@@ -1208,7 +1278,7 @@ def print_status(root: Path, metadata: dict) -> int:
             )
         for url in urls:
             label = f" ({url})" if len(urls) > 1 else ""
-            creds = load_credentials(url, config["username"])
+            creds = load_credentials(url, config["username"], config["folder"])
             if creds:
                 api_key, pin = creds
                 print(
@@ -1384,35 +1454,46 @@ def main() -> None:
             raise SystemExit("Cancelled.")
 
         if args.pull:
-            key, pin = get_credentials(urls[0], config["username"], creds)
-            do_pull(root, config, key, pin, force=args.force)
+            run_with_key(
+                urls[0],
+                config,
+                creds,
+                lambda key, pin: do_pull(root, config, key, pin, force=args.force),
+            )
             return
 
         if not (args.push or args.force or several):
             target = dict(config, url=urls[0])
-            key, pin = get_credentials(urls[0], config["username"], creds)
-            if do_sync(root, target, key, pin):
-                return
-            skipped, partial, deleted_in_tim = do_push(root, target, key, pin)
-            do_pull(
-                root,
-                target,
-                key,
-                pin,
-                skipped,
-                partial,
-                deleted_in_tim=deleted_in_tim,
-            )
+
+            def sync(key: str, pin: str) -> None:
+                if do_sync(root, target, key, pin):
+                    return
+                skipped, partial, deleted_in_tim = do_push(root, target, key, pin)
+                do_pull(
+                    root,
+                    target,
+                    key,
+                    pin,
+                    skipped,
+                    partial,
+                    deleted_in_tim=deleted_in_tim,
+                )
+
+            run_with_key(urls[0], config, creds, sync)
             return
 
         failed: list[str] = []
         for url in urls:
             target = dict(config, url=url)
-            key, pin = get_credentials(url, config["username"], creds)
             if several:
                 print(f"== {url} ==")
             try:
-                do_push(root, target, key, pin, args.force)
+                run_with_key(
+                    url,
+                    target,
+                    creds,
+                    lambda key, pin: do_push(root, target, key, pin, args.force),
+                )
             except (SystemExit, OSError) as e:
                 if not several:
                     raise

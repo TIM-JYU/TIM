@@ -649,6 +649,91 @@ class TimSyncSelfUpdateTest(unittest.TestCase):
         self.assertEqual(["--pull", "--no-self-update"], command[2:])
 
 
+class FakeKeyring:
+    """A keyring in memory."""
+
+    def __init__(self):
+        self.saved: dict[tuple[str, str], str] = {}
+
+    def get_password(self, service, username):
+        return self.saved.get((service, username))
+
+    def set_password(self, service, username, password):
+        self.saved[(service, username)] = password
+
+
+class TimSyncCredentialsTest(unittest.TestCase):
+    """Keys are kept by folder, because a key works only in its folder."""
+
+    def test_folder_and_parents(self):
+        self.assertEqual(["a/b", "a", ""], tim_sync.folder_and_parents("/a/b/"))
+        self.assertEqual([""], tim_sync.folder_and_parents(""))
+
+    def test_key_of_a_folder_above_is_found(self):
+        ring = FakeKeyring()
+        with mock.patch.object(tim_sync, "keyring", ring):
+            tim_sync.save_credentials("https://t", "u", "kurssit", "k1", "p1")
+            tim_sync.save_credentials("https://t", "u", "tim/ohjeita", "k2", "p2")
+            self.assertEqual(
+                ("k1", "p1"),
+                tim_sync.load_credentials("https://t", "u", "kurssit/uinti/x"),
+            )
+            self.assertEqual(
+                ("k2", "p2"), tim_sync.load_credentials("https://t", "u", "tim/ohjeita")
+            )
+            self.assertIsNone(tim_sync.load_credentials("https://t", "u", "tim"))
+            self.assertIsNone(tim_sync.load_credentials("https://o", "u", "kurssit"))
+
+    def test_key_of_another_folder_is_asked_again(self):
+        ring = FakeKeyring()
+        config = {"username": "u", "folder": "kurssit/uinti"}
+        used = []
+
+        def action(key, pin):
+            used.append(key)
+            if key == "old":
+                raise SystemExit(
+                    'Sync failed (HTTP 403): {"error": "This API key works only '
+                    'in the folder tim/ohjeita and its subfolders."}'
+                )
+            return "done"
+
+        with (
+            mock.patch.object(tim_sync, "keyring", ring),
+            mock.patch.object(
+                tim_sync, "prompt_credentials", return_value=("new", "p")
+            ),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            tim_sync.save_credentials("https://t", "u", "", "old", "p")
+            cache: dict[str, tuple[str, str]] = {}
+            result = tim_sync.run_with_key("https://t", config, cache, action)
+            self.assertEqual("done", result)
+            self.assertEqual(["old", "new"], used)
+            # The new key is saved for this folder; the old one stays.
+            self.assertEqual(
+                ("new", "p"),
+                tim_sync.load_credentials("https://t", "u", "kurssit/uinti"),
+            )
+            self.assertEqual(
+                ("old", "p"), tim_sync.load_credentials("https://t", "u", "x")
+            )
+
+    def test_other_errors_are_not_retried(self):
+        config = {"username": "u", "folder": "f"}
+
+        def action(key, pin):
+            raise SystemExit("Sync failed (HTTP 500): boom")
+
+        with (
+            mock.patch.object(tim_sync, "get_credentials", return_value=("k", "p")),
+            mock.patch.object(tim_sync, "prompt_credentials") as prompt,
+        ):
+            with self.assertRaises(SystemExit):
+                tim_sync.run_with_key("https://t", config, {}, action)
+            prompt.assert_not_called()
+
+
 class TimSyncMainTest(unittest.TestCase):
     """Tests for the rules of main: which targets are pushed and when to pull."""
 
