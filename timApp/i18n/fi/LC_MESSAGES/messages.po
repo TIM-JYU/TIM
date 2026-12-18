@@ -318,3 +318,6 @@ msgstr "Käännöksen kieli on tuntematon."
 
 msgid "Missing manage access to the original document of the translation."
 msgstr "Käännöksen alkuperäiseen dokumenttiin ei ole manage-oikeutta."
+
+msgid "The file was fetched from another document than the one now at this path in TIM. Pull first, or push with --force."
+msgstr "Tiedosto on haettu eri dokumentista kuin se, joka on nyt tässä polussa TIMissä. Tee ensin pull, tai push valitsimella --force."

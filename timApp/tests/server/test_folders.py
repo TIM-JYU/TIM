@@ -640,6 +640,48 @@ class FolderCopyTest(TimRouteTest):
         self.assertEqual("Cats", new_tr.title)
         self.assertIn("Cat", new_tr.document.export_markdown())
 
+    def test_zip_file_of_replaced_document_is_skipped(self):
+        """A file of a deleted document is not merged into a new one at its path."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-replaced")
+        old = self.create_doc(f"{root_path}/aikataulu", initial_par="Old text")
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        data = self.json_post(f"/zip/{root.id}", {"exclude": ""})
+        assert isinstance(data, bytes)
+        self.delete(f"/documents/{old.id}")
+        new = self.create_doc(f"{root_path}/aikataulu", initial_par="New text")
+
+        def push(force: bool) -> dict:
+            changed = BytesIO()
+            with (
+                zipfile.ZipFile(BytesIO(data)) as source,
+                zipfile.ZipFile(changed, "w") as out,
+            ):
+                for info in source.infolist():
+                    content = source.read(info)
+                    if info.filename == "aikataulu":
+                        content += b"\n\nAdded locally\n"
+                    out.writestr(info, content)
+            return self.post(
+                f"/unzip/{root.id}",
+                data={
+                    "file": (BytesIO(changed.getvalue()), "t.zip"),
+                    "force": "true" if force else "false",
+                },
+            )
+
+        result = push(False)
+        self.assertEqual(["aikataulu"], [s["path"] for s in result["skipped"]])
+        self.assertIn("another document", result["skipped"][0]["reason"])
+        new.document.clear_mem_cache()
+        self.assertNotIn("Old text", new.document.export_markdown())
+        self.assertEqual([], push(True)["skipped"])
+        new.document.clear_mem_cache()
+        text = new.document.export_markdown()
+        self.assertIn("Added locally", text)
+        self.assertNotIn("New text", text)
+
     def test_import_zip_restores_rights(self):
         self.login_test1()
         root_path = self.get_personal_item_path("import-rights")

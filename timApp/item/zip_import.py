@@ -466,13 +466,17 @@ def zip_modified(info: zipfile.ZipInfo) -> datetime:
 
 
 def read_zip(
-    file: IO[bytes], files_manifest: dict[str, FileInfo] | None = None
+    file: IO[bytes],
+    files_manifest: dict[str, FileInfo] | None = None,
+    source: dict[str, Any] | None = None,
 ) -> tuple[list[ZipEntry], dict[str, dict[str, Any]]]:
     """Validate and read an archive without extracting filesystem paths.
 
     :param file: Seekable binary ZIP stream.
     :param files_manifest: Filled with the SHA-1 by path of the files
         manifest of the ZIP, if it has one.
+    :param source: Filled with the source of the metadata: the url, folder
+        and user of the export, if the ZIP has them.
     :return: Document and folder entries, and metadata indexed by relative path.
     :raises RouteException: If the archive or its contents are invalid.
     """
@@ -523,6 +527,8 @@ def read_zip(
                     or not isinstance(value.get("items"), list)
                 ):
                     raise RouteException("Unsupported or invalid ZIP metadata.")
+                if source is not None and isinstance(value.get("source"), dict):
+                    source.update(value["source"])
                 for item in value["items"]:
                     if not isinstance(item, dict) or not isinstance(
                         item.get("path"), str
@@ -1058,7 +1064,8 @@ def import_zip_result(
     )
     try:
         files_manifest: dict[str, FileInfo] = {}
-        entries, metadata = read_zip(stream, files_manifest)
+        zip_source: dict[str, Any] = {}
+        entries, metadata = read_zip(stream, files_manifest, zip_source)
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError) as e:
         raise RouteException(f"Cannot read ZIP archive: {e}") from e
 
@@ -1160,6 +1167,12 @@ def import_zip_result(
             db.session.commit()
             imported.append(path + "/")
             created_folders.append(path)
+    # The ZIP was exported from this folder, as in a sync. Then the
+    # metadata tells which document of this folder each file came from.
+    from_here = (
+        isinstance(zip_source.get("folder"), str)
+        and zip_source["folder"].strip("/") == root.path
+    )
     for entry in docs:
         path = entry.path
         if any(path.startswith(p + "/") for p in blocked):
@@ -1201,6 +1214,26 @@ def import_zip_result(
         if doc is not None and not user.has_edit_access(doc):
             skipped.append(
                 {"path": path, "reason": _("Missing edit access to document.")}
+            )
+            continue
+        exported = _exported_from_here(metadata.get(path, {})) if from_here else None
+        if (
+            doc is not None
+            and not force
+            and exported is not None
+            and exported.doc_id != doc.id
+        ):
+            # The file came from a document that was deleted or moved
+            # away, and another document is at the path now. Merging them
+            # would keep both texts, as they have no blocks in common.
+            skipped.append(
+                {
+                    "path": path,
+                    "reason": _(
+                        "The file was fetched from another document than the one "
+                        "now at this path in TIM. Pull first, or push with --force."
+                    ),
+                }
             )
             continue
         if doc is None and Folder.find_by_path(target):
