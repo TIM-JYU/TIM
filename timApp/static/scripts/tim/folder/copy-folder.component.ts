@@ -59,7 +59,8 @@ const COPY_HELP_ADDRESS: string = "/view/tim/TIM-ohjeet#hakemistonkopionti";
                 </div>
             </div>
             <div class="form-group" timErrorState>
-                <label for="destination" class="control-label" i18n>Destination:</label>
+                <label for="destination" class="control-label" *ngIf="copyFolderPath != currentItem.path" i18n>Destination:</label>
+                <label for="destination" class="control-label" *ngIf="copyFolderPath == currentItem.path" i18n="@@copyFolderDestinationChangeName">Destination (change the name to copy):</label>
                 <input name="copyPath" class="form-control" timLocation id="destination" type="text" autocomplete="off"
                        [(ngModel)]="copyFolderPath" (ngModelChange)="onDestinationChanged()" #copyPath="ngModel">
                 <tim-error-message></tim-error-message>

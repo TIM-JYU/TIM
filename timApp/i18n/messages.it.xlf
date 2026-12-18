@@ -2201,6 +2201,10 @@
           <context context-type="linenumber">53,54</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="copyFolderDestinationChangeName" datatype="html">
+        <source>Destination (change the name to copy):</source>
+        <target state="translated">Destinazione (cambia il nome per copiare):</target>
+      </trans-unit>
       <trans-unit id="7918852881700996328" datatype="html">
         <source>You can optionally enter a regular expression to exclude specific documents or folders from being copied.</source>
         <target state="translated">È possibile inserire facoltativamente un'espressione regolare per escludere dalla copia documenti o cartelle specifici.</target>

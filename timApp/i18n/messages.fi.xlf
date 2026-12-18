@@ -10959,6 +10959,10 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
           <context context-type="linenumber">43,44</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="copyFolderDestinationChangeName" datatype="html">
+        <source>Destination (change the name to copy):</source>
+        <target state="translated">Kohdekansio (vaihda nimi, jos haluat kopioida):</target>
+      </trans-unit>
       <trans-unit id="3400430107547156831" datatype="html">
         <source> Copying, this might take a while...</source>
         <target state="translated"> Kopioidaan. Tämä voi kestää hetken aikaa...</target>

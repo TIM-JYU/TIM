@@ -10865,6 +10865,10 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
           <context context-type="linenumber">43,44</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="copyFolderDestinationChangeName" datatype="html">
+        <source>Destination (change the name to copy):</source>
+        <target state="translated">Målmapp (ändra namnet för att kopiera):</target>
+      </trans-unit>
       <trans-unit id="3400430107547156831" datatype="html">
         <source> Copying, this might take a while...</source>
         <target state="translated">Kopiering, detta kan ta en stund...</target>
