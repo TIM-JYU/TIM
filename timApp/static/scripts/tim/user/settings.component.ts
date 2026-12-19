@@ -737,21 +737,21 @@ type StyleSelectionType =
                                 i18n="@@personalApiKeysDone">Done</button>
                     </div>
                     <div *ngIf="!createdPersonalKey">
-                        <div class="form-group">
-                            <label for="personal-api-key-name" i18n="@@personalApiKeysName">Key name</label>
+                        <div class="form-group" [class.has-error]="personalKeyNameMissing">
+                            <label for="personal-api-key-name" class="control-label" i18n="@@personalApiKeysName">Key name</label>
                             <input id="personal-api-key-name" class="form-control" name="keyName"
                                    [ngModel]="personalKeyName" (ngModelChange)="updatePersonalKeyName($event)"
                                    (keydown.enter)="$event.preventDefault(); submitPersonalKey()"
                                    [maxlength]="keyInfo.maxNameLength" required>
                         </div>
-                        <div class="form-group" *ngIf="!editingPersonalKey">
-                            <label for="personal-api-key-pin" i18n="@@personalApiKeysPin">PIN</label>
+                        <div class="form-group" *ngIf="!editingPersonalKey" [class.has-error]="personalKeyPinMissing">
+                            <label for="personal-api-key-pin" class="control-label" i18n="@@personalApiKeysPin">PIN</label>
                             <input id="personal-api-key-pin" class="form-control" type="password" name="keyPin"
                                    autocomplete="new-password" [ngModel]="personalKeyPin"
                                    (ngModelChange)="updatePersonalKeyPin($event)"
                                    (keydown.enter)="$event.preventDefault(); submitPersonalKey()"
                                    [minlength]="keyInfo.minPinLength" [maxlength]="keyInfo.maxPinLength" required>
-                            <small i18n="@@personalApiKeysPinHelp">PIN must contain at least {{keyInfo.minPinLength}} characters; words are allowed.</small>
+                            <small [class.text-danger]="personalKeyPinMissing" i18n="@@personalApiKeysPinHelp">PIN must contain at least {{keyInfo.minPinLength}} characters; words are allowed.</small>
                         </div>
                         <div class="form-group" *ngIf="!editingPersonalKey && keyInfo.scopes.length > 1">
                             <label for="personal-api-key-scope" i18n="@@personalApiKeysScope">Use</label>
@@ -760,24 +760,24 @@ type StyleSelectionType =
                                 <option *ngFor="let scope of keyInfo.scopes" [value]="scope.name">{{scope.title}}</option>
                             </select>
                         </div>
-                        <div class="form-group" *ngIf="personalKeyFormScope as scope">
-                            <label for="personal-api-key-target">{{scope.targetLabel}}</label>
+                        <div class="form-group" *ngIf="personalKeyFormScope as scope" [class.has-error]="personalKeyTargetMissing">
+                            <label for="personal-api-key-target" class="control-label">{{scope.targetLabel}}</label>
                             <input id="personal-api-key-target" class="form-control" name="keyTarget"
                                    [ngModel]="personalKeyTarget" (ngModelChange)="updatePersonalKeyTarget($event)"
                                    (keydown.enter)="$event.preventDefault(); submitPersonalKey()"
                                    [disabled]="!!editingPersonalKey?.origin" required>
-                            <small *ngIf="!editingPersonalKey?.origin">{{scope.targetHelp}}</small>
+                            <small *ngIf="!editingPersonalKey?.origin" [class.text-danger]="personalKeyTargetMissing">{{scope.targetHelp}}</small>
                             <small *ngIf="editingPersonalKey?.origin as origin" i18n="@@personalApiKeysBorrowedEdit">This key is borrowed from {{origin}}. Change its folders there.</small>
                         </div>
                         <ng-container *ngIf="editingPersonalKey">
                             <button class="timButton" type="button" (click)="renamePersonalKey()"
-                                    [disabled]="personalKeyBusy || !personalKeyName.trim() || (!personalKeyTarget.trim() && !editingPersonalKey?.origin)"
+                                    [disabled]="personalKeyBusy || personalKeyNameMissing || personalKeyTargetMissing"
                                     i18n="@@personalApiKeysRename">Save</button>
                             <button class="timButton" type="button" (click)="cancelPersonalKeyEdit()"
                                     [disabled]="personalKeyBusy" i18n="@@personalApiKeysCancel">Cancel</button>
                         </ng-container>
                         <button *ngIf="!editingPersonalKey" class="timButton" type="button" (click)="createPersonalKey()"
-                                [disabled]="personalKeyBusy || !personalKeyName.trim() || !personalKeyTarget.trim() || personalKeyPin.length < keyInfo.minPinLength"
+                                [disabled]="personalKeyBusy || personalKeyNameMissing || personalKeyTargetMissing || personalKeyPinMissing"
                                 i18n="@@personalApiKeysCreate">Create key</button>
                         <div class="form-group personal-key-import" *ngIf="!editingPersonalKey">
                             <label for="personal-api-key-import" i18n="@@personalApiKeysImport">Add a key from another TIM</label>
@@ -1141,6 +1141,25 @@ export class SettingsComponent implements DoCheck, AfterViewInit {
             await showMessageDialog(r.result.error.error);
         }
         this.cdr.detectChanges();
+    }
+
+    // Fields of the key form that are not yet filled in well enough; the
+    // template shows them in red and keeps the buttons disabled.
+    get personalKeyNameMissing(): boolean {
+        return !this.personalKeyName.trim();
+    }
+
+    get personalKeyTargetMissing(): boolean {
+        return (
+            !this.personalKeyTarget.trim() && !this.editingPersonalKey?.origin
+        );
+    }
+
+    get personalKeyPinMissing(): boolean {
+        return (
+            !this.editingPersonalKey &&
+            this.personalKeyPin.length < (this.personalKeys?.minPinLength ?? 0)
+        );
     }
 
     // The scope whose target the form shows: that of the edited key, or
