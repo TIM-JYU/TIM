@@ -25,7 +25,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 16
+SCRIPT_VERSION = 17
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -669,6 +669,33 @@ def drop_large_files(
     return set(large)
 
 
+def keep_local_urls(root: Path, data: bytes) -> bytes:
+    """Keep the TIM URLs of the local metadata in pulled metadata.
+
+    TIM writes only its own address there, so a pull with one of several
+    URLs, or with an address that TIM knows by another name, would
+    otherwise change the URLs of the folder.
+
+    :param root: Root directory of the local TIM folder.
+    :param data: The pulled metadata file.
+    :return: The metadata with the local URLs, if the folder has any.
+    """
+    try:
+        local = json.loads((root / METADATA_FILE).read_text(encoding="utf-8"))
+        pulled = json.loads(data.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return data
+    local_source = local.get("source") if isinstance(local, dict) else None
+    pulled_source = pulled.get("source") if isinstance(pulled, dict) else None
+    if not isinstance(local_source, dict) or not isinstance(pulled_source, dict):
+        return data
+    url = local_source.get("url")
+    if not isinstance(url, str) or not url or pulled_source.get("url") == url:
+        return data
+    pulled_source["url"] = url
+    return json.dumps(pulled, ensure_ascii=False, indent=2).encode("utf-8")
+
+
 def report_left_out_files(data: bytes, found: list[dict] | None = None) -> bytes:
     """Tell which files TIM left out of a pull, and drop the list.
 
@@ -986,7 +1013,7 @@ def extract_pull_zip(
                 continue
             data = zf.read(info)
             if name == METADATA_FILE:
-                data = report_left_out_files(data, left_out)
+                data = keep_local_urls(root, report_left_out_files(data, left_out))
             if name == METADATA_FILE and protected:
                 data = _merge_pulled_metadata(root, data, protected)
             elif name in protected:

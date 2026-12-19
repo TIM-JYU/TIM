@@ -836,6 +836,23 @@ class TimSyncCredentialsTest(unittest.TestCase):
             self.assertEqual(b"local", (root / "oma.mp4").read_bytes())
             self.assertIn("kept the local file", out.getvalue())
 
+    def test_pull_keeps_the_local_urls(self):
+        import tempfile
+
+        pulled = {"version": 1, "source": {"url": "https://a", "folder": "f"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = json.dumps(pulled).encode()
+            # A new folder takes the address of TIM.
+            self.assertEqual(data, tim_sync.keep_local_urls(root, data))
+            (root / tim_sync.METADATA_FILE).write_text(
+                json.dumps({"source": {"url": "https://a,https://b"}}),
+                encoding="utf-8",
+            )
+            kept = json.loads(tim_sync.keep_local_urls(root, data))
+            self.assertEqual("https://a,https://b", kept["source"]["url"])
+            self.assertEqual("f", kept["source"]["folder"])
+
     def test_key_is_shown_only_by_its_start(self):
         key = "2_556E61BD59755664AA492CBA8AA8EC514271AE1946FF1849243A6B9215B3969F"
         self.assertEqual("2_556E6...", tim_sync.mask_key(key))
