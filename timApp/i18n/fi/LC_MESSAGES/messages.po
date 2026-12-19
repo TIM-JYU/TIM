@@ -314,6 +314,14 @@ msgstr "Hakemistoa %(folder)s ei löydy, tai sinulla ei ole siihen manage-oikeut
 msgid "%(folder)s is a document, not a folder. Give the folder that contains it, or move the document into a folder of its own."
 msgstr "%(folder)s on dokumentti eikä hakemisto. Anna hakemisto, jossa se on, tai siirrä dokumentti omaan hakemistoonsa."
 
+#, python-format
+msgid "Left out by the source TIM: the file (%(size)s) is larger than its limit for one file."
+msgstr "Lähde-TIM jätti pois: tiedosto (%(size)s) on suurempi kuin sen raja yhdelle tiedostolle."
+
+#, python-format
+msgid "Left out by the source TIM: the files of the transfer together exceed its limit (this file %(size)s)."
+msgstr "Lähde-TIM jätti pois: siirron tiedostot ylittävät yhdessä sen rajan (tämä tiedosto %(size)s)."
+
 msgid "The original document of the translation is not in TIM."
 msgstr "Käännöksen alkuperäistä dokumenttia ei ole TIMissä."
 

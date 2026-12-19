@@ -25,7 +25,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 14
+SCRIPT_VERSION = 15
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -590,14 +590,15 @@ def manifest_json(files: dict[str, tuple[str, int]]) -> str:
 
 def known_files(
     config: dict[str, str], key: str, pin: str, files: dict[str, tuple[str, int]]
-) -> set[str] | None:
+) -> tuple[set[str], int | None] | None:
     """Ask TIM which files it has already with the same content.
 
     :param config: Sync configuration dictionary with a single URL.
     :param key: Personal API key.
     :param pin: Key PIN.
     :param files: SHA-1 and size by relative path.
-    :return: Paths that TIM has, or None if TIM cannot tell (an older TIM).
+    :return: Paths that TIM has and the largest file that TIM takes (None:
+        no limit), or None if TIM cannot tell (an older TIM).
     """
     status, body = post_multipart(
         config["url"],
@@ -617,10 +618,65 @@ def known_files(
             f"Checking files failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
         )
     try:
-        known = json.loads(body.decode("utf-8")).get("known", [])
+        answer = json.loads(body.decode("utf-8"))
+        known = answer.get("known", [])
+        limit = answer.get("max_file_size")
     except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
         return None
-    return {path for path in known if isinstance(path, str)} & files.keys()
+    paths = {path for path in known if isinstance(path, str)} & files.keys()
+    return paths, limit if type(limit) is int and limit > 0 else None
+
+
+def megabytes(size: int) -> str:
+    """Return a size in bytes as megabytes for messages.
+
+    :param size: Size in bytes.
+    :return: Such as 280.0 MB.
+    """
+    return f"{size / (1024 * 1024):.1f} MB"
+
+
+def drop_large_files(files: dict[str, tuple[str, int]], limit: int | None) -> set[str]:
+    """Leave out of a push the files that TIM would not take, and tell so.
+
+    :param files: SHA-1 and size by relative path; the large ones are removed.
+    :param limit: The largest file that TIM takes, or None.
+    :return: Paths of the files left out.
+    """
+    if limit is None:
+        return set()
+    large = sorted(path for path, (_sha1, size) in files.items() if size > limit)
+    for path in large:
+        print(
+            f"Not pushed, larger than the limit of TIM ({megabytes(limit)}): "
+            f"{path} ({megabytes(files[path][1])})"
+        )
+        del files[path]
+    return set(large)
+
+
+def report_left_out_files(data: bytes) -> bytes:
+    """Tell which files TIM left out of a pull, and drop the list.
+
+    The list is not kept in the local metadata, so that it is not pushed
+    back.
+
+    :param data: The pulled metadata file.
+    :return: The metadata without the list.
+    """
+    try:
+        metadata = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return data
+    if not isinstance(metadata, dict) or "left_out_files" not in metadata:
+        return data
+    left_out = metadata.pop("left_out_files")
+    if isinstance(left_out, list) and left_out:
+        print("Left out of the pull by the size limits of TIM:")
+        for item in left_out:
+            if isinstance(item, dict) and type(item.get("size")) is int:
+                print(f"  {item.get('path')} ({megabytes(item['size'])})")
+    return json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8")
 
 
 def build_push_zip(
@@ -900,6 +956,8 @@ def extract_pull_zip(
                 target.mkdir(parents=True, exist_ok=True)
                 continue
             data = zf.read(info)
+            if name == METADATA_FILE:
+                data = report_left_out_files(data)
             if name == METADATA_FILE and protected:
                 data = _merge_pulled_metadata(root, data, protected)
             elif name in protected:
@@ -1095,12 +1153,13 @@ def do_push(
     """
     # Files that TIM has already with the same content are not sent.
     files = local_files(root)
-    known = known_files(config, key, pin, files) if files else None
-    archive = (
-        build_push_zip(root, known, files)
-        if known is not None
-        else build_push_zip(root)
-    )
+    answer = known_files(config, key, pin, files) if files else None
+    if answer is not None:
+        known, limit = answer
+        too_large = drop_large_files(files, limit)
+        archive = build_push_zip(root, known | too_large, files)
+    else:
+        archive = build_push_zip(root)
     fields = {
         "username": config["username"],
         "key": key,
@@ -1183,9 +1242,11 @@ def do_sync(root: Path, config: dict[str, str], key: str, pin: str) -> bool:
         was done.
     """
     files = local_files(root)
-    known = known_files(config, key, pin, files) if files else set()
-    if known is None:
+    answer = known_files(config, key, pin, files) if files else (set(), None)
+    if answer is None:
         return False
+    known, limit = answer
+    known |= drop_large_files(files, limit)
     status, body = post_multipart(
         config["url"],
         "/api/zip-transfer/sync",

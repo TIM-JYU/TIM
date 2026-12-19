@@ -301,6 +301,14 @@ msgstr "No se encontró la carpeta %(folder)s o no tienes permiso de gestión en
 msgid "%(folder)s is a document, not a folder. Give the folder that contains it, or move the document into a folder of its own."
 msgstr "%(folder)s es un documento, no una carpeta. Indica la carpeta que lo contiene o mueve el documento a una carpeta propia."
 
+#, python-format
+msgid "Left out by the source TIM: the file (%(size)s) is larger than its limit for one file."
+msgstr "Omitido por el TIM de origen: el archivo (%(size)s) supera su límite para un archivo."
+
+#, python-format
+msgid "Left out by the source TIM: the files of the transfer together exceed its limit (this file %(size)s)."
+msgstr "Omitido por el TIM de origen: los archivos de la transferencia superan juntos su límite (este archivo %(size)s)."
+
 msgid "The original document of the translation is not in TIM."
 msgstr "El documento original de la traducción no está en TIM."
 

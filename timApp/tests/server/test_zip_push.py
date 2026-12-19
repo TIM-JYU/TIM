@@ -941,7 +941,9 @@ class ZipPushTest(TimRouteTest):
                 "files": json.dumps(files),
             },
         )
-        self.assertEqual({"known": ["kuva.png"]}, result)
+        self.assertEqual(
+            {"known": ["kuva.png"], "max_file_size": 20 * 1024 * 1024}, result
+        )
         self.post(
             "/api/zip-transfer/files",
             data={

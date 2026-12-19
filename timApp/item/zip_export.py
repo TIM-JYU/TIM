@@ -4,7 +4,7 @@ import struct
 import zipfile
 from datetime import datetime, timezone
 from io import BytesIO
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from re import Pattern
 
 from flask import current_app
@@ -46,6 +46,43 @@ def get_pattern(exclude: str | None) -> Pattern[str]:
         raise RouteException(f"Wrong pattern format: {exclude}")
 
 
+# Files whose content is compressed already: stored as they are, because
+# deflating them again costs time and saves nothing.
+STORED_SUFFIXES = frozenset(
+    {
+        ".7z",
+        ".aac",
+        ".avi",
+        ".bz2",
+        ".docx",
+        ".flac",
+        ".gif",
+        ".gz",
+        ".jpeg",
+        ".jpg",
+        ".m4a",
+        ".m4v",
+        ".mkv",
+        ".mov",
+        ".mp3",
+        ".mp4",
+        ".odp",
+        ".ods",
+        ".odt",
+        ".ogg",
+        ".opus",
+        ".png",
+        ".pptx",
+        ".rar",
+        ".webm",
+        ".webp",
+        ".xlsx",
+        ".xz",
+        ".zip",
+    }
+)
+
+
 def build_folder_zip(
     f: Folder,
     exclude: str | None = None,
@@ -85,7 +122,7 @@ def build_folder_zip(
             base_time=base_time,
             exported=exported,
         )
-        add_files_to_zip(
+        left_out = add_files_to_zip(
             zf, f, exported, {item["path"] for item in metadata_items}, local_files
         )
         host = (current_app.config.get("TIM_HOST") or "").rstrip("/")
@@ -101,6 +138,8 @@ def build_folder_zip(
         if exclude:
             # A synced folder leaves the same items out of later pulls.
             metadata["exclude"] = exclude
+        if left_out:
+            metadata["left_out_files"] = left_out
         # Without an explicit ZipInfo, writestr would use the server's local
         # time (UTC in containers), which clients read as TIM's local time.
         now = get_current_time()
@@ -211,7 +250,9 @@ def add_translations_to_zip(
         metadata_items.append(meta)
 
 
-def zip_info_at(path: str, modified: datetime) -> zipfile.ZipInfo:
+def zip_info_at(
+    path: str, modified: datetime, compress: bool = True
+) -> zipfile.ZipInfo:
     """Create a ZIP entry with the given modification time.
 
     The DOS date_time is in TIM's local timezone regardless of the server's
@@ -219,6 +260,7 @@ def zip_info_at(path: str, modified: datetime) -> zipfile.ZipInfo:
 
     :param path: Entry path inside the ZIP archive.
     :param modified: Timezone-aware modification time.
+    :param compress: Whether to deflate the content; otherwise it is stored.
     :return: ZIP entry metadata with DOS date_time and UTC extra timestamp.
     """
     local_time = modified.astimezone(local_timezone)
@@ -236,7 +278,7 @@ def zip_info_at(path: str, modified: datetime) -> zipfile.ZipInfo:
             local_time.second,
         )
     info = zipfile.ZipInfo(path, date_time)
-    info.compress_type = zipfile.ZIP_DEFLATED
+    info.compress_type = zipfile.ZIP_DEFLATED if compress else zipfile.ZIP_STORED
     if path.endswith("/"):
         info.external_attr = (0o40775 << 16) | 0x10
     timestamp = int(modified.timestamp())
@@ -414,8 +456,11 @@ def add_files_to_zip(
     exported: dict[str, DocInfo],
     used: set[str],
     local_files: dict[str, FileInfo] | None = None,
-) -> None:
+) -> list[dict]:
     """Add the files that the exported documents refer to.
+
+    A file larger than ZIP_TRANSFER_MAX_FILE_SIZE, and the files after the
+    first ZIP_EXPORT_MAX_FILES_TOTAL bytes in path order, are left out.
 
     :param zf: Open ZIP file handle.
     :param folder: The exported folder.
@@ -424,13 +469,29 @@ def add_files_to_zip(
         path is left out.
     :param local_files: Files that the importing side has, by path; those
         with the same content are left out.
+    :return: The files left out for their size: path, size and limit, which
+        is "file" or "total".
     """
+    max_file = current_app.config.get("ZIP_TRANSFER_MAX_FILE_SIZE")
+    max_total = current_app.config.get("ZIP_EXPORT_MAX_FILES_TOTAL")
+    total = 0
+    left_out: list[dict] = []
     for path, upload in sorted(
         files_to_export(folder.path, exported, local_files).items()
     ):
         if path in used or path == ZIP_METADATA_NAME:
             continue
+        size = upload.size
+        if max_file is not None and size > max_file:
+            left_out.append({"path": path, "size": size, "limit": "file"})
+            continue
+        if max_total is not None and total + size > max_total:
+            left_out.append({"path": path, "size": size, "limit": "total"})
+            continue
+        total += size
         created = upload.block.created
         if created.tzinfo is None:
             created = created.replace(tzinfo=timezone.utc)
-        zf.writestr(zip_info_at(path, created), upload.data)
+        compress = PurePosixPath(path).suffix.lower() not in STORED_SUFFIXES
+        zf.writestr(zip_info_at(path, created, compress), upload.data)
+    return left_out

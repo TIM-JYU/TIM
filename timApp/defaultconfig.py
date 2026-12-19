@@ -78,6 +78,13 @@ How many old log files to keep.
 If 0, all log files are kept. Otherwise, only LOG_BACKUP_COUNT most recent log files are kept.
 """
 MAX_CONTENT_LENGTH = 50 * 1024 * 1024
+# The largest attachment that a folder transfer (ZIP download, pull, push,
+# sync) carries. Larger files are left out and listed, so that big videos
+# do not fill the server's memory. None: no limit.
+ZIP_TRANSFER_MAX_FILE_SIZE: int | None = 20 * 1024 * 1024
+# The most bytes of attachments in one folder export; the files after it
+# are left out in the same way. None: no limit.
+ZIP_EXPORT_MAX_FILES_TOTAL: int | None = 200 * 1024 * 1024
 PROFILE = False
 SECRET_KEY = "85db8764yhfZz7-U.-y968buyn89b54y8y45tg"
 PERMANENT_SESSION_LIFETIME = timedelta(days=14)

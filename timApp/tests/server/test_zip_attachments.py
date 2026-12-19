@@ -1,5 +1,6 @@
 """Tests for the images and other files of a ZIP import."""
 
+import json
 import zipfile
 from io import BytesIO
 
@@ -338,6 +339,58 @@ class ZipAttachmentTest(TimRouteTest):
         )
         self.assertEqual(
             [f"{image.id}_kuva.png"], [s["path"] for s in result["skipped"]]
+        )
+
+    def test_large_files_are_left_out_of_an_export(self):
+        """Files over the limits stay in TIM and are listed; media is stored."""
+        from unittest import mock
+
+        from timApp.tim_app import app
+
+        self.login_test1()
+        root = self.create_folder(self.get_personal_item_path("zip-attach-large"))
+        archive = {
+            "a": "![b](/images/%%docpath%%/big.png)\n"
+            "![c](/images/%%docpath%%/c.png)\n"
+            "![s](/images/%%docpath%%/small.png)\n",
+            "big.png": PNG + b"x" * 100,
+            "c.png": PNG + b"y",
+            "small.png": PNG,
+        }
+        self.post(f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")})
+        limits = {"ZIP_TRANSFER_MAX_FILE_SIZE": 50, "ZIP_EXPORT_MAX_FILES_TOTAL": 30}
+        with mock.patch.dict(app.config, limits):
+            exported = self.json_post(f"/zip/{root['id']}", {"exclude": ""})
+        with zipfile.ZipFile(BytesIO(exported)) as zf:
+            names = set(zf.namelist())
+            self.assertIn("c.png", names)
+            self.assertNotIn("big.png", names)
+            self.assertNotIn("small.png", names)
+            self.assertEqual(zipfile.ZIP_STORED, zf.getinfo("c.png").compress_type)
+            self.assertEqual(zipfile.ZIP_DEFLATED, zf.getinfo("a").compress_type)
+            metadata = json.loads(zf.read(".tim-metadata.json"))
+        self.assertEqual(
+            [
+                {"path": "big.png", "size": len(PNG) + 100, "limit": "file"},
+                {"path": "small.png", "size": len(PNG), "limit": "total"},
+            ],
+            metadata["left_out_files"],
+        )
+
+        other = self.create_folder(self.get_personal_item_path("zip-attach-large2"))
+        result = self.post(
+            f"/unzip/{other['id']}", data={"file": (BytesIO(exported), "t.zip")}
+        )
+        self.assertEqual(
+            ["big.png", "small.png"],
+            [s["path"] for s in result["skipped"] if s["path"].endswith(".png")],
+        )
+        self.assertTrue(
+            all(
+                s["reason"].startswith("Left out by the source TIM")
+                for s in result["skipped"]
+                if s["path"].endswith(".png")
+            )
         )
 
     def test_files_left_out_of_a_push(self):

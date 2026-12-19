@@ -532,6 +532,10 @@ def read_zip(
                     source.update(value["source"])
                 if source is not None and isinstance(value.get("exclude"), str):
                     source["exclude"] = value["exclude"]
+                if source is not None:
+                    source["left_out_files"] = _left_out_files(
+                        value.get("left_out_files")
+                    )
                 for item in value["items"]:
                     if not isinstance(item, dict) or not isinstance(
                         item.get("path"), str
@@ -880,6 +884,47 @@ def _merge_incoming_paragraphs(
         warning_blocks or merge_result.content_conflicts or merge_result.order_conflicts
     )
     return content, has_issues, summarize_merge(merge_result)
+
+
+def _left_out_files(value: Any) -> list[dict[str, Any]]:
+    """Return the valid entries of the files that the export left out.
+
+    :param value: The left_out_files of the ZIP metadata.
+    :return: Entries with a str path, an int size and a str limit.
+    """
+    if not isinstance(value, list):
+        return []
+    return [
+        item
+        for item in value[:MAX_ENTRIES]
+        if isinstance(item, dict)
+        and isinstance(item.get("path"), str)
+        and type(item.get("size")) is int
+        and item.get("limit") in ("file", "total")
+    ]
+
+
+def _left_out_file_notes(left_out: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """Tell which files the source TIM left out of the ZIP for their size.
+
+    :param left_out: Entries from _left_out_files.
+    :return: Skipped entries for the import result.
+    """
+    notes = []
+    for item in left_out:
+        size = f"{item['size'] / (1024 * 1024):.1f} MB"
+        if item["limit"] == "file":
+            reason = _(
+                "Left out by the source TIM: the file (%(size)s) is larger "
+                "than its limit for one file."
+            ) % {"size": size}
+        else:
+            reason = _(
+                "Left out by the source TIM: the files of the transfer "
+                "together exceed its limit (this file %(size)s)."
+            ) % {"size": size}
+        notes.append({"path": item["path"], "reason": reason})
+    return notes
 
 
 def compile_exclude(exclude: Any) -> re.Pattern[str] | None:
@@ -1427,6 +1472,7 @@ def import_zip_result(
             p.get("attrs", {}).get(MISSING_PAR_ATTR) for p in merged_parser.get_blocks()
         ):
             marked.append(path)
+    skipped.extend(_left_out_file_notes(zip_source.get("left_out_files") or []))
     files = attach_files(
         root.path,
         attachments,

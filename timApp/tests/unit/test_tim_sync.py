@@ -770,6 +770,31 @@ class TimSyncCredentialsTest(unittest.TestCase):
                         tim_sync.run_with_key("https://t", config, {}, action),
                     )
 
+    def test_large_files_are_left_out_of_a_push(self):
+        files = {"big.mp4": ("a", 300), "small.png": ("b", 10)}
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual({"big.mp4"}, tim_sync.drop_large_files(files, 100))
+        self.assertEqual({"small.png": ("b", 10)}, files)
+        self.assertIn("big.mp4", out.getvalue())
+        self.assertEqual(set(), tim_sync.drop_large_files(files, None))
+
+    def test_left_out_files_are_told_and_not_kept(self):
+        data = json.dumps(
+            {
+                "version": 1,
+                "items": [],
+                "left_out_files": [
+                    {"path": "luento.mp4", "size": 280 * 1024 * 1024, "limit": "file"}
+                ],
+            }
+        ).encode()
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            kept = json.loads(tim_sync.report_left_out_files(data))
+        self.assertNotIn("left_out_files", kept)
+        self.assertIn("luento.mp4 (280.0 MB)", out.getvalue())
+        plain = b'{"version": 1}'
+        self.assertEqual(plain, tim_sync.report_left_out_files(plain))
+
     def test_key_is_shown_only_by_its_start(self):
         key = "2_556E61BD59755664AA492CBA8AA8EC514271AE1946FF1849243A6B9215B3969F"
         self.assertEqual("2_556E6...", tim_sync.mask_key(key))

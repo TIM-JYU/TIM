@@ -422,7 +422,9 @@ def known_files() -> Response:
                 path
                 for path, info in sorted(files.items())
                 if find_known_upload(folder.path, path, info, user) is not None
-            ]
+            ],
+            # The client leaves larger files out of the push.
+            "max_file_size": current_app.config.get("ZIP_TRANSFER_MAX_FILE_SIZE"),
         }
     )
 
