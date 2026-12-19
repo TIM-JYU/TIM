@@ -11821,12 +11821,12 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
         <target state="translated">Kopiera och stäng</target>
       </trans-unit>
       <trans-unit id="personalApiKeysRenameHelp" datatype="html">
-        <source>Select a key to edit its name.</source>
-        <target state="translated">Välj en nyckel för att redigera dess namn.</target>
+        <source>Select a key to edit its name and folders. A change applies only on this TIM; copies of the key on other TIMs keep their folders.</source>
+        <target state="translated">Välj en nyckel för att ändra dess namn och mappar. Ändringen gäller bara denna TIM; kopior av nyckeln i andra TIM behåller sina mappar.</target>
       </trans-unit>
       <trans-unit id="personalApiKeysRename" datatype="html">
-        <source>Rename</source>
-        <target state="translated">Byt namn</target>
+        <source>Save</source>
+        <target state="translated">Spara</target>
       </trans-unit>
       <trans-unit id="personalApiKeysCancel" datatype="html">
         <source>Cancel</source>

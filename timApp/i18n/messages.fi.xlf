@@ -11915,12 +11915,12 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
         <target state="translated">Kopioi ja sulje</target>
       </trans-unit>
       <trans-unit id="personalApiKeysRenameHelp" datatype="html">
-        <source>Select a key to edit its name.</source>
-        <target state="translated">Muokkaa avaimen nimeä valitsemalla avain.</target>
+        <source>Select a key to edit its name and folders. A change applies only on this TIM; copies of the key on other TIMs keep their folders.</source>
+        <target state="translated">Muokkaa avaimen nimeä ja hakemistoja valitsemalla avain. Muutos koskee vain tätä TIMiä; avaimen kopiot muissa TIMeissä pitävät omat hakemistonsa.</target>
       </trans-unit>
       <trans-unit id="personalApiKeysRename" datatype="html">
-        <source>Rename</source>
-        <target state="translated">Muuta nimi</target>
+        <source>Save</source>
+        <target state="translated">Tallenna</target>
       </trans-unit>
       <trans-unit id="personalApiKeysCancel" datatype="html">
         <source>Cancel</source>

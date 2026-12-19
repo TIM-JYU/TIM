@@ -62,7 +62,33 @@ class ApiKeyScope:
     """Tell whether a key with a target may be used for a requested object."""
 
 
-def _folder_target(path: str) -> str:
+def folder_targets(target: str) -> list[str]:
+    """Return the folders of a key's target.
+
+    :param target: Target from _folder_target: folders separated by commas.
+    :return: The folder paths; empty for an empty target.
+    """
+    return [p for p in target.split(",") if p]
+
+
+def _folder_target(paths: str) -> str:
+    """Return the folders of a key, separated by commas.
+
+    A key may work in several folders, so that it need not be made for a
+    folder above them all. TIM names cannot have commas.
+
+    :param paths: Folder paths or addresses separated by commas.
+    :return: The paths as given by _one_folder, without repeats.
+    :raises ValueError: If a path is invalid or the paths are too long.
+    """
+    folders = list(dict.fromkeys(_one_folder(p) for p in paths.split(",")))
+    target = ",".join(folders)
+    if len(target) > MAX_TARGET_LENGTH:
+        raise ValueError(_("Invalid folder for the API key."))
+    return target
+
+
+def _one_folder(path: str) -> str:
     """Return a folder path without surrounding slashes.
 
     A TIM address such as https://tim.jyu.fi/view/a/b gives a/b: the server
@@ -91,30 +117,37 @@ def _folder_target(path: str) -> str:
     return path
 
 
-def _check_folder_target(user: User, path: str) -> None:
-    """Require an existing folder that the user can manage.
+def _check_folder_target(user: User, target: str) -> None:
+    """Require existing folders that the user can manage.
 
-    :raises ValueError: If there is no such folder.
+    :raises ValueError: If a folder is missing or not managed by the user.
     """
     from timApp.folder.folder import Folder
 
-    folder = Folder.find_by_path(path)
-    if folder is None or not user.has_manage_access(folder):
-        raise ValueError(
-            _("Folder %(folder)s not found, or you do not have manage access to it.")
-            % {"folder": path}
-        )
+    for path in folder_targets(target):
+        folder = Folder.find_by_path(path)
+        if folder is None or not user.has_manage_access(folder):
+            raise ValueError(
+                _(
+                    "Folder %(folder)s not found, or you do not have manage "
+                    "access to it."
+                )
+                % {"folder": path}
+            )
 
 
 def in_folder_target(target: str, path: str) -> bool:
-    """Tell whether a folder path is a key's target folder or under it.
+    """Tell whether a folder path is a folder of a key or under one.
 
-    :param target: Target of the key; empty for a key made before keys had
-        one, which is valid nowhere.
+    :param target: Target of the key, folders separated by commas; empty
+        for a key made before keys had one, which is valid nowhere.
     :param path: Folder path without surrounding slashes.
     :return: True if the key may be used for the folder.
     """
-    return bool(target) and (path == target or path.startswith(target + "/"))
+    return any(
+        path == folder or path.startswith(folder + "/")
+        for folder in folder_targets(target)
+    )
 
 
 ZIP_PUSH = ApiKeyScope(
@@ -122,8 +155,9 @@ ZIP_PUSH = ApiKeyScope(
     title=lazy_gettext("ZIP synchronization"),
     target_label=lazy_gettext("Folder"),
     target_help=lazy_gettext(
-        "The key works only in this folder and its subfolders. You need manage "
-        "access to the folder. You can also paste the address of the folder."
+        "The key works only in these folders and their subfolders. Separate "
+        "several folders with commas. You need manage access to each folder. "
+        "You can also paste the address of a folder."
     ),
     parse_target=_folder_target,
     check_target=_check_folder_target,

@@ -11923,12 +11923,12 @@ Separate multiple addresses with commas or write each address on a new line.</so
         <target state="translated">Copiar y cerrar</target>
       </trans-unit>
       <trans-unit id="personalApiKeysRenameHelp" datatype="html">
-        <source>Select a key to edit its name.</source>
-        <target state="translated">Selecciona una clave para editar su nombre.</target>
+        <source>Select a key to edit its name and folders. A change applies only on this TIM; copies of the key on other TIMs keep their folders.</source>
+        <target state="translated">Selecciona una clave para editar su nombre y carpetas. El cambio solo se aplica en este TIM; las copias de la clave en otros TIM mantienen sus carpetas.</target>
       </trans-unit>
       <trans-unit id="personalApiKeysRename" datatype="html">
-        <source>Rename</source>
-        <target state="translated">Cambiar nombre</target>
+        <source>Save</source>
+        <target state="translated">Guardar</target>
       </trans-unit>
       <trans-unit id="personalApiKeysCancel" datatype="html">
         <source>Cancel</source>

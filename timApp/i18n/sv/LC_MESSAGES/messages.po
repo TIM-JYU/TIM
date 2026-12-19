@@ -285,8 +285,8 @@ msgstr "ZIP-synkronisering"
 msgid "Folder"
 msgstr "Mapp"
 
-msgid "The key works only in this folder and its subfolders. You need manage access to the folder. You can also paste the address of the folder."
-msgstr "Nyckeln fungerar bara i den här mappen och dess undermappar. Du behöver hanteringsrätt till mappen. Du kan också klistra in mappens adress."
+msgid "The key works only in these folders and their subfolders. Separate several folders with commas. You need manage access to each folder. You can also paste the address of a folder."
+msgstr "Nyckeln fungerar bara i dessa mappar och deras undermappar. Skilj flera mappar åt med kommatecken. Du behöver hanteringsrätt till varje mapp. Du kan också klistra in adressen till en mapp."
 
 msgid "Invalid folder for the API key."
 msgstr "Ogiltig mapp för API-nyckeln."

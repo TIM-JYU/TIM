@@ -287,8 +287,8 @@ msgstr "Sincronización ZIP"
 msgid "Folder"
 msgstr "Carpeta"
 
-msgid "The key works only in this folder and its subfolders. You need manage access to the folder. You can also paste the address of the folder."
-msgstr "La clave solo funciona en esta carpeta y sus subcarpetas. Necesitas permiso de gestión en la carpeta. También puedes pegar la dirección de la carpeta."
+msgid "The key works only in these folders and their subfolders. Separate several folders with commas. You need manage access to each folder. You can also paste the address of a folder."
+msgstr "La clave funciona solo en estas carpetas y sus subcarpetas. Separa varias carpetas con comas. Necesitas permiso de gestión en cada carpeta. También puedes pegar la dirección de una carpeta."
 
 msgid "Invalid folder for the API key."
 msgstr "Carpeta no válida para la clave API."

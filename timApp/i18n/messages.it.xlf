@@ -11938,12 +11938,12 @@ Separate multiple addresses with commas or write each address on a new line.</so
         <target state="translated">Copia e chiudi</target>
       </trans-unit>
       <trans-unit id="personalApiKeysRenameHelp" datatype="html">
-        <source>Select a key to edit its name.</source>
-        <target state="translated">Seleziona una chiave per modificarne il nome.</target>
+        <source>Select a key to edit its name and folders. A change applies only on this TIM; copies of the key on other TIMs keep their folders.</source>
+        <target state="translated">Seleziona una chiave per modificarne il nome e le cartelle. La modifica vale solo in questo TIM; le copie della chiave in altri TIM mantengono le loro cartelle.</target>
       </trans-unit>
       <trans-unit id="personalApiKeysRename" datatype="html">
-        <source>Rename</source>
-        <target state="translated">Rinomina</target>
+        <source>Save</source>
+        <target state="translated">Salva</target>
       </trans-unit>
       <trans-unit id="personalApiKeysCancel" datatype="html">
         <source>Cancel</source>

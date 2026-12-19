@@ -119,9 +119,10 @@ class PersonalApiKeyTest(TimRouteTest):
                     "name": "zip_push",
                     "title": "ZIP synchronization",
                     "targetLabel": "Folder",
-                    "targetHelp": "The key works only in this folder and its "
-                    "subfolders. You need manage access to the folder. "
-                    "You can also paste the address of the folder.",
+                    "targetHelp": "The key works only in these folders and their "
+                    "subfolders. Separate several folders with commas. You need "
+                    "manage access to each folder. You can also paste the "
+                    "address of a folder.",
                 }
             ],
             data["scopes"],
@@ -203,7 +204,7 @@ class PersonalApiKeyTest(TimRouteTest):
         self.json_put(
             f"/settings/personalApiKeys/{key_id}",
             {"name": " Renamed "},
-            expect_content={"name": "Renamed"},
+            expect_content={"name": "Renamed", "target": root},
         )
         self.assertEqual(
             self.get("/settings/personalApiKeys")["keys"],
@@ -363,6 +364,79 @@ class PersonalApiKeyTest(TimRouteTest):
         )
         db.session.delete(key)
         db.session.commit()
+
+    def test_key_with_several_folders_that_are_edited(self):
+        """A key works in each of its folders, which its owner can change."""
+        from io import BytesIO
+        import zipfile
+
+        self.login_test1()
+        base = self.get_personal_item_path("keyfolders")
+        for name in ("a/sub", "b", "c"):
+            self.create_folder(f"{base}/{name}")
+        parse = SCOPES[ZIP_PUSH_SCOPE].parse_target
+        self.assertEqual("x/y,z", parse(" x/y , http://localhost/view/z,/x/y/ "))
+        for bad in ("a,,b", "a,", ",a"):
+            with self.assertRaises(ValueError):
+                parse(bad)
+        # Each folder needs manage access.
+        self.json_post(
+            "/settings/personalApiKeys",
+            {"name": "k", "pin": "kissa", "target": f"{base}/a,users/test-user-2"},
+            expect_status=400,
+            expect_contains="users/test-user-2",
+        )
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "k",
+                "pin": "kissa",
+                "target": f"{base}/a, http://localhost/view/{base}/b",
+            },
+        )
+        self.assertEqual(f"{base}/a,{base}/b", created["target"])
+
+        def pull(folder: str, **kwargs):
+            stored = db.session.get(PersonalApiKey, created["id"])
+            db.session.refresh(stored)
+            stored.last_auth_attempt = None
+            db.session.commit()
+            return self.post(
+                "/api/zip-transfer/pull",
+                data={
+                    "username": "testuser1",
+                    "key": created["key"],
+                    "pin": "kissa",
+                    "folder": folder,
+                },
+                **kwargs,
+            )
+
+        for folder in (f"{base}/a", f"{base}/a/sub", f"{base}/b"):
+            with zipfile.ZipFile(BytesIO(pull(folder))) as zf:
+                self.assertIn(".tim-metadata.json", zf.namelist())
+        pull(
+            f"{base}/c",
+            expect_status=403,
+            expect_contains=f"works only in the folder {base}/a, {base}/b and",
+        )
+
+        url = f"/settings/personalApiKeys/{created['id']}"
+        for bad in ("", "users/test-user-2", f"{base}/c,no/such"):
+            self.json_put(url, {"name": "k", "target": bad}, expect_status=400)
+        self.json_put(
+            url,
+            {"name": "k2", "target": f"{base}/c"},
+            expect_content={"name": "k2", "target": f"{base}/c"},
+        )
+        pull(f"{base}/c")
+        pull(f"{base}/a", expect_status=403)
+        # Without a target only the name changes.
+        self.json_put(
+            url, {"name": "k3"}, expect_content={"name": "k3", "target": f"{base}/c"}
+        )
+        self.login_test2()
+        self.json_put(url, {"name": "k", "target": f"{base}/a"}, expect_status=404)
 
     def test_key_works_only_in_its_root(self):
         """A transfer outside the key's folder is refused before anything else."""

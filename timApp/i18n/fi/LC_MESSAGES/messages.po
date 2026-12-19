@@ -300,8 +300,8 @@ msgstr "ZIP-synkronointi"
 msgid "Folder"
 msgstr "Hakemisto"
 
-msgid "The key works only in this folder and its subfolders. You need manage access to the folder. You can also paste the address of the folder."
-msgstr "Avain toimii vain tässä hakemistossa ja sen alihakemistoissa. Tarvitset hakemistoon manage-oikeuden. Voit myös liittää hakemiston osoitteen."
+msgid "The key works only in these folders and their subfolders. Separate several folders with commas. You need manage access to each folder. You can also paste the address of a folder."
+msgstr "Avain toimii vain näissä hakemistoissa ja niiden alihakemistoissa. Erota useat hakemistot pilkuilla. Tarvitset jokaiseen hakemistoon manage-oikeuden. Voit myös liittää hakemiston osoitteen."
 
 msgid "Invalid folder for the API key."
 msgstr "Virheellinen hakemisto API-avaimelle."

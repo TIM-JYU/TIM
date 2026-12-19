@@ -17,7 +17,12 @@ from timApp.auth.accesshelper import (
     verify_manage_access,
     verify_view_access,
 )
-from timApp.auth.api_key import ZIP_PUSH, ZIP_PUSH_SCOPE, verify_api_key
+from timApp.auth.api_key import (
+    ZIP_PUSH,
+    ZIP_PUSH_SCOPE,
+    folder_targets,
+    verify_api_key,
+)
 from timApp.auth.sessioninfo import get_current_user_object
 from timApp.folder.folder import Folder
 from timApp.item.zip_attachments import find_known_upload, read_files_manifest
@@ -338,7 +343,8 @@ def get_remote_folder() -> Folder:
         )
     if not ZIP_PUSH.allows(target, path):
         raise AccessDenied(
-            f"This API key works only in the folder {target} and its subfolders."
+            "This API key works only in the folder "
+            f"{', '.join(folder_targets(target))} and its subfolders."
         )
     folder = Folder.find_by_path(path)
     if folder is None:
