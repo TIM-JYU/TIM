@@ -12726,6 +12726,18 @@ Separate multiple addresses with commas or write each address on a new line.</so
           <context context-type="linenumber">489</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="personalApiKeysBorrowed" datatype="html">
+        <source>borrowed from <x id="INTERPOLATION" equiv-text="{{key.origin}}"/></source>
+        <target state="translated">prestada de <x id="INTERPOLATION" equiv-text="{{key.origin}}"/></target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysBorrowedEdit" datatype="html">
+        <source>This key is borrowed from <x id="INTERPOLATION" equiv-text="{{origin}}"/>. Change its folders there.</source>
+        <target state="translated">Esta clave está prestada de <x id="INTERPOLATION" equiv-text="{{origin}}"/>. Cambia sus carpetas allí.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysConfirmImport" datatype="html">
+        <source>Add the key <x id="name" equiv-text="copied.name"/> of the user <x id="owner" equiv-text="copied.owner"/>, which works in the folders <x id="folders" equiv-text="copied.target"/>, made on <x id="origin" equiv-text="copied.origin"/>? Add only a key that you made yourself.</source>
+        <target state="translated">¿Añadir la clave <x id="name" equiv-text="copied.name"/> del usuario <x id="owner" equiv-text="copied.owner"/>, que funciona en las carpetas <x id="folders" equiv-text="copied.target"/>, creada en <x id="origin" equiv-text="copied.origin"/>? Añade solo una clave que hayas creado tú.</target>
+      </trans-unit>
     </body>
   </file>
 </xliff>

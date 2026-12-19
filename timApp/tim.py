@@ -388,6 +388,7 @@ def log_request(response):
         if request.method in ("PUT", "POST", "DELETE") and not (
             request.path.startswith("/settings/personalApiKeys")
             or request.path.startswith("/api/zip-transfer")
+            or request.path.startswith("/api/personal-key")
             or request.path.startswith("/manage/zip-push")
         ):
             log_debug(str(request.get_json(silent=True)))

@@ -12718,6 +12718,18 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
           <context context-type="linenumber">489</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="personalApiKeysBorrowed" datatype="html">
+        <source>borrowed from <x id="INTERPOLATION" equiv-text="{{key.origin}}"/></source>
+        <target state="translated">lainattu kohteesta <x id="INTERPOLATION" equiv-text="{{key.origin}}"/></target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysBorrowedEdit" datatype="html">
+        <source>This key is borrowed from <x id="INTERPOLATION" equiv-text="{{origin}}"/>. Change its folders there.</source>
+        <target state="translated">Avain on lainattu kohteesta <x id="INTERPOLATION" equiv-text="{{origin}}"/>. Muuta sen hakemistot siellä.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysConfirmImport" datatype="html">
+        <source>Add the key <x id="name" equiv-text="copied.name"/> of the user <x id="owner" equiv-text="copied.owner"/>, which works in the folders <x id="folders" equiv-text="copied.target"/>, made on <x id="origin" equiv-text="copied.origin"/>? Add only a key that you made yourself.</source>
+        <target state="translated">Lisätäänkö käyttäjän <x id="owner" equiv-text="copied.owner"/> avain <x id="name" equiv-text="copied.name"/>, joka toimii hakemistoissa <x id="folders" equiv-text="copied.target"/> ja on tehty kohteessa <x id="origin" equiv-text="copied.origin"/>? Lisää vain avain, jonka olet itse tehnyt.</target>
+      </trans-unit>
     </body>
   </file>
 </xliff>

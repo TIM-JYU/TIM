@@ -12624,6 +12624,18 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
           <context context-type="linenumber">489</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="personalApiKeysBorrowed" datatype="html">
+        <source>borrowed from <x id="INTERPOLATION" equiv-text="{{key.origin}}"/></source>
+        <target state="translated">lånad från <x id="INTERPOLATION" equiv-text="{{key.origin}}"/></target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysBorrowedEdit" datatype="html">
+        <source>This key is borrowed from <x id="INTERPOLATION" equiv-text="{{origin}}"/>. Change its folders there.</source>
+        <target state="translated">Nyckeln är lånad från <x id="INTERPOLATION" equiv-text="{{origin}}"/>. Ändra dess mappar där.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysConfirmImport" datatype="html">
+        <source>Add the key <x id="name" equiv-text="copied.name"/> of the user <x id="owner" equiv-text="copied.owner"/>, which works in the folders <x id="folders" equiv-text="copied.target"/>, made on <x id="origin" equiv-text="copied.origin"/>? Add only a key that you made yourself.</source>
+        <target state="translated">Lägga till nyckeln <x id="name" equiv-text="copied.name"/> för användaren <x id="owner" equiv-text="copied.owner"/>, som fungerar i mapparna <x id="folders" equiv-text="copied.target"/> och skapades på <x id="origin" equiv-text="copied.origin"/>? Lägg bara till en nyckel som du själv har skapat.</target>
+      </trans-unit>
     </body>
   </file>
 </xliff>

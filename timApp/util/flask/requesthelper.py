@@ -179,6 +179,7 @@ def get_request_message(
         or request.method not in ("POST", "PUT", "DELETE")
         or request.path.startswith("/settings/personalApiKeys")
         or request.path.startswith("/api/zip-transfer")
+        or request.path.startswith("/api/personal-key")
         or request.path.startswith("/manage/zip-push")
     ):
         return msg

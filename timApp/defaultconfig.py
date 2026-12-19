@@ -53,6 +53,16 @@ ZIP_PUSH_ALLOWED_NETWORKS = []
 # Minimum PIN length of new personal API keys. A key copied from another TIM
 # keeps the PIN set there.
 API_KEY_MIN_PIN_LENGTH = 6
+
+# A file of TIM addresses, one per line (such as https://tim.jyu.fi), whose
+# API keys are borrowed rather than copied: the copy asks that TIM whether
+# the key is valid and its folders, so that a key is deleted or changed in
+# one place. Read again when it changes. None means FILES_PATH/api_key_origins.txt.
+API_KEY_ORIGINS_FILE = None
+
+# How long a borrowed key works with the last answer of its home TIM when
+# that TIM does not answer; None means without a limit.
+API_KEY_ORIGIN_GRACE_HOURS = None
 FILES_PATH = "/tim_files"
 LOG_DIR = "/service/tim_logs/"
 LOG_FILE = "timLog.log"

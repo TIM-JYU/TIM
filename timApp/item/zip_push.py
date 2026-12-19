@@ -18,9 +18,11 @@ from timApp.auth.accesshelper import (
     verify_view_access,
 )
 from timApp.auth.api_key import (
+    ORIGIN_STATUS_ROUTE,
     ZIP_PUSH,
     ZIP_PUSH_SCOPE,
     folder_targets,
+    key_status,
     verify_api_key,
 )
 from timApp.auth.sessioninfo import get_current_user_object
@@ -350,6 +352,32 @@ def get_remote_folder() -> Folder:
     if folder is None:
         raise NotExist("Remote folder not found.")
     return folder
+
+
+@zip_push.post(ORIGIN_STATUS_ROUTE)
+@csrf.exempt
+def personal_key_status() -> Response:
+    """Tell a TIM that borrows a key made here whether it is valid and its target.
+
+    The asker must know the owner, prefix and hash of the key, which are in
+    the text that copies the key. The key itself is checked by the asker;
+    this tells only the target, so that a key is deleted or changed here.
+
+    :return: JSON {"target": target}, with null for no such key.
+    """
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not all(
+        isinstance(data.get(k), str) and len(data[k]) <= 256
+        for k in ("owner", "prefix", "hash", "scope")
+    ):
+        raise RouteException("Invalid key status request.")
+    return json_response(
+        {
+            "target": key_status(
+                data["owner"], data["prefix"], data["hash"], data["scope"]
+            )
+        }
+    )
 
 
 @zip_push.post("/api/zip-transfer/push")
