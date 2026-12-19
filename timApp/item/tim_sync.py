@@ -26,7 +26,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 18
+SCRIPT_VERSION = 19
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -1741,13 +1741,21 @@ def select_url(urls: list[str], wanted: str) -> str:
     """Return the configured URL that --url names.
 
     :param urls: Configured TIM URLs.
-    :param wanted: Full URL, or a part of one that matches only one URL,
-        such as a host name.
+    :param wanted: Full URL, a host name or its first part (exam04 for
+        exam04.tim.education), or a part of one that matches only one URL.
+        A full URL or host wins over a part, so that exam04 is not also
+        exam04-01.
     :return: The selected URL.
     :raises SystemExit: If no URL or several URLs match.
     """
     normalized = wanted.strip().rstrip("/").lower()
-    exact = [u for u in urls if u.lower() == normalized]
+
+    def host(url: str) -> str:
+        return (urllib.parse.urlsplit(url).hostname or "").lower()
+
+    exact = [
+        u for u in urls if normalized in (u.lower(), host(u), host(u).split(".")[0])
+    ]
     matches = exact or [u for u in urls if normalized and normalized in u.lower()]
     if len(matches) == 1:
         return matches[0]

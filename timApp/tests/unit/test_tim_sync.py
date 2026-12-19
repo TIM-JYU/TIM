@@ -905,6 +905,19 @@ class TimSyncCredentialsTest(unittest.TestCase):
         self.assertNotIn("luento.mp4", out.getvalue())
         self.assertIn("Warning: missing file luennot: kuva.png", out.getvalue())
 
+    def test_url_is_selected_by_host(self):
+        urls = ["https://exam04-01.tim.education", "https://exam04.tim.education"]
+        select = tim_sync.select_url
+        self.assertEqual(urls[1], select(urls, "exam04"))
+        self.assertEqual(urls[0], select(urls, "exam04-01"))
+        self.assertEqual(urls[1], select(urls, "exam04.tim.education"))
+        self.assertEqual(urls[1], select(urls, "https://exam04.tim.education/"))
+        self.assertEqual(urls[0], select(urls, "04-01"))
+        with self.assertRaises(SystemExit):
+            select(urls, "tim.education")
+        with self.assertRaises(SystemExit):
+            select(urls, "kyber")
+
     def test_pull_keeps_the_local_urls(self):
         import tempfile
 
