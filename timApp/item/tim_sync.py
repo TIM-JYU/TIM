@@ -25,7 +25,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 12
+SCRIPT_VERSION = 13
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -192,6 +192,15 @@ def is_wrong_folder_key(message: str) -> bool:
     return any(text in message for text in WRONG_FOLDER_KEY_ERRORS)
 
 
+def is_invalid_key(message: str) -> bool:
+    """Tell whether TIM refused the key or PIN, such as a removed key.
+
+    :param message: Error message of a failed request.
+    :return: True if TIM did not accept the key and PIN.
+    """
+    return "Invalid API credentials" in message
+
+
 def prompt_value(label: str, default: str = "") -> str:
     """Prompt for a text value with an optional default.
 
@@ -299,8 +308,10 @@ def run_with_key(
 ) -> T:
     """Run an action with the key of the folder, asking for another if needed.
 
-    TIM refuses a key of another folder before it changes anything, so
-    the action is run again with the key that the user gives.
+    TIM refuses a key of another folder, and a removed key or a wrong PIN,
+    before it changes anything, so the action is run again with the key
+    that the user gives. For a refused key or PIN the user is asked first,
+    and only when the input is a terminal.
 
     :param url: Base URL of the TIM server.
     :param config: Sync configuration with username and folder.
@@ -313,10 +324,21 @@ def run_with_key(
     try:
         return action(key, pin)
     except SystemExit as e:
-        if not is_wrong_folder_key(str(e)):
+        message = str(e)
+        if is_wrong_folder_key(message):
+            print(e)
+            print(f"Give a key made for the folder {folder} or a folder above it.")
+        elif is_invalid_key(message) and sys.stdin.isatty():
+            print(e)
+            print(
+                f"TIM did not accept the saved key and PIN for {url}, folder "
+                f"{folder}: the key may have been removed or the PIN is wrong."
+            )
+            answer = input("Enter a new key and PIN? [y/N]: ").strip().lower()
+            if answer != "y":
+                raise
+        else:
             raise
-        print(e)
-        print(f"Give a key made for the folder {folder} or a folder above it.")
         cache[url] = prompt_credentials()
         if save_credentials(url, username, folder, *cache[url]):
             print("Saved credentials to OS keyring.")

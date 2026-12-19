@@ -731,6 +731,45 @@ class TimSyncCredentialsTest(unittest.TestCase):
                 ("old", "p"), tim_sync.load_credentials("https://t", "u", "x")
             )
 
+    def test_refused_key_is_replaced_if_the_user_wants(self):
+        config = {"username": "u", "folder": "f"}
+        refused = SystemExit(
+            'Checking files failed (HTTP 403): {"error":"Invalid API '
+            'credentials or attempt rate exceeded."}'
+        )
+
+        def action(key, pin):
+            if key == "old":
+                raise refused
+            return "done"
+
+        for tty, answer, expected in (
+            (True, "y", "done"),
+            (True, "n", None),
+            (False, "y", None),
+        ):
+            with (
+                self.subTest(tty=tty, answer=answer),
+                mock.patch.object(
+                    tim_sync, "get_credentials", return_value=("old", "p")
+                ),
+                mock.patch.object(
+                    tim_sync, "prompt_credentials", return_value=("new", "p")
+                ),
+                mock.patch.object(tim_sync, "save_credentials", return_value=True),
+                mock.patch.object(tim_sync.sys.stdin, "isatty", return_value=tty),
+                mock.patch("builtins.input", return_value=answer),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                if expected is None:
+                    with self.assertRaises(SystemExit):
+                        tim_sync.run_with_key("https://t", config, {}, action)
+                else:
+                    self.assertEqual(
+                        expected,
+                        tim_sync.run_with_key("https://t", config, {}, action),
+                    )
+
     def test_other_errors_are_not_retried(self):
         config = {"username": "u", "folder": "f"}
 
