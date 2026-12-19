@@ -1,12 +1,16 @@
 """Explicit ZIP transfer endpoints."""
 
+import base64
+import hashlib
 import json
+import os
+import tempfile
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 
 from flask import Blueprint, Response, current_app, g, request, send_file
 
@@ -28,7 +32,13 @@ from timApp.auth.api_key import (
 from timApp.auth.sessioninfo import get_current_user_object
 from timApp.document.docentry import DocEntry
 from timApp.folder.folder import Folder
-from timApp.item.zip_attachments import find_known_upload, read_files_manifest
+from timApp.item.zip_attachments import (
+    Attachment,
+    _safe_relative_path,
+    attach_files,
+    find_known_upload,
+    read_files_manifest,
+)
 from timApp.item.zip_export import build_folder_zip
 from timApp.item.zip_import import (
     MAX_ENTRIES,
@@ -42,7 +52,8 @@ from timApp.item.zip_push_network import pull_zip, send_zip_push
 from timApp.item.zip_sync_state import find_sync_state, save_sync_state
 from timApp.tim_app import csrf
 from timApp.timdb.sqa import db
-from timApp.upload.uploadedfile import UploadedFile
+from timApp.item.block import BlockType
+from timApp.upload.uploadedfile import UploadedFile, get_storage_path
 from timApp.user.user import User
 from timApp.util.flask.requesthelper import NotExist, RouteException
 from timApp.util.flask.responsehelper import json_response, to_json_str
@@ -308,15 +319,17 @@ def sync_folder(folder_id: int) -> Response:
     return json_response({"push": pushed, "pull": pulled})
 
 
-def authenticate_transfer() -> None:
+def authenticate_transfer(credentials: Mapping[str, Any] | None = None) -> None:
     """Authenticate form credentials and set the request-local API user.
 
+    :param credentials: username, key and pin; by default the request form.
     :raises AccessDenied: If authentication fails or the attempt is rate-limited.
     :raises RouteException: If a credential field is invalid.
     """
-    username = required_text(request.form.get("username"), "username", 256)
-    key = required_text(request.form.get("key"), "key", 80)
-    pin = required_text(request.form.get("pin"), "PIN", 128)
+    values = request.form if credentials is None else credentials
+    username = required_text(values.get("username"), "username", 256)
+    key = required_text(values.get("key"), "key", 80)
+    pin = required_text(values.get("pin"), "PIN", 128)
     verified = verify_api_key(username, key, pin, ZIP_PUSH_SCOPE)
     if verified is None:
         raise AccessDenied("Invalid API credentials or attempt rate exceeded.")
@@ -328,17 +341,18 @@ def authenticate_transfer() -> None:
     g.api_key_target = target
 
 
-def get_remote_folder() -> Folder:
+def get_remote_folder(value: str | None = None) -> Folder:
     """Find the existing folder specified in the authenticated request form.
 
     The folder must be the target folder of the API key or under it.
 
+    :param value: The path of the folder; by default from the request form.
     :return: The requested folder.
     :raises AccessDenied: If the key does not work in the folder.
     :raises NotExist: If the folder does not exist.
     :raises RouteException: If the folder path is invalid.
     """
-    path = folder_path(request.form.get("folder"))
+    path = folder_path(request.form.get("folder") if value is None else value)
     target = g.get("api_key_target") or ""
     if not target:
         raise AccessDenied(
@@ -427,6 +441,7 @@ def known_files() -> Response:
             ],
             # The client leaves larger files out of the push.
             "max_file_size": current_app.config.get("ZIP_TRANSFER_MAX_FILE_SIZE"),
+            "max_upload_size": current_app.config.get("ZIP_TRANSFER_MAX_UPLOAD_SIZE"),
         }
     )
 
@@ -540,6 +555,102 @@ def export_file() -> Response:
         as_attachment=True,
         download_name=upload.filename,
         conditional=False,
+    )
+
+
+UPLOAD_AUTH_SCHEME = "TimTransfer "
+
+
+@zip_push.post("/api/zip-transfer/upload")
+@csrf.exempt
+def receive_file() -> Response:
+    """Receive one file that a push leaves out for its size, streamed to disk.
+
+    The body is the file itself, not a form, so that it need not fit in the
+    request size limit of TIM nor in memory. The credentials are in the
+    Authorization header as base64 of JSON {username, key, pin}; the query
+    has folder, path (relative to the folder) and sha1. The file is attached
+    as in a push: to the documents of the folder that refer to it, or to
+    the files document of its folder.
+
+    :return: attached, unchanged and skipped as in a push result.
+    :raises AccessDenied: If authentication fails.
+    :raises RouteException: If the request is invalid or the file is too
+        large or not what the query says.
+    """
+    header = request.headers.get("Authorization", "")
+    if not header.startswith(UPLOAD_AUTH_SCHEME):
+        raise AccessDenied("Invalid API credentials or attempt rate exceeded.")
+    try:
+        credentials = json.loads(base64.b64decode(header[len(UPLOAD_AUTH_SCHEME) :]))
+    except ValueError as e:
+        raise RouteException("Invalid credentials header.") from e
+    if not isinstance(credentials, dict):
+        raise RouteException("Invalid credentials header.")
+    authenticate_transfer(credentials)
+    folder = get_remote_folder(request.args.get("folder"))
+    verify_view_access(folder)
+    path = request.args.get("path") or ""
+    sha1 = (request.args.get("sha1") or "").lower()
+    if not _safe_relative_path(path) or len(path) > 1024:
+        raise RouteException("Invalid file path.")
+    if len(sha1) != 40 or any(c not in "0123456789abcdef" for c in sha1):
+        raise RouteException("Invalid SHA-1.")
+    size = request.content_length
+    if size is None:
+        raise RouteException("The size of the file is missing.")
+    limit = current_app.config.get("ZIP_TRANSFER_MAX_UPLOAD_SIZE")
+    if limit is not None and size > limit:
+        raise RouteException(
+            f"The file is larger than the limit of TIM ({limit // (1024 * 1024)} MB)."
+        )
+    # The same disk as the uploads, so that the file is moved, not copied.
+    storage = get_storage_path(BlockType.File)
+    storage.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(prefix=".transfer-", dir=storage)
+    received = Path(name)
+    try:
+        digest = hashlib.sha1()
+        left = size
+        # The raw stream: request.stream would refuse more than
+        # MAX_CONTENT_LENGTH.
+        stream = request.environ["wsgi.input"]
+        with os.fdopen(fd, "wb") as out:
+            while left > 0:
+                chunk = stream.read(min(left, 1024 * 1024))
+                if not chunk:
+                    break
+                digest.update(chunk)
+                out.write(chunk)
+                left -= len(chunk)
+        if left != 0:
+            raise RouteException("The file was not received whole.")
+        if digest.hexdigest() != sha1:
+            raise RouteException("The file differs from its SHA-1.")
+        user = get_current_user_object()
+        prefix = folder.path + "/"
+        documents = {
+            doc.path[len(prefix) :]
+            for doc in folder.get_all_documents(include_subdirs=True)
+        }
+        result = attach_files(
+            folder.path,
+            [Attachment(path, b"", known_sha1=sha1, source=received)],
+            documents,
+            documents,
+            set(),
+            user,
+            user.get_personal_group(),
+        )
+        db.session.commit()
+    finally:
+        received.unlink(missing_ok=True)
+    return json_response(
+        {
+            "attached": result["attached"],
+            "unchanged": result["unchanged"],
+            "skipped": result["skipped"],
+        }
     )
 
 

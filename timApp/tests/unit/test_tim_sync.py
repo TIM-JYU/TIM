@@ -776,7 +776,16 @@ class TimSyncCredentialsTest(unittest.TestCase):
             self.assertEqual({"big.mp4"}, tim_sync.drop_large_files(files, 100))
         self.assertEqual({"small.png": ("b", 10)}, files)
         self.assertIn("big.mp4", out.getvalue())
+        self.assertIn("--large-files", out.getvalue())
         self.assertEqual(set(), tim_sync.drop_large_files(files, None))
+        # Files sent alone after the push are not warned about.
+        files = {"big.mp4": ("a", 300)}
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(
+                {"big.mp4"}, tim_sync.drop_large_files(files, 100, alone=True)
+            )
+        self.assertEqual({}, files)
+        self.assertEqual("", out.getvalue())
         # A large file that TIM has already is neither warned about nor dropped.
         files = {"haettu.mp4": ("c", 300)}
         with contextlib.redirect_stdout(io.StringIO()) as out:
@@ -835,6 +844,66 @@ class TimSyncCredentialsTest(unittest.TestCase):
             self.assertFalse((root / "poistettu.mp4.part").exists())
             self.assertEqual(b"local", (root / "oma.mp4").read_bytes())
             self.assertIn("kept the local file", out.getvalue())
+
+    def test_large_files_are_sent_alone(self):
+        sent = []
+
+        def post(base_url, endpoint, query, credentials, path):
+            self.assertEqual("/api/zip-transfer/upload", endpoint)
+            self.assertEqual({"username": "u", "key": "k", "pin": "p"}, credentials)
+            sent.append((query, path.name))
+            if query["path"] == "rikki.mp4":
+                return 400, b"The file differs from its SHA-1."
+            return (
+                200,
+                json.dumps(
+                    {
+                        "attached": [{"path": query["path"], "document": "luennot"}],
+                        "unchanged": [],
+                        "skipped": [],
+                    }
+                ).encode(),
+            )
+
+        config = {"url": "https://t", "username": "u", "folder": "f"}
+        large = {
+            "sub/luento.mp4": ("a" * 40, 300),
+            "rikki.mp4": ("b" * 40, 300),
+            "valtava.mp4": ("c" * 40, 3000),
+        }
+        with (
+            mock.patch.object(tim_sync, "post_file", side_effect=post),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            tim_sync.upload_large_files(Path("."), config, "k", "p", large, 1000)
+        self.assertEqual(
+            [
+                ({"folder": "f", "path": "rikki.mp4", "sha1": "b" * 40}, "rikki.mp4"),
+                (
+                    {"folder": "f", "path": "sub/luento.mp4", "sha1": "a" * 40},
+                    "luento.mp4",
+                ),
+            ],
+            sent,
+        )
+        text = out.getvalue()
+        self.assertIn("sub/luento.mp4 (0.0 MB) -> luennot", text)
+        self.assertIn("rikki.mp4: failed (HTTP 400)", text)
+        self.assertIn("valtava.mp4 (0.0 MB): not sent", text)
+
+    def test_files_sent_alone_are_not_reported_missing(self):
+        result = json.dumps(
+            {
+                "missing_files": [
+                    {"document": "luennot", "path": "luento.mp4"},
+                    {"document": "luennot", "path": "kuva.png"},
+                ]
+            }
+        ).encode()
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            tim_sync.print_push_result(result, None, {"sub/luento.mp4"})
+        self.assertNotIn("luento.mp4", out.getvalue())
+        self.assertIn("Warning: missing file luennot: kuva.png", out.getvalue())
 
     def test_pull_keeps_the_local_urls(self):
         import tempfile

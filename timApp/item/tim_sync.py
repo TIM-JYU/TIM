@@ -2,6 +2,7 @@
 """Local synchronization script for TIM folder ZIP exports."""
 
 import argparse
+import base64
 import getpass
 import hashlib
 import http.client
@@ -15,7 +16,7 @@ import urllib.parse
 import uuid
 import zipfile
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO, Callable, TypeVar
 
 try:
@@ -25,7 +26,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 17
+SCRIPT_VERSION = 18
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -591,15 +592,16 @@ def manifest_json(files: dict[str, tuple[str, int]]) -> str:
 
 def known_files(
     config: dict[str, str], key: str, pin: str, files: dict[str, tuple[str, int]]
-) -> tuple[set[str], int | None] | None:
+) -> tuple[set[str], int | None, int | None] | None:
     """Ask TIM which files it has already with the same content.
 
     :param config: Sync configuration dictionary with a single URL.
     :param key: Personal API key.
     :param pin: Key PIN.
     :param files: SHA-1 and size by relative path.
-    :return: Paths that TIM has and the largest file that TIM takes (None:
-        no limit), or None if TIM cannot tell (an older TIM).
+    :return: Paths that TIM has, the largest file that TIM takes in a push
+        and the largest that it takes alone (None: no limit), or None if TIM
+        cannot tell (an older TIM).
     """
     status, body = post_multipart(
         config["url"],
@@ -622,10 +624,20 @@ def known_files(
         answer = json.loads(body.decode("utf-8"))
         known = answer.get("known", [])
         limit = answer.get("max_file_size")
+        upload_limit = answer.get("max_upload_size")
     except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
         return None
     paths = {path for path in known if isinstance(path, str)} & files.keys()
-    return paths, limit if type(limit) is int and limit > 0 else None
+    return paths, positive_or_none(limit), positive_or_none(upload_limit)
+
+
+def positive_or_none(value: object) -> int | None:
+    """Return a size limit from TIM, or None if it is not a positive int.
+
+    :param value: The value of the answer.
+    :return: The limit or None.
+    """
+    return value if type(value) is int and value > 0 else None
 
 
 def megabytes(size: int) -> str:
@@ -641,6 +653,7 @@ def drop_large_files(
     files: dict[str, tuple[str, int]],
     limit: int | None,
     known: set[str] | None = None,
+    alone: bool = False,
 ) -> set[str]:
     """Leave out of a push the files that TIM would not take, and tell so.
 
@@ -650,6 +663,7 @@ def drop_large_files(
     :param files: SHA-1 and size by relative path; the large ones are removed.
     :param limit: The largest file that TIM takes, or None.
     :param known: Paths of the files that TIM has already.
+    :param alone: The files are sent alone after the push; tell nothing.
     :return: Paths of the files left out.
     """
     if limit is None:
@@ -661,12 +675,78 @@ def drop_large_files(
         if size > limit and path not in known
     )
     for path in large:
-        print(
-            f"Not pushed, larger than the limit of TIM ({megabytes(limit)}): "
-            f"{path} ({megabytes(files[path][1])})"
-        )
+        if not alone:
+            print(
+                f"Not pushed, larger than the limit of TIM ({megabytes(limit)}): "
+                f"{path} ({megabytes(files[path][1])})"
+            )
         del files[path]
+    if large and not alone:
+        print("Send them alone with --large-files.")
     return set(large)
+
+
+def upload_large_files(
+    root: Path,
+    config: dict[str, str],
+    key: str,
+    pin: str,
+    large: dict[str, tuple[str, int]],
+    limit: int | None,
+) -> None:
+    """Send files that a push left out for their size, one request per file.
+
+    The file is read from disk in parts as the body of the request, so it
+    need not fit in memory nor in the request size limit of TIM. TIM
+    attaches it as in a push.
+
+    :param root: Root directory of the local TIM folder.
+    :param config: Sync configuration dictionary with a single URL.
+    :param key: Personal API key.
+    :param pin: Key PIN.
+    :param large: SHA-1 and size by relative path.
+    :param limit: The largest file that TIM takes alone, or None.
+    """
+    print("Sending the files left out of the push for their size:")
+    credentials = {"username": config["username"], "key": key, "pin": pin}
+    for path, (sha1, size) in sorted(large.items()):
+        if limit is not None and size > limit:
+            print(
+                f"  {path} ({megabytes(size)}): not sent, larger than the "
+                f"limit of TIM for one file ({megabytes(limit)})"
+            )
+            continue
+        status, body = post_file(
+            config["url"],
+            "/api/zip-transfer/upload",
+            {"folder": config["folder"], "path": path, "sha1": sha1},
+            credentials,
+            root / path,
+        )
+        if status == 404 and b"Remote folder" not in body:
+            print("  This TIM cannot receive large files.")
+            return
+        if status >= 400:
+            print(
+                f"  {path}: failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
+            )
+            continue
+        try:
+            result = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            result = {}
+        attached = [
+            str(item.get("document"))
+            for item in _result_list(result, "attached")
+            if isinstance(item, dict)
+        ]
+        if attached:
+            print(f"  {path} ({megabytes(size)}) -> {', '.join(attached)}")
+        elif _result_list(result, "unchanged"):
+            print(f"  {path}: TIM has it already")
+        for item in _result_list(result, "skipped"):
+            if isinstance(item, dict):
+                print(f"  {path}: skipped: {item.get('reason')}")
 
 
 def keep_local_urls(root: Path, data: bytes) -> bytes:
@@ -826,9 +906,6 @@ def post_multipart(
         instead of being read into memory, and the body returned is empty.
     :return: Tuple of (HTTP status code, response body bytes).
     """
-    parsed = urllib.parse.urlsplit(base_url)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise SystemExit(f"Invalid TIM URL: {base_url}")
     """
     if parsed.scheme == "http":
         print(
@@ -837,13 +914,7 @@ def post_multipart(
         )
     """
     content_type, body = encode_multipart(fields, files)
-    conn_cls = (
-        http.client.HTTPSConnection
-        if parsed.scheme == "https"
-        else http.client.HTTPConnection
-    )
-    prefix = parsed.path.rstrip("/")
-    conn = conn_cls(parsed.netloc, timeout=60)
+    conn, prefix = open_connection(base_url)
     try:
         conn.request(
             "POST",
@@ -859,6 +930,64 @@ def post_multipart(
             while chunk := resp.read(1024 * 1024):
                 sink.write(chunk)
             return resp.status, b""
+        return resp.status, resp.read()
+    finally:
+        conn.close()
+
+
+def open_connection(base_url: str) -> tuple[http.client.HTTPConnection, str]:
+    """Open a connection to TIM.
+
+    :param base_url: Base URL of the TIM server.
+    :return: The connection and the path prefix of the URL.
+    """
+    parsed = urllib.parse.urlsplit(base_url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise SystemExit(f"Invalid TIM URL: {base_url}")
+    conn_cls = (
+        http.client.HTTPSConnection
+        if parsed.scheme == "https"
+        else http.client.HTTPConnection
+    )
+    return conn_cls(parsed.netloc, timeout=60, blocksize=1024 * 1024), (
+        parsed.path.rstrip("/")
+    )
+
+
+def post_file(
+    base_url: str,
+    endpoint: str,
+    query: dict[str, str],
+    credentials: dict[str, str],
+    path: Path,
+) -> tuple[int, bytes]:
+    """Send a file as the body of a POST request, read from disk in parts.
+
+    The credentials go in the Authorization header, which proxies do not
+    log, and the other fields in the query.
+
+    :param base_url: Base URL of the TIM server.
+    :param endpoint: API path relative to the base URL.
+    :param query: Query fields.
+    :param credentials: username, key and pin.
+    :param path: The file.
+    :return: Tuple of (HTTP status code, response body bytes).
+    """
+    conn, prefix = open_connection(base_url)
+    auth = base64.b64encode(json.dumps(credentials).encode("utf-8")).decode("ascii")
+    try:
+        with path.open("rb") as body:
+            conn.request(
+                "POST",
+                f"{prefix}{endpoint}?{urllib.parse.urlencode(query)}",
+                body=body,
+                headers={
+                    "Content-Type": "application/octet-stream",
+                    "Content-Length": str(path.stat().st_size),
+                    "Authorization": f"TimTransfer {auth}",
+                },
+            )
+        resp = conn.getresponse()
         return resp.status, resp.read()
     finally:
         conn.close()
@@ -1069,7 +1198,11 @@ def _summary_text(counts: Any) -> str:
     return ", ".join(parts)
 
 
-def print_push_result(raw: bytes, config: dict[str, str] | None = None) -> None:
+def print_push_result(
+    raw: bytes,
+    config: dict[str, str] | None = None,
+    coming: set[str] | None = None,
+) -> None:
     """Print a concise summary of a ZIP push response.
 
     Lists skipped and partially imported items, rights that could not be
@@ -1078,7 +1211,10 @@ def print_push_result(raw: bytes, config: dict[str, str] | None = None) -> None:
 
     :param raw: JSON response bytes from TIM.
     :param config: Sync configuration used to build document links, if given.
+    :param coming: Paths of files sent alone after the push; they are not
+        reported missing.
     """
+    coming_names = {PurePosixPath(path).name for path in coming or set()}
     try:
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
@@ -1110,7 +1246,10 @@ def print_push_result(raw: bytes, config: dict[str, str] | None = None) -> None:
             if isinstance(item, dict):
                 print(f"  {item.get('path')} -> {item.get('document')}")
     for item in _result_list(data, "missing_files"):
-        if isinstance(item, dict):
+        if (
+            isinstance(item, dict)
+            and PurePosixPath(str(item.get("path"))).name not in coming_names
+        ):
             print(f"Warning: missing file {item.get('document')}: {item.get('path')}")
     deleted = _result_list(data, "deleted")
     if deleted:
@@ -1190,7 +1329,12 @@ def deleted_in_tim_paths(raw: bytes) -> set[str]:
 
 
 def do_push(
-    root: Path, config: dict[str, str], key: str, pin: str, force: bool = False
+    root: Path,
+    config: dict[str, str],
+    key: str,
+    pin: str,
+    force: bool = False,
+    large_files: bool = False,
 ) -> tuple[set[str], set[str], set[str]]:
     """Package and push the local folder to TIM.
 
@@ -1204,15 +1348,21 @@ def do_push(
         deleted locally is moved to the TIM trash if TIM has not changed it
         since the last pull, and a document deleted in TIM is not created
         again if its local file has not changed.
+    :param large_files: Send the files that are too large for the push
+        alone after it.
     :return: Tuple of (skipped paths, partially imported paths, paths
         deleted in TIM whose local files are unchanged).
     """
     # Files that TIM has already with the same content are not sent.
     files = local_files(root)
     answer = known_files(config, key, pin, files) if files else None
+    large: dict[str, tuple[str, int]] = {}
+    upload_limit = None
     if answer is not None:
-        known, limit = answer
-        too_large = drop_large_files(files, limit, known)
+        known, limit, upload_limit = answer
+        all_files = dict(files)
+        too_large = drop_large_files(files, limit, known, large_files)
+        large = {path: all_files[path] for path in too_large}
         archive = build_push_zip(root, known | too_large, files)
     else:
         archive = build_push_zip(root)
@@ -1236,7 +1386,9 @@ def do_push(
         raise SystemExit(
             f"Push failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
         )
-    print_push_result(body, config)
+    print_push_result(body, config, set(large))
+    if large:
+        upload_large_files(root, config, key, pin, large, upload_limit)
     skipped, partial = not_fully_pushed_paths(body)
     return skipped, partial, deleted_in_tim_paths(body)
 
@@ -1303,16 +1455,20 @@ def do_sync(
     :param config: Sync configuration dictionary with a single URL.
     :param key: Personal API key.
     :param pin: Key PIN.
-    :param large_files: Fetch the files left out for their size one at a time.
+    :param large_files: Send and fetch the files that are too large for the
+        transfer one at a time.
     :return: False if TIM has no sync request (an older TIM); then nothing
         was done.
     """
     files = local_files(root)
-    answer = known_files(config, key, pin, files) if files else (set(), None)
+    answer = known_files(config, key, pin, files) if files else (set(), None, None)
     if answer is None:
         return False
-    known, limit = answer
-    known |= drop_large_files(files, limit, known)
+    known, limit, upload_limit = answer
+    all_files = dict(files)
+    too_large = drop_large_files(files, limit, known, large_files)
+    known |= too_large
+    large = {path: all_files[path] for path in too_large if large_files}
     status, body = post_multipart(
         config["url"],
         "/api/zip-transfer/sync",
@@ -1337,7 +1493,9 @@ def do_sync(
             result = zf.read(SYNC_RESULT_NAME)
     except (zipfile.BadZipFile, KeyError) as e:
         raise SystemExit(f"Sync failed: invalid response from TIM ({e})") from e
-    print_push_result(result, config)
+    print_push_result(result, config, set(large))
+    if large:
+        upload_large_files(root, config, key, pin, large, upload_limit)
     skipped, partial = not_fully_pushed_paths(result)
     apply_pull(
         root,
@@ -1676,8 +1834,8 @@ def main() -> None:
     parser.add_argument(
         "--large-files",
         action="store_true",
-        help="Also fetch the files that TIM leaves out of a pull for their "
-        "size, one at a time",
+        help="Also send and fetch the files that are too large for a push or "
+        "pull, one at a time",
     )
     parser.add_argument(
         "--no-self-update",
@@ -1770,7 +1928,9 @@ def main() -> None:
             def sync(key: str, pin: str) -> None:
                 if do_sync(root, target, key, pin, args.large_files):
                     return
-                skipped, partial, deleted_in_tim = do_push(root, target, key, pin)
+                skipped, partial, deleted_in_tim = do_push(
+                    root, target, key, pin, large_files=args.large_files
+                )
                 do_pull(
                     root,
                     target,
@@ -1795,7 +1955,9 @@ def main() -> None:
                     url,
                     target,
                     creds,
-                    lambda key, pin: do_push(root, target, key, pin, args.force),
+                    lambda key, pin: do_push(
+                        root, target, key, pin, args.force, args.large_files
+                    ),
                 )
             except (SystemExit, OSError) as e:
                 if not several:

@@ -341,6 +341,83 @@ class ZipAttachmentTest(TimRouteTest):
             [f"{image.id}_kuva.png"], [s["path"] for s in result["skipped"]]
         )
 
+    def test_large_file_is_received_alone(self):
+        """A file too large for a push is streamed to TIM and attached."""
+        import base64
+        import hashlib
+        from unittest import mock
+
+        from timApp.tim_app import app
+
+        self.login_test1()
+        path = self.get_personal_item_path("zip-upload")
+        root = self.create_folder(path)
+        archive = {"luennot": "[v](/files/%%docpath%%/luento.mp4)\n"}
+        self.post(f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")})
+        key = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "upload",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )["key"]
+        video = b"\0video" * 1000
+        sha1 = hashlib.sha1(video).hexdigest()
+
+        def upload(
+            data: bytes = video,
+            pin: str = "test",
+            file: str = "luento.mp4",
+            digest: str = sha1,
+            **kwargs,
+        ):
+            auth = json.dumps({"username": "testuser1", "key": key, "pin": pin})
+            return self.post(
+                "/api/zip-transfer/upload",
+                query_string={"folder": path, "path": file, "sha1": digest},
+                data=data,
+                headers=[
+                    (
+                        "Authorization",
+                        "TimTransfer " + base64.b64encode(auth.encode()).decode(),
+                    ),
+                    ("Content-Type", "application/octet-stream"),
+                ],
+                **kwargs,
+            )
+
+        # The request size limit of TIM does not apply.
+        with mock.patch.dict(app.config, {"MAX_CONTENT_LENGTH": 100}):
+            result = upload()
+        self.assertEqual(
+            {
+                "attached": [{"path": "luento.mp4", "document": "luennot"}],
+                "unchanged": [],
+                "skipped": [],
+            },
+            result,
+        )
+        files = uploads(f"{path}/luennot")
+        self.assertEqual(["luento.mp4"], [f.filename for f in files])
+        self.assertEqual(video, files[0].data)
+        storage = files[0].filesystem_path.parent.parent
+        self.assertEqual([], list(storage.glob(".transfer-*")))
+        self.assertEqual(
+            {
+                "attached": [],
+                "unchanged": [{"path": "luento.mp4", "document": "luennot"}],
+                "skipped": [],
+            },
+            upload(),
+        )
+        upload(digest="0" * 40, file="muu.mp4", expect_status=400)
+        upload(file="../muu.mp4", expect_status=400)
+        with mock.patch.dict(app.config, {"ZIP_TRANSFER_MAX_UPLOAD_SIZE": 100}):
+            upload(expect_status=400)
+        upload(pin="wrong", expect_status=403)
+        self.assertEqual([], list(storage.glob(".transfer-*")))
+
     def test_large_files_are_left_out_of_an_export(self):
         """Files over the limits stay in TIM and are listed; media is stored."""
         from unittest import mock

@@ -20,7 +20,7 @@ once in an import: the other documents get the same upload.
 import hashlib
 import re
 from dataclasses import dataclass, field
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterable, NamedTuple
 from urllib.parse import urlparse
 
@@ -119,6 +119,8 @@ class Attachment:
     # that has the same content.
     known_sha1: str | None = None
     existing: Block | None = field(default=None, repr=False)
+    # A large file received alone: it is on disk and is moved into TIM.
+    source: Path | None = None
 
     @property
     def folder(self) -> str:
@@ -591,11 +593,20 @@ def attach_files(
                 block = attachment.existing
             # An older upload of the document cannot be linked again.
             if block is None or block in doc.block.children:
-                upload = UploadedFile.save_new(
-                    attachment.name,
-                    attachment.block_type,
-                    file_data=attachment.content(),
-                )
+                if attachment.source is not None and attachment.source.is_file():
+                    upload = UploadedFile.save_new(
+                        attachment.name,
+                        attachment.block_type,
+                        original_file=attachment.source,
+                    )
+                    # The source is moved; a second copy is read from TIM.
+                    attachment.existing = upload.block
+                else:
+                    upload = UploadedFile.save_new(
+                        attachment.name,
+                        attachment.block_type,
+                        file_data=attachment.content(),
+                    )
                 upload.block.set_owner(owner)
                 block = upload.block
                 uploads[key] = block

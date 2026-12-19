@@ -942,7 +942,12 @@ class ZipPushTest(TimRouteTest):
             },
         )
         self.assertEqual(
-            {"known": ["kuva.png"], "max_file_size": 20 * 1024 * 1024}, result
+            {
+                "known": ["kuva.png"],
+                "max_file_size": 20 * 1024 * 1024,
+                "max_upload_size": 2 * 1024 * 1024 * 1024,
+            },
+            result,
         )
         self.post(
             "/api/zip-transfer/files",

@@ -85,6 +85,9 @@ ZIP_TRANSFER_MAX_FILE_SIZE: int | None = 20 * 1024 * 1024
 # The most bytes of attachments in one folder export; the files after it
 # are left out in the same way. None: no limit.
 ZIP_EXPORT_MAX_FILES_TOTAL: int | None = 200 * 1024 * 1024
+# The largest file that a push may send alone, streamed to disk
+# (tim_sync --large-files). None: no limit.
+ZIP_TRANSFER_MAX_UPLOAD_SIZE: int | None = 2 * 1024 * 1024 * 1024
 PROFILE = False
 SECRET_KEY = "85db8764yhfZz7-U.-y968buyn89b54y8y45tg"
 PERMANENT_SESSION_LIFETIME = timedelta(days=14)
