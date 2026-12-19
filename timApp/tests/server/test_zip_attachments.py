@@ -369,13 +369,55 @@ class ZipAttachmentTest(TimRouteTest):
             self.assertEqual(zipfile.ZIP_STORED, zf.getinfo("c.png").compress_type)
             self.assertEqual(zipfile.ZIP_DEFLATED, zf.getinfo("a").compress_type)
             metadata = json.loads(zf.read(".tim-metadata.json"))
+        big = uploads(f"{self.get_personal_item_path('zip-attach-large')}/a")
+        ids = {u.filename: u.id for u in big}
         self.assertEqual(
             [
-                {"path": "big.png", "size": len(PNG) + 100, "limit": "file"},
-                {"path": "small.png", "size": len(PNG), "limit": "total"},
+                {
+                    "path": "big.png",
+                    "size": len(PNG) + 100,
+                    "limit": "file",
+                    "id": ids["big.png"],
+                },
+                {
+                    "path": "small.png",
+                    "size": len(PNG),
+                    "limit": "total",
+                    "id": ids["small.png"],
+                },
             ],
             metadata["left_out_files"],
         )
+
+        # A client fetches a left-out file alone, by its id.
+        key = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "large",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )["key"]
+
+        def fetch(file_id: object, folder: str = "zip-attach-large", **kwargs):
+            return self.post(
+                "/api/zip-transfer/file",
+                data={
+                    "username": "testuser1",
+                    "key": key,
+                    "pin": "test",
+                    "folder": self.get_personal_item_path(folder),
+                    "id": str(file_id),
+                },
+                **kwargs,
+            )
+
+        self.assertEqual(PNG + b"x" * 100, fetch(ids["big.png"]))
+        # Not a file of the folder.
+        self.create_folder(self.get_personal_item_path("zip-attach-large3"))
+        fetch(ids["big.png"], "zip-attach-large3", expect_status=403)
+        fetch(root["id"], expect_status=404)
+        fetch("x", expect_status=400)
 
         other = self.create_folder(self.get_personal_item_path("zip-attach-large2"))
         result = self.post(

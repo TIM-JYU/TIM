@@ -26,6 +26,7 @@ from timApp.auth.api_key import (
     verify_api_key,
 )
 from timApp.auth.sessioninfo import get_current_user_object
+from timApp.document.docentry import DocEntry
 from timApp.folder.folder import Folder
 from timApp.item.zip_attachments import find_known_upload, read_files_manifest
 from timApp.item.zip_export import build_folder_zip
@@ -41,6 +42,7 @@ from timApp.item.zip_push_network import pull_zip, send_zip_push
 from timApp.item.zip_sync_state import find_sync_state, save_sync_state
 from timApp.tim_app import csrf
 from timApp.timdb.sqa import db
+from timApp.upload.uploadedfile import UploadedFile
 from timApp.user.user import User
 from timApp.util.flask.requesthelper import NotExist, RouteException
 from timApp.util.flask.responsehelper import json_response, to_json_str
@@ -496,6 +498,48 @@ def sync_script() -> Response:
                 Path(tim_sync.__file__).read_text(encoding="utf-8") if newer else None
             ),
         }
+    )
+
+
+@zip_push.post("/api/zip-transfer/file")
+@csrf.exempt
+def export_file() -> Response:
+    """Send one file that a pull left out for its size, streamed from disk.
+
+    The form has the id of the upload, from left_out_files of the pulled
+    metadata. The file must belong to a document in the folder that the
+    user can view, and the user must manage the folder, as for a pull.
+
+    :return: The file.
+    :raises AccessDenied: If authentication fails or the file is not one of
+        the folder.
+    :raises NotExist: If there is no such file.
+    :raises RouteException: If the id is invalid.
+    """
+    authenticate_transfer()
+    folder = get_remote_folder()
+    verify_manage_access(folder)
+    try:
+        upload = UploadedFile.find_by_id(int(request.form.get("id") or ""))
+    except ValueError as e:
+        raise RouteException("Invalid file id.") from e
+    if upload is None or not upload.filesystem_path.is_file():
+        raise NotExist("No such file.")
+    user = get_current_user_object()
+    prefix = folder.path + "/"
+    if not any(
+        doc is not None
+        and doc.path.startswith(prefix)
+        and user.has_view_access(doc) is not None
+        for doc in (DocEntry.find_by_id(p.id) for p in upload.block.parents)
+    ):
+        raise AccessDenied("The file is not in this folder.")
+    return send_file(
+        upload.filesystem_path,
+        mimetype="application/octet-stream",
+        as_attachment=True,
+        download_name=upload.filename,
+        conditional=False,
     )
 
 

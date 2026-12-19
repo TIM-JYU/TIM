@@ -777,6 +777,14 @@ class TimSyncCredentialsTest(unittest.TestCase):
         self.assertEqual({"small.png": ("b", 10)}, files)
         self.assertIn("big.mp4", out.getvalue())
         self.assertEqual(set(), tim_sync.drop_large_files(files, None))
+        # A large file that TIM has already is neither warned about nor dropped.
+        files = {"haettu.mp4": ("c", 300)}
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(
+                set(), tim_sync.drop_large_files(files, 100, {"haettu.mp4"})
+            )
+        self.assertEqual({"haettu.mp4": ("c", 300)}, files)
+        self.assertEqual("", out.getvalue())
 
     def test_left_out_files_are_told_and_not_kept(self):
         data = json.dumps(
@@ -794,6 +802,39 @@ class TimSyncCredentialsTest(unittest.TestCase):
         self.assertIn("luento.mp4 (280.0 MB)", out.getvalue())
         plain = b'{"version": 1}'
         self.assertEqual(plain, tim_sync.report_left_out_files(plain))
+
+    def test_large_files_are_fetched_alone(self):
+        import tempfile
+
+        def post(base_url, endpoint, fields, files=None, sink=None):
+            self.assertEqual("/api/zip-transfer/file", endpoint)
+            if fields["id"] == "2":
+                return 404, b"No such file."
+            assert sink is not None
+            sink.write(b"video")
+            return 200, b""
+
+        config = {"url": "https://t", "username": "u", "folder": "f"}
+        items = [
+            {"path": "sub/luento.mp4", "size": 5, "limit": "file", "id": 1},
+            {"path": "poistettu.mp4", "size": 5, "limit": "file", "id": 2},
+            {"path": "oma.mp4", "size": 5, "limit": "file", "id": 3},
+            {"path": "../ulos.mp4", "size": 5, "limit": "file", "id": 4},
+        ]
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(tim_sync, "post_multipart", side_effect=post),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            root = Path(tmp)
+            (root / "oma.mp4").write_bytes(b"local")
+            with self.assertRaises(SystemExit):
+                tim_sync.fetch_large_files(root, config, "k", "p", items)
+            self.assertEqual(b"video", (root / "sub/luento.mp4").read_bytes())
+            self.assertFalse((root / "poistettu.mp4").exists())
+            self.assertFalse((root / "poistettu.mp4.part").exists())
+            self.assertEqual(b"local", (root / "oma.mp4").read_bytes())
+            self.assertIn("kept the local file", out.getvalue())
 
     def test_key_is_shown_only_by_its_start(self):
         key = "2_556E61BD59755664AA492CBA8AA8EC514271AE1946FF1849243A6B9215B3969F"

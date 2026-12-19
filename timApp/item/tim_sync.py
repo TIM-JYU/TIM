@@ -16,7 +16,7 @@ import uuid
 import zipfile
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, TypeVar
+from typing import Any, BinaryIO, Callable, TypeVar
 
 try:
     import keyring  # type: ignore[import-not-found]
@@ -25,7 +25,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 15
+SCRIPT_VERSION = 16
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -40,7 +40,8 @@ IGNORED_TOP_NAMES = {
     "__pycache__",
     ".venv",
 }
-IGNORED_SUFFIXES = (".pyc", ".zip")
+# .part: a large file being downloaded (fetch_large_files).
+IGNORED_SUFFIXES = (".pyc", ".zip", ".part")
 # TIM versions of documents that a push skipped, and previous local versions
 # of documents that a push imported only partially. Hidden, so
 # build_push_zip never sends them.
@@ -636,16 +637,29 @@ def megabytes(size: int) -> str:
     return f"{size / (1024 * 1024):.1f} MB"
 
 
-def drop_large_files(files: dict[str, tuple[str, int]], limit: int | None) -> set[str]:
+def drop_large_files(
+    files: dict[str, tuple[str, int]],
+    limit: int | None,
+    known: set[str] | None = None,
+) -> set[str]:
     """Leave out of a push the files that TIM would not take, and tell so.
+
+    A file that TIM has already, such as one fetched with --large-files, is
+    not sent anyway and stays in the manifest.
 
     :param files: SHA-1 and size by relative path; the large ones are removed.
     :param limit: The largest file that TIM takes, or None.
+    :param known: Paths of the files that TIM has already.
     :return: Paths of the files left out.
     """
     if limit is None:
         return set()
-    large = sorted(path for path, (_sha1, size) in files.items() if size > limit)
+    known = known or set()
+    large = sorted(
+        path
+        for path, (_sha1, size) in files.items()
+        if size > limit and path not in known
+    )
     for path in large:
         print(
             f"Not pushed, larger than the limit of TIM ({megabytes(limit)}): "
@@ -655,13 +669,14 @@ def drop_large_files(files: dict[str, tuple[str, int]], limit: int | None) -> se
     return set(large)
 
 
-def report_left_out_files(data: bytes) -> bytes:
+def report_left_out_files(data: bytes, found: list[dict] | None = None) -> bytes:
     """Tell which files TIM left out of a pull, and drop the list.
 
     The list is not kept in the local metadata, so that it is not pushed
     back.
 
     :param data: The pulled metadata file.
+    :param found: If given, the entries of the list are added to it.
     :return: The metadata without the list.
     """
     try:
@@ -676,6 +691,10 @@ def report_left_out_files(data: bytes) -> bytes:
         for item in left_out:
             if isinstance(item, dict) and type(item.get("size")) is int:
                 print(f"  {item.get('path')} ({megabytes(item['size'])})")
+                if found is not None:
+                    found.append(item)
+        if found is None:
+            print("Fetch them one at a time with --large-files.")
     return json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8")
 
 
@@ -768,6 +787,7 @@ def post_multipart(
     endpoint: str,
     fields: dict[str, str],
     files: dict[str, tuple[str, bytes]] | None = None,
+    sink: BinaryIO | None = None,
 ) -> tuple[int, bytes]:
     """Send a multipart POST request to TIM using the standard library.
 
@@ -775,6 +795,8 @@ def post_multipart(
     :param endpoint: API path relative to the base URL.
     :param fields: Form fields to send.
     :param files: Optional files to upload.
+    :param sink: If given, a successful response is written to it in parts
+        instead of being read into memory, and the body returned is empty.
     :return: Tuple of (HTTP status code, response body bytes).
     """
     parsed = urllib.parse.urlsplit(base_url)
@@ -806,6 +828,10 @@ def post_multipart(
             },
         )
         resp = conn.getresponse()
+        if sink is not None and resp.status < 400:
+            while chunk := resp.read(1024 * 1024):
+                sink.write(chunk)
+            return resp.status, b""
         return resp.status, resp.read()
     finally:
         conn.close()
@@ -921,6 +947,7 @@ def extract_pull_zip(
     protected: set[str] | None = None,
     backup: set[str] | None = None,
     force: bool = False,
+    left_out: list[dict] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Extract pulled TIM content into the working directory.
 
@@ -936,6 +963,8 @@ def extract_pull_zip(
     :param backup: Relative document paths whose local files are backed up.
     :param force: Back up and update every differing file, ignoring
         protected and backup.
+    :param left_out: If given, the files that TIM left out for their size
+        are added to it, to be fetched alone.
     :return: Paths of updated content files (not the metadata file or remote
         copies) and the paths that were backed up.
     """
@@ -957,7 +986,7 @@ def extract_pull_zip(
                 continue
             data = zf.read(info)
             if name == METADATA_FILE:
-                data = report_left_out_files(data)
+                data = report_left_out_files(data, left_out)
             if name == METADATA_FILE and protected:
                 data = _merge_pulled_metadata(root, data, protected)
             elif name in protected:
@@ -1156,7 +1185,7 @@ def do_push(
     answer = known_files(config, key, pin, files) if files else None
     if answer is not None:
         known, limit = answer
-        too_large = drop_large_files(files, limit)
+        too_large = drop_large_files(files, limit, known)
         archive = build_push_zip(root, known | too_large, files)
     else:
         archive = build_push_zip(root)
@@ -1194,6 +1223,7 @@ def do_pull(
     backup: set[str] | None = None,
     force: bool = False,
     deleted_in_tim: set[str] | None = None,
+    large_files: bool = False,
 ) -> None:
     """Pull the latest folder ZIP from TIM and extract it locally.
 
@@ -1207,6 +1237,7 @@ def do_pull(
         local-only files are moved under LOCAL_BACKUP_DIR.
     :param deleted_in_tim: Paths that the push reported deleted in TIM; their
         local files are moved under LOCAL_BACKUP_DIR if TIM still lacks them.
+    :param large_files: Fetch the files left out for their size one at a time.
     """
     status, body = post_multipart(
         config["url"],
@@ -1225,10 +1256,17 @@ def do_pull(
         raise SystemExit(
             f"Pull failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
         )
-    apply_pull(root, body, protected, backup, force, deleted_in_tim)
+    fetch = large_file_fetcher(root, config, key, pin) if large_files else None
+    apply_pull(root, body, protected, backup, force, deleted_in_tim, fetch)
 
 
-def do_sync(root: Path, config: dict[str, str], key: str, pin: str) -> bool:
+def do_sync(
+    root: Path,
+    config: dict[str, str],
+    key: str,
+    pin: str,
+    large_files: bool = False,
+) -> bool:
     """Push the local folder and pull the result in one request to TIM.
 
     Like do_push followed by do_pull, but TIM authenticates once and the
@@ -1238,6 +1276,7 @@ def do_sync(root: Path, config: dict[str, str], key: str, pin: str) -> bool:
     :param config: Sync configuration dictionary with a single URL.
     :param key: Personal API key.
     :param pin: Key PIN.
+    :param large_files: Fetch the files left out for their size one at a time.
     :return: False if TIM has no sync request (an older TIM); then nothing
         was done.
     """
@@ -1246,7 +1285,7 @@ def do_sync(root: Path, config: dict[str, str], key: str, pin: str) -> bool:
     if answer is None:
         return False
     known, limit = answer
-    known |= drop_large_files(files, limit)
+    known |= drop_large_files(files, limit, known)
     status, body = post_multipart(
         config["url"],
         "/api/zip-transfer/sync",
@@ -1279,8 +1318,77 @@ def do_sync(root: Path, config: dict[str, str], key: str, pin: str) -> bool:
         skipped,
         partial,
         deleted_in_tim=deleted_in_tim_paths(result),
+        fetch=large_file_fetcher(root, config, key, pin) if large_files else None,
     )
     return True
+
+
+def large_file_fetcher(
+    root: Path, config: dict[str, str], key: str, pin: str
+) -> Callable[[list[dict]], None]:
+    """Return a function that fetches the files left out of a pull.
+
+    :param root: Root directory of the local TIM folder.
+    :param config: Sync configuration dictionary with a single URL.
+    :param key: Personal API key.
+    :param pin: Key PIN.
+    :return: Called with the left_out_files entries of the pull.
+    """
+    return lambda items: fetch_large_files(root, config, key, pin, items)
+
+
+def fetch_large_files(
+    root: Path, config: dict[str, str], key: str, pin: str, items: list[dict]
+) -> None:
+    """Fetch files that TIM left out of a pull, one request per file.
+
+    TIM sends each file from disk and it is written here in parts, so
+    neither side keeps it in memory. A local file of the same path is kept:
+    TIM leaves out only files that the local folder lacks or has with other
+    content, and the local one may be newer.
+
+    :param root: Root directory of the local TIM folder.
+    :param config: Sync configuration dictionary with a single URL.
+    :param key: Personal API key.
+    :param pin: Key PIN.
+    :param items: The left_out_files entries: path, size and id.
+    """
+    resolved_root = root.resolve()
+    print("Fetching the files left out for their size:")
+    for item in items:
+        path, file_id = item.get("path"), item.get("id")
+        if not isinstance(path, str) or type(file_id) is not int:
+            continue
+        target = (root / path).resolve()
+        if resolved_root not in target.parents:
+            raise SystemExit(f"Unsafe path in pulled metadata: {path}")
+        if target.exists():
+            print(f"  {path}: kept the local file, which differs from TIM")
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        part = target.with_name(target.name + ".part")
+        with part.open("wb") as sink:
+            status, body = post_multipart(
+                config["url"],
+                "/api/zip-transfer/file",
+                {
+                    "username": config["username"],
+                    "key": key,
+                    "pin": pin,
+                    "folder": config["folder"],
+                    "id": str(file_id),
+                },
+                sink=sink,
+            )
+        if status >= 400:
+            part.unlink(missing_ok=True)
+            print(
+                f"  {path}: failed (HTTP {status}): "
+                f"{body.decode('utf-8', 'replace')}"
+            )
+            continue
+        os.replace(part, target)
+        print(f"  {path} ({megabytes(target.stat().st_size)})")
 
 
 def apply_pull(
@@ -1290,15 +1398,22 @@ def apply_pull(
     backup: set[str] | None = None,
     force: bool = False,
     deleted_in_tim: set[str] | None = None,
+    fetch: Callable[[list[dict]], None] | None = None,
 ) -> None:
     """Extract a pulled folder ZIP locally and report what changed.
 
-    See do_pull for the parameters; body is the ZIP.
+    See do_pull for the parameters; body is the ZIP. fetch, if given, gets
+    the files that TIM left out for their size.
     """
     # TIM kept these, so the local folder shows them again.
     missing = {path for path in protected or set() if not (root / path).exists()}
     protected = (protected or set()) - missing
-    updated, backed_up = extract_pull_zip(root, body, protected, backup, force)
+    left_out: list[dict] | None = [] if fetch is not None else None
+    updated, backed_up = extract_pull_zip(
+        root, body, protected, backup, force, left_out
+    )
+    if fetch is not None and left_out:
+        fetch(left_out)
     restored = sorted(path for path in missing if (root / path).exists())
     updated = [path for path in updated if path not in missing]
     removed: list[str] = []
@@ -1532,6 +1647,12 @@ def main() -> None:
         help="Do not ask before a force push or pull",
     )
     parser.add_argument(
+        "--large-files",
+        action="store_true",
+        help="Also fetch the files that TIM leaves out of a pull for their "
+        "size, one at a time",
+    )
+    parser.add_argument(
         "--no-self-update",
         action="store_true",
         help="Do not replace this script with a newer version from TIM",
@@ -1605,7 +1726,14 @@ def main() -> None:
                 urls[0],
                 config,
                 creds,
-                lambda key, pin: do_pull(root, config, key, pin, force=args.force),
+                lambda key, pin: do_pull(
+                    root,
+                    config,
+                    key,
+                    pin,
+                    force=args.force,
+                    large_files=args.large_files,
+                ),
             )
             return
 
@@ -1613,7 +1741,7 @@ def main() -> None:
             target = dict(config, url=urls[0])
 
             def sync(key: str, pin: str) -> None:
-                if do_sync(root, target, key, pin):
+                if do_sync(root, target, key, pin, args.large_files):
                     return
                 skipped, partial, deleted_in_tim = do_push(root, target, key, pin)
                 do_pull(
@@ -1624,6 +1752,7 @@ def main() -> None:
                     skipped,
                     partial,
                     deleted_in_tim=deleted_in_tim,
+                    large_files=args.large_files,
                 )
 
             run_with_key(urls[0], config, creds, sync)

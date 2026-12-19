@@ -469,8 +469,9 @@ def add_files_to_zip(
         path is left out.
     :param local_files: Files that the importing side has, by path; those
         with the same content are left out.
-    :return: The files left out for their size: path, size and limit, which
-        is "file" or "total".
+    :return: The files left out for their size: path, size, limit ("file"
+        or "total") and the id of the upload, by which a client can fetch it
+        alone (/api/zip-transfer/file).
     """
     max_file = current_app.config.get("ZIP_TRANSFER_MAX_FILE_SIZE")
     max_total = current_app.config.get("ZIP_EXPORT_MAX_FILES_TOTAL")
@@ -483,10 +484,14 @@ def add_files_to_zip(
             continue
         size = upload.size
         if max_file is not None and size > max_file:
-            left_out.append({"path": path, "size": size, "limit": "file"})
+            left_out.append(
+                {"path": path, "size": size, "limit": "file", "id": upload.id}
+            )
             continue
         if max_total is not None and total + size > max_total:
-            left_out.append({"path": path, "size": size, "limit": "total"})
+            left_out.append(
+                {"path": path, "size": size, "limit": "total", "id": upload.id}
+            )
             continue
         total += size
         created = upload.block.created
