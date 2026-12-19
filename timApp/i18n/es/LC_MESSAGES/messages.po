@@ -297,6 +297,10 @@ msgstr "Carpeta no válida para la clave API."
 msgid "Folder %(folder)s not found, or you do not have manage access to it."
 msgstr "No se encontró la carpeta %(folder)s o no tienes permiso de gestión en ella."
 
+#, python-format
+msgid "%(folder)s is a document, not a folder. Give the folder that contains it, or move the document into a folder of its own."
+msgstr "%(folder)s es un documento, no una carpeta. Indica la carpeta que lo contiene o mueve el documento a una carpeta propia."
+
 msgid "The original document of the translation is not in TIM."
 msgstr "El documento original de la traducción no está en TIM."
 

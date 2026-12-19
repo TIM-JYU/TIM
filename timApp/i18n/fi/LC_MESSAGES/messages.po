@@ -310,6 +310,10 @@ msgstr "Virheellinen hakemisto API-avaimelle."
 msgid "Folder %(folder)s not found, or you do not have manage access to it."
 msgstr "Hakemistoa %(folder)s ei löydy, tai sinulla ei ole siihen manage-oikeutta."
 
+#, python-format
+msgid "%(folder)s is a document, not a folder. Give the folder that contains it, or move the document into a folder of its own."
+msgstr "%(folder)s on dokumentti eikä hakemisto. Anna hakemisto, jossa se on, tai siirrä dokumentti omaan hakemistoonsa."
+
 msgid "The original document of the translation is not in TIM."
 msgstr "Käännöksen alkuperäistä dokumenttia ei ole TIMissä."
 

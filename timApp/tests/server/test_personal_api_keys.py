@@ -389,6 +389,27 @@ class PersonalApiKeyTest(TimRouteTest):
             expect_status=400,
             expect_contains="users/test-user-2",
         )
+        # A document is named as such, but only to those who can see it.
+        self.create_doc(f"{base}/c/doc")
+        self.json_post(
+            "/settings/personalApiKeys",
+            {"name": "k", "pin": "kissa", "target": f"{base}/c/doc"},
+            expect_status=400,
+            expect_content={
+                "error": f"{base}/c/doc is a document, not a folder. Give the "
+                "folder that contains it, or move the document into a folder of "
+                "its own."
+            },
+        )
+        self.login_test2()
+        hidden = self.create_doc(self.get_personal_item_path("keyfolders/doc"))
+        self.login_test1()
+        self.json_post(
+            "/settings/personalApiKeys",
+            {"name": "k", "pin": "kissa", "target": hidden.path},
+            expect_status=400,
+            expect_contains="not found, or you do not have manage access",
+        )
         created = self.json_post(
             "/settings/personalApiKeys",
             {

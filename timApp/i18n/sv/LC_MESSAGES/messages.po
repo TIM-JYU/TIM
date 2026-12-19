@@ -295,6 +295,10 @@ msgstr "Ogiltig mapp för API-nyckeln."
 msgid "Folder %(folder)s not found, or you do not have manage access to it."
 msgstr "Mappen %(folder)s hittades inte, eller så har du inte hanteringsrätt till den."
 
+#, python-format
+msgid "%(folder)s is a document, not a folder. Give the folder that contains it, or move the document into a folder of its own."
+msgstr "%(folder)s är ett dokument, inte en mapp. Ange mappen där det finns, eller flytta dokumentet till en egen mapp."
+
 msgid "The original document of the translation is not in TIM."
 msgstr "Översättningens originaldokument finns inte i TIM."
 

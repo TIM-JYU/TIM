@@ -127,12 +127,26 @@ def _one_folder(path: str) -> str:
 def _check_folder_target(user: User, target: str) -> None:
     """Require existing folders that the user can manage.
 
-    :raises ValueError: If a folder is missing or not managed by the user.
+    :raises ValueError: If a folder is missing, is a document, or is not
+        managed by the user.
     """
+    from timApp.document.docentry import DocEntry
     from timApp.folder.folder import Folder
 
     for path in folder_targets(target):
         folder = Folder.find_by_path(path)
+        if folder is None:
+            # Say so only to a user who can see the document anyway.
+            doc = DocEntry.find_by_path(path, try_translation=False)
+            if doc is not None and user.has_view_access(doc):
+                raise ValueError(
+                    _(
+                        "%(folder)s is a document, not a folder. Give the folder "
+                        "that contains it, or move the document into a folder "
+                        "of its own."
+                    )
+                    % {"folder": path}
+                )
         if folder is None or not user.has_manage_access(folder):
             raise ValueError(
                 _(

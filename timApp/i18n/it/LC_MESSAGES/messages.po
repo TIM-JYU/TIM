@@ -294,6 +294,10 @@ msgstr "Cartella non valida per la chiave API."
 msgid "Folder %(folder)s not found, or you do not have manage access to it."
 msgstr "Cartella %(folder)s non trovata, oppure non hai il permesso di gestione su di essa."
 
+#, python-format
+msgid "%(folder)s is a document, not a folder. Give the folder that contains it, or move the document into a folder of its own."
+msgstr "%(folder)s è un documento, non una cartella. Indica la cartella che lo contiene oppure sposta il documento in una cartella a sé."
+
 msgid "The original document of the translation is not in TIM."
 msgstr "Il documento originale della traduzione non è in TIM."
 
