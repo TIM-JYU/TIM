@@ -770,6 +770,57 @@ class TimSyncCredentialsTest(unittest.TestCase):
                         tim_sync.run_with_key("https://t", config, {}, action),
                     )
 
+    def test_key_is_shown_only_by_its_start(self):
+        key = "2_556E61BD59755664AA492CBA8AA8EC514271AE1946FF1849243A6B9215B3969F"
+        self.assertEqual("2_556E6...", tim_sync.mask_key(key))
+        self.assertEqual("abcd...", tim_sync.mask_key("abcdefgh"))
+
+    def test_setup_offers_the_first_key_for_the_other_urls(self):
+        ring = FakeKeyring()
+        values = iter(["https://a, https://b, https://c", "f", "u"])
+        with (
+            mock.patch.object(tim_sync, "keyring", ring),
+            mock.patch.object(
+                tim_sync, "prompt_value", side_effect=lambda *a: next(values)
+            ),
+            mock.patch.object(tim_sync, "save_metadata"),
+            mock.patch.object(
+                tim_sync, "prompt_credentials", side_effect=[("k1", "p1"), ("k3", "p3")]
+            ),
+            # Enter for b, "n" for c.
+            mock.patch("builtins.input", side_effect=["", "n"]),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            _config, creds = tim_sync.setup_sync(Path("."), {})
+            self.assertEqual(
+                {
+                    "https://a": ("k1", "p1"),
+                    "https://b": ("k1", "p1"),
+                    "https://c": ("k3", "p3"),
+                },
+                creds,
+            )
+            self.assertEqual(
+                ("k1", "p1"), tim_sync.load_credentials("https://b", "u", "f")
+            )
+
+    def test_key_of_another_url_is_offered(self):
+        ring = FakeKeyring()
+        config = {"username": "u", "folder": "f", "url": "https://a,https://b"}
+        with (
+            mock.patch.object(tim_sync, "keyring", ring),
+            mock.patch.object(tim_sync, "prompt_credentials") as prompt,
+            mock.patch("builtins.input", return_value=""),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            tim_sync.save_credentials("https://a", "u", "f", "k", "p")
+            used = tim_sync.run_with_key("https://b", config, {}, lambda k, p: (k, p))
+            self.assertEqual(("k", "p"), used)
+            prompt.assert_not_called()
+            self.assertEqual(
+                ("k", "p"), tim_sync.load_credentials("https://b", "u", "f")
+            )
+
     def test_other_errors_are_not_retried(self):
         config = {"username": "u", "folder": "f"}
 

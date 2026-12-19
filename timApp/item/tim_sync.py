@@ -25,7 +25,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 13
+SCRIPT_VERSION = 14
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -220,13 +220,42 @@ def prompt_value(label: str, default: str = "") -> str:
             return default
 
 
+def mask_key(key: str) -> str:
+    """Return the start of an API key for showing it on the screen.
+
+    The ID and the prefix are what TIM's key list shows, so they tell which
+    key it is without showing the secret.
+
+    :param key: Full API key, such as 2_556E61BD... .
+    :return: Such as 2_556E6..., or the first characters of another text.
+    """
+    match = re.fullmatch(r"([0-9]+[-_])([0-9A-Fa-f]{5})[0-9A-Fa-f]*", key)
+    if match:
+        return f"{match[1]}{match[2]}..."
+    return f"{key[:4]}..."
+
+
+def ask_same_key(other_url: str) -> bool:
+    """Ask whether to use the API key and PIN of another TIM URL.
+
+    :param other_url: URL whose key and PIN would be used.
+    :return: True unless the user answers no.
+    """
+    try:
+        answer = input(f"Same API key and PIN as for {other_url}? [Y/n]: ")
+    except KeyboardInterrupt as exc:
+        raise SystemExit("\nCancelled.") from exc
+    return answer.strip().lower() in ("", "y", "yes")
+
+
 def prompt_credentials(default_key: str | None = None) -> tuple[str, str]:
     """Prompt for API key and PIN without echoing PIN.
 
-    :param default_key: Optional existing API key suggested when pressing Enter.
+    :param default_key: Optional existing API key used when pressing Enter;
+        only its start is shown.
     :return: Tuple of (api_key, pin).
     """
-    suffix = f" [{default_key}]" if default_key else ""
+    suffix = f" [{mask_key(default_key)}]" if default_key else ""
     while True:
         try:
             key = input(f"API key{suffix}: ").strip()
@@ -271,16 +300,23 @@ def split_urls(value: str) -> list[str]:
 
 
 def get_credentials(
-    url: str, username: str, folder: str, cache: dict[str, tuple[str, str]]
+    url: str,
+    username: str,
+    folder: str,
+    cache: dict[str, tuple[str, str]],
+    other_urls: list[str] | None = None,
 ) -> tuple[str, str]:
     """Return the API key and PIN for a folder of a TIM server.
 
     Asks for them if none is saved for the folder or a folder above it.
+    If another URL of the same sync has a key, offers that one first, so a
+    key copied to many TIMs is typed only once.
 
     :param url: Base URL of the TIM server.
     :param username: TIM username.
     :param folder: TIM folder path.
     :param cache: Credentials already entered in this run, by URL; updated.
+    :param other_urls: The other URLs of the same sync.
     :return: Tuple of (api_key, pin).
     """
     if url in cache:
@@ -288,7 +324,14 @@ def get_credentials(
     creds = load_credentials(url, username, folder)
     if creds is None:
         print(f"Credentials for {url}, folder {folder} (user: {username})")
-        creds = prompt_credentials()
+        for other in other_urls or []:
+            known = cache.get(other) or load_credentials(other, username, folder)
+            if known:
+                if ask_same_key(other):
+                    creds = known
+                break
+        if creds is None:
+            creds = prompt_credentials()
         if save_credentials(url, username, folder, *creds):
             print("Saved credentials to OS keyring.")
         else:
@@ -320,7 +363,8 @@ def run_with_key(
     :return: What the action returns.
     """
     username, folder = config["username"], config["folder"]
-    key, pin = get_credentials(url, username, folder, cache)
+    others = [u for u in split_urls(config.get("url", "")) if u != url]
+    key, pin = get_credentials(url, username, folder, cache, others)
     try:
         return action(key, pin)
     except SystemExit as e:
@@ -428,12 +472,17 @@ def setup_sync(
 
     creds: dict[str, tuple[str, str]] = {}
     saved = True
+    first = ""
     for target in split_urls(url):
         if "," in url:
             print(f"Credentials for {target}")
-        existing_creds = load_credentials(target, username, folder)
-        default_key = existing_creds[0] if existing_creds else None
-        creds[target] = prompt_credentials(default_key=default_key)
+        if first and ask_same_key(first):
+            creds[target] = creds[first]
+        else:
+            existing_creds = load_credentials(target, username, folder)
+            default_key = existing_creds[0] if existing_creds else None
+            creds[target] = prompt_credentials(default_key=default_key)
+            first = first or target
         saved = save_credentials(target, username, folder, *creds[target]) and saved
 
     source["url"] = url
@@ -1320,7 +1369,7 @@ def print_status(root: Path, metadata: dict) -> int:
                 api_key, pin = creds
                 print(
                     f"  Keyring{label}: found "
-                    f"(key={api_key}, pin={'set' if pin else 'missing'})"
+                    f"(key={mask_key(api_key)}, pin={'set' if pin else 'missing'})"
                 )
             else:
                 print(f"  Keyring{label}: not found for this URL and username")
