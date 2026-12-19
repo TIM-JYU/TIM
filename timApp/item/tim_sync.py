@@ -1362,7 +1362,7 @@ def do_push(
         known, limit, upload_limit = answer
         all_files = dict(files)
         too_large = drop_large_files(files, limit, known, large_files)
-        large = {path: all_files[path] for path in too_large}
+        large = {path: all_files[path] for path in too_large if large_files}
         archive = build_push_zip(root, known | too_large, files)
     else:
         archive = build_push_zip(root)

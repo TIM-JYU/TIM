@@ -891,6 +891,30 @@ class TimSyncCredentialsTest(unittest.TestCase):
         self.assertIn("rikki.mp4: failed (HTTP 400)", text)
         self.assertIn("valtava.mp4 (0.0 MB): not sent", text)
 
+    def test_push_sends_large_files_only_when_asked(self):
+        import tempfile
+
+        result = json.dumps({"imported": [], "skipped": []}).encode()
+        for large_files in (False, True):
+            with (
+                tempfile.TemporaryDirectory() as tmp,
+                mock.patch.object(
+                    tim_sync,
+                    "known_files",
+                    return_value=(set(), 100, None),
+                ),
+                mock.patch.object(
+                    tim_sync, "post_multipart", return_value=(200, result)
+                ),
+                mock.patch.object(tim_sync, "upload_large_files") as upload,
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                root = Path(tmp)
+                (root / "iso.mp4").write_bytes(b"\0" * 300)
+                config = {"url": "https://t", "username": "u", "folder": "f"}
+                tim_sync.do_push(root, config, "k", "p", large_files=large_files)
+                self.assertEqual(large_files, upload.called)
+
     def test_files_sent_alone_are_not_reported_missing(self):
         result = json.dumps(
             {
