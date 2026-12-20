@@ -39,7 +39,7 @@ from timApp.item.zip_attachments import (
     find_known_upload,
     read_files_manifest,
 )
-from timApp.item.zip_export import build_folder_zip
+from timApp.item.zip_export import build_folder_zip, send_zip
 from timApp.item.zip_import import (
     MAX_ENTRIES,
     display_location,
@@ -199,9 +199,10 @@ def push_to_remote(
     # Force ignores the last sync: the destination becomes like the source.
     state = None if force else find_sync_state(source.id, req.url, req.folder)
     exported_at = get_current_time()
-    archive = build_folder_zip(
+    with build_folder_zip(
         source, base_time=state.local_synced_at if state else None
-    ).getvalue()
+    ) as zip_file:
+        archive = zip_file.read()
     result = send_zip_push(
         req.url,
         req.username,
@@ -497,13 +498,7 @@ def sync_with_local_folder() -> Response:
     )
     with zipfile.ZipFile(archive, "a", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(SYNC_RESULT_NAME, to_json_str(result))
-    archive.seek(0)
-    return send_file(
-        archive,
-        mimetype="application/zip",
-        as_attachment=True,
-        download_name="transfer.zip",
-    )
+    return send_zip(archive, "transfer.zip")
 
 
 @zip_push.post("/api/zip-transfer/script")
@@ -701,14 +696,10 @@ def export_folder() -> Response:
         local = read_files_manifest(json.loads(request.form.get("files") or "[]"))
     except (json.JSONDecodeError, ValueError) as e:
         raise RouteException(f"Invalid file list: {e}") from e
-    return send_file(
-        build_folder_zip(
-            folder,
-            request.form.get("exclude") or None,
-            base_time=parse_base_time(request.form.get("base_time")),
-            local_files=local,
-        ),
-        mimetype="application/zip",
-        as_attachment=True,
-        download_name="transfer.zip",
+    archive = build_folder_zip(
+        folder,
+        request.form.get("exclude") or None,
+        base_time=parse_base_time(request.form.get("base_time")),
+        local_files=local,
     )
+    return send_zip(archive, "transfer.zip")

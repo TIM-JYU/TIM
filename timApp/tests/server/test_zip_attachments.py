@@ -503,10 +503,12 @@ class ZipAttachmentTest(TimRouteTest):
             exported = self.json_post(f"/zip/{root['id']}", {"exclude": ""})
         with zipfile.ZipFile(BytesIO(exported)) as zf:
             names = set(zf.namelist())
-            self.assertIn("c.png", names)
+            # The smallest first, so c.png no longer fits.
+            self.assertIn("small.png", names)
             self.assertNotIn("big.png", names)
-            self.assertNotIn("small.png", names)
-            self.assertEqual(zipfile.ZIP_STORED, zf.getinfo("c.png").compress_type)
+            self.assertNotIn("c.png", names)
+            self.assertEqual(PNG, zf.read("small.png"))
+            self.assertEqual(zipfile.ZIP_STORED, zf.getinfo("small.png").compress_type)
             self.assertEqual(zipfile.ZIP_DEFLATED, zf.getinfo("a").compress_type)
             metadata = json.loads(zf.read(".tim-metadata.json"))
         big = uploads(f"{self.get_personal_item_path('zip-attach-large')}/a")
@@ -520,10 +522,10 @@ class ZipAttachmentTest(TimRouteTest):
                     "id": ids["big.png"],
                 },
                 {
-                    "path": "small.png",
-                    "size": len(PNG),
+                    "path": "c.png",
+                    "size": len(PNG) + 1,
                     "limit": "total",
-                    "id": ids["small.png"],
+                    "id": ids["c.png"],
                 },
             ],
             metadata["left_out_files"],
@@ -564,7 +566,7 @@ class ZipAttachmentTest(TimRouteTest):
             f"/unzip/{other['id']}", data={"file": (BytesIO(exported), "t.zip")}
         )
         self.assertEqual(
-            ["big.png", "small.png"],
+            ["big.png", "c.png"],
             [s["path"] for s in result["skipped"] if s["path"].endswith(".png")],
         )
         self.assertTrue(
@@ -574,6 +576,41 @@ class ZipAttachmentTest(TimRouteTest):
                 if s["path"].endswith(".png")
             )
         )
+
+    def test_export_fits_the_given_size(self):
+        """Files that do not fit are left out, and no temporary file stays."""
+        from flask import g
+
+        from timApp.item.zip_export import build_folder_zip
+        from timApp.tim_app import app
+        from timApp.upload.uploadedfile import get_storage_path
+
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-attach-fit")
+        root = self.create_folder(root_path)
+        names = [f"kuva{i}.png" for i in range(8)]
+        archive: dict[str, bytes | str] = {
+            "a": "".join(f"![k](/images/%%docpath%%/{n})\n" for n in names)
+        }
+        for i, name in enumerate(names):
+            archive[name] = PNG + bytes([i]) * 5000
+        self.post(f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")})
+        folder = self.folder_at(root_path)
+        max_size = 30000
+        with app.test_request_context():
+            g.user = self.test_user_1
+            with build_folder_zip(folder, max_size=max_size) as built:
+                size = built.seek(0, 2)
+                with zipfile.ZipFile(built) as zf:
+                    sent = [n for n in zf.namelist() if n.endswith(".png")]
+                    metadata = json.loads(zf.read(".tim-metadata.json"))
+        self.assertLessEqual(size, max_size)
+        left_out = [item["path"] for item in metadata["left_out_files"]]
+        self.assertGreater(len(sent), 2)
+        self.assertGreater(len(left_out), 0)
+        self.assertEqual(names, sorted(sent + left_out))
+        storage = get_storage_path(BlockType.File)
+        self.assertEqual([], list(storage.glob(".transfer-*")))
 
     def test_files_left_out_of_a_push(self):
         """A ZIP may leave out files that TIM has; its manifest lists them."""

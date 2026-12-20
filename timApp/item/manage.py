@@ -7,7 +7,7 @@ from enum import Enum
 from urllib.parse import urlparse, parse_qsl, urlencode
 
 from flask import redirect
-from flask import render_template, Response, send_file
+from flask import render_template, Response
 from flask import request
 from isodate import Duration
 from sqlalchemy import select
@@ -44,7 +44,7 @@ from timApp.item.validation import (
     has_special_chars,
 )
 from timApp.item.zip_import import import_zip
-from timApp.item.zip_export import build_folder_zip, get_pattern
+from timApp.item.zip_export import build_folder_zip, get_pattern, send_zip
 from timApp.item.folder_copy import (
     CopyOptions,
     collect_visible_copyable_items,
@@ -1191,13 +1191,8 @@ def zip_folder(
     """
     f = get_folder_or_abort(folder_id)
     verify_manage_access(f, message=f"Missing manage access to folder {f.path}")
-    memory_file = build_folder_zip(f, exclude, include_script=include_script)
-    return send_file(
-        memory_file,
-        mimetype="application/zip",
-        as_attachment=True,
-        download_name=f"{f.short_name}.zip",
-    )
+    archive = build_folder_zip(f, exclude, include_script=include_script)
+    return send_zip(archive, f"{f.short_name}.zip")
 
 
 @manage_page.post("/unzip/<int:folder_id>")
