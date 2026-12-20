@@ -15,7 +15,7 @@ __date__ = "24.5.2022"
 from dataclasses import dataclass
 from typing import Optional, Iterable, List, TYPE_CHECKING, Any
 
-from sqlalchemy import func, select, ForeignKey
+from sqlalchemy import BigInteger, func, select, ForeignKey
 from sqlalchemy.orm import mapped_column, Mapped, relationship
 
 from timApp.auth.sessioninfo import logged_in
@@ -113,7 +113,7 @@ class EventTagAttachment(db.Model):
 class EventTag(db.Model):
     """A string tag that can be attached to an event"""
 
-    tag_id: Mapped[int] = mapped_column(primary_key=True)
+    tag_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     """The id of the tag"""
 
     tag: Mapped[str]
@@ -180,7 +180,7 @@ class EnrollmentRight:
 class Event(db.Model):
     """A calendar event. Event has metadata (title, time, location) and various participating user groups."""
 
-    event_id: Mapped[int] = mapped_column(primary_key=True)
+    event_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     """Identification number of the event"""
 
     location: Mapped[str] = mapped_column(default="")

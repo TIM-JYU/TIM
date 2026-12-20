@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import filelock
-from sqlalchemy import select
+from sqlalchemy import BigInteger, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import mapped_column, Mapped, Session
 
@@ -35,7 +35,7 @@ class PluginTypeBase:
 
 # TODO: Right now values are added dynamically to the table when saving answers. Instead add them on TIM start.
 class PluginType(db.Model, PluginTypeBase):
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
 
     type: Mapped[str] = mapped_column(unique=True)
 

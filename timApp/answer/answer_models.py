@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import UniqueConstraint, ForeignKey
+from sqlalchemy import BigInteger, UniqueConstraint, ForeignKey
 from sqlalchemy.orm import mapped_column, Mapped, relationship
 
 from timApp.timdb.sqa import db
@@ -16,7 +16,7 @@ class AnswerTag(db.Model):
     TODO: Answer should be a Block and the tags would then come from the tag table.
     """
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     answer_id: Mapped[int] = mapped_column(ForeignKey("answer.id"))
     tag: Mapped[str]
 
@@ -40,7 +40,7 @@ class AnswerUpload(db.Model):
 class UserAnswer(db.Model):
     """Associates Users with Answers."""
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     answer_id: Mapped[int] = mapped_column(ForeignKey("answer.id"))
     user_id: Mapped[int] = mapped_column(ForeignKey("useraccount.id"))
 

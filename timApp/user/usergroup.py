@@ -4,7 +4,7 @@ from functools import lru_cache
 from typing import TYPE_CHECKING, Optional, List, Dict, Tuple
 
 import attr
-from sqlalchemy import select
+from sqlalchemy import BigInteger, select
 from sqlalchemy.orm import (
     selectinload,
     mapped_column,
@@ -77,7 +77,7 @@ class UserGroup(db.Model, TimeStampMixin, SCIMEntity):
     the two groups are empty from the database's point of view.
     """
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     """Usergroup identifier."""
 
     name: Mapped[str] = mapped_column(unique=True)

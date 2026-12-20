@@ -2,7 +2,7 @@ import json
 from datetime import datetime, timezone
 from typing import Optional, TYPE_CHECKING, List
 
-from sqlalchemy import select, func, ForeignKey
+from sqlalchemy import BigInteger, select, func, ForeignKey
 from sqlalchemy.orm import mapped_column, Mapped, DynamicMapped, relationship
 
 from timApp.lecture.lectureusers import LectureUsers
@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 
 class Lecture(db.Model):
-    lecture_id: Mapped[int] = mapped_column(primary_key=True)
+    lecture_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     lecture_code: Mapped[Optional[str]]
     doc_id: Mapped[int] = mapped_column(ForeignKey("block.id"))
     lecturer: Mapped[int] = mapped_column(ForeignKey("useraccount.id"))

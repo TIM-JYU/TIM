@@ -16,7 +16,16 @@ import requests
 from flask import current_app
 from flask_babel import gettext as _, lazy_gettext
 from flask_babel.speaklater import LazyString  # type: ignore[import-untyped]
-from sqlalchemy import DateTime, ForeignKey, String, func, or_, select, update
+from sqlalchemy import (
+    BigInteger,
+    DateTime,
+    ForeignKey,
+    String,
+    func,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from timApp.document.viewcontext import ITEM_ROUTE_NAMES
@@ -211,7 +220,7 @@ class PersonalApiKey(db.Model):
 
     __tablename__ = "personal_api_key"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     user_id: Mapped[int] = mapped_column(
         ForeignKey("useraccount.id", ondelete="CASCADE"), index=True
     )

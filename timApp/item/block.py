@@ -3,7 +3,7 @@ from __future__ import annotations
 from enum import Enum
 from typing import TYPE_CHECKING, Optional, List, Dict, Tuple
 
-from sqlalchemy import func
+from sqlalchemy import BigInteger, func
 from sqlalchemy.orm import (
     mapped_column,
     Mapped,
@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 class Block(db.Model):
     """The "base class" for all database objects that are part of the permission system."""
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     """A unique identifier for the Block."""
 
     latest_revision_id: Mapped[Optional[int]]

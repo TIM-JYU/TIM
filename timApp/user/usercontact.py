@@ -1,7 +1,7 @@
 from enum import Enum
 from typing import Optional, TYPE_CHECKING, List
 
-from sqlalchemy import UniqueConstraint, ForeignKey
+from sqlalchemy import BigInteger, UniqueConstraint, ForeignKey
 from sqlalchemy.orm import mapped_column, Mapped, relationship
 
 from timApp.messaging.messagelist.listinfo import Channel
@@ -60,7 +60,7 @@ class UserContact(db.Model):
         ),
     )
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
 
     user_id: Mapped[int] = mapped_column(ForeignKey("useraccount.id"))
     """Which user owns this contact information."""

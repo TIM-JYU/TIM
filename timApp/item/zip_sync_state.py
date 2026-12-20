@@ -8,7 +8,14 @@ the other TIM are needed.
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, UniqueConstraint, select
+from sqlalchemy import (
+    BigInteger,
+    DateTime,
+    ForeignKey,
+    String,
+    UniqueConstraint,
+    select,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from timApp.timdb.sqa import db
@@ -23,7 +30,7 @@ class ZipSyncState(db.Model):
     __tablename__ = "zip_sync_state"
     __table_args__ = (UniqueConstraint("folder_id", "url", "remote_folder"),)
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     folder_id: Mapped[int] = mapped_column(
         ForeignKey("block.id", ondelete="CASCADE"), index=True
     )

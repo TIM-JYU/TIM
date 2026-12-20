@@ -10,7 +10,7 @@ from authlib.oauth2.rfc6749 import (
     TokenMixin,
     AuthorizationCodeMixin,
 )
-from sqlalchemy import ForeignKey, String
+from sqlalchemy import BigInteger, ForeignKey, String
 from sqlalchemy.orm import mapped_column, Mapped, relationship
 
 from timApp.timdb.sqa import db
@@ -114,7 +114,7 @@ class OAuth2Client(ClientMixin):
 class OAuth2Token(db.Model, TokenMixin):
     __tablename__ = "oauth2_token"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("useraccount.id"))
     user: Mapped[Optional["User"]] = relationship()
 
@@ -151,7 +151,7 @@ class OAuth2Token(db.Model, TokenMixin):
 class OAuth2AuthorizationCode(db.Model, AuthorizationCodeMixin):
     __tablename__ = "oauth2_auth_code"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("useraccount.id"))
     user: Mapped["User"] = relationship()
 

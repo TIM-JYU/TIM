@@ -2,7 +2,7 @@ from functools import lru_cache
 from typing import TYPE_CHECKING
 
 from flask import current_app
-from sqlalchemy import select
+from sqlalchemy import BigInteger, select
 from sqlalchemy.orm import mapped_column, Mapped, relationship
 
 from timApp.timdb.sqa import db, run_sql
@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 class HakaOrganization(db.Model):
     __tablename__ = "haka_organization"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     name: Mapped[str] = mapped_column(unique=True)
 
     uniquecodes: Mapped["PersonalUniqueCode"] = relationship(

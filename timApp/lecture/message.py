@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ForeignKey
+from sqlalchemy import BigInteger, ForeignKey
 from sqlalchemy.orm import mapped_column, Mapped, relationship
 
 from timApp.timdb.sqa import db
@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 
 class Message(db.Model):
-    msg_id: Mapped[int] = mapped_column(primary_key=True)
+    msg_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     lecture_id: Mapped[int] = mapped_column(ForeignKey("lecture.lecture_id"))
     user_id: Mapped[int] = mapped_column(ForeignKey("useraccount.id"))
     message: Mapped[str]

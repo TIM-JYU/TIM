@@ -1,6 +1,6 @@
 from typing import Any, Optional, TYPE_CHECKING
 
-from sqlalchemy import UniqueConstraint, ForeignKey
+from sqlalchemy import BigInteger, UniqueConstraint, ForeignKey
 from sqlalchemy.orm import mapped_column, Mapped, relationship
 
 from timApp.timdb.sqa import db
@@ -15,7 +15,7 @@ class PeerReview(db.Model):
 
     __tablename__ = "peer_review"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     """Review identifier."""
 
     answer_id: Mapped[Optional[int]] = mapped_column(ForeignKey("answer.id"))

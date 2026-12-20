@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from datetime import timedelta, datetime
 from typing import Optional, TYPE_CHECKING, List
 
-from sqlalchemy import func, select, ForeignKey
+from sqlalchemy import BigInteger, func, select, ForeignKey
 from sqlalchemy.orm import mapped_column, Mapped, DynamicMapped, relationship
 
 from timApp.lecture.question_utils import qst_rand_array, qst_filter_markup_points
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
 
 class AskedQuestion(db.Model):
-    asked_id: Mapped[int] = mapped_column(primary_key=True)
+    asked_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     lecture_id: Mapped[int] = mapped_column(ForeignKey("lecture.lecture_id"))
     doc_id: Mapped[Optional[int]] = mapped_column(ForeignKey("block.id"))
     par_id: Mapped[Optional[str]]

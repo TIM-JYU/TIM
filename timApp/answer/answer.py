@@ -1,7 +1,7 @@
 import json
 from typing import Any, Optional, List, TYPE_CHECKING
 
-from sqlalchemy import func, ForeignKey
+from sqlalchemy import BigInteger, func, ForeignKey
 from sqlalchemy.orm import mapped_column, Mapped, relationship, DynamicMapped
 
 from timApp.answer.answer_models import UserAnswer, AnswerUpload
@@ -27,7 +27,7 @@ class AnswerSaver(db.Model):
 class Answer(db.Model):
     """An answer to a task."""
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     """Answer identifier."""
 
     task_id: Mapped[str] = mapped_column(index=True)

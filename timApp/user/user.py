@@ -7,7 +7,7 @@ from typing import Optional, Union, Dict, Tuple, TYPE_CHECKING, List
 
 import filelock
 from flask import current_app, has_request_context
-from sqlalchemy import func, select, delete
+from sqlalchemy import BigInteger, func, select, delete
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import (
     mapped_column,
@@ -267,7 +267,7 @@ class User(db.Model, TimeStampMixin, SCIMEntity):
 
     __tablename__ = "useraccount"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     """User identifier."""
 
     name: Mapped[str] = mapped_column(unique=True)
