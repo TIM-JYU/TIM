@@ -1191,6 +1191,11 @@ def _delete_items_missing_from_zip(
     is kept silently. Folders are not moved, because they have no versions.
     Items the user does not own are kept and reported in skipped.
 
+    A document of several paths (aliases) is kept if the ZIP has any of
+    them. If it has none, but the document has a path outside root, only
+    the paths under root are removed, as the manage page removes an alias;
+    moving the document to the trash would remove its other paths too.
+
     :param root: Import destination folder.
     :param keep: Paths relative to root of all documents and folders in the ZIP.
     :param user: Importing user.
@@ -1209,6 +1214,11 @@ def _delete_items_missing_from_zip(
     deleted_folders: list[str] = []
 
     def inside_deleted(item_path: str) -> bool:
+        """Tell whether an item was in a folder that was moved to the trash.
+
+        :param item_path: Path of the item relative to root.
+        :return: True if a deleted folder contains it.
+        """
         return any(item_path.startswith(f + "/") for f in deleted_folders)
 
     folders = (
@@ -1234,9 +1244,13 @@ def _delete_items_missing_from_zip(
         db.session.commit()
         deleted_folders.append(rel)
         deleted.append(rel + "/")
-    for doc in root.get_all_documents(include_subdirs=True):
+    documents = root.get_all_documents(include_subdirs=True)
+    # Documents of which the ZIP has a path: their other paths stay.
+    kept = {doc.id for doc in documents if doc.path[len(prefix) :] in keep}
+    trashed: set[int] = set()
+    for doc in documents:
         rel = doc.path[len(prefix) :]
-        if rel in keep or inside_deleted(rel):
+        if rel in keep or inside_deleted(rel) or doc.id in kept | trashed:
             continue
         if exclude_re is not None and exclude_re.search(doc.path):
             continue
@@ -1258,7 +1272,14 @@ def _delete_items_missing_from_zip(
                 {"path": rel, "reason": _("Missing owner access; not deleted.")}
             )
             continue
-        delete_document_to_trash(doc)
+        if isinstance(doc, DocEntry) and any(
+            not alias.path.startswith(prefix) for alias in doc.aliases
+        ):
+            # Only this path goes; the document stays at its other paths.
+            db.session.delete(doc)
+        else:
+            delete_document_to_trash(doc)
+            trashed.add(doc.id)
         db.session.commit()
         deleted.append(rel)
     return deleted
