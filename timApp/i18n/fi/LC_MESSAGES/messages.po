@@ -224,8 +224,8 @@ msgid "ZIP has no rights for this item."
 msgstr "ZIPissä ei ole oikeuksia tälle kohteelle."
 
 #, python-format
-msgid "Group not found: %(group)s"
-msgstr "Ryhmää ei löydy: %(group)s"
+msgid "Groups not found: %(groups)s"
+msgstr "Ryhmiä ei löydy: %(groups)s"
 
 #, python-format
 msgid "Cannot grant %(access)s to %(group)s."

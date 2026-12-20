@@ -706,6 +706,8 @@ class FolderCopyTest(TimRouteTest):
                 "require_confirm": True,
             },
             {"group": "missing-zip-group", "type": "edit"},
+            {"group": "missing-zip-group", "type": "view"},
+            {"group": "other-missing-group", "type": "view"},
         ]
         metadata = {
             "version": 1,
@@ -723,8 +725,19 @@ class FolderCopyTest(TimRouteTest):
             f'/unzip/{root["id"]}',
             data={"file": (BytesIO(data.getvalue()), "test.zip")},
         )
+        # Once for each item, with all the missing groups.
         self.assertEqual(
-            {"sub", "sub/doc"}, {issue["path"] for issue in result["rights_issues"]}
+            [
+                {
+                    "path": "sub",
+                    "reason": "Groups not found: missing-zip-group, other-missing-group",
+                },
+                {
+                    "path": "sub/doc",
+                    "reason": "Groups not found: missing-zip-group, other-missing-group",
+                },
+            ],
+            result["rights_issues"],
         )
         group = self.test_user_2.get_personal_group()
         importer = self.test_user_1.get_personal_group()

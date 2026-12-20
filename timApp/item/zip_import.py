@@ -804,9 +804,11 @@ def restore_zip_rights(
     :param path: Relative archive path.
     :param metadata: Metadata indexed by path.
     :param user: Importing user.
-    :return: Rights that could not be restored and their reasons.
+    :return: Rights that could not be restored and their reasons. The groups
+        that this TIM does not have are told once for the item, as a list.
     """
     issues = []
+    missing: list[str] = []
     rights = metadata.get(path, {}).get("rights")
     if rights is None:
         if path in metadata:
@@ -818,12 +820,8 @@ def restore_zip_rights(
         group_name = right["group"]
         group = UserGroup.get_by_name(group_name)
         if group is None:
-            issues.append(
-                {
-                    "path": path,
-                    "reason": _("Group not found: %(group)s") % {"group": group_name},
-                }
-            )
+            if group_name not in missing:
+                missing.append(group_name)
             continue
         access_type = right["type"]
         if access_type == AccessType.owner:
@@ -854,6 +852,15 @@ def restore_zip_rights(
             require_confirm=right["require_confirm"],
         )
         item.block.accesses[key] = access
+    if missing:
+        issues.insert(
+            0,
+            {
+                "path": path,
+                "reason": _("Groups not found: %(groups)s")
+                % {"groups": ", ".join(missing)},
+            },
+        )
     return issues
 
 
