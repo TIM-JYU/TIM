@@ -154,16 +154,25 @@ class ZipPushNetworkTest(unittest.TestCase):
             response.status = 200
             response.read.side_effect = [b"PK", b"zip", b""]
             sink = BytesIO()
-            remote.pull(sink, 5)
+            remote.pull(sink, 3, 5, "[]")
             self.assertEqual(b"PKzip", sink.getvalue())
             self.assertEqual(
                 pool.return_value.urlopen.call_args.args[1], "/api/zip-transfer/pull"
             )
             response.read.side_effect = [b"PKz", b"ips", b""]
             with self.assertRaises(RouteException):
-                remote.pull(BytesIO(), 5)
+                remote.pull(BytesIO(), 3, 5, "[]")
+            # A file must have the size that the pull told.
+            for parts, valid in (([b"ab", b""], False), ([b"abc", b""], True)):
+                response.read.side_effect = parts
+                with self.subTest(parts=parts):
+                    if valid:
+                        remote.fetch_file(1, BytesIO(), 3)
+                    else:
+                        with self.assertRaises(RouteException):
+                            remote.fetch_file(1, BytesIO(), 3)
             response.status = 302
             with self.assertRaises(RouteException):
-                remote.pull(BytesIO(), 5)
+                remote.pull(BytesIO(), 3, 5, "[]")
             # The address is checked once, so every request goes to it.
             resolve.assert_called_once()

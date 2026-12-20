@@ -35,12 +35,21 @@ from timApp.item.zip_attachments import (
     Attachment,
     _safe_relative_path,
     attach_files,
+    files_manifest_json,
     find_known_upload,
+    folder_files,
     read_files_manifest,
 )
-from timApp.item.zip_export import build_folder_zip, send_zip, transfer_temp_file
+from timApp.item.zip_export import (
+    build_folder_zip,
+    send_zip,
+    transfer_storage,
+    transfer_temp_file,
+)
 from timApp.item.zip_import import (
     MAX_ENTRIES,
+    MAX_UNCOMPRESSED_SIZE,
+    FetchLeftOut,
     display_location,
     folder_display_name,
     import_zip,
@@ -54,11 +63,21 @@ from timApp.timdb.sqa import db
 from timApp.item.block import BlockType
 from timApp.upload.uploadedfile import UploadedFile, get_storage_path
 from timApp.user.user import User
+from timApp.util.file_utils import compute_file_sha1
 from timApp.util.flask.requesthelper import NotExist, RouteException
 from timApp.util.flask.responsehelper import json_response, to_json_str
 from timApp.util.utils import get_current_time
 
+try:
+    from flask_babel import gettext as _
+except ImportError:  # pragma: no cover
+    from gettext import gettext as _
+
 zip_push = Blueprint("zip_push", __name__)
+
+# After this many failures in a row the other files are not tried, as the
+# remote TIM probably does not answer.
+MAX_FETCH_FAILURES = 3
 
 
 def required_text(value: object, field: str, max_length: int) -> str:
@@ -98,6 +117,8 @@ class TransferRequest:
     key: str
     pin: str
     force: bool
+    # Whether to transfer also files larger than ZIP_TRANSFER_MAX_FILE_SIZE.
+    large_files: bool = False
 
 
 def read_transfer_request(name: str) -> TransferRequest:
@@ -113,6 +134,9 @@ def read_transfer_request(name: str) -> TransferRequest:
     force = data.get("force", False)
     if not isinstance(force, bool):
         raise RouteException("Invalid force option.")
+    large_files = data.get("large_files", False)
+    if not isinstance(large_files, bool):
+        raise RouteException("Invalid large_files option.")
     return TransferRequest(
         url=required_text(data.get("url"), "address", 2048),
         folder=folder_path(data.get("folder")),
@@ -120,6 +144,7 @@ def read_transfer_request(name: str) -> TransferRequest:
         key=required_text(data.get("key"), "key", 80),
         pin=required_text(data.get("pin"), "PIN", 128),
         force=force,
+        large_files=large_files,
     )
 
 
@@ -232,6 +257,58 @@ def push_to_remote(
     return result, exported_at
 
 
+def left_out_fetcher(remote: RemoteTim, directory: Path, large: bool) -> FetchLeftOut:
+    """Return a function that fetches the files that a pull left out.
+
+    :param remote: The remote TIM of the pull.
+    :param directory: Directory for the files, on the disk of the uploads;
+        the import moves the files from there.
+    :param large: Whether to fetch also the files that were left out because
+        of their own size; the others only did not fit in the ZIP.
+    :return: The function, for import_zip_result.
+    """
+    limit = current_app.config.get("ZIP_TRANSFER_MAX_UPLOAD_SIZE")
+
+    def fetch(
+        items: list[dict[str, Any]],
+    ) -> tuple[list[Attachment], list[dict[str, str]]]:
+        fetched: list[Attachment] = []
+        failed: list[dict[str, str]] = []
+        failures = 0
+        error = ""
+        for number, item in enumerate(items):
+            if item["limit"] == "file" and not large:
+                continue
+            path, size = item["path"], item["size"]
+            target = directory / str(number)
+            if limit is not None and size > limit:
+                reason = _("The file is larger than the limit of this TIM.")
+                failed.append({"path": path, "reason": reason})
+                continue
+            if failures < MAX_FETCH_FAILURES:
+                try:
+                    with target.open("wb") as sink:
+                        remote.fetch_file(item["id"], sink, size)
+                    sha1 = compute_file_sha1(target)
+                    fetched.append(
+                        Attachment(path, b"", known_sha1=sha1, source=target)
+                    )
+                    failures = 0
+                    continue
+                except (RouteException, OSError) as e:
+                    target.unlink(missing_ok=True)
+                    failures += 1
+                    described = e.description if isinstance(e, RouteException) else None
+                    error = described or str(e)
+            reason = _("Could not fetch the file from the source TIM: %(error)s") % {
+                "error": error
+            }
+            failed.append({"path": path, "reason": reason})
+        return fetched, failed
+
+    return fetch
+
+
 def pull_from_remote(
     destination: Folder,
     req: TransferRequest,
@@ -260,10 +337,26 @@ def pull_from_remote(
     """
     state = None if force else find_sync_state(destination.id, req.url, req.folder)
     base_time = (local_base_time or state.local_synced_at) if state else None
-    with transfer_temp_file() as archive:
+    user = get_current_user_object()
+    files = folder_files(
+        destination.path,
+        [
+            doc
+            for doc in destination.get_all_documents(include_subdirs=True)
+            if user.has_view_access(doc)
+        ],
+    )
+    with (
+        transfer_temp_file() as archive,
+        tempfile.TemporaryDirectory(
+            prefix=".transfer-", dir=transfer_storage()
+        ) as directory,
+    ):
         remote.pull(
             archive,
             current_app.config["MAX_CONTENT_LENGTH"] or 50 * 1024 * 1024,
+            MAX_UNCOMPRESSED_SIZE,
+            files_manifest_json(files),
             base_time=state.remote_synced_at if state else None,
         )
         archive.seek(0)
@@ -273,6 +366,7 @@ def pull_from_remote(
             force=force,
             base_time=base_time,
             source_name=display_location(req.url, req.folder),
+            fetch_left_out=left_out_fetcher(remote, Path(directory), req.large_files),
         )
     if record:
         _record_sync(
@@ -692,10 +786,30 @@ def receive_file() -> Response:
     )
 
 
+def size_field(name: str) -> int | None:
+    """Read an optional size in bytes from the request form.
+
+    :param name: Name of the field.
+    :return: The size, or None if there is no such field.
+    :raises RouteException: If the size is invalid.
+    """
+    value = request.form.get(name)
+    if not value:
+        return None
+    if not value.isascii() or not value.isdigit() or len(value) > 15:
+        raise RouteException(f"Invalid {name}.")
+    return int(value)
+
+
 @zip_push.post("/api/zip-transfer/pull")
 @csrf.exempt
 def export_folder() -> Response:
     """Authenticate and export a remote folder if the key owner can manage it.
+
+    The form may have the files of the importing side as files (see
+    known_files), list_known to get a manifest of those that are left out
+    because of it, and max_size and max_unpacked_size, which the ZIP is not
+    filled over; see build_folder_zip.
 
     :return: ZIP archive response.
     :raises AccessDenied: If authentication or authorization fails.
@@ -713,5 +827,8 @@ def export_folder() -> Response:
         request.form.get("exclude") or None,
         base_time=parse_base_time(request.form.get("base_time")),
         local_files=local,
+        max_size=size_field("max_size"),
+        max_unpacked_size=size_field("max_unpacked_size"),
+        list_known=request.form.get("list_known") == "true",
     )
     return send_zip(archive, "transfer.zip")

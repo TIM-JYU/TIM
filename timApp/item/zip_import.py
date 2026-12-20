@@ -8,7 +8,7 @@ import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
-from typing import IO, Any
+from typing import IO, Any, Callable
 
 from flask import Response, current_app, request
 
@@ -522,6 +522,27 @@ def zip_modified(info: zipfile.ZipInfo) -> datetime:
         raise RouteException(f"Invalid ZIP timestamp: {info.filename}") from e
 
 
+def _valid_item_path(path: str, directory: bool) -> bool:
+    """Tell whether a path of a ZIP may be a path in TIM.
+
+    :param path: Path relative to the folder of the ZIP.
+    :param directory: Whether it is of a folder.
+    :return: True if the path is valid.
+    """
+    parts = path.split("/")
+    # A translation, such as kissat[en-GB], is checked by its document.
+    tr_parts = None if directory else translation_parts(path)
+    return not (
+        not path
+        or "\\" in path
+        or any(not part or part in (".", "..") for part in parts)
+        or has_special_chars(tr_parts[0] if tr_parts else path)
+        or any("." in part for part in parts[:-1])
+        or (directory and "." in parts[-1])
+        or (not directory and (parts[-1].startswith(".") or parts[-1].endswith(".")))
+    )
+
+
 def read_zip(
     file: IO[bytes],
     files_manifest: dict[str, FileInfo] | None = None,
@@ -629,21 +650,7 @@ def read_zip(
                     metadata[path] = item
                 continue
             path = name[:-1] if info.is_dir() else name
-            parts = path.split("/")
-            # A translation, such as kissat[en-GB], is checked by its document.
-            tr_parts = None if info.is_dir() else translation_parts(path)
-            if (
-                not path
-                or "\\" in path
-                or any(not part or part in (".", "..") for part in parts)
-                or has_special_chars(tr_parts[0] if tr_parts else path)
-                or any("." in part for part in parts[:-1])
-                or (info.is_dir() and "." in parts[-1])
-                or (
-                    not info.is_dir()
-                    and (parts[-1].startswith(".") or parts[-1].endswith("."))
-                )
-            ):
+            if not _valid_item_path(path, info.is_dir()):
                 raise RouteException(f"Invalid TIM path in ZIP: {name}")
             if path in paths:
                 raise RouteException(f"Duplicate ZIP path: {path}")
@@ -1177,6 +1184,14 @@ def import_zip_stream(
     )
 
 
+# Fetches files that the source TIM left out of the ZIP, given their entries in
+# left_out_files. Returns those that it got, and notes of those that failed;
+# the others were not tried.
+FetchLeftOut = Callable[
+    [list[dict[str, Any]]], tuple[list[Attachment], list[dict[str, str]]]
+]
+
+
 def import_zip_result(
     folder_id: int,
     stream: IO[bytes],
@@ -1185,6 +1200,7 @@ def import_zip_result(
     base_time: datetime | None = None,
     source_name: str | None = None,
     sync_deletions: bool = False,
+    fetch_left_out: FetchLeftOut | None = None,
 ) -> dict[str, Any]:
     """Import a seekable ZIP stream using the current user's permissions.
 
@@ -1212,6 +1228,8 @@ def import_zip_result(
         metadata but missing from the ZIP is moved to the trash if unchanged
         here since the export, and a document deleted here is not created
         again if the ZIP has it unchanged (see not_recreated).
+    :param fetch_left_out: Fetches files that the ZIP left out for their
+        size, to be attached as if they were in the ZIP.
     :return: Import results and source owners, the earliest export time in
         the ZIP metadata as exported_at (or None), and the time when the
         import ended as imported_at, both as ISO 8601 text.
@@ -1266,6 +1284,7 @@ def import_zip_result(
     unchanged_documents: list[str] = []
     created_folders: list[str] = []
     skipped: list[dict[str, str]] = []
+    file_skips: list[dict[str, str]] = []
     # Files that the manifest lists but the ZIP leaves out, because TIM has
     # them already.
     in_zip = {entry.path for entry in entries}
@@ -1274,7 +1293,7 @@ def import_zip_result(
             continue
         known = find_known_upload(root.path, path, info, user)
         if known is None:
-            skipped.append(
+            file_skips.append(
                 {
                     "path": path,
                     "reason": _(
@@ -1284,6 +1303,27 @@ def import_zip_result(
             )
         else:
             attachments.append(Attachment(path, b"", info.sha1, known))
+    left_out = zip_source.get("left_out_files") or []
+    if fetch_left_out is not None:
+        # Fetched before the documents are imported, because it may take
+        # long: imported_at must not be much later than the import of the
+        # documents, or edits made meanwhile would look like imported ones.
+        wanted: dict[str, dict[str, Any]] = {}
+        for item in left_out:
+            path = item["path"]
+            if (
+                path not in in_zip
+                and _valid_item_path(path, False)
+                and type(item.get("id")) is int
+            ):
+                wanted.setdefault(path, item)
+        # No transaction is kept open while fetching.
+        db.session.commit()
+        fetched, failed = fetch_left_out(list(wanted.values()))
+        attachments.extend(fetched)
+        file_skips.extend(failed)
+        tried = {a.path for a in fetched} | {item["path"] for item in failed}
+        left_out = [item for item in left_out if item["path"] not in tried]
     marked: list[str] = []
     summary: dict[str, dict[str, int]] = {}
     partial: list[dict[str, str]] = []
@@ -1579,7 +1619,7 @@ def import_zip_result(
             p.get("attrs", {}).get(MISSING_PAR_ATTR) for p in merged_parser.get_blocks()
         ):
             marked.append(path)
-    file_skips = _left_out_file_notes(zip_source.get("left_out_files") or [])
+    file_skips.extend(_left_out_file_notes(left_out))
     conflicts = zip_source.get("file_conflicts") or []
     file_skips.extend(_file_conflict_notes(conflicts))
     files = attach_files(

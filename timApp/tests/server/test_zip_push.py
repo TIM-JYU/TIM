@@ -11,10 +11,13 @@ from timApp.document.conflict_notes import strip_conflict_notes
 from timApp.document.docentry import DocEntry
 from timApp.item.zip_import import MISSING_PAR_ATTR
 from timApp.item.zip_push import only_files_skipped
+from timApp.item.zip_export import transfer_storage
 from timApp.item.zip_push_network import RemoteTim, valid_import_result
 from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.timdb.sqa import db
 from timApp.tim_app import app
+from timApp.upload.uploadedfile import UploadedFile
+from timApp.util.flask.requesthelper import RouteException
 from timApp.util.utils import get_current_time
 
 
@@ -1185,3 +1188,200 @@ class ZipPushTest(TimRouteTest):
         self.assertIn(".tim-metadata.json", names)
         # The local folder has the file, so the pull leaves it out.
         self.assertNotIn("kuva.png", names)
+
+
+class TransferFilesTest(TimRouteTest):
+    """Attachments of a transfer between two TIMs from the folder page."""
+
+    def start_transfer(self, name: str, files: dict[str, bytes | str]) -> None:
+        """Make a remote folder with files and an empty local folder.
+
+        The remote TIM is this TIM over HTTP.
+
+        :param name: Prefix of the folder names.
+        :param files: Contents of the ZIP that is imported to the remote.
+        """
+        self.login_test1()
+        self.remote = self.get_personal_item_path(f"{name}-remote")
+        self.local = self.get_personal_item_path(f"{name}-local")
+        self.create_folder(self.remote)
+        self.create_folder(self.local)
+        self.local_id = self.folder_at(self.local).id
+        self.add_files(self.remote, files)
+        key = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": name,
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )["key"]
+        server, thread, self.data = ZipPushTest.start_remote(self.remote, key)
+
+        def stop() -> None:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
+        self.addCleanup(stop)
+
+    def add_files(self, path: str, files: dict[str, bytes | str]) -> None:
+        """Import files to a folder as a ZIP."""
+        buffer = BytesIO()
+        with zipfile.ZipFile(buffer, "w") as zf:
+            for name, content in files.items():
+                zf.writestr(name, content)
+        buffer.seek(0)
+        self.post(f"/unzip/{self.folder_at(path).id}", data={"file": (buffer, "t.zip")})
+
+    def transfer(self, action: str = "", **extra: Any) -> Any:
+        """Push, or pull or sync with the action, and check that no file stays."""
+        with self.temp_config(
+            {
+                "ZIP_PUSH_ALLOW_HTTP": True,
+                "ZIP_PUSH_ALLOWED_NETWORKS": ["127.0.0.1"],
+                "ZIP_TRANSFER_MAX_FILE_SIZE": 1000,
+            }
+        ):
+            result = self.json_post(
+                f"/manage/zip-push/{self.local_id}{action}", {**self.data, **extra}
+            )
+        self.assertEqual([], list(transfer_storage().glob(".transfer-*")))
+        return result
+
+    @staticmethod
+    def contents(path: str) -> dict[str, list[bytes]]:
+        """Return the uploads of a document by name, the newest first."""
+        result: dict[str, list[bytes]] = {}
+        doc = DocEntry.try_find_by_path(path)
+        for upload in UploadedFile.find_all_children(doc.block):
+            result.setdefault(upload.filename, []).append(upload.data)
+        return result
+
+    def test_pull_fetches_only_the_files_that_are_needed(self):
+        middle = {f"keski{i}.png": bytes([i]) * 900 for i in range(10)}
+        names = [*middle, "iso.png"]
+        self.start_transfer(
+            "pull-files",
+            {
+                "a": "".join(f"![k](/images/%%docpath%%/{n})\n" for n in names),
+                **middle,
+                "iso.png": b"i" * 5000,
+                "irrallinen.png": b"irrallinen",
+            },
+        )
+        original_pull, original_fetch = RemoteTim.pull, RemoteTim.fetch_file
+        sent: set[str] = set()
+        fetched: list[int] = []
+
+        def pull(remote, sink, *args, **kwargs):
+            original_pull(remote, sink, *args, **kwargs)
+            with zipfile.ZipFile(sink) as zf:
+                sent.clear()
+                sent.update(n for n in zf.namelist() if n.endswith(".png"))
+
+        def fetch(remote, file_id, sink, size):
+            fetched.append(size)
+            original_fetch(remote, file_id, sink, size)
+
+        with (
+            patch("timApp.item.zip_push.MAX_UNCOMPRESSED_SIZE", 12000),
+            patch.object(RemoteTim, "pull", autospec=True, side_effect=pull),
+            patch.object(RemoteTim, "fetch_file", autospec=True, side_effect=fetch),
+        ):
+            # The files that do not fit in the ZIP are fetched alone, but
+            # not the one that is too large by itself.
+            result = self.transfer("/pull", force=True)
+            self.assertIn("irrallinen.png", sent)
+            self.assertGreater(len(sent), 2)
+            self.assertGreater(len(fetched), 1)
+            self.assertEqual({900}, set(fetched))
+            self.assertEqual(11, len(sent) + len(fetched))
+            self.assertEqual(
+                [("iso.png", "file")],
+                [(s["path"], s["kind"]) for s in result["skipped"]],
+            )
+            self.assertTrue(result["sync_state_saved"])
+            self.assertEqual(
+                {name: [data] for name, data in middle.items()},
+                self.contents(f"{self.local}/a"),
+            )
+
+            # Only the large file moves now; the others are known.
+            fetched.clear()
+            result = self.transfer("/pull", force=True, large_files=True)
+            self.assertEqual((set(), [5000]), (sent, fetched))
+            self.assertEqual([], result["skipped"])
+            self.assertEqual([], result["missing_files"])
+            self.assertEqual([], result["deleted"])
+            self.assertEqual(
+                [{"path": "iso.png", "document": "a"}], result["attached_files"]
+            )
+            self.assertEqual([b"i" * 5000], self.contents(f"{self.local}/a")["iso.png"])
+            self.assertEqual(
+                {"irrallinen.png": [b"irrallinen"]},
+                self.contents(f"{self.local}/files"),
+            )
+
+            # Nothing moves, also when a new document refers to a known file.
+            fetched.clear()
+            self.add_files(
+                self.remote,
+                {"b": "![k](/images/%%docpath%%/iso.png)\n", "iso.png": b"i" * 5000},
+            )
+            result = self.transfer("/pull", large_files=True)
+            self.assertEqual((set(), []), (sent, fetched))
+            self.assertEqual(
+                [{"path": "iso.png", "document": "b"}], result["attached_files"]
+            )
+            self.assertEqual(
+                {"iso.png": [b"i" * 5000]}, self.contents(f"{self.local}/b")
+            )
+
+    def test_failed_fetch_does_not_stop_a_pull(self):
+        names = [f"iso{i}.png" for i in range(6)]
+        files: dict[str, bytes | str] = {
+            "a": "".join(f"![k](/images/%%docpath%%/{n})\n" for n in names)
+        }
+        for i, name in enumerate(names):
+            files[name] = bytes([i]) * 2000
+        self.start_transfer("pull-fail", files)
+        original_fetch = RemoteTim.fetch_file
+        calls: list[int] = []
+
+        def fetch(remote, file_id, sink, size):
+            calls.append(file_id)
+            if len(calls) > 1:
+                sink.write(b"part")
+                raise RouteException("Could not connect to remote TIM.")
+            original_fetch(remote, file_id, sink, size)
+
+        with patch.object(RemoteTim, "fetch_file", autospec=True, side_effect=fetch):
+            result = self.transfer("/pull", large_files=True)
+        # After three failures the rest are not tried.
+        self.assertEqual(4, len(calls))
+        self.assertEqual(["a"], result["created_documents"])
+        self.assertEqual(
+            {"iso0.png": [bytes([0]) * 2000]}, self.contents(f"{self.local}/a")
+        )
+        self.assertEqual(
+            [(name, "file") for name in names[1:]],
+            [(s["path"], s["kind"]) for s in result["skipped"]],
+        )
+        self.assertTrue(
+            all(
+                s["reason"].endswith(": Could not connect to remote TIM.")
+                for s in result["skipped"]
+            )
+        )
+
+    def test_pulled_large_file_is_not_given_to_a_document_with_its_own(self):
+        reference = "![k](/images/%%docpath%%/iso.png)\n"
+        self.start_transfer("pull-own", {"x": reference, "iso.png": b"x" * 2000})
+        self.add_files(self.remote, {"y": reference, "iso.png": b"y" * 2000})
+        result = self.transfer("/pull", large_files=True)
+        self.assertEqual({"iso.png": [b"x" * 2000]}, self.contents(f"{self.local}/x"))
+        self.assertEqual({}, self.contents(f"{self.local}/y"))
+        self.assertEqual(
+            [("iso.png", "file")], [(s["path"], s["kind"]) for s in result["skipped"]]
+        )

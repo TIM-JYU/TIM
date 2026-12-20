@@ -20,7 +20,12 @@ from timApp.document.version_blocks import is_unchanged_since
 from timApp.folder.folder import Folder
 from timApp.item.block import BlockType
 from timApp.item.item import Item
-from timApp.item.zip_attachments import FileInfo, files_to_export
+from timApp.item.zip_attachments import (
+    FILES_MANIFEST_NAME,
+    FileInfo,
+    files_manifest_json,
+    files_to_export,
+)
 from timApp.item.zip_import import ZIP_METADATA_NAME, get_tim_origin
 from timApp.upload.uploadedfile import UploadedFile, get_storage_path
 from timApp.user.user import User
@@ -92,18 +97,26 @@ STORED_SUFFIXES = frozenset(
 ZIP_FILE_OVERHEAD = 300
 
 
+def transfer_storage() -> Path:
+    """Return the directory for temporary files: the disk of the uploads.
+
+    The default directory, /tmp, is in memory in the containers of TIM, and
+    files on this disk can be moved to be uploads.
+    """
+    storage = get_storage_path(BlockType.File)
+    storage.mkdir(parents=True, exist_ok=True)
+    return storage
+
+
 def transfer_temp_file() -> IO[bytes]:
     """Open a temporary file on the disk of the uploads.
 
-    The default directory, /tmp, is in memory in the containers of TIM. The
-    file has a name, because a file without one cannot be truncated on every
+    It has a name, because a file without one cannot be truncated on every
     disk that a container may have for the uploads.
 
     :return: The open file; closing it deletes it.
     """
-    storage = get_storage_path(BlockType.File)
-    storage.mkdir(parents=True, exist_ok=True)
-    return tempfile.NamedTemporaryFile(prefix=".transfer-", dir=storage)
+    return tempfile.NamedTemporaryFile(prefix=".transfer-", dir=transfer_storage())
 
 
 def send_zip(archive: IO[bytes], name: str) -> Response:
@@ -133,6 +146,8 @@ def build_folder_zip(
     base_time: datetime | None = None,
     local_files: dict[str, FileInfo] | None = None,
     max_size: int | None = None,
+    max_unpacked_size: int | None = None,
+    list_known: bool = False,
 ) -> IO[bytes]:
     """Build a folder ZIP with item metadata and permitted content.
 
@@ -150,6 +165,10 @@ def build_folder_zip(
     :param max_size: The largest ZIP that the importing side takes: files
         that do not fit are left out. The documents are always in the ZIP,
         so it is larger than this if they alone are.
+    :param max_unpacked_size: The same for the content of the ZIP unpacked.
+    :param list_known: Whether to list the files left out because of
+        local_files in a files manifest in the ZIP, so that the import can
+        attach them also to documents that did not have them.
     :return: The ZIP as a temporary file on disk, positioned at the
         beginning. The caller closes it, which deletes it.
     :raises RouteException: If the exclusion pattern or an archive path is invalid.
@@ -166,6 +185,8 @@ def build_folder_zip(
             base_time,
             local_files,
             max_size,
+            max_unpacked_size,
+            list_known,
         )
         archive.seek(0)
     except BaseException:
@@ -183,6 +204,8 @@ def _write_folder_zip(
     base_time: datetime | None,
     local_files: dict[str, FileInfo] | None,
     max_size: int | None,
+    max_unpacked_size: int | None,
+    list_known: bool,
 ) -> None:
     """Write the ZIP of build_folder_zip, which tells the other parameters.
 
@@ -202,19 +225,18 @@ def _write_folder_zip(
             base_time=base_time,
             exported=exported,
         )
-        room = None
+        # What is written last: the metadata, which takes less when deflated,
+        # and the central directory, which repeats the header of each entry.
+        reserved = len(json.dumps(metadata_items, indent=2).encode()) + sum(
+            ZIP_FILE_OVERHEAD + len(item["path"].encode()) for item in metadata_items
+        )
+        rooms: list[int] = []
         if max_size is not None:
-            # The metadata is written last; it takes less, as it is deflated.
-            # The central directory repeats the header of each entry.
-            room = (
-                max_size
-                - archive.tell()
-                - len(json.dumps(metadata_items, indent=2).encode())
-                - sum(
-                    ZIP_FILE_OVERHEAD + len(item["path"].encode())
-                    for item in metadata_items
-                )
-            )
+            rooms.append(max_size - archive.tell() - reserved)
+        if max_unpacked_size is not None:
+            unpacked = sum(info.file_size for info in zf.infolist())
+            rooms.append(max_unpacked_size - unpacked - reserved)
+        known: dict[str, FileInfo] = {}
         conflicts: list[dict[str, str]] = []
         left_out = add_files_to_zip(
             zf,
@@ -223,7 +245,8 @@ def _write_folder_zip(
             {item["path"] for item in metadata_items},
             local_files,
             conflicts,
-            room,
+            min(rooms, default=None),
+            known,
         )
         host = (current_app.config.get("TIM_HOST") or "").rstrip("/")
         metadata: dict[str, Any] = {
@@ -249,6 +272,10 @@ def _write_folder_zip(
             zip_info_at(ZIP_METADATA_NAME, now),
             json.dumps(metadata, ensure_ascii=False, indent=2),
         )
+        if list_known and known:
+            zf.writestr(
+                zip_info_at(FILES_MANIFEST_NAME, now), files_manifest_json(known)
+            )
         if include_script:
             script_path = Path(__file__).resolve().with_name("tim_sync.py")
             zf.writestr(
@@ -604,6 +631,7 @@ def add_files_to_zip(
     local_files: dict[str, FileInfo] | None = None,
     conflicts: list[dict[str, str]] | None = None,
     room: int | None = None,
+    known: dict[str, FileInfo] | None = None,
 ) -> list[dict]:
     """Add the files that the exported documents refer to.
 
@@ -622,15 +650,18 @@ def add_files_to_zip(
         path: {path, document} when another document of the folder has a
         file of the same name, {path} when a document or folder has the path.
     :param room: Bytes that the files may take in the ZIP; None: no limit.
+    :param known: Gets the files left out because of local_files.
     :return: The files left out for their size: path, size, limit ("file"
         or "total") and the id of the upload, by which a client can fetch it
         alone (/api/zip-transfer/file).
     """
     max_file = current_app.config.get("ZIP_TRANSFER_MAX_FILE_SIZE")
     max_total = current_app.config.get("ZIP_EXPORT_MAX_FILES_TOTAL")
+    if known is None:
+        known = {}
     files: list[tuple[int, str, UploadedFile]] = []
     for path, upload in sorted(
-        files_to_export(folder.path, exported, local_files, conflicts).items()
+        files_to_export(folder.path, exported, local_files, conflicts, known).items()
     ):
         if path in used or path == ZIP_METADATA_NAME:
             if conflicts is not None:
@@ -639,7 +670,8 @@ def add_files_to_zip(
         files.append((upload.size, path, upload))
     if room is not None:
         room -= sum(
-            ZIP_FILE_OVERHEAD + 2 * len(path.encode()) for _size, path, _upload in files
+            ZIP_FILE_OVERHEAD + 2 * len(path.encode())
+            for path in [*known, *(path for _size, path, _upload in files)]
         )
         max_total = room if max_total is None else min(max_total, room)
     total = 0

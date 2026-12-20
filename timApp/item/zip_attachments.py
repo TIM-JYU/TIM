@@ -18,6 +18,7 @@ once in an import: the other documents get the same upload.
 """
 
 import hashlib
+import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -631,6 +632,7 @@ def files_to_export(
     documents: dict[str, DocInfo],
     local: dict[str, FileInfo] | None = None,
     conflicts: list[dict[str, str]] | None = None,
+    known: dict[str, FileInfo] | None = None,
 ) -> dict[str, UploadedFile]:
     """Find the files of exported documents that the documents refer to.
 
@@ -646,6 +648,7 @@ def files_to_export(
     :param conflicts: If given, gets {path, document} for each document
         whose own file of a name is left out because another document of
         the folder has a different file of that name.
+    :param known: If given, gets the files left out because of local.
     :return: The files by their path in the ZIP; the first reference wins
         when two files would get the same path.
     """
@@ -688,12 +691,55 @@ def files_to_export(
                 join_location(folder, file_name) if folder else file_name, upload
             )
     if local:
-        result = {
-            path: upload
-            for path, upload in result.items()
-            if path not in local or not same_content(upload, local[path])
-        }
+        for path, upload in list(result.items()):
+            info = local.get(path)
+            if info is not None and same_content(upload, info):
+                del result[path]
+                if known is not None:
+                    known[path] = info
     return result
+
+
+def folder_files(root_path: str, documents: Iterable[DocInfo]) -> dict[str, FileInfo]:
+    """List the files of the documents of a folder for a files manifest.
+
+    The files are those that find_known_upload finds: the newest upload of
+    each name in each document. If documents of one folder have different
+    files of one name, the first document in path order wins, as in an
+    export.
+
+    :param root_path: TIM path of the folder.
+    :param documents: Documents under the folder.
+    :return: SHA-1 and size by path relative to the folder.
+    """
+    prefix = f"{root_path}/"
+    newest: dict[str, UploadedFile] = {}
+    for doc in sorted(documents, key=lambda d: d.path):
+        folder = str(PurePosixPath(doc.path.removeprefix(prefix)).parent).lstrip(".")
+        of_document: dict[str, UploadedFile] = {}
+        # The newest first.
+        for upload in UploadedFile.find_all_children(doc.block):
+            if upload.block.type_id in (BlockType.Image.value, BlockType.File.value):
+                of_document.setdefault(upload.filename, upload)
+        for name, upload in of_document.items():
+            path = join_location(folder, name) if folder else name
+            if _safe_relative_path(path):
+                newest.setdefault(path, upload)
+    return {
+        path: FileInfo(upload.sha1_digest, upload.size)
+        for path, upload in newest.items()
+        if upload.filesystem_path.is_file()
+    }
+
+
+def files_manifest_json(files: dict[str, FileInfo]) -> str:
+    """Return a files manifest as JSON, as read_files_manifest reads it."""
+    return json.dumps(
+        [
+            {"path": path, "sha1": info.sha1, "size": info.size}
+            for path, info in sorted(files.items())
+        ]
+    )
 
 
 def find_known_upload(

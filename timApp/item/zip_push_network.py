@@ -390,18 +390,47 @@ class RemoteTim:
         return result
 
     def pull(
-        self, sink: IO[bytes], max_size: int, base_time: datetime | None = None
+        self,
+        sink: IO[bytes],
+        max_size: int,
+        max_unpacked_size: int,
+        files: str,
+        base_time: datetime | None = None,
     ) -> None:
         """Fetch the archive of the remote folder, to be validated by the importer.
 
         :param sink: File to which the ZIP is written.
-        :param max_size: Maximum accepted response size in bytes.
+        :param max_size: Size of the ZIP that the remote fills with files at
+            most; the other files are listed in the metadata of the ZIP and
+            can be fetched with fetch_file.
+        :param max_unpacked_size: The same for the content unpacked. The
+            documents are always in the ZIP, so a ZIP is accepted up to this.
+        :param files: Manifest of the local files, as JSON; the remote lists
+            the files that are the same there and leaves them out.
         :param base_time: Time of the last sync on the remote clock; the
             remote marks the documents unchanged since then in the ZIP
             metadata.
         :raises RouteException: If the transfer fails or exceeds the size limit.
         """
-        fields: dict[str, str] = {}
+        fields = {
+            "max_size": str(max_size),
+            "max_unpacked_size": str(max_unpacked_size),
+            "files": files,
+            "list_known": "true",
+        }
         if base_time is not None:
             fields["base_time"] = base_time.isoformat()
-        self._post_form("/api/zip-transfer/pull", fields, sink, max_size)
+        self._post_form("/api/zip-transfer/pull", fields, sink, max_unpacked_size)
+
+    def fetch_file(self, file_id: int, sink: IO[bytes], size: int) -> None:
+        """Fetch one file that a pull left out for its size.
+
+        :param file_id: The id of the upload in the remote TIM.
+        :param sink: File to which the content is written.
+        :param size: Size of the file according to the pull.
+        :raises RouteException: If the transfer fails or the size differs.
+        """
+        start = sink.tell()
+        self._post_form("/api/zip-transfer/file", {"id": str(file_id)}, sink, size)
+        if sink.tell() - start != size:
+            raise RouteException("The file was not received whole.")
