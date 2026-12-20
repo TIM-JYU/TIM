@@ -13,6 +13,10 @@ export interface IMenuFunctionEntry {
     heading?: string;
     // The tooltip of the entry.
     title?: string;
+    // Shows the entry as a radio button of the group, which chooses
+    // instead of acting: func is called when it is picked, and the menu
+    // stays open.
+    choice?: {group: string; checked: boolean};
 }
 
 export type MenuFunctionList = IMenuFunctionEntry[];

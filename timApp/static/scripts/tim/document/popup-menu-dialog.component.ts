@@ -55,11 +55,19 @@ enum RefStyle {
 
                     <ng-container *ngFor="let f of actions; let first = first">
                     <div *ngIf="f.heading" class="menu-heading">{{ f.heading }}</div>
-                    <div class="flex rw align-center"
+                    <label *ngIf="f.choice as choice" class="menu-choice"
+                           [title]="f.title ?? ''"
+                           [style.margin-top.px]="f.spacingBefore">
+                        <input type="radio" [name]="choice.group"
+                               [checked]="choice.checked"
+                               (change)="pick(f)">
+                        {{ f.desc }}
+                    </label>
+                    <div *ngIf="!f.choice" class="flex rw align-center"
                          [style.margin-top.px]="f.spacingBefore">
                         <button class="timButton btn-sm flex-grow-5"
                                 focusMe
-                                [enable]="first"
+                                [enable]="f === firstButton"
                                 [innerText]="f.desc"
                                 [title]="f.title ?? ''"
                                 (click)="callFunc($event, f)">
@@ -98,6 +106,12 @@ enum RefStyle {
                 font-weight: bold;
                 margin: 4px 0 2px;
             }
+
+            .menu-choice {
+                display: block;
+                margin: 0 0 2px 0.5em;
+                font-weight: normal;
+            }
         `,
     ],
 })
@@ -134,6 +148,21 @@ export class PopupMenuDialogComponent extends AngularDialogComponent<
 
     get editbutton() {
         return this.p.editbutton;
+    }
+
+    /** The first entry that is a button, which gets the focus. */
+    get firstButton() {
+        return this.actions.find((a) => !a.choice);
+    }
+
+    /** Pick a radio button entry: the menu stays open. */
+    pick(f: IMenuFunctionEntry) {
+        for (const a of this.p.actions) {
+            if (a.choice && a.choice.group === f.choice?.group) {
+                a.choice.checked = a === f;
+            }
+        }
+        void f.func(new MouseEvent("click"));
     }
 
     get actions() {

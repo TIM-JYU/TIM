@@ -1197,7 +1197,7 @@ class TimRouteTestBase(TimDbTest):
         par_before: DocParagraph | None = None,
         par_after: DocParagraph | None = None,
         as_ref: bool = False,
-        ref_path: bool = False,
+        ref_path: str | None = None,
         **kwargs,
     ):
         self.json_post(

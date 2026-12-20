@@ -1,4 +1,5 @@
 import type {IScope} from "angular";
+import * as t from "io-ts";
 import type {MenuFunctionList} from "tim/document/viewutils";
 import {showMessageDialog} from "tim/ui/showMessageDialog";
 import type {UnbrokenSelection} from "tim/document/editing/unbrokenSelection";
@@ -12,11 +13,16 @@ import {
 import {Area} from "tim/document/structure/area";
 import {Users} from "tim/user/userService";
 import {$http} from "tim/util/ngimport";
-import {empty, to} from "tim/util/utils";
+import {empty, TimStorage, to} from "tim/util/utils";
 import {getElementByParId} from "tim/document/parhelpers";
 import type {ViewCtrl} from "tim/document/viewctrl";
 import type {IParResponse} from "tim/document/editing/edittypes";
 import {EditType} from "tim/document/editing/edittypes";
+
+/** How a paste as a reference refers to the document. */
+const RefStyle = t.keyof({relative: null, full: null, id: null});
+type RefStyle = t.TypeOf<typeof RefStyle>;
+const refStyleStorage = new TimStorage("pasteRefStyle", RefStyle);
 
 export type ClipboardMetaResponse =
     | {
@@ -139,7 +145,7 @@ export class ClipboardHandler {
         e: MouseEvent,
         parOrArea: ParContext | undefined,
         asRef: boolean,
-        refPath = false
+        refStyle: RefStyle = "id"
     ) {
         const r = await to(
             $http.post<IParResponse>(
@@ -147,7 +153,7 @@ export class ClipboardHandler {
                 {
                     par_before: parOrArea ? parOrArea.originalPar.id : null,
                     as_ref: asRef,
-                    ref_path: refPath,
+                    ref_path: refStyle === "id" ? null : refStyle,
                 }
             )
         );
@@ -171,7 +177,7 @@ export class ClipboardHandler {
         e: MouseEvent,
         parOrArea: ParContext,
         asRef: boolean,
-        refPath = false
+        refStyle: RefStyle = "id"
     ) {
         const r = await to(
             $http.post<IParResponse>(
@@ -179,7 +185,7 @@ export class ClipboardHandler {
                 {
                     par_after: parOrArea.originalPar.id,
                     as_ref: asRef,
-                    ref_path: refPath,
+                    ref_path: refStyle === "id" ? null : refStyle,
                 }
             )
         );
@@ -233,28 +239,51 @@ export class ClipboardHandler {
         const isStart = refAreaInclusion === ParAreaInclusionKind.IsStart;
         const isEnd = refAreaInclusion === ParAreaInclusionKind.IsEnd;
         const {allowPasteRef, allowPasteContent} = this.viewctrl.clipMeta;
+        // Relative paths keep working when the course is copied or moved, so
+        // they are the default; the choice is remembered.
+        let style: RefStyle = refStyleStorage.get() ?? "relative";
+        const styles: {value: RefStyle; desc: string; title: string}[] = [
+            {
+                value: "relative",
+                desc: "relative path",
+                title: "Such as ../koti. Keeps working when the course folder is copied, moved or transferred to another TIM. A full path is used if the documents are not in the same top folder, or in the same user's folder.",
+            },
+            {
+                value: "full",
+                desc: "full path",
+                title: "Works also in another TIM that has the document in the same path, but breaks if the document is moved or renamed.",
+            },
+            {
+                value: "id",
+                desc: "id",
+                title: "Keeps working when the document is moved or renamed, but only in this TIM. A copy of the course still refers to the original.",
+            },
+        ];
+        const choices: MenuFunctionList = styles.map((s, i) => ({
+            func: () => {
+                style = s.value;
+                refStyleStorage.set(s.value);
+            },
+            desc: s.desc,
+            title: s.title,
+            show: allowPasteRef,
+            heading: i === 0 ? "Reference by" : undefined,
+            choice: {group: "pasteRefStyle", checked: s.value === style},
+        }));
         const group = (
             heading: string,
             show: boolean,
-            paste: (e: MouseEvent, asRef: boolean, refPath: boolean) => unknown
+            paste: (e: MouseEvent, asRef: boolean) => unknown
         ): MenuFunctionList => {
             const entries: MenuFunctionList = [
                 {
-                    func: (e) => paste(e, true, false),
-                    desc: "Reference by id",
-                    title:
-                        "Refers to the document by its id: keeps working when the document is moved or renamed, but only in this TIM.",
+                    func: (e) => paste(e, true),
+                    desc: "Reference",
+                    title: "Pastes references to the copied paragraphs, chosen above.",
                     show: show && allowPasteRef,
                 },
                 {
-                    func: (e) => paste(e, true, true),
-                    desc: "Reference by path",
-                    title:
-                        "Refers to the document by its path: works also in another TIM that has the document in the same path, but breaks if the document is moved or renamed.",
-                    show: show && allowPasteRef,
-                },
-                {
-                    func: (e) => paste(e, false, false),
+                    func: (e) => paste(e, false),
                     desc: "Content",
                     title: "Pastes a copy of the paragraphs, independent of the original.",
                     show: show && allowPasteContent,
@@ -267,11 +296,12 @@ export class ClipboardHandler {
             return entries;
         };
         return [
-            ...group("Above, as", isStart || isOutside, (e, asRef, refPath) =>
-                this.pasteAbove(e, par, asRef, refPath)
+            ...choices,
+            ...group("Above, as", isStart || isOutside, (e, asRef) =>
+                this.pasteAbove(e, par, asRef, asRef ? style : "id")
             ),
-            ...group("Below, as", isEnd || isOutside, (e, asRef, refPath) =>
-                this.pasteBelow(e, par, asRef, refPath)
+            ...group("Below, as", isEnd || isOutside, (e, asRef) =>
+                this.pasteBelow(e, par, asRef, asRef ? style : "id")
             ),
             {
                 func: (e) => {},

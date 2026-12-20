@@ -184,7 +184,31 @@ def export_with_reference_paths(doc: DocInfo, user: User) -> str:
     return writer.get_text()
 
 
-def references_by_path(blocks: list[dict], user: User) -> list[dict]:
+def relative_doc_path(target: str, folder: str) -> str | None:
+    """Return the path of a document relative to a folder, as rd takes it.
+
+    TIM looks for a path first from the root and then from the folder of
+    the referring document, so a path in the same folder has no "./".
+
+    :param target: Path of the referenced document.
+    :param folder: Folder of the referring document.
+    :return: Such as "koti", "../koti" or "tehtavat/t1"; None if the path
+        would leave the top folder, or the user's own folder under users,
+        so that a full path is better.
+    """
+    parts = target.split("/")
+    base = folder.split("/") if folder else []
+    common = 0
+    while common < min(len(parts) - 1, len(base)) and parts[common] == base[common]:
+        common += 1
+    if common < (2 if parts[0] == "users" else 1):
+        return None
+    return "../" * (len(base) - common) + "/".join(parts[common:])
+
+
+def references_by_path(
+    blocks: list[dict], user: User, relative_to: str | None = None
+) -> list[dict]:
     """Give the blocks that refer to a document by id its path instead.
 
     Only documents that the user can see get their path; other references
@@ -193,6 +217,8 @@ def references_by_path(blocks: list[dict], user: User) -> list[dict]:
     :param blocks: Blocks as DocParagraph.dict gives them; their attrs are
         replaced, not changed.
     :param user: The user whose view access is checked.
+    :param relative_to: Folder of the referring document, to give paths
+        relative to it where relative_doc_path can; None for full paths.
     :return: The same blocks.
     """
     paths: dict[str, str | None] = {}
@@ -204,7 +230,11 @@ def references_by_path(blocks: list[dict], user: User) -> list[dict]:
         if ref not in paths:
             target = DocEntry.find_by_id(int(ref))
             paths[ref] = (
-                target.path
+                (
+                    relative_to is not None
+                    and relative_doc_path(target.path, relative_to)
+                    or target.path
+                )
                 if target is not None and user.has_view_access(target)
                 else None
             )

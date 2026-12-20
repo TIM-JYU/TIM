@@ -109,13 +109,14 @@ def paste_from_clipboard(
     par_before: str | None = None,
     par_after: str | None = None,
     as_ref: bool = False,
-    ref_path: bool = False,
+    ref_path: str | None = None,
 ):
     """Paste the clipboard before or after a paragraph.
 
     :param as_ref: Paste references to the copied paragraphs.
-    :param ref_path: Refer to the documents by path instead of id, so that
-        the references work in another TIM that has them in the same path.
+    :param ref_path: "relative" or "full" refers to the documents by a path
+        relative to this document or by their full path instead of id; see
+        Clipboard.UserClipboard.paste_before.
     """
     verify_logged_in()
     verify_edit_access(wd.docentry)

@@ -163,16 +163,27 @@ class Clipboard:
             doc: Document,
             par_id: str,
             as_ref: bool = False,
-            ref_path: bool = False,
+            ref_path: str | None = None,
         ) -> list[DocParagraph]:
+            """Paste the clipboard before a paragraph.
+
+            :param ref_path: With as_ref, "relative" or "full" refers to the
+                documents by a path relative to doc or by their full path;
+                otherwise by id.
+            """
             pars = self.read(as_ref)
             if pars is None:
                 raise TimDbException("There is nothing to paste.")
-            if as_ref and ref_path:
+            if as_ref and ref_path in ("relative", "full"):
                 # zip_export imports much, so only when needed.
                 from timApp.item.zip_export import references_by_path
 
-                pars = references_by_path(pars, self.user)
+                docinfo = doc.get_docinfo()
+                pars = references_by_path(
+                    pars,
+                    self.user,
+                    docinfo.location if ref_path == "relative" and docinfo else None,
+                )
             """
             metadata = self.read_metadata()
             if (
@@ -226,7 +237,7 @@ class Clipboard:
             doc: Document,
             par_id: str,
             as_ref: bool = False,
-            ref_path: bool = False,
+            ref_path: str | None = None,
         ) -> list[DocParagraph]:
             par_before = None
 
