@@ -11960,6 +11960,22 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
           <context context-type="linenumber">224,226</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="zipTransferLargeFiles" datatype="html">
+        <source>Transfer also large files</source>
+        <target state="new">Transfer also large files</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">257</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferLargeFilesHelp" datatype="html">
+        <source>Without this, files over the size limit of TIM (20 MB by default) are left out and listed in the result. Large files, such as videos, can take several minutes. A file that the destination already has is not sent again.</source>
+        <target state="new">Without this, files over the size limit of TIM (20 MB by default) are left out and listed in the result. Large files, such as videos, can take several minutes. A file that the destination already has is not sent again.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">259</context>
+        </context-group>
+      </trans-unit>
       <trans-unit id="zipSyncButton" datatype="html">
         <source>Sync with remote TIM</source>
         <target state="new">Sync with remote TIM</target>
