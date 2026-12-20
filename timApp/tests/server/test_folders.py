@@ -71,7 +71,7 @@ class FolderTest(TimRouteTest):
 
     def test_route_names_not_allowed_at_top_level(self):
         self.login_test1()
-        self.make_admin(self.current_user)
+        self.make_admin(self.test_user_1)
         for name in ("view", "manage", "teacher"):
             self.create_folder(
                 name,
@@ -407,6 +407,12 @@ class FolderCopyTest(TimRouteTest):
         invalid = BytesIO()
         with zipfile.ZipFile(invalid, "w") as zf:
             zf.writestr("safe", "valid")
+            # A document that is not UTF-8; without the metadata the file
+            # would be an attachment.
+            zf.writestr(
+                ".tim-metadata.json",
+                '{"version": 1, "items": [{"path": "bad", "type": "document"}]}',
+            )
             zf.writestr("bad", b"\xff")
         self.post(
             f"/unzip/{dest_id}",
@@ -522,13 +528,13 @@ class FolderCopyTest(TimRouteTest):
     def test_reference_needs_view_access(self):
         """A reference by id or by path needs view access, also in a ZIP."""
         self.login_test1()
-        secret = self.create_doc(
+        secret = self.try_create_doc(
             self.get_personal_item_path("ref-secret"), initial_par="S"
         )
         pid = secret.document.get_paragraphs()[0].get_id()
         root_path = self.get_personal_item_path("ref-import")
-        a = self.create_doc(f"{root_path}/a", initial_par="before")
-        old = self.create_doc(
+        a = self.try_create_doc(f"{root_path}/a", initial_par="before")
+        old = self.try_create_doc(
             f"{root_path}/old", initial_par=f'#- {{rd="{secret.id}" rp="{pid}"}}'
         )
         root = Folder.find_by_path(root_path)
@@ -543,7 +549,7 @@ class FolderCopyTest(TimRouteTest):
         root_id = root.id
         secret_path, secret_id = secret.path, secret.id
         self.login_test2()
-        own = self.create_doc(self.get_personal_item_path("ref-own"))
+        own = self.try_create_doc(self.get_personal_item_path("ref-own"))
         for rd in (secret_path, str(secret_id), "../test-user-1/ref-secret"):
             self.new_par(
                 own.document,
@@ -574,7 +580,110 @@ class FolderCopyTest(TimRouteTest):
             ],
             result["skipped"],
         )
-        self.assertIn("after", DocEntry.find_by_id(old.id).document.export_markdown())
+        stored = DocEntry.find_by_id(old.id)
+        assert stored is not None
+        self.assertIn("after", stored.document.export_markdown())
+
+    def test_zip_translations(self):
+        """A translation is <document>[<language>] in a ZIP, both ways."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-tr")
+        doc = self.try_create_doc(f"{root_path}/kissat", initial_par="Kissa")
+        tr = self.try_create_translation(doc, doc_title="Cats", lang="en")
+        tr_par = tr.document.get_paragraphs()[0]
+        tr_par.set_markdown("Cat")
+        tr.document.modify_paragraph_obj(tr_par.get_id(), tr_par)
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        data = self.json_post(f"/zip/{root.id}", {"exclude": ""})
+        assert isinstance(data, bytes)
+        with zipfile.ZipFile(BytesIO(data)) as archive:
+            text = archive.read("kissat[en]").decode()
+            metadata = json.loads(archive.read(ZIP_METADATA_NAME))
+        self.assertIn("Cat", text)
+        self.assertIn('r="tr"', text)
+        meta = next(i for i in metadata["items"] if i["path"] == "kissat[en]")
+        self.assertEqual(
+            ("kissat", "en", "Cats"),
+            (meta["translation_of"], meta["lang"], meta["title"]),
+        )
+
+        # A change in the translation goes back to it.
+        changed = BytesIO()
+        with zipfile.ZipFile(BytesIO(data)) as source, zipfile.ZipFile(
+            changed, "w"
+        ) as out:
+            for info in source.infolist():
+                content = source.read(info)
+                if info.filename == "kissat[en]":
+                    content = content.replace(b"Cat", b"Cats sit")
+                out.writestr(info, content)
+        result = self.post(
+            f"/unzip/{root.id}",
+            data={"file": (BytesIO(changed.getvalue()), "t.zip")},
+        )
+        self.assertEqual([], result["skipped"])
+        self.assertEqual(["kissat[en]"], result["updated_documents"])
+        tr.document.clear_mem_cache()
+        self.assertIn("Cats sit", tr.document.export_markdown())
+
+        # In another folder, the translation is made for the new document.
+        copy = self.create_folder(self.get_personal_item_path("zip-tr-copy"))
+        result = self.post(
+            f"/unzip/{copy['id']}", data={"file": (BytesIO(data), "t.zip")}
+        )
+        self.assertEqual([], result["skipped"])
+        self.assertEqual(["kissat", "kissat[en]"], result["created_documents"])
+        new_doc = DocEntry.find_by_path(f"{copy['path']}/kissat")
+        new_tr = DocEntry.find_by_path(f"{copy['path']}/kissat/en")
+        assert new_doc is not None and new_tr is not None
+        self.assertEqual(new_doc.id, new_tr.src_docid)
+        self.assertNotEqual(new_doc.id, new_tr.id)
+        self.assertEqual("Cats", new_tr.title)
+        self.assertIn("Cat", new_tr.document.export_markdown())
+
+    def test_zip_file_of_replaced_document_is_skipped(self):
+        """A file of a deleted document is not merged into a new one at its path."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-replaced")
+        old = self.try_create_doc(f"{root_path}/aikataulu", initial_par="Old text")
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        data = self.json_post(f"/zip/{root.id}", {"exclude": ""})
+        assert isinstance(data, bytes)
+        self.delete(f"/documents/{old.id}")
+        new = self.try_create_doc(f"{root_path}/aikataulu", initial_par="New text")
+        root_id = root.id
+
+        def push(force: bool) -> dict:
+            changed = BytesIO()
+            with (
+                zipfile.ZipFile(BytesIO(data)) as source,
+                zipfile.ZipFile(changed, "w") as out,
+            ):
+                for info in source.infolist():
+                    content = source.read(info)
+                    if info.filename == "aikataulu":
+                        content += b"\n\nAdded locally\n"
+                    out.writestr(info, content)
+            return self.post(
+                f"/unzip/{root_id}",
+                data={
+                    "file": (BytesIO(changed.getvalue()), "t.zip"),
+                    "force": "true" if force else "false",
+                },
+            )
+
+        result = push(False)
+        self.assertEqual(["aikataulu"], [s["path"] for s in result["skipped"]])
+        self.assertIn("another document", result["skipped"][0]["reason"])
+        new.document.clear_mem_cache()
+        self.assertNotIn("Old text", new.document.export_markdown())
+        self.assertEqual([], push(True)["skipped"])
+        new.document.clear_mem_cache()
+        text = new.document.export_markdown()
+        self.assertIn("Added locally", text)
+        self.assertNotIn("New text", text)
 
     def test_import_zip_restores_rights(self):
         self.login_test1()
@@ -632,6 +741,40 @@ class FolderCopyTest(TimRouteTest):
             self.assertEqual(datetime.fromisoformat(time), right.duration_to)
             self.assertEqual(timedelta(microseconds=1234567), right.duration)
             self.assertTrue(right.require_confirm)
+
+    def test_zip_reference_by_path(self):
+        """References by document id are exported with the path of the document."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-ref")
+        target = self.try_create_doc(f"{root_path}/kohde", initial_par="Teksti")
+        self.login_test2()
+        hidden = self.try_create_doc(self.get_personal_item_path("zip-ref-hidden"))
+        self.login_test1()
+        par_id = target.document.get_paragraphs()[0].get_id()
+        self.try_create_doc(
+            f"{root_path}/viittaaja",
+            initial_par=f'#- {{rd="{target.id}" rp="{par_id}"}}\n\n'
+            f'#- {{rd="{target.id}" ra="a"}}\n\n'
+            f'#- {{rd="{hidden.id}" rp="{par_id}"}}\n\n'
+            '#- {rd="kurssit/x" ra="b"}',
+        )
+        db.session.commit()
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        data = self.json_post(f"/zip/{root.id}", {"exclude": ""})
+        assert isinstance(data, bytes)
+        with zipfile.ZipFile(BytesIO(data)) as archive:
+            text = archive.read("viittaaja").decode()
+        self.assertIn(f'rd="{target.path}" rp="{par_id}"', text)
+        self.assertIn(f'rd="{target.path}" ra="a"', text)
+        # A document that the user cannot see keeps its id.
+        self.assertIn(f'rd="{hidden.id}"', text)
+        self.assertIn('rd="kurssit/x"', text)
+        # The document in TIM is not changed.
+        self.assertIn(
+            f'rd="{target.id}"',
+            self.doc_markdown(f"{root_path}/viittaaja"),
+        )
 
     def test_zip_folder_timestamps(self):
         self.login_test1()

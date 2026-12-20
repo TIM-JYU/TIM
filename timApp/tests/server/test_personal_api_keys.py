@@ -14,6 +14,7 @@ from timApp.auth.api_key import (
     verify_api_key,
 )
 from timApp.tests.server.timroutetest import TimRouteTest
+from timApp.tim_app import app
 from timApp.timdb.sqa import db
 from timApp.user.userutils import check_password_hash
 from timApp.util.flask.requesthelper import get_request_message
@@ -119,9 +120,10 @@ class PersonalApiKeyTest(TimRouteTest):
                     "name": "zip_push",
                     "title": "ZIP synchronization",
                     "targetLabel": "Folder",
-                    "targetHelp": "The key works only in this folder and its "
-                    "subfolders. You need manage access to the folder. "
-                    "You can also paste the address of the folder.",
+                    "targetHelp": "The key works only in these folders and their "
+                    "subfolders. Separate several folders with commas. You need "
+                    "manage access to each folder. You can also paste the "
+                    "address of a folder.",
                 }
             ],
             data["scopes"],
@@ -179,6 +181,7 @@ class PersonalApiKeyTest(TimRouteTest):
                     "created": created["created"],
                     "scope": "zip_push",
                     "target": root,
+                    "origin": None,
                 }
             ],
         )
@@ -203,7 +206,7 @@ class PersonalApiKeyTest(TimRouteTest):
         self.json_put(
             f"/settings/personalApiKeys/{key_id}",
             {"name": " Renamed "},
-            expect_content={"name": "Renamed"},
+            expect_content={"name": "Renamed", "target": root},
         )
         self.assertEqual(
             self.get("/settings/personalApiKeys")["keys"],
@@ -215,6 +218,7 @@ class PersonalApiKeyTest(TimRouteTest):
                     "created": created["created"],
                     "scope": "zip_push",
                     "target": root,
+                    "origin": None,
                 }
             ],
         )
@@ -364,6 +368,108 @@ class PersonalApiKeyTest(TimRouteTest):
         db.session.delete(key)
         db.session.commit()
 
+    def test_key_with_several_folders_that_are_edited(self):
+        """A key works in each of its folders, which its owner can change."""
+        from io import BytesIO
+        import zipfile
+
+        self.login_test1()
+        base = self.get_personal_item_path("keyfolders")
+        for name in ("a/sub", "b", "c"):
+            self.create_folder(f"{base}/{name}")
+        parse = SCOPES[ZIP_PUSH_SCOPE].parse_target
+        self.assertEqual("x/y,z", parse(" x/y , http://localhost/view/z,/x/y/ "))
+        for bad in ("a,,b", "a,", ",a"):
+            with self.assertRaises(ValueError):
+                parse(bad)
+        # Each folder needs manage access.
+        self.json_post(
+            "/settings/personalApiKeys",
+            {"name": "k", "pin": "kissa", "target": f"{base}/a,users/test-user-2"},
+            expect_status=400,
+            expect_contains="users/test-user-2",
+        )
+        # A document is named as such, but only to those who can see it.
+        self.try_create_doc(f"{base}/c/doc")
+        self.json_post(
+            "/settings/personalApiKeys",
+            {"name": "k", "pin": "kissa", "target": f"{base}/c/doc"},
+            expect_status=400,
+            expect_content={
+                "error": f"{base}/c/doc is a document, not a folder. Give the "
+                "folder that contains it, or move the document into a folder of "
+                "its own."
+            },
+        )
+        self.login_test2()
+        hidden = self.try_create_doc(self.get_personal_item_path("keyfolders/doc"))
+        self.login_test1()
+        self.json_post(
+            "/settings/personalApiKeys",
+            {"name": "k", "pin": "kissa", "target": hidden.path},
+            expect_status=400,
+            expect_contains="not found, or you do not have manage access",
+        )
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "k",
+                "pin": "kissa",
+                "target": f"{base}/a, http://localhost/view/{base}/b",
+            },
+        )
+        self.assertEqual(f"{base}/a,{base}/b", created["target"])
+
+        for folder in (f"{base}/a", f"{base}/a/sub", f"{base}/b"):
+            with zipfile.ZipFile(BytesIO(self.pull_with(created, folder))) as zf:
+                self.assertIn(".tim-metadata.json", zf.namelist())
+        self.pull_with(
+            created,
+            f"{base}/c",
+            expect_status=403,
+            expect_contains=f"works only in the folder {base}/a, {base}/b and",
+        )
+
+        url = f"/settings/personalApiKeys/{created['id']}"
+        for bad in ("", "users/test-user-2", f"{base}/c,no/such"):
+            self.json_put(url, {"name": "k", "target": bad}, expect_status=400)
+        self.json_put(
+            url,
+            {"name": "k2", "target": f"{base}/c"},
+            expect_content={"name": "k2", "target": f"{base}/c"},
+        )
+        self.pull_with(created, f"{base}/c")
+        self.pull_with(created, f"{base}/a", expect_status=403)
+        # Without a target only the name changes.
+        self.json_put(
+            url, {"name": "k3"}, expect_content={"name": "k3", "target": f"{base}/c"}
+        )
+        self.login_test2()
+        self.json_put(url, {"name": "k", "target": f"{base}/a"}, expect_status=404)
+
+    def pull_with(self, created: dict, folder: str, **kwargs):
+        """Pull a folder with the key "kissa" that json_post created.
+
+        A successful authentication resets the attempt time, so the last
+        attempt is cleared first: the delay after a refused pull would
+        refuse the next one.
+        """
+        stored = db.session.get(PersonalApiKey, created["id"])
+        assert stored is not None
+        db.session.refresh(stored)
+        stored.last_auth_attempt = None
+        db.session.commit()
+        return self.post(
+            "/api/zip-transfer/pull",
+            data={
+                "username": "testuser1",
+                "key": created["key"],
+                "pin": "kissa",
+                "folder": folder,
+            },
+            **kwargs,
+        )
+
     def test_key_works_only_in_its_root(self):
         """A transfer outside the key's folder is refused before anything else."""
         from io import BytesIO
@@ -378,35 +484,221 @@ class PersonalApiKeyTest(TimRouteTest):
             {"name": "root", "pin": "kissa", "target": f"{base}/inside"},
         )
 
-        def pull(folder: str, **kwargs):
-            # A successful authentication resets the attempt time.
-            stored = db.session.get(PersonalApiKey, created["id"])
-            db.session.refresh(stored)
-            stored.last_auth_attempt = None
-            db.session.commit()
-            return self.post(
-                "/api/zip-transfer/pull",
-                data={
-                    "username": "testuser1",
-                    "key": created["key"],
-                    "pin": "kissa",
-                    "folder": folder,
-                },
-                **kwargs,
-            )
-
         for folder in (f"{base}/inside", f"{base}/inside/sub"):
-            with zipfile.ZipFile(BytesIO(pull(folder))) as zf:
+            with zipfile.ZipFile(BytesIO(self.pull_with(created, folder))) as zf:
                 self.assertIn(".tim-metadata.json", zf.namelist())
         for folder in (base, f"{base}/insider", "users"):
-            pull(
+            self.pull_with(
+                created,
                 folder,
                 expect_status=403,
                 expect_contains=f"works only in the folder {base}/inside",
             )
         # A key made before keys had a folder works nowhere.
         stored = db.session.get(PersonalApiKey, created["id"])
+        assert stored is not None
         stored.target = ""
         db.session.commit()
-        pull(f"{base}/inside", expect_status=403, expect_contains="has no folder")
+        self.pull_with(
+            created,
+            f"{base}/inside",
+            expect_status=403,
+            expect_contains="has no folder",
+        )
         self.delete(f"/settings/personalApiKeys/{created['id']}")
+
+    # Borrowed keys: a key copied from a trusted home TIM asks that TIM for
+    # its folders. In the same class, so that the database is not set up
+    # again while a session of a test above is open.
+
+    HOME = "https://home.example"
+
+    def use_origins_file(self):
+        import os
+        import tempfile
+
+        handle, self.origins_file = tempfile.mkstemp(suffix=".txt")
+        with os.fdopen(handle, "w", encoding="utf-8") as f:
+            f.write(f"# trusted\n{self.HOME}/  # home TIM\n")
+        app.config["API_KEY_ORIGINS_FILE"] = self.origins_file
+        self.addCleanup(os.remove, self.origins_file)
+        self.addCleanup(lambda: app.config.update(API_KEY_ORIGINS_FILE=None))
+
+    def make_key(self) -> tuple[dict, str, dict]:
+        """Make a key and return it, its copy text from HOME and its data."""
+        self.use_origins_file()
+        self.login_test1()
+        root = self.get_personal_item_path("").rstrip("/")
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {"name": "Exam", "pin": "kissa", "target": root},
+        )
+        text = self.get(f"/settings/personalApiKeys/{created['id']}/export")["text"]
+        label, encoded = text.split(":", 1)
+        data = json.loads(base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)))
+        self.assertEqual(app.config["TIM_HOST"].rstrip("/"), data["origin"])
+        data["origin"] = self.HOME
+        text = (
+            label
+            + ":"
+            + base64.urlsafe_b64encode(json.dumps(data).encode()).decode().rstrip("=")
+        )
+        return created, text, data
+
+    def test_status_of_a_key_made_here(self):
+        created, _text, data = self.make_key()
+        query = {k: data[k] for k in ("owner", "prefix", "hash", "scope")}
+        self.json_post(
+            "/api/personal-key/status",
+            query,
+            expect_content={"target": created["target"]},
+        )
+        self.json_post(
+            "/api/personal-key/status",
+            dict(query, owner="testuser2"),
+            expect_content={"target": None},
+        )
+        self.json_post("/api/personal-key/status", {"owner": 1}, expect_status=400)
+        self.delete(f"/settings/personalApiKeys/{created['id']}")
+        self.json_post(
+            "/api/personal-key/status", query, expect_content={"target": None}
+        )
+
+    def test_borrowed_key_follows_its_home_tim(self):
+        from unittest.mock import patch
+
+        created, text, _data = self.make_key()
+        key, target = created["key"], created["target"]
+        # Another TIM is simulated by deleting the key here.
+        self.delete(f"/settings/personalApiKeys/{created['id']}")
+        answers: list[str | None] = []
+
+        def ask(origin, data):
+            self.assertEqual(self.HOME, origin)
+            self.assertEqual("testuser1", data["owner"])
+            return answers.pop(0)
+
+        with patch("timApp.auth.api_key.fetch_origin_status", side_effect=ask):
+            # A key text that the home TIM does not know is refused.
+            answers.append("")
+            self.json_post(
+                "/settings/personalApiKeys/import",
+                {"text": text},
+                expect_status=400,
+                expect_contains="does not have this key",
+            )
+            answers.append(None)
+            self.json_post(
+                "/settings/personalApiKeys/import",
+                {"text": text},
+                expect_status=400,
+                expect_contains="Could not reach",
+            )
+            answers.append(target)
+            imported = self.json_post(
+                "/settings/personalApiKeys/import", {"text": text}
+            )
+            self.assertEqual(self.HOME, imported["origin"])
+            self.assertEqual(target, imported["target"])
+
+            def verify():
+                stored = db.session.get(PersonalApiKey, imported["id"])
+                db.session.refresh(stored)
+                stored.last_auth_attempt = None
+                db.session.commit()
+                return verify_api_key("testuser1", key, "kissa", ZIP_PUSH_SCOPE)
+
+            def age(**delta):
+                stored = db.session.get(PersonalApiKey, imported["id"])
+                db.session.refresh(stored)
+                stored.origin_checked = get_current_time() - timedelta(**delta)
+                db.session.commit()
+
+            # A recent answer is used without asking.
+            self.assertEqual((self.test_user_1.id, target), verify())
+            # Later the home TIM is asked; a changed target is kept.
+            age(minutes=11)
+            answers.append(f"{target}/sub")
+            self.assertEqual((self.test_user_1.id, f"{target}/sub"), verify())
+            # Without an answer the last one is used ...
+            age(hours=30)
+            answers.append(None)
+            self.assertEqual((self.test_user_1.id, f"{target}/sub"), verify())
+            # ... for at most API_KEY_ORIGIN_GRACE_HOURS if it is set.
+            app.config["API_KEY_ORIGIN_GRACE_HOURS"] = 24
+            try:
+                answers.append(None)
+                self.assertIsNone(verify())
+            finally:
+                app.config["API_KEY_ORIGIN_GRACE_HOURS"] = None
+            # A key deleted on the home TIM stops working.
+            answers.append("")
+            self.assertIsNone(verify())
+            self.assertEqual([], answers)
+            # A recent "not valid" answer is used without asking.
+            self.assertIsNone(verify())
+
+        # Its folders are changed on the home TIM, its name here.
+        url = f"/settings/personalApiKeys/{imported['id']}"
+        self.json_put(url, {"name": "x", "target": target}, expect_status=400)
+        self.json_put(
+            url, {"name": "Lainattu"}, expect_content={"name": "Lainattu", "target": ""}
+        )
+        # A TIM that is no longer trusted is not asked.
+        with open(self.origins_file, "w", encoding="utf-8") as f:
+            f.write("https://other.example\n")
+        import os
+
+        os.utime(self.origins_file, (0, 0))
+        age(hours=1)
+        self.assertIsNone(verify())
+        self.delete(url)
+
+    def test_key_from_an_untrusted_tim_is_copied(self):
+        from unittest.mock import patch
+
+        created, text, _data = self.make_key()
+        self.delete(f"/settings/personalApiKeys/{created['id']}")
+        with open(self.origins_file, "w", encoding="utf-8") as f:
+            f.write("")
+        import os
+
+        os.utime(self.origins_file, (1, 1))
+        with patch("timApp.auth.api_key.fetch_origin_status") as ask:
+            imported = self.json_post(
+                "/settings/personalApiKeys/import", {"text": text}
+            )
+            ask.assert_not_called()
+        self.assertIsNone(imported["origin"])
+        self.assertEqual(
+            (self.test_user_1.id, created["target"]),
+            verify_api_key("testuser1", created["key"], "kissa", ZIP_PUSH_SCOPE),
+        )
+        self.delete(f"/settings/personalApiKeys/{imported['id']}")
+
+    def test_answer_of_the_home_tim_is_checked(self):
+        from unittest.mock import Mock, patch
+
+        from timApp.auth.api_key import fetch_origin_status
+
+        data = {"owner": "u", "prefix": "ABCDE", "hash": "h", "scope": ZIP_PUSH_SCOPE}
+        with patch("timApp.auth.api_key.requests.post") as post:
+            for status, body, expected in (
+                (200, {"target": "a/b,c"}, "a/b,c"),
+                (200, {"target": None}, ""),
+                (200, {"target": "../x"}, None),
+                (200, {"target": 1}, None),
+                (200, ["x"], None),
+                (500, {"target": "a"}, None),
+            ):
+                post.return_value = Mock(
+                    status_code=status, json=Mock(return_value=body)
+                )
+                self.assertEqual(expected, fetch_origin_status(self.HOME, data), body)
+            self.assertEqual(
+                self.HOME + "/api/personal-key/status", post.call_args.args[0]
+            )
+            # Plain HTTP only where transfers may use it.
+            post.reset_mock()
+            self.assertIsNone(fetch_origin_status("http://home.example", data))
+            post.assert_not_called()

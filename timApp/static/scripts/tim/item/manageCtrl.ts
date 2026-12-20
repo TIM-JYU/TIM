@@ -6,6 +6,8 @@ import {
     showRenameDialog,
 } from "tim/document/editing/showRenameDialog";
 import {showMessageDialog} from "tim/ui/showMessageDialog";
+import {angularDialog} from "tim/ui/angulardialog/dialog.service";
+import type {AngularDialogComponent} from "tim/ui/angulardialog/angular-dialog-component.directive";
 import * as snv from "tim/ui/shortNameValidator";
 import * as tem from "tim/ui/formErrorMessage";
 import type {IChangelogEntry} from "tim/document/editing/IChangelogEntry";
@@ -88,6 +90,8 @@ export class PermCtrl implements IController {
     private oldFolderName?: string;
     private oldName?: string;
     private fulltext?: string;
+    // The error of the latest save, closed when saving again.
+    private saveErrorDialog?: AngularDialogComponent<unknown, unknown>;
     private errors?: string;
     private changelogLoading: boolean = false;
     private newAlias: {location: string};
@@ -116,14 +120,15 @@ export class PermCtrl implements IController {
     // Whether the user closed the panel; it is kept, with its picks, so that
     // it can be shown again.
     private mergeReviewHidden = false;
-    private mergeReviewSize = {
+    // Used by the template.
+    readonly mergeReviewSize = {
         width: `${Math.round(window.innerWidth * 0.5)}px`,
         height: null,
     };
     private textFollowTimer?: number;
     private mergeCaption = $localize`:@@parEditorMergeDiffCaption:Changes saved by others meanwhile`;
     private conflictCaption = $localize`:@@parEditorConflictDiffCaption:Unresolved conflict`;
-    private closeLabel = $localize`:@@manageMergeReviewClose:Close`;
+    readonly closeLabel = $localize`:@@manageMergeReviewClose:Close`;
 
     constructor() {
         this.newTranslation = {
@@ -632,6 +637,7 @@ export class PermCtrl implements IController {
         }
         this.errors = undefined;
         this.saving = true;
+        this.closeSaveError();
         const sent = this.fulltext ?? "";
         const r = await to<
             IHttpResponse<IManageResponse>,
@@ -672,9 +678,37 @@ export class PermCtrl implements IController {
                     await this.saveDocumentWithWarnings();
                 }
             } else {
-                await showMessageDialog(data.error);
+                await this.showSaveError(data.error);
             }
         }
+    }
+
+    /**
+     * Shows why a save failed. The dialog is closed when saving again, so
+     * that an error that is still there is seen in a new dialog.
+     *
+     * @param message The error.
+     */
+    private async showSaveError(message: string) {
+        const {MessageDialogComponent} = await import(
+            "tim/ui/message-dialog.component"
+        );
+        const dialog = await angularDialog.open(MessageDialogComponent, {
+            message,
+            modal: false,
+        });
+        this.saveErrorDialog = dialog;
+        await to2(dialog.result);
+        if (this.saveErrorDialog === dialog) {
+            this.saveErrorDialog = undefined;
+        }
+    }
+
+    private closeSaveError() {
+        if (this.saveErrorDialog && !this.saveErrorDialog.isClosed()) {
+            this.saveErrorDialog.dismiss();
+        }
+        this.saveErrorDialog = undefined;
     }
 
     /**
@@ -865,7 +899,7 @@ export class PermCtrl implements IController {
             d.versions = data.versions;
             await this.showMergeNotice(data, sent);
         } else {
-            await showMessageDialog(r.result.data.error);
+            await this.showSaveError(r.result.data.error);
         }
     }
 

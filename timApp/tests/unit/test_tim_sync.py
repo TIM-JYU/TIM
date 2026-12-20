@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -245,6 +246,22 @@ class TimSyncTest(unittest.TestCase):
         self.assertIn("Rights: a: Group not found: g", output)
         self.assertNotIn("TODO", output)
 
+    def test_print_push_result_files(self):
+        output = self._push_output(
+            {
+                "attached_files": [{"path": "sub/kuva.png", "document": "sub/doc"}],
+                "unchanged_files": [{"path": "a.pdf", "document": "files"}],
+            }
+        )
+        self.assertIn("Files: 1 attached, 1 unchanged.\n", output)
+        self.assertIn("  sub/kuva.png -> sub/doc\n", output)
+        self.assertNotIn("a.pdf", output)
+        output = self._push_output(
+            {"missing_files": [{"document": "aikataulu", "path": "kuvat/u.png"}]}
+        )
+        self.assertIn("Warning: missing file aikataulu: kuvat/u.png\n", output)
+        self.assertNotIn("Files:", self._push_output({"updated_documents": ["a"]}))
+
     def test_print_push_result_marked_documents_and_pull_hint(self):
         output = self._push_output(
             {"updated_documents": ["sub/doc"], "marked": ["sub/doc"]},
@@ -319,6 +336,130 @@ class TimSyncTest(unittest.TestCase):
                 # Deletions follow the per-document Base only without force.
                 self.assertEqual(not force, fields.get("sync_deletions") == "true")
 
+    def test_do_push_leaves_out_files_that_tim_has(self):
+        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / tim_sync.METADATA_FILE).write_text(
+                json.dumps(
+                    {"version": 1, "items": [{"path": "lib.js", "type": "document"}]}
+                ),
+                encoding="utf-8",
+            )
+            (root / "doc").write_text("text", encoding="utf-8")
+            (root / "lib.js").write_text("f()", encoding="utf-8")
+            (root / "kuva.png").write_bytes(b"png")
+            (root / "uusi.png").write_bytes(b"new")
+            (root / "1901_kuva").write_bytes(b"old")
+            (root / "aaltoalvari").write_bytes(b"\x89PNG\0")
+            files = tim_sync.local_files(root)
+            self.assertEqual(
+                {"kuva.png", "uusi.png", "1901_kuva", "aaltoalvari"}, set(files)
+            )
+            responses = [
+                (200, json.dumps({"known": ["kuva.png", "1901_kuva", "x"]}).encode()),
+                (200, b"{}"),
+            ]
+            with mock.patch.object(
+                tim_sync, "post_multipart", side_effect=responses
+            ) as post, contextlib.redirect_stdout(io.StringIO()):
+                tim_sync.do_push(root, config, "k", "p")
+            self.assertEqual("/api/zip-transfer/files", post.call_args_list[0].args[1])
+            archive = post.call_args_list[1].args[3]["file"][1]
+            with zipfile.ZipFile(io.BytesIO(archive)) as zf:
+                names = set(zf.namelist())
+                manifest = json.loads(zf.read(tim_sync.FILES_MANIFEST_NAME))
+            self.assertIn("uusi.png", names)
+            self.assertIn("lib.js", names)
+            self.assertNotIn("kuva.png", names)
+            self.assertNotIn("1901_kuva", names)
+            self.assertEqual(sorted(files), [item["path"] for item in manifest])
+            self.assertEqual(
+                {"path": "uusi.png", "sha1": files["uusi.png"][0], "size": 3},
+                next(item for item in manifest if item["path"] == "uusi.png"),
+            )
+
+    def test_pull_sends_local_files_and_keeps_those_left_out(self):
+        """A forced pull keeps attachments that TIM left out of the ZIP."""
+        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "kuva.png").write_bytes(b"png")
+            (root / "1901_kuva").write_bytes(b"\x89\0")
+            (root / "vanha").write_text("old doc", encoding="utf-8")
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr(".tim-metadata.json", '{"version": 1, "items": []}')
+            with mock.patch.object(
+                tim_sync, "post_multipart", return_value=(200, buf.getvalue())
+            ) as post, contextlib.redirect_stdout(io.StringIO()):
+                tim_sync.do_pull(root, config, "k", "p", force=True)
+            sent = json.loads(post.call_args.args[2]["files"])
+            self.assertEqual(["1901_kuva", "kuva.png"], [f["path"] for f in sent])
+            self.assertTrue((root / "kuva.png").exists())
+            self.assertTrue((root / "1901_kuva").exists())
+            self.assertFalse((root / "vanha").exists())
+
+    def test_do_sync_pushes_and_pulls_in_one_request(self):
+        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "doc").write_text("local", encoding="utf-8")
+            (root / "kuva.png").write_bytes(b"png")
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr(".tim-metadata.json", '{"version": 1, "items": []}')
+                zf.writestr("doc", "merged")
+                zf.writestr(
+                    tim_sync.SYNC_RESULT_NAME,
+                    json.dumps({"updated_documents": ["doc"], "skipped": []}),
+                )
+            responses = [
+                (200, json.dumps({"known": ["kuva.png"]}).encode()),
+                (200, buf.getvalue()),
+            ]
+            with mock.patch.object(
+                tim_sync, "post_multipart", side_effect=responses
+            ) as post, contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertTrue(tim_sync.do_sync(root, config, "k", "p"))
+            self.assertEqual("/api/zip-transfer/sync", post.call_args.args[1])
+            self.assertIn("files", post.call_args.args[2])
+            self.assertEqual("merged", (root / "doc").read_text(encoding="utf-8"))
+            self.assertTrue((root / "kuva.png").exists())
+            self.assertFalse((root / tim_sync.SYNC_RESULT_NAME).exists())
+        self.assertIn("Push completed: 1 updated", out.getvalue())
+        self.assertIn("Pull completed: 1 file updated.", out.getvalue())
+
+    def test_do_sync_falls_back_with_an_older_tim(self):
+        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "doc").write_text("local", encoding="utf-8")
+            with mock.patch.object(
+                tim_sync, "post_multipart", return_value=(404, b"")
+            ), contextlib.redirect_stdout(io.StringIO()):
+                self.assertFalse(tim_sync.do_sync(root, config, "k", "p"))
+            (root / "kuva.png").write_bytes(b"png")
+            with mock.patch.object(
+                tim_sync, "post_multipart", return_value=(404, b"")
+            ) as post, contextlib.redirect_stdout(io.StringIO()):
+                self.assertFalse(tim_sync.do_sync(root, config, "k", "p"))
+            # The files check told it already; the ZIP was not sent.
+            self.assertEqual(1, post.call_count)
+
+    def test_do_push_sends_all_files_to_an_older_tim(self):
+        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "kuva.png").write_bytes(b"png")
+            with mock.patch.object(
+                tim_sync, "post_multipart", side_effect=[(404, b""), (200, b"{}")]
+            ) as post, contextlib.redirect_stdout(io.StringIO()):
+                tim_sync.do_push(root, config, "k", "p")
+            archive = post.call_args_list[1].args[3]["file"][1]
+            with zipfile.ZipFile(io.BytesIO(archive)) as zf:
+                self.assertEqual(["kuva.png"], zf.namelist())
+
     def test_do_push_returns_documents_deleted_in_tim(self):
         config = {"url": "https://a.example", "folder": "f", "username": "u"}
         body = json.dumps({"not_recreated": ["gone"], "skipped": []}).encode()
@@ -353,6 +494,33 @@ class TimSyncTest(unittest.TestCase):
             self.assertTrue((root / "back").exists())
             self.assertTrue((root / "other").exists())
 
+    def test_pull_restores_skipped_documents_deleted_locally(self):
+        """A skipped document missing locally comes back; others are kept."""
+        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "kept").write_text("local", encoding="utf-8")
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr(".tim-metadata.json", '{"version": 1, "items": []}')
+                zf.writestr("kept", "tim")
+                zf.writestr("files", "tim files")
+            with mock.patch.object(
+                tim_sync, "post_multipart", return_value=(200, buf.getvalue())
+            ), contextlib.redirect_stdout(io.StringIO()) as out:
+                tim_sync.do_pull(root, config, "k", "p", protected={"kept", "files"})
+            self.assertEqual("tim files", (root / "files").read_text(encoding="utf-8"))
+            self.assertEqual("local", (root / "kept").read_text(encoding="utf-8"))
+            remote = root / tim_sync.REMOTE_COPY_DIR
+            self.assertEqual("tim", (remote / "kept").read_text(encoding="utf-8"))
+            self.assertFalse((remote / "files").exists())
+        output = out.getvalue()
+        self.assertIn("Pull completed: 0 files updated.", output)
+        self.assertIn(
+            "Restored from TIM (deleted locally, but kept in TIM):\n  files\n", output
+        )
+        self.assertIn("their TIM versions are in .tim-remote/:\n  kept\n", output)
+
     def test_print_push_result_lists_deleted(self):
         output = self._push_output({"deleted": ["sub/", "old"]})
         self.assertIn("Moved to the TIM trash", output)
@@ -373,6 +541,7 @@ class TimSyncForcePullTest(unittest.TestCase):
             (root / ".git").mkdir()
             (root / ".git" / "config").write_text("git", encoding="utf-8")
             (root / "tim_sync.py").write_text("script", encoding="utf-8")
+            (root / "kuva.png").write_bytes(b"png")
             buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w") as zf:
                 zf.writestr(".tim-metadata.json", '{"version": 1, "items": []}')
@@ -393,6 +562,7 @@ class TimSyncForcePullTest(unittest.TestCase):
             self.assertEqual(["changed", "sub/new"], updated)
             self.assertEqual(["changed"], backed_up)
             self.assertEqual(["gone/inner", "local-only"], removed)
+            self.assertTrue((root / "kuva.png").exists())
             self.assertEqual("tim", (root / "changed").read_text(encoding="utf-8"))
             local = root / tim_sync.LOCAL_BACKUP_DIR
             self.assertEqual("local", (local / "changed").read_text(encoding="utf-8"))
@@ -411,12 +581,15 @@ class TimSyncForcePullTest(unittest.TestCase):
 class TimSyncSelfUpdateTest(unittest.TestCase):
     """Tests for replacing the script with a newer version from TIM."""
 
-    def run_update(self, response, old_text="old script"):
+    @staticmethod
+    def run_update(response, old_text="old script"):
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp) / "tim_sync.py"
             script.write_text(old_text, encoding="utf-8")
+            # The update replaces the file of the module.
+            file_of_module = tim_sync.__name__ + ".__file__"
             with (
-                mock.patch.object(tim_sync, "__file__", str(script)),
+                mock.patch(file_of_module, str(script)),
                 mock.patch.object(tim_sync, "post_multipart", **response) as post,
                 contextlib.redirect_stdout(io.StringIO()) as out,
             ):
@@ -480,11 +653,521 @@ class TimSyncSelfUpdateTest(unittest.TestCase):
         self.assertEqual(["--pull", "--no-self-update"], command[2:])
 
 
+class FakeKeyring:
+    """A keyring in memory."""
+
+    def __init__(self):
+        self.saved: dict[tuple[str, str], str] = {}
+
+    def get_password(self, service, username):
+        return self.saved.get((service, username))
+
+    def set_password(self, service, username, password):
+        self.saved[(service, username)] = password
+
+
+class TimSyncExcludeTest(unittest.TestCase):
+    def test_exclusion_pattern_of_metadata_is_sent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Thumbs.db and desktop.ini are always left out.
+            only_defaults = tim_sync.exclude_fields(root, "k")["exclude"]
+            self.assertIn("Thumbs", only_defaults)
+            (root / ".tim-metadata.json").write_text(
+                json.dumps({"version": 1, "items": [], "exclude": "drafts"}),
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                {"exclude": f"(?:drafts)|(?:{only_defaults})"},
+                tim_sync.exclude_fields(root, "k"),
+            )
+
+
+class TimSyncCredentialsTest(unittest.TestCase):
+    """Keys are kept by folder, because a key works only in its folder."""
+
+    def test_folder_and_parents(self):
+        self.assertEqual(["a/b", "a", ""], tim_sync.folder_and_parents("/a/b/"))
+        self.assertEqual([""], tim_sync.folder_and_parents(""))
+
+    def test_key_of_a_folder_above_is_found(self):
+        ring = FakeKeyring()
+        with mock.patch.object(tim_sync, "keyring", ring):
+            tim_sync.save_credentials("https://t", "u", "kurssit", "k1", "p1")
+            tim_sync.save_credentials("https://t", "u", "tim/ohjeita", "k2", "p2")
+            self.assertEqual(
+                ("k1", "p1"),
+                tim_sync.load_credentials("https://t", "u", "kurssit/uinti/x"),
+            )
+            self.assertEqual(
+                ("k2", "p2"), tim_sync.load_credentials("https://t", "u", "tim/ohjeita")
+            )
+            self.assertIsNone(tim_sync.load_credentials("https://t", "u", "tim"))
+            self.assertIsNone(tim_sync.load_credentials("https://o", "u", "kurssit"))
+
+    def test_key_of_another_folder_is_asked_again(self):
+        ring = FakeKeyring()
+        config = {"username": "u", "folder": "kurssit/uinti"}
+        used = []
+
+        # The signature of the replaced function.
+        # noinspection PyUnusedParameter
+        def action(key, pin):
+            used.append(key)
+            if key == "old":
+                raise SystemExit(
+                    'Sync failed (HTTP 403): {"error": "This API key works only '
+                    'in the folder tim/ohjeita and its subfolders."}'
+                )
+            return "done"
+
+        with (
+            mock.patch.object(tim_sync, "keyring", ring),
+            mock.patch.object(
+                tim_sync, "prompt_credentials", return_value=("new", "p")
+            ),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            tim_sync.save_credentials("https://t", "u", "", "old", "p")
+            cache: dict[str, tuple[str, str]] = {}
+            result = tim_sync.run_with_key("https://t", config, cache, action)
+            self.assertEqual("done", result)
+            self.assertEqual(["old", "new"], used)
+            # The new key is saved for this folder; the old one stays.
+            self.assertEqual(
+                ("new", "p"),
+                tim_sync.load_credentials("https://t", "u", "kurssit/uinti"),
+            )
+            self.assertEqual(
+                ("old", "p"), tim_sync.load_credentials("https://t", "u", "x")
+            )
+
+    def test_refused_key_is_replaced_if_the_user_wants(self):
+        config = {"username": "u", "folder": "f"}
+        refused = SystemExit(
+            'Checking files failed (HTTP 403): {"error":"Invalid API '
+            'credentials or attempt rate exceeded."}'
+        )
+
+        # The signature of the replaced function.
+        # noinspection PyUnusedParameter
+        def action(key, pin):
+            if key == "old":
+                raise refused
+            return "done"
+
+        for tty, answer, expected in (
+            (True, "y", "done"),
+            (True, "n", None),
+            (False, "y", None),
+        ):
+            with (
+                self.subTest(tty=tty, answer=answer),
+                mock.patch.object(
+                    tim_sync, "get_credentials", return_value=("old", "p")
+                ),
+                mock.patch.object(
+                    tim_sync, "prompt_credentials", return_value=("new", "p")
+                ),
+                mock.patch.object(tim_sync, "save_credentials", return_value=True),
+                mock.patch.object(sys, "stdin", mock.Mock(isatty=lambda: tty)),
+                mock.patch("builtins.input", return_value=answer),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                if expected is None:
+                    with self.assertRaises(SystemExit):
+                        tim_sync.run_with_key("https://t", config, {}, action)
+                else:
+                    self.assertEqual(
+                        expected,
+                        tim_sync.run_with_key("https://t", config, {}, action),
+                    )
+
+    def test_large_files_are_left_out_of_a_push(self):
+        files = {"big.mp4": ("a", 300), "small.png": ("b", 10)}
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual({"big.mp4"}, tim_sync.drop_large_files(files, 100))
+        self.assertEqual({"small.png": ("b", 10)}, files)
+        self.assertIn("big.mp4", out.getvalue())
+        self.assertIn("--large-files", out.getvalue())
+        self.assertEqual(set(), tim_sync.drop_large_files(files, None))
+        # Files sent alone after the push are not warned about.
+        files = {"big.mp4": ("a", 300)}
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(
+                {"big.mp4"}, tim_sync.drop_large_files(files, 100, alone=True)
+            )
+        self.assertEqual({}, files)
+        self.assertEqual("", out.getvalue())
+        # A large file that TIM has already is neither warned about nor dropped.
+        files = {"haettu.mp4": ("c", 300)}
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(
+                set(), tim_sync.drop_large_files(files, 100, {"haettu.mp4"})
+            )
+        self.assertEqual({"haettu.mp4": ("c", 300)}, files)
+        self.assertEqual("", out.getvalue())
+
+    def test_left_out_files_are_told_and_not_kept(self):
+        data = json.dumps(
+            {
+                "version": 1,
+                "items": [],
+                "left_out_files": [
+                    {"path": "luento.mp4", "size": 280 * 1024 * 1024, "limit": "file"}
+                ],
+            }
+        ).encode()
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            kept = json.loads(tim_sync.report_left_out_files(data))
+        self.assertNotIn("left_out_files", kept)
+        self.assertIn("luento.mp4 (280.0 MB)", out.getvalue())
+        plain = b'{"version": 1}'
+        self.assertEqual(plain, tim_sync.report_left_out_files(plain))
+
+    def test_file_conflicts_are_told_and_kept(self):
+        """A push sends the conflicts back, so that TIM keeps the own files."""
+        conflicts = [{"path": "kuva.png", "document": "y"}]
+        data = json.dumps(
+            {"version": 1, "items": [], "file_conflicts": conflicts}
+        ).encode()
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            kept = json.loads(tim_sync.report_left_out_files(data))
+        self.assertEqual(conflicts, kept["file_conflicts"])
+        self.assertIn("kuva.png (the own file of y)", out.getvalue())
+
+    def test_large_files_are_fetched_alone(self):
+        import tempfile
+
+        # The signature of the replaced function.
+        # noinspection PyUnusedParameter
+        def post(base_url, endpoint, fields, files=None, sink=None):
+            self.assertEqual("/api/zip-transfer/file", endpoint)
+            if fields["id"] == "2":
+                return 404, b"No such file."
+            assert sink is not None
+            sink.write(b"video")
+            return 200, b""
+
+        config = {"url": "https://t", "username": "u", "folder": "f"}
+        items = [
+            {"path": "sub/luento.mp4", "size": 5, "limit": "file", "id": 1},
+            {"path": "poistettu.mp4", "size": 5, "limit": "file", "id": 2},
+            {"path": "oma.mp4", "size": 5, "limit": "file", "id": 3},
+            {"path": "../ulos.mp4", "size": 5, "limit": "file", "id": 4},
+        ]
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(tim_sync, "post_multipart", side_effect=post),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            root = Path(tmp)
+            (root / "oma.mp4").write_bytes(b"local")
+            with self.assertRaises(SystemExit):
+                tim_sync.fetch_large_files(root, config, "k", "p", items)
+            self.assertEqual(b"video", (root / "sub/luento.mp4").read_bytes())
+            self.assertFalse((root / "poistettu.mp4").exists())
+            self.assertFalse((root / "poistettu.mp4.part").exists())
+            self.assertEqual(b"local", (root / "oma.mp4").read_bytes())
+            self.assertIn("kept the local file", out.getvalue())
+
+    def test_large_files_are_sent_alone(self):
+        sent = []
+
+        # The signature of the replaced function.
+        # noinspection PyUnusedParameter
+        def post(base_url, endpoint, query, credentials, path):
+            self.assertEqual("/api/zip-transfer/upload", endpoint)
+            self.assertEqual({"username": "u", "key": "k", "pin": "p"}, credentials)
+            sent.append((query, path.name))
+            if query["path"] == "rikki.mp4":
+                return 400, b"The file differs from its SHA-1."
+            return (
+                200,
+                json.dumps(
+                    {
+                        "attached": [{"path": query["path"], "document": "luennot"}],
+                        "unchanged": [],
+                        "skipped": [],
+                    }
+                ).encode(),
+            )
+
+        config = {"url": "https://t", "username": "u", "folder": "f"}
+        large = {
+            "sub/luento.mp4": ("a" * 40, 300),
+            "rikki.mp4": ("b" * 40, 300),
+            "valtava.mp4": ("c" * 40, 3000),
+        }
+        with (
+            mock.patch.object(tim_sync, "post_file", side_effect=post),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            tim_sync.upload_large_files(Path("."), config, "k", "p", large, 1000)
+        self.assertEqual(
+            [
+                ({"folder": "f", "path": "rikki.mp4", "sha1": "b" * 40}, "rikki.mp4"),
+                (
+                    {"folder": "f", "path": "sub/luento.mp4", "sha1": "a" * 40},
+                    "luento.mp4",
+                ),
+            ],
+            sent,
+        )
+        text = out.getvalue()
+        self.assertIn("sub/luento.mp4 (0.0 MB) -> luennot", text)
+        self.assertIn("rikki.mp4: failed (HTTP 400)", text)
+        self.assertIn("valtava.mp4 (0.0 MB): not sent", text)
+
+    def test_large_file_is_not_given_to_a_document_with_its_own(self):
+        """The file conflicts of the last pull go with an upload."""
+        import tempfile
+
+        sent: list[dict[str, str]] = []
+
+        # The signature of the replaced function.
+        # noinspection PyUnusedParameter
+        def post(base_url, endpoint, query, credentials, path):
+            sent.append(query)
+            return 200, b'{"attached": [], "unchanged": [], "skipped": []}'
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            conflicts = [
+                {"path": "video.mp4", "document": "y"},
+                {"path": "muu.mp4", "document": "z"},
+            ]
+            (root / tim_sync.METADATA_FILE).write_text(
+                json.dumps({"version": 1, "items": [], "file_conflicts": conflicts})
+            )
+            config = {"url": "https://t", "username": "u", "folder": "f"}
+            large = {"video.mp4": ("a" * 40, 5), "vapaa.mp4": ("b" * 40, 5)}
+            with (
+                mock.patch.object(tim_sync, "post_file", side_effect=post),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                tim_sync.upload_large_files(root, config, "k", "p", large, None)
+        self.assertEqual(
+            {"vapaa.mp4": None, "video.mp4": '["y"]'},
+            {q["path"]: q.get("not_to") for q in sent},
+        )
+
+    def test_push_sends_large_files_only_when_asked(self):
+        import tempfile
+
+        result = json.dumps({"imported": [], "skipped": []}).encode()
+        for large_files in (False, True):
+            with (
+                tempfile.TemporaryDirectory() as tmp,
+                mock.patch.object(
+                    tim_sync,
+                    "known_files",
+                    return_value=(set(), 100, None),
+                ),
+                mock.patch.object(
+                    tim_sync, "post_multipart", return_value=(200, result)
+                ),
+                mock.patch.object(tim_sync, "upload_large_files") as upload,
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                root = Path(tmp)
+                (root / "iso.mp4").write_bytes(b"\0" * 300)
+                config = {"url": "https://t", "username": "u", "folder": "f"}
+                tim_sync.do_push(root, config, "k", "p", large_files=large_files)
+                self.assertEqual(large_files, upload.called)
+
+    def test_broken_connections_skip_only_one_large_file(self):
+        import tempfile
+
+        config = {"url": "https://t", "username": "u", "folder": "f"}
+
+        # The signature of the replaced function.
+        # noinspection PyUnusedParameter
+        def send(base_url, endpoint, query, credentials, path):
+            if query["path"] == "a.mp4":
+                raise ConnectionResetError("reset")
+            return 200, b'{"attached": [{"document": "d"}]}'
+
+        with (
+            mock.patch.object(tim_sync, "post_file", side_effect=send),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            large = {"a.mp4": ("a" * 40, 5), "b.mp4": ("b" * 40, 5)}
+            tim_sync.upload_large_files(Path("."), config, "k", "p", large, None)
+        self.assertIn("a.mp4: failed: reset", out.getvalue())
+        self.assertIn("b.mp4 (0.0 MB) -> d", out.getvalue())
+
+        # The signature of the replaced function.
+        # noinspection PyUnusedParameter
+        def fetch(base_url, endpoint, fields, files=None, sink=None):
+            assert sink is not None
+            if fields["id"] == "1":
+                sink.write(b"half")
+                raise TimeoutError("timed out")
+            if fields["id"] == "2":
+                # A proxy redirect is not the file.
+                return 302, b"<html>moved</html>"
+            sink.write(b"video")
+            return 200, b""
+
+        items = [
+            {"path": "katkesi.mp4", "id": 1},
+            {"path": "ohjattu.mp4", "id": 2},
+            {"path": "tuli.mp4", "id": 3},
+        ]
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(tim_sync, "post_multipart", side_effect=fetch),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            root = Path(tmp)
+            tim_sync.fetch_large_files(root, config, "k", "p", items)
+            self.assertEqual(["tuli.mp4"], sorted(p.name for p in root.iterdir()))
+            self.assertIn("katkesi.mp4: failed: timed out", out.getvalue())
+            self.assertIn("ohjattu.mp4: failed (HTTP 302)", out.getvalue())
+
+    def test_upload_answer_is_read_after_a_refused_body(self):
+        class Conn:
+            def request(self, *args, **kwargs):
+                raise BrokenPipeError("broken pipe")
+
+            @staticmethod
+            def getresponse():
+                return mock.Mock(status=403, read=lambda: b"Invalid API credentials")
+
+            def close(self):
+                pass
+
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.mp4"
+            path.write_bytes(b"x")
+            with mock.patch.object(
+                tim_sync, "open_connection", return_value=(Conn(), "")
+            ):
+                self.assertEqual(
+                    (403, b"Invalid API credentials"),
+                    tim_sync.post_file("https://t", "/u", {}, {}, path),
+                )
+
+    def test_files_sent_alone_are_not_reported_missing(self):
+        result = json.dumps(
+            {
+                "missing_files": [
+                    {"document": "luennot", "path": "luento.mp4"},
+                    {"document": "luennot", "path": "kuva.png"},
+                ]
+            }
+        ).encode()
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            tim_sync.print_push_result(result, None, {"sub/luento.mp4"})
+        self.assertNotIn("luento.mp4", out.getvalue())
+        self.assertIn("Warning: missing file luennot: kuva.png", out.getvalue())
+
+    def test_url_is_selected_by_host(self):
+        urls = ["https://exam04-01.tim.education", "https://exam04.tim.education"]
+        select = tim_sync.select_url
+        self.assertEqual(urls[1], select(urls, "exam04"))
+        self.assertEqual(urls[0], select(urls, "exam04-01"))
+        self.assertEqual(urls[1], select(urls, "exam04.tim.education"))
+        self.assertEqual(urls[1], select(urls, "https://exam04.tim.education/"))
+        self.assertEqual(urls[0], select(urls, "04-01"))
+        with self.assertRaises(SystemExit):
+            select(urls, "tim.education")
+        with self.assertRaises(SystemExit):
+            select(urls, "kyber")
+
+    def test_pull_keeps_the_local_urls(self):
+        import tempfile
+
+        pulled = {"version": 1, "source": {"url": "https://a", "folder": "f"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data = json.dumps(pulled).encode()
+            # A new folder takes the address of TIM.
+            self.assertEqual(data, tim_sync.keep_local_urls(root, data))
+            (root / tim_sync.METADATA_FILE).write_text(
+                json.dumps({"source": {"url": "https://a,https://b"}}),
+                encoding="utf-8",
+            )
+            kept = json.loads(tim_sync.keep_local_urls(root, data))
+            self.assertEqual("https://a,https://b", kept["source"]["url"])
+            self.assertEqual("f", kept["source"]["folder"])
+
+    def test_key_is_shown_only_by_its_start(self):
+        key = "2_556E61BD59755664AA492CBA8AA8EC514271AE1946FF1849243A6B9215B3969F"
+        self.assertEqual("2_556E6...", tim_sync.mask_key(key))
+        self.assertEqual("abcd...", tim_sync.mask_key("abcdefgh"))
+
+    def test_setup_offers_the_first_key_for_the_other_urls(self):
+        ring = FakeKeyring()
+        values = iter(["https://a, https://b, https://c", "f", "u"])
+        with (
+            mock.patch.object(tim_sync, "keyring", ring),
+            mock.patch.object(
+                tim_sync, "prompt_value", side_effect=lambda *a: next(values)
+            ),
+            mock.patch.object(tim_sync, "save_metadata"),
+            mock.patch.object(
+                tim_sync, "prompt_credentials", side_effect=[("k1", "p1"), ("k3", "p3")]
+            ),
+            # Enter for b, "n" for c.
+            mock.patch("builtins.input", side_effect=["", "n"]),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            _config, creds = tim_sync.setup_sync(Path("."), {})
+            self.assertEqual(
+                {
+                    "https://a": ("k1", "p1"),
+                    "https://b": ("k1", "p1"),
+                    "https://c": ("k3", "p3"),
+                },
+                creds,
+            )
+            self.assertEqual(
+                ("k1", "p1"), tim_sync.load_credentials("https://b", "u", "f")
+            )
+
+    def test_key_of_another_url_is_offered(self):
+        ring = FakeKeyring()
+        config = {"username": "u", "folder": "f", "url": "https://a,https://b"}
+        with (
+            mock.patch.object(tim_sync, "keyring", ring),
+            mock.patch.object(tim_sync, "prompt_credentials") as prompt,
+            mock.patch("builtins.input", return_value=""),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            tim_sync.save_credentials("https://a", "u", "f", "k", "p")
+            used = tim_sync.run_with_key("https://b", config, {}, lambda k, p: (k, p))
+            self.assertEqual(("k", "p"), used)
+            prompt.assert_not_called()
+            self.assertEqual(
+                ("k", "p"), tim_sync.load_credentials("https://b", "u", "f")
+            )
+
+    def test_other_errors_are_not_retried(self):
+        config = {"username": "u", "folder": "f"}
+
+        # The signature of the replaced function.
+        # noinspection PyUnusedParameter
+        def action(key, pin):
+            raise SystemExit("Sync failed (HTTP 500): boom")
+
+        with (
+            mock.patch.object(tim_sync, "get_credentials", return_value=("k", "p")),
+            mock.patch.object(tim_sync, "prompt_credentials") as prompt,
+        ):
+            with self.assertRaises(SystemExit):
+                tim_sync.run_with_key("https://t", config, {}, action)
+            prompt.assert_not_called()
+
+
 class TimSyncMainTest(unittest.TestCase):
     """Tests for the rules of main: which targets are pushed and when to pull."""
 
     @staticmethod
-    def run_main(args, url="https://a.example", answer="y"):
+    def run_main(args, url="https://a.example", answer="y", sync=False):
         metadata = {"source": {"url": url, "folder": "f", "user": "u"}}
         out = io.StringIO()
         with (
@@ -496,6 +1179,8 @@ class TimSyncMainTest(unittest.TestCase):
                 tim_sync, "do_push", return_value=(set(), set(), set())
             ) as push,
             mock.patch.object(tim_sync, "do_pull") as pull,
+            # By default an older TIM without the sync request.
+            mock.patch.object(tim_sync, "do_sync", return_value=sync),
             mock.patch("builtins.input", return_value=answer) as ask,
             contextlib.redirect_stdout(out),
         ):
@@ -516,6 +1201,12 @@ class TimSyncMainTest(unittest.TestCase):
         self.assertEqual(["https://a.example"], self.pushed_urls(push))
         pull.assert_called_once()
         ask.assert_not_called()
+
+    def test_one_url_syncs_in_one_request(self):
+        push, pull, _, error, _ = self.run_main([], sync=True)
+        self.assertIsNone(error)
+        push.assert_not_called()
+        pull.assert_not_called()
 
     def test_several_urls_force_push_to_all_without_pull(self):
         """Only the pulled-from TIM shares a base, so the others get a force push."""
@@ -632,3 +1323,130 @@ class TimSyncMainTest(unittest.TestCase):
         self.assertEqual(2, push.call_count)
         self.assertIn("https://a.example", str(cm.exception))
         self.assertNotIn("https://b.example", str(cm.exception))
+
+    @staticmethod
+    def write_ignore(root: Path, text: str) -> None:
+        (root / ".timignore").write_text(text, encoding="utf-8")
+
+    def test_timignore_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.write_ignore(
+                root,
+                "# comment\n*.bak\n/muistio.txt\nluonnokset/\n"
+                "!desktop.ini\nsub/**/x?.md\nkissat\n!luonnokset/tarkea\n",
+            )
+            cases = [
+                ("a.bak", False, True),
+                ("s/a.bak", False, True),
+                ("muistio.txt", False, True),
+                ("s/muistio.txt", False, False),
+                ("luonnokset", True, True),
+                ("luonnokset", False, False),
+                # An exception does not bring back a file in an ignored folder.
+                ("luonnokset/tarkea", False, True),
+                ("desktop.ini", False, False),
+                ("Thumbs.db", False, True),
+                ("s/THUMBS.DB", False, True),
+                ("sub/a/b/x1.md", False, True),
+                ("sub/x1.md", False, True),
+                ("sub/x12.md", False, False),
+                ("kissat[en-GB]", False, True),
+                ("kissa", False, False),
+            ]
+            for path, is_dir, expected in cases:
+                with self.subTest(path=path, is_dir=is_dir):
+                    self.assertEqual(
+                        expected, tim_sync.is_ignored_by_rules(root, path, is_dir)
+                    )
+
+    def test_timignore_pattern_matches_the_same_tim_paths(self):
+        import re
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.write_ignore(root, "*.bak\n/muistio.txt\nluonnokset/\n!desktop.ini\n")
+            pattern_text = tim_sync.ignore_pattern(root, "kurssit/uinti")
+            assert pattern_text is not None
+            pattern = re.compile(pattern_text)
+            for path in (
+                "a.bak",
+                "s/a.bak",
+                "muistio.txt",
+                "s/muistio.txt",
+                "luonnokset",
+                "luonnokset/x",
+                "luonnokset/desktop.ini",
+                "desktop.ini",
+                "thumbs.db",
+                "kissa",
+            ):
+                with self.subTest(path=path):
+                    self.assertEqual(
+                        tim_sync.is_ignored_by_rules(root, path, path == "luonnokset"),
+                        bool(pattern.search(f"kurssit/uinti/{path}")),
+                    )
+            self.assertFalse(pattern.search("muu/a.bak"))
+
+    def test_timignore_rules_are_read_again_when_changed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertFalse(tim_sync.is_ignored_by_rules(root, "a.bak"))
+            self.write_ignore(root, "*.bak\n")
+            self.assertTrue(tim_sync.is_ignored_by_rules(root, "a.bak"))
+            self.write_ignore(root, "*.bak\n!a.bak\n# longer\n")
+            self.assertFalse(tim_sync.is_ignored_by_rules(root, "a.bak"))
+
+    def test_push_leaves_out_ignored_files_and_tells_tim_to_keep_them(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".tim-metadata.json").write_text(
+                json.dumps({"version": 1, "items": [], "exclude": "old"}),
+                encoding="utf-8",
+            )
+            self.write_ignore(root, "luonnokset/\n*.bak\n")
+            (root / "doc").write_text("# Hello", encoding="utf-8")
+            (root / "doc.bak").write_text("# Old", encoding="utf-8")
+            (root / "Thumbs.db").write_bytes(b"\0thumbs")
+            (root / "luonnokset").mkdir()
+            (root / "luonnokset" / "draft").write_text("# Draft", encoding="utf-8")
+
+            exclude = tim_sync.push_exclude(root, "kurssit/uinti")
+            assert exclude is not None
+            self.assertTrue(exclude.startswith("(?:old)|"))
+            self.assertEqual(
+                {"exclude": exclude}, tim_sync.exclude_fields(root, "kurssit/uinti")
+            )
+            self.assertNotIn("doc.bak", tim_sync.local_files(root))
+            self.assertNotIn("Thumbs.db", tim_sync.local_files(root))
+            raw = tim_sync.build_push_zip(root, exclude=exclude)
+            with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+                self.assertEqual({".tim-metadata.json", "doc"}, set(zf.namelist()))
+                metadata = json.loads(zf.read(".tim-metadata.json"))
+            self.assertEqual(exclude, metadata["exclude"])
+            # The local metadata keeps its own pattern.
+            self.assertEqual("old", tim_sync.read_metadata(root)["exclude"])
+
+    def test_pull_does_not_write_ignored_files_or_keep_the_sent_pattern(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".tim-metadata.json").write_text(
+                json.dumps({"version": 1, "items": []}), encoding="utf-8"
+            )
+            self.write_ignore(root, "luonnokset/\n*.bak\n")
+            (root / "doc.bak").write_text("local", encoding="utf-8")
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr(
+                    ".tim-metadata.json",
+                    json.dumps({"version": 1, "items": [], "exclude": "sent"}),
+                )
+                zf.writestr("doc", "# Hello")
+                zf.writestr("doc.bak", "from TIM")
+                zf.writestr("luonnokset/", "")
+                zf.writestr("luonnokset/draft", "# Draft")
+            updated, _ = tim_sync.extract_pull_zip(root, buf.getvalue())
+            self.assertEqual(["doc"], updated)
+            self.assertEqual("local", (root / "doc.bak").read_text(encoding="utf-8"))
+            self.assertFalse((root / "luonnokset").exists())
+            self.assertNotIn("exclude", tim_sync.read_metadata(root))

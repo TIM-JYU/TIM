@@ -90,8 +90,8 @@ class PreviewTest(TimRouteTest):
 
     def test_translation_invalid_ref(self):
         self.login_test1()
-        d = self.create_doc(initial_par="""#- {rd=9999 rp=xxxx}""")
-        t = self.create_translation(d)
+        d = self.try_create_doc(initial_par="""#- {rd=9999 rp=xxxx}""")
+        t = self.try_create_translation(d)
         p = t.document.get_paragraphs()[0]
         md = f'#- {{r="tr" rd="{p.get_attr("rd")}" rp="{p.get_attr("rp")}"}}\n'
         self.get(f"/getBlock/{t.id}/{p.get_id()}", json_key="text", expect_content=md)

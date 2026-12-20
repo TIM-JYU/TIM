@@ -14,7 +14,6 @@ import type {Coords} from "tim/util/utils";
 import {dist, getPageXY, to2} from "tim/util/utils";
 import type {OnClickArg} from "tim/document/eventhandlers";
 import {onClick} from "tim/document/eventhandlers";
-import {getCitePar} from "tim/document/parhelpers";
 import type {EditMode} from "tim/document/popup-menu-dialog.component";
 import type {ViewCtrl} from "tim/document/viewctrl";
 import type {MenuFunctionList} from "tim/document/viewutils";
@@ -137,11 +136,7 @@ export class ParmenuHandler {
             if (par.preamble) {
                 showMessageDialog(`
     <p>This paragraph is from a preamble document.
-    To comment or edit this, go to the corresponding <a href="/view/${
-        par.preamble
-    }">preamble document</a>.</p>
-    
-    <p>Citation help: <code>${getCitePar(this.viewctrl.item.id, par)}</code></p>
+    To comment or edit this, go to the corresponding <a href="/view/${par.preamble}">preamble document</a>.</p>
     `);
             }
             if (!par.isActionable()) {

@@ -5,7 +5,7 @@
 
 const START = "<<<<<<< [conflict]";
 const BASE = "||||||| [conflict]";
-const END_RE = /^>>>>>>> \[conflict(?: [^\]]*)?\]/;
+const END_RE = /^>>>>>>> \[conflict(?: [^\]]*)?]/;
 const SPLITTER = "=======";
 
 export interface IConflictNote {
@@ -26,16 +26,77 @@ export interface IConflictVersions {
     other: string;
 }
 
+// A code fence; with attributes it is a block of its own.
+const BLOCK_FENCE_RE = /^(`{3,}|~{3,})(.*)$/;
+// A conflict class among the attributes of a block.
+const CONFLICT_CLASS_RE = /\{(?:[^}]*\s)?\.tim-conflict(?:-[\w-]*)?(?=[\s}])/;
+
 /**
- * Finds the complete conflict notes of a text.
+ * Tells for each line whether it is in a block with a conflict class.
+ *
+ * Without the class, conflict lines are text like any other, as in a guide
+ * that shows them; the server reads them the same way. Lines in a code
+ * fence or in a note do not start a block.
+ *
+ * @param lines Lines of the text.
+ * @returns For each line, true if its block has a conflict class.
+ */
+export function conflictBlockLines(lines: string[]): boolean[] {
+    const result: boolean[] = [];
+    let conflict = false;
+    let fence: string | undefined;
+    // Whether the fence is a block of its own, which ends with it.
+    let fenceBlock = false;
+    let inNote = false;
+    for (const line of lines) {
+        if (fence !== undefined) {
+            const close = BLOCK_FENCE_RE.exec(line);
+            // As in the parser of TIM, any line that starts with the fence
+            // ends it, even with text after it.
+            if (close?.[1].startsWith(fence)) {
+                fence = undefined;
+                if (fenceBlock) {
+                    // The lines after the block are a new paragraph.
+                    result.push(conflict);
+                    conflict = false;
+                    continue;
+                }
+            }
+        } else if (inNote) {
+            inNote = !END_RE.test(line);
+        } else if (conflict && line.startsWith(START)) {
+            inNote = true;
+        } else if (line.startsWith("#")) {
+            // A paragraph or a heading: as in the parser of TIM, any line
+            // that starts with # starts a block.
+            conflict = CONFLICT_CLASS_RE.test(line);
+        } else {
+            const open = BLOCK_FENCE_RE.exec(line);
+            if (open) {
+                fence = open[1];
+                fenceBlock = open[2].includes("{");
+                if (fenceBlock) {
+                    conflict = CONFLICT_CLASS_RE.test(line);
+                }
+            }
+        }
+        result.push(conflict);
+    }
+    return result;
+}
+
+/**
+ * Finds the complete conflict notes of a text, in blocks that have a
+ * conflict class.
  *
  * @param lines Lines of the text.
  * @returns The notes in the order of the text.
  */
 export function findConflictNotes(lines: string[]): IConflictNote[] {
     const notes: IConflictNote[] = [];
+    const inConflict = conflictBlockLines(lines);
     for (let i = 0; i < lines.length; i++) {
-        if (!lines[i].startsWith(START)) {
+        if (!lines[i].startsWith(START) || !inConflict[i]) {
             continue;
         }
         let end = i + 1;

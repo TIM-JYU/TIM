@@ -13,6 +13,13 @@ from timApp.item.zip_push_network import (
 from timApp.util.flask.requesthelper import RouteException
 
 
+class RecordingServer(HTTPServer):
+    """An HTTP server that answers with test_status and keeps the request."""
+
+    test_status = 200
+    received: tuple[str, bytes] | None = None
+
+
 class ZipPushNetworkTest(unittest.TestCase):
     result = {
         "created_documents": ["doc"],
@@ -72,30 +79,33 @@ class ZipPushNetworkTest(unittest.TestCase):
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
                 size = int(self.headers["Content-Length"])
-                self.server.received = (self.path, self.rfile.read(size))
-                self.send_response(self.server.test_status)
+                recorder = self.server
+                assert isinstance(recorder, RecordingServer)
+                recorder.received = (self.path, self.rfile.read(size))
+                self.send_response(recorder.test_status)
                 self.end_headers()
                 self.wfile.write(json.dumps(ZipPushNetworkTest.result).encode())
 
+            # The base class names the parameter format.
+            # noinspection PyShadowingBuiltins
             def log_message(self, format, *args):
                 pass
 
-        server = HTTPServer(("127.0.0.1", 0), Handler)
-        server.test_status = 200
-        server.received = None
+        server = RecordingServer(("127.0.0.1", 0), Handler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
             url = f"http://127.0.0.1:{server.server_port}"
-            args = (url, "user", "key", "pin", "folder", b"zip", True, ["127.0.0.1"])
-            self.assertEqual(send_zip_push(*args), self.result)
+            push = (url, "user", "key", "pin", "folder", b"zip", True, ["127.0.0.1"])
+            self.assertEqual(send_zip_push(*push), self.result)
+            assert server.received is not None
             path, body = server.received
             self.assertEqual(path, "/api/zip-transfer/push")
             self.assertIn(b'filename="transfer.zip"', body)
             self.assertIn(b"zip", body)
             server.test_status = 302
             with self.assertRaises(RouteException):
-                send_zip_push(*args)
+                send_zip_push(*push)
         finally:
             server.shutdown()
             thread.join()

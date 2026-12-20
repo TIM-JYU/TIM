@@ -946,7 +946,7 @@ class ScimTest(TimRouteTest):
             )
 
         # Make sure the sisugroup document exists and has proper settings.
-        d = DocEntry.find_by_path("groups/2019/itkp102/09/sisugroups")
+        d = DocEntry.try_find_by_path("groups/2019/itkp102/09/sisugroups")
         self.assertEqual(
             {
                 "global_plugin_attrs": {
@@ -1141,7 +1141,7 @@ class ScimTest(TimRouteTest):
         self.assertEqual([], r["created"])
         self.assertEqual([], r["updated"])
 
-        d = DocEntry.find_by_path("groups/2019/itkp102/09/students1")
+        d = DocEntry.try_find_by_path("groups/2019/itkp102/09/students1")
         self.assertEqual(
             {
                 ("jy-CUR-4668-administrative-persons", AccessType.owner.value),

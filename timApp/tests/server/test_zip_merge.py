@@ -82,7 +82,7 @@ class ZipMergeTest(TimRouteTest):
 
         # Changed in TIM after the export: (1,2,1) p2 modified only in TIM,
         # (0,2,0) a new block in TIM.
-        document.modify_paragraph(p2.id, "two TIM")
+        document.modify_paragraph(p2.get_id(), "two TIM")
         document.add_paragraph("TIM addition")
 
         # Changed in the ZIP: (1,1,2) p1 modified, (1,1,0) p3 deleted,
@@ -113,7 +113,7 @@ class ZipMergeTest(TimRouteTest):
             ["one ZIP", "two TIM", "TIM addition"], [p.get_markdown() for p in pars]
         )
         self.assertEqual([p1.id, p2.id], [p.id for p in pars[:2]])
-        self.assertNotIn(p3.id, [p.id for p in pars])
+        self.assertNotIn(p3.get_id(), [p.id for p in pars])
 
     def test_base_is_the_exported_version_not_the_export_time(self):
         """A change saved right after the export is not taken as reverted by the ZIP.
@@ -139,13 +139,13 @@ class ZipMergeTest(TimRouteTest):
         item = next(i for i in metadata["items"] if i["path"] == "doc")
         self.assertEqual(exported_version, item["version"])
 
-        doc.document.modify_paragraph(p1.id, "one TIM")
+        doc.document.modify_paragraph(p1.get_id(), "one TIM")
         # An export time after the TIM change would make that change Base.
         item["exported_at"] = (get_current_time() + timedelta(minutes=1)).isoformat()
         archive = replace_zip_entry(
             archive, ZIP_METADATA_NAME, json.dumps(metadata, ensure_ascii=False)
         )
-        zip_text = doc_zip_text([(p1.id, "one"), (p2.id, "two ZIP")])
+        zip_text = doc_zip_text([(p1.get_id(), "one"), (p2.get_id(), "two ZIP")])
         result = self.post(
             f"/unzip/{root_id}",
             data={
@@ -212,8 +212,8 @@ class ZipMergeTest(TimRouteTest):
         assert root is not None
         archive = self.json_post(f"/zip/{root.id}", {"exclude": ""})
         assert isinstance(archive, bytes)
-        doc.document.modify_paragraph(p2.id, "two TIM")
-        zip_text = doc_zip_text([(p1.id, "one")])
+        doc.document.modify_paragraph(p2.get_id(), "two TIM")
+        zip_text = doc_zip_text([(p1.get_id(), "one")])
         result = self.post(
             f"/unzip/{root.id}",
             data={
@@ -243,7 +243,7 @@ class ZipMergeTest(TimRouteTest):
         archive = self.json_post(f"/zip/{root_id}", {"exclude": ""})
         assert isinstance(archive, bytes)
 
-        doc.document.modify_paragraph(p1.id, "one TIM")
+        doc.document.modify_paragraph(p1.get_id(), "one TIM")
         zip_text = DocumentWriter(
             [
                 {"id": p1.id, "md": "one ZIP", "attrs": {}},
@@ -264,16 +264,16 @@ class ZipMergeTest(TimRouteTest):
         pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
         self.assertEqual(2, len(pars))
         # The conflict is marked inside the block, which keeps its ID.
-        self.assertEqual(p1.id, pars[0].id)
+        self.assertEqual(p1.get_id(), pars[0].id)
         self.assertTrue(pars[0].has_class(CONFLICT_CLASS))
         # A ZIP of a person, such as from tim_sync, is named zip.
         self.assertTrue(pars[0].has_class("tim-conflict-from-zip"))
         md = pars[0].get_markdown()
         self.assertEqual("one TIM", strip_conflict_notes(md))
         self.assertIn("\none ZIP\n", md)
-        self.assertEqual(p2.id, pars[1].id)
+        self.assertEqual(p2.get_id(), pars[1].id)
         # Base can be fetched from TIM's history by the hash in the note.
-        base_hash = re.search(r"^>>>>>>> \[conflict base=(\S+)\]", md, re.MULTILINE)
+        base_hash = re.search(r"^>>>>>>> \[conflict base=(\S+)]", md, re.MULTILINE)
         assert base_hash is not None
         self.assertEqual("one", self.version_text(doc.id, p1.id, base_hash[1]))
         # The notes are not shown in the document.
@@ -331,7 +331,9 @@ class ZipMergeTest(TimRouteTest):
         self.assertEqual(["doc"], [s["path"] for s in result["skipped"]])
         self.assertIn("incomplete", result["skipped"][0]["reason"])
         pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
-        self.assertEqual([(p1.id, "one")], [(p.id, p.get_markdown()) for p in pars])
+        self.assertEqual(
+            [(p1.get_id(), "one")], [(p.get_id(), p.get_markdown()) for p in pars]
+        )
 
     def test_plugin_and_settings_conflicts_keep_tim_version_in_force(self):
         self.login_test1()
@@ -413,7 +415,7 @@ class ZipMergeTest(TimRouteTest):
         archive = self.json_post(f"/zip/{root.id}", {"exclude": ""})
         assert isinstance(archive, bytes)
 
-        doc.document.modify_paragraph(p1.id, "- 1\n- a\n- b\n- 2", {"note": "x"})
+        doc.document.modify_paragraph(p1.get_id(), "- 1\n- a\n- b\n- 2", {"note": "x"})
         zip_text = DocumentWriter(
             [{"id": p1.id, "md": "- 1 ZIP\n- a\n- 2", "attrs": {"note": "y"}}]
         ).get_text()
@@ -425,7 +427,7 @@ class ZipMergeTest(TimRouteTest):
         self.assertEqual([], result["marked"])
         pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
         self.assertEqual(1, len(pars))
-        self.assertEqual(p1.id, pars[0].id)
+        self.assertEqual(p1.get_id(), pars[0].id)
         self.assertEqual("- 1 ZIP\n- a\n- b\n- 2", pars[0].get_markdown())
         self.assertEqual("y", pars[0].get_attr("note"))
 
@@ -563,7 +565,9 @@ class ZipMergeTest(TimRouteTest):
         self.assertEqual([], result["marked"])
         self.assertEqual(["sub/", "gone"], result["deleted"])
         pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
-        self.assertEqual([(p1.id, "one ZIP")], [(p.id, p.get_markdown()) for p in pars])
+        self.assertEqual(
+            [(p1.get_id(), "one ZIP")], [(p.get_id(), p.get_markdown()) for p in pars]
+        )
         self.assertIsNone(DocEntry.find_by_path(f"{root_path}/gone"))
         self.assertIsNone(Folder.find_by_path(f"{root_path}/sub"))
         self.assertIsNone(DocEntry.find_by_path(f"{root_path}/sub/inner"))
@@ -634,7 +638,7 @@ class ZipMergeTest(TimRouteTest):
             user.grant_access(root, AccessType.manage)
             user.grant_access(doc, AccessType.manage)
         db.session.commit()
-        original = [(p.id, p.get_markdown()) for p in (p1, p2, p3, p4)]
+        original = [(p.get_id(), p.get_markdown()) for p in (p1, p2, p3, p4)]
 
         archive_a = self.export_root(root_id)
         self.login_test2()
@@ -642,7 +646,7 @@ class ZipMergeTest(TimRouteTest):
 
         self.login_test1()
         changed_a = list(original)
-        changed_a[0] = (p1.id, "one A")
+        changed_a[0] = (p1.get_id(), "one A")
         result = self.push_doc(root_id, archive_a, doc_zip_text(changed_a))
         self.assertEqual(["doc"], result["updated_documents"])
 
@@ -651,28 +655,28 @@ class ZipMergeTest(TimRouteTest):
 
         self.login_test2()
         changed_b = list(original)
-        changed_b[1] = (p2.id, "two B")
-        changed_b[3] = (p4.id, "four B")
+        changed_b[1] = (p2.get_id(), "two B")
+        changed_b[3] = (p4.get_id(), "four B")
         result = self.push_doc(root_id, archive_b, doc_zip_text(changed_b))
         self.assertEqual(["doc"], result["updated_documents"])
         self.assertEqual([], result["marked"])
 
         self.login_test3()
         changed_c = list(changed_a)
-        changed_c[2] = (p3.id, "three C")
-        changed_c[3] = (p4.id, "four C")
+        changed_c[2] = (p3.get_id(), "three C")
+        changed_c[3] = (p4.get_id(), "four C")
         result = self.push_doc(root_id, archive_c, doc_zip_text(changed_c))
         self.assertEqual(["doc"], result["marked"])
 
         pars = DocEntry.try_find_by_path(f"{root_path}/doc").document.get_paragraphs()
         self.assertEqual(
             [
-                (p1.id, "one A"),
-                (p2.id, "two B"),
-                (p3.id, "three C"),
-                (p4.id, "four B"),
+                (p1.get_id(), "one A"),
+                (p2.get_id(), "two B"),
+                (p3.get_id(), "three C"),
+                (p4.get_id(), "four B"),
             ],
-            [(p.id, strip_conflict_notes(p.get_markdown())) for p in pars],
+            [(p.get_id(), strip_conflict_notes(p.get_markdown())) for p in pars],
         )
         # The conflict is marked inside the block.
         self.assertEqual([p4.id], [p.id for p in pars if p.has_class(CONFLICT_CLASS)])
@@ -694,12 +698,14 @@ class ZipMergeTest(TimRouteTest):
         archive = self.export_root(root_id)
         doc_id = doc.id
 
-        text = doc_zip_text([(p1.id, "one"), (p2.id, "two ZIP"), (p3.id, "three")])
+        text = doc_zip_text(
+            [(p1.get_id(), "one"), (p2.get_id(), "two ZIP"), (p3.get_id(), "three")]
+        )
         with patch.object(
             zip_import,
             "_merge_incoming_paragraphs",
             self.merge_with_other_writes(
-                doc_id, [(p1.id, "one other"), (p2.id, "two other")]
+                doc_id, [(p1.get_id(), "one other"), (p2.get_id(), "two other")]
             ),
         ):
             result = self.push_doc(root_id, archive, text)
@@ -710,8 +716,12 @@ class ZipMergeTest(TimRouteTest):
         # The other write changed p1 only: it stays.
         # Both changed p2: TIM's text stays and the ZIP text is in a note.
         self.assertEqual(
-            [(p1.id, "one other"), (p2.id, "two other"), (p3.id, "three")],
-            [(p.id, strip_conflict_notes(p.get_markdown())) for p in pars],
+            [
+                (p1.get_id(), "one other"),
+                (p2.get_id(), "two other"),
+                (p3.get_id(), "three"),
+            ],
+            [(p.get_id(), strip_conflict_notes(p.get_markdown())) for p in pars],
         )
         self.assertEqual([p2.id], [p.id for p in pars if p.has_class(CONFLICT_CLASS)])
         self.assertIn("\ntwo ZIP\n", pars[1].get_markdown())
@@ -729,14 +739,17 @@ class ZipMergeTest(TimRouteTest):
         doc_id = doc.id
 
         writes = [
-            (p1.id, f"one other {i}") for i in range(zip_import.MAX_MERGE_ATTEMPTS)
+            (p1.get_id(), f"one other {i}")
+            for i in range(zip_import.MAX_MERGE_ATTEMPTS)
         ]
         with patch.object(
             zip_import,
             "_merge_incoming_paragraphs",
             self.merge_with_other_writes(doc_id, writes, one_per_call=True),
         ):
-            result = self.push_doc(root_id, archive, doc_zip_text([(p1.id, "one ZIP")]))
+            result = self.push_doc(
+                root_id, archive, doc_zip_text([(p1.get_id(), "one ZIP")])
+            )
 
         self.assertEqual(
             [

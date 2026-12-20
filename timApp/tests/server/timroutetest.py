@@ -35,6 +35,7 @@ import timApp.tim
 from timApp.answer.answer import Answer
 from timApp.auth.login import log_in_as_anonymous
 from timApp.document.docentry import DocEntry
+from timApp.folder.folder import Folder
 from timApp.document.docinfo import DocInfo
 from timApp.document.docparagraph import DocParagraph
 from timApp.document.document import Document
@@ -1016,6 +1017,21 @@ class TimRouteTestBase(TimDbTest):
         self.init_doc(doc, from_file, initial_par, settings, edit)
         return de
 
+    @staticmethod
+    def folder_at(path: str) -> Folder:
+        """Return the folder at the path; the test fails if there is none."""
+        f = Folder.find_by_path(path)
+        assert f is not None, f"No folder at {path}"
+        return f
+
+    @staticmethod
+    def doc_markdown(path: str) -> str:
+        """Return the text of the document at the path, read from the database."""
+        d = DocEntry.find_by_path(path)
+        assert d is not None, f"No document at {path}"
+        d.document.clear_mem_cache()
+        return d.document.export_markdown()
+
     def try_create_doc(
         self,
         path: str | None = None,
@@ -1197,6 +1213,7 @@ class TimRouteTestBase(TimDbTest):
         par_before: DocParagraph | None = None,
         par_after: DocParagraph | None = None,
         as_ref: bool = False,
+        ref_path: str | None = None,
         **kwargs,
     ):
         self.json_post(
@@ -1205,6 +1222,7 @@ class TimRouteTestBase(TimDbTest):
                 "par_before": par_before.get_id() if par_before else None,
                 "par_after": par_after.get_id() if par_after else None,
                 "as_ref": as_ref,
+                "ref_path": ref_path,
             },
             **kwargs,
         )

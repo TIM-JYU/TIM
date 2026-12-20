@@ -1,4 +1,5 @@
 from datetime import timedelta
+from typing import Any
 from io import BytesIO
 import threading
 import zipfile
@@ -8,8 +9,8 @@ from werkzeug.serving import make_server
 from timApp.auth.api_key import PersonalApiKey
 from timApp.document.conflict_notes import strip_conflict_notes
 from timApp.document.docentry import DocEntry
-from timApp.folder.folder import Folder
 from timApp.item.zip_import import MISSING_PAR_ATTR
+from timApp.item.zip_push import only_files_skipped
 from timApp.item.zip_push_network import valid_import_result
 from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.timdb.sqa import db
@@ -18,6 +19,14 @@ from timApp.util.utils import get_current_time
 
 
 class ZipPushTest(TimRouteTest):
+    def test_skipped_files_do_not_stop_saving_the_sync_state(self):
+        self.assertTrue(only_files_skipped({}))
+        self.assertTrue(only_files_skipped({"skipped": []}))
+        file = {"path": "kuva.png", "reason": "r", "kind": "file"}
+        self.assertTrue(only_files_skipped({"skipped": [file]}))
+        document = {"path": "a", "reason": "r"}
+        self.assertFalse(only_files_skipped({"skipped": [file, document]}))
+
     def test_sync_script_is_sent_only_to_older_versions(self):
         from timApp.item import tim_sync
 
@@ -34,7 +43,7 @@ class ZipPushTest(TimRouteTest):
         dest = self.get_personal_item_path("http-destination")
         self.try_create_doc(f"{source}/doc", initial_par="End to end")
         self.create_folder(dest)
-        folder = Folder.find_by_path(source)
+        folder = self.folder_at(source)
         created = self.json_post(
             "/settings/personalApiKeys",
             {
@@ -130,7 +139,7 @@ class ZipPushTest(TimRouteTest):
         dest = self.get_personal_item_path("push-dest")
         self.try_create_doc(f"{source}/doc", initial_par="Push test")
         self.create_folder(dest)
-        source_folder = Folder.find_by_path(source)
+        source_folder = self.folder_at(source)
         archive = self.json_post(f"/zip/{source_folder.id}", {"exclude": ""})
         created = self.json_post(
             "/settings/personalApiKeys",
@@ -187,7 +196,7 @@ class ZipPushTest(TimRouteTest):
         self.login_test1()
         source = self.get_personal_item_path("push-origin")
         self.try_create_doc(f"{source}/doc", initial_par="contents")
-        folder = Folder.find_by_path(source)
+        folder = self.folder_at(source)
         data = {
             "url": "https://example.com",
             "folder": "some/destination",
@@ -212,7 +221,7 @@ class ZipPushTest(TimRouteTest):
         dest = self.get_personal_item_path("api-destination")
         self.try_create_doc(f"{source}/doc", initial_par="API test")
         self.create_folder(dest)
-        folder = Folder.find_by_path(source)
+        folder = self.folder_at(source)
         archive = self.json_post(f"/zip/{folder.id}", {"exclude": ""})
         key = self.json_post(
             "/settings/personalApiKeys",
@@ -292,14 +301,14 @@ class ZipPushTest(TimRouteTest):
             result = pull(source)
             self.assertEqual(result.status_code, 200)
             self.assertEqual(result.mimetype, "application/zip")
-            self.assertTrue(result.data.startswith(b"PK"))
+            self.assertEqual(b"PK", result.get_data()[:2])
             with client.session_transaction() as browser_session:
                 self.assertFalse(browser_session.get("user_id"))
 
     def test_pull_checks_local_access_before_remote_request(self):
         self.login_test1()
         self.create_folder(self.get_personal_item_path("private-pull"))
-        folder = Folder.find_by_path(self.get_personal_item_path("private-pull"))
+        folder = self.folder_at(self.get_personal_item_path("private-pull"))
         self.login_test2()
         with patch("timApp.item.zip_push.pull_zip") as pull:
             self.json_post(
@@ -315,7 +324,8 @@ class ZipPushTest(TimRouteTest):
             )
             pull.assert_not_called()
 
-    def transfer_data(self, **extra) -> dict:
+    @staticmethod
+    def transfer_data(**extra) -> dict:
         return {
             "url": "https://example.com",
             "folder": "some/destination",
@@ -329,7 +339,7 @@ class ZipPushTest(TimRouteTest):
         self.login_test1()
         source = self.get_personal_item_path("force-push-origin")
         self.try_create_doc(f"{source}/doc", initial_par="contents")
-        folder = Folder.find_by_path(source)
+        folder = self.folder_at(source)
         with patch(
             "timApp.item.zip_push.send_zip_push",
             return_value={"created_documents": [], "deleted": ["extra"]},
@@ -355,8 +365,8 @@ class ZipPushTest(TimRouteTest):
         self.try_create_doc(f"{remote}/doc", initial_par="remote text")
         self.try_create_doc(f"{local}/doc", initial_par="local text")
         self.try_create_doc(f"{local}/only-local")
-        remote_folder = Folder.find_by_path(remote)
-        local_folder = Folder.find_by_path(local)
+        remote_folder = self.folder_at(remote)
+        local_folder = self.folder_at(local)
         archive = self.json_post(f"/zip/{remote_folder.id}", {"exclude": ""})
 
         with patch("timApp.item.zip_push.pull_zip", return_value=archive):
@@ -381,15 +391,15 @@ class ZipPushTest(TimRouteTest):
         self.login_test1()
         local = self.get_personal_item_path("sync-local")
         self.try_create_doc(f"{local}/doc", initial_par="local text")
-        folder = Folder.find_by_path(local)
+        folder = self.folder_at(local)
         archive = self.json_post(f"/zip/{folder.id}", {"exclude": ""})
         calls = []
 
-        def send(*args, **kwargs):
+        def send(*_args, **kwargs):
             calls.append(("push", kwargs["force"]))
             return {"created_documents": ["doc"]}
 
-        def pull(*args, **kwargs):
+        def pull(*_args, **_kwargs):
             calls.append(("pull", None))
             return archive
 
@@ -451,7 +461,7 @@ class ZipPushTest(TimRouteTest):
         dest = self.get_personal_item_path("http-force-destination")
         self.try_create_doc(f"{source}/doc", initial_par="pushed")
         self.try_create_doc(f"{dest}/extra")
-        folder = Folder.find_by_path(source)
+        folder = self.folder_at(source)
         created = self.json_post(
             "/settings/personalApiKeys",
             {
@@ -502,7 +512,7 @@ class ZipPushTest(TimRouteTest):
         doc = self.try_create_doc(f"{local}/doc")
         a, b, c = (doc.document.add_paragraph(t) for t in ("a", "b", "c"))
         self.create_folder(remote)
-        folder = Folder.find_by_path(local)
+        folder = self.folder_at(local)
         folder_id = folder.id
         created = self.json_post(
             "/settings/personalApiKeys",
@@ -512,16 +522,7 @@ class ZipPushTest(TimRouteTest):
                 "target": self.get_personal_item_path("").rstrip("/"),
             },
         )
-        server = make_server("127.0.0.1", 0, app, threaded=True)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        data = {
-            "url": f"http://127.0.0.1:{server.server_port}",
-            "folder": remote,
-            "username": "testuser1",
-            "key": created["key"],
-            "pin": "test",
-        }
+        server, thread, data = self.start_remote(remote, created["key"])
         try:
             with self.temp_config(
                 {
@@ -563,7 +564,7 @@ class ZipPushTest(TimRouteTest):
         self.login_test1()
         root = self.get_personal_item_path("bad-base-time")
         self.try_create_doc(f"{root}/doc")
-        folder = Folder.find_by_path(root)
+        folder = self.folder_at(root)
         archive = self.json_post(f"/zip/{folder.id}", {"exclude": ""})
         self.post(
             f"/unzip/{folder.id}",
@@ -580,7 +581,7 @@ class ZipPushTest(TimRouteTest):
         for name in ("keep", "gone", "conflict", "gone-remote"):
             self.try_create_doc(f"{local}/{name}", initial_par=name)
         self.create_folder(remote)
-        folder_id = Folder.find_by_path(local).id
+        folder_id = self.folder_at(local).id
         created = self.json_post(
             "/settings/personalApiKeys",
             {
@@ -589,16 +590,7 @@ class ZipPushTest(TimRouteTest):
                 "target": self.get_personal_item_path("").rstrip("/"),
             },
         )
-        server = make_server("127.0.0.1", 0, app, threaded=True)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        data = {
-            "url": f"http://127.0.0.1:{server.server_port}",
-            "folder": remote,
-            "username": "testuser1",
-            "key": created["key"],
-            "pin": "test",
-        }
+        server, thread, data = self.start_remote(remote, created["key"])
         try:
             with self.temp_config(
                 {
@@ -676,7 +668,7 @@ class ZipPushTest(TimRouteTest):
         doc = self.try_create_doc(f"{local}/doc")
         p1 = doc.document.add_paragraph("## title")
         self.create_folder(remote)
-        folder_id = Folder.find_by_path(local).id
+        folder_id = self.folder_at(local).id
         key = self.json_post(
             "/settings/personalApiKeys",
             {
@@ -734,7 +726,7 @@ class ZipPushTest(TimRouteTest):
         remote = self.get_personal_item_path("pull-del-remote")
         self.try_create_doc(f"{local}/doc", initial_par="text")
         self.create_folder(remote)
-        folder_id = Folder.find_by_path(local).id
+        folder_id = self.folder_at(local).id
         key = self.json_post(
             "/settings/personalApiKeys",
             {
@@ -775,7 +767,7 @@ class ZipPushTest(TimRouteTest):
         doc = self.try_create_doc(f"{local}/doc")
         p1 = doc.document.add_paragraph("## title")
         self.create_folder(remote)
-        folder_id = Folder.find_by_path(local).id
+        folder_id = self.folder_at(local).id
         key = self.json_post(
             "/settings/personalApiKeys",
             {
@@ -816,9 +808,58 @@ class ZipPushTest(TimRouteTest):
         self.assertIn(f"=======-rivin jälkeiset kohteen `localhost/{local}`", md)
         self.assertEqual(1, md.count("<<<<<<< [conflict]"))
 
+    def transfer_names(
+        self, key: str, dest: str, route: str, zip_data: bytes | None, **extra
+    ) -> set[str]:
+        """Call a ZIP transfer route as tim_sync does, with the PIN "test".
+
+        :param key: The API key.
+        :param dest: The folder in TIM.
+        :param route: pull, push or sync.
+        :param zip_data: The ZIP to send, if any.
+        :param extra: More form fields.
+        :return: The names in the returned ZIP; none for a push.
+        """
+        fields: dict[str, object] = {
+            "username": "testuser1",
+            "key": key,
+            "pin": "test",
+            "folder": dest,
+            **extra,
+        }
+        if zip_data is not None:
+            fields["file"] = (BytesIO(zip_data), "t.zip")
+        archive = self.post(f"/api/zip-transfer/{route}", data=fields)
+        if route == "push":
+            return set()
+        with zipfile.ZipFile(BytesIO(archive)) as received:
+            return set(received.namelist())
+
+    @staticmethod
+    def start_remote(remote: str, key: str) -> tuple[Any, threading.Thread, dict]:
+        """Serve this TIM over HTTP, as a remote TIM of a push.
+
+        :param remote: The folder in the remote TIM.
+        :param key: The API key there.
+        :return: The server and its thread, to stop, and the push fields.
+        """
+        server = make_server("127.0.0.1", 0, app, threaded=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        data = {
+            "url": f"http://127.0.0.1:{server.server_port}",
+            "folder": remote,
+            "username": "testuser1",
+            "key": key,
+            "pin": "test",
+        }
+        return server, thread, data
+
     def tim_sync_upload(self, folder_id, archive, drop=(), replace=None):
         """Upload an exported ZIP as tim_sync pushes it after local edits.
 
+        :param folder_id: The folder that the ZIP was exported from.
+        :param archive: The exported ZIP.
         :param drop: Files deleted locally; their metadata items stay.
         :param replace: New contents of files edited locally.
         """
@@ -843,7 +884,7 @@ class ZipPushTest(TimRouteTest):
         path = self.get_personal_item_path("sync-local-delete")
         for name in ("keep", "gone", "changed"):
             self.try_create_doc(f"{path}/{name}", initial_par=name)
-        folder_id = Folder.find_by_path(path).id
+        folder_id = self.folder_at(path).id
         archive = self.json_post(f"/zip/{folder_id}", {"exclude": ""})
         DocEntry.try_find_by_path(f"{path}/changed").document.add_paragraph(
             "changed in TIM"
@@ -862,7 +903,7 @@ class ZipPushTest(TimRouteTest):
         path = self.get_personal_item_path("upload-no-delete")
         self.try_create_doc(f"{path}/a", initial_par="a")
         self.try_create_doc(f"{path}/b", initial_par="b")
-        folder_id = Folder.find_by_path(path).id
+        folder_id = self.folder_at(path).id
         archive = zipfile.ZipFile(
             BytesIO(self.json_post(f"/zip/{folder_id}", {"exclude": ""}))
         )
@@ -882,7 +923,7 @@ class ZipPushTest(TimRouteTest):
         path = self.get_personal_item_path("sync-tim-delete")
         for name in ("gone", "edited"):
             self.try_create_doc(f"{path}/{name}", initial_par=name)
-        folder_id = Folder.find_by_path(path).id
+        folder_id = self.folder_at(path).id
         archive = self.json_post(f"/zip/{folder_id}", {"exclude": ""})
         for name in ("gone", "edited"):
             self.json_delete(
@@ -901,3 +942,239 @@ class ZipPushTest(TimRouteTest):
         doc = DocEntry.find_by_path(f"{path}/edited")
         assert doc is not None
         self.assertIn("edited locally", doc.document.export_markdown())
+
+    def test_known_files(self):
+        """TIM tells which files of a push it has with the same content."""
+        import hashlib
+        import json
+
+        self.login_test1()
+        dest = self.get_personal_item_path("push-known")
+        folder = self.create_folder(dest)
+        png = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
+        buf = BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("a", "![k](/images/%%docpath%%/kuva.png)\n")
+            zf.writestr("kuva.png", png)
+        buf.seek(0)
+        self.post(f"/unzip/{folder['id']}", data={"file": (buf, "t.zip")})
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "files",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )
+        files = [
+            {"path": "kuva.png", "sha1": hashlib.sha1(png).hexdigest()},
+            {"path": "muu.png", "sha1": hashlib.sha1(png).hexdigest()},
+            {"path": "sub/kuva.png", "sha1": hashlib.sha1(png).hexdigest()},
+            {"path": "vanha.png", "sha1": "0" * 40},
+        ]
+        result = self.post(
+            "/api/zip-transfer/files",
+            data={
+                "username": "testuser1",
+                "key": created["key"],
+                "pin": "test",
+                "folder": dest,
+                "files": json.dumps(files),
+            },
+        )
+        self.assertEqual(
+            {
+                "known": ["kuva.png"],
+                "max_file_size": 20 * 1024 * 1024,
+                "max_upload_size": 2 * 1024 * 1024 * 1024,
+            },
+            result,
+        )
+        self.post(
+            "/api/zip-transfer/files",
+            data={
+                "username": "testuser1",
+                "key": created["key"],
+                "pin": "test",
+                "folder": dest,
+                "files": json.dumps([{"path": "../x.png", "sha1": "0" * 40}]),
+            },
+            expect_status=400,
+        )
+
+        def pull(local: list[dict]) -> set[str]:
+            archive = self.post(
+                "/api/zip-transfer/pull",
+                data={
+                    "username": "testuser1",
+                    "key": created["key"],
+                    "pin": "test",
+                    "folder": dest,
+                    "files": json.dumps(local),
+                },
+            )
+            with zipfile.ZipFile(BytesIO(archive)) as pulled:
+                return set(pulled.namelist())
+
+        sha1 = hashlib.sha1(png).hexdigest()
+        self.assertIn("kuva.png", pull([]))
+        self.assertNotIn(
+            "kuva.png", pull([{"path": "kuva.png", "sha1": sha1, "size": len(png)}])
+        )
+        self.assertIn("kuva.png", pull([{"path": "kuva.png", "sha1": sha1, "size": 1}]))
+
+    def test_sync_leaves_out_and_keeps_excluded_items(self):
+        import json
+
+        self.login_test1()
+        dest = self.get_personal_item_path("push-exclude")
+        self.create_folder(dest)
+        self.try_create_doc(f"{dest}/public", initial_par="Public")
+        self.try_create_doc(f"{dest}/secret", initial_par="Secret")
+        self.create_folder(f"{dest}/drafts")
+        self.try_create_doc(f"{dest}/drafts/d", initial_par="Draft")
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "exclude",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )
+        root = self.folder_at(dest)
+        assert root is not None
+        exclude = "secret|drafts"
+        data = self.json_post(f"/zip/{root.id}", {"exclude": exclude})
+        with zipfile.ZipFile(BytesIO(data)) as zf:
+            names = set(zf.namelist())
+            metadata = json.loads(zf.read(".tim-metadata.json"))
+        self.assertEqual(exclude, metadata["exclude"])
+        self.assertIn("public", names)
+        self.assertFalse({"secret", "drafts/d"} & names)
+
+        def request(route: str, zip_data: bytes | None, **extra) -> set[str]:
+            return self.transfer_names(created["key"], dest, route, zip_data, **extra)
+
+        # The pattern of the metadata is sent with the pull and the sync.
+        self.assertNotIn("secret", request("pull", None, exclude=exclude))
+        self.assertIn("secret", request("pull", None))
+        self.assertNotIn("secret", request("sync", data, exclude=exclude))
+        # A forced push makes the folder like the ZIP, but keeps what the
+        # ZIP left out on purpose.
+        request("push", data, force="true")
+        self.assertIsNotNone(DocEntry.find_by_path(f"{dest}/secret"))
+        self.assertIsNotNone(DocEntry.find_by_path(f"{dest}/drafts/d"))
+        self.assertIsNotNone(DocEntry.find_by_path(f"{dest}/public"))
+
+    def test_timignore_items_stay_in_tim_and_out_of_a_pull(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        from timApp.item import tim_sync
+
+        self.login_test1()
+        dest = self.get_personal_item_path("push-timignore")
+        self.create_folder(dest)
+        self.try_create_doc(f"{dest}/public", initial_par="Public")
+        self.try_create_doc(f"{dest}/muistio", initial_par="Notes")
+        self.try_create_doc(f"{dest}/other", initial_par="Other")
+        self.create_folder(f"{dest}/luonnokset")
+        self.try_create_doc(f"{dest}/luonnokset/d", initial_par="Draft")
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "timignore",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            local = Path(tmp)
+            (local / ".tim-metadata.json").write_text(
+                json.dumps({"version": 1, "items": []}), encoding="utf-8"
+            )
+            (local / ".timignore").write_text(
+                "/MUISTIO\nluonnokset/\n", encoding="utf-8"
+            )
+            (local / "public").write_text("#- \nPublic", encoding="utf-8")
+            exclude = tim_sync.push_exclude(local, dest)
+            assert exclude is not None
+            data = tim_sync.build_push_zip(local, exclude=exclude)
+
+        def request(route: str, zip_data: bytes | None) -> set[str]:
+            return self.transfer_names(
+                created["key"], dest, route, zip_data, exclude=exclude
+            )
+
+        names = request("pull", None)
+        self.assertIn("public", names)
+        self.assertFalse({"muistio", "luonnokset/d"} & names)
+        # A forced push trashes what the local folder lacks, but not the
+        # items that .timignore leaves out.
+        self.post(
+            "/api/zip-transfer/push",
+            data={
+                "username": "testuser1",
+                "key": created["key"],
+                "pin": "test",
+                "folder": dest,
+                "force": "true",
+                "file": (BytesIO(data), "t.zip"),
+            },
+        )
+        self.assertIsNone(DocEntry.find_by_path(f"{dest}/other"))
+        self.assertIsNotNone(DocEntry.find_by_path(f"{dest}/muistio"))
+        self.assertIsNotNone(DocEntry.find_by_path(f"{dest}/luonnokset/d"))
+        self.assertIsNotNone(DocEntry.find_by_path(f"{dest}/public"))
+
+    def test_sync_pushes_and_returns_the_pull(self):
+        import hashlib
+        import json
+
+        self.login_test1()
+        dest = self.get_personal_item_path("push-sync")
+        self.create_folder(dest)
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "sync",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )
+        png = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
+        local = [
+            {
+                "path": "kuva.png",
+                "sha1": hashlib.sha1(png).hexdigest(),
+                "size": len(png),
+            }
+        ]
+        buf = BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("a", "![k](/images/%%docpath%%/kuva.png)\n")
+            zf.writestr("kuva.png", png)
+        buf.seek(0)
+        archive = self.post(
+            "/api/zip-transfer/sync",
+            data={
+                "username": "testuser1",
+                "key": created["key"],
+                "pin": "test",
+                "folder": dest,
+                "files": json.dumps(local),
+                "file": (buf, "t.zip"),
+            },
+        )
+        with zipfile.ZipFile(BytesIO(archive)) as zf:
+            names = set(zf.namelist())
+            result = json.loads(zf.read(".tim-push-result.json"))
+        self.assertEqual(["a"], result["created_documents"])
+        self.assertEqual(
+            [{"path": "kuva.png", "document": "a"}], result["attached_files"]
+        )
+        self.assertIn("a", names)
+        self.assertIn(".tim-metadata.json", names)
+        # The local folder has the file, so the pull leaves it out.
+        self.assertNotIn("kuva.png", names)

@@ -263,3 +263,23 @@ texprint: "- %%selitys%% ([LIITE %%liiteNro%% / lista %%lista%%](%%server+linkki
 
         self.login_test2()
         self.json_req(f"/docUploads/{d.path}", expect_status=403)
+
+    def test_upload_unique_name(self):
+        """With unique_name, a name the document has already gets a number."""
+        self.login_test1()
+        d = self.try_create_doc()
+        png = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
+
+        def upload(name: str, unique: bool = True) -> str:
+            data = {"doc_id": str(d.id), "file": (io.BytesIO(png), name)}
+            if unique:
+                data["unique_name"] = "true"
+            result = self.post("/upload/", data=data)
+            return (result.get("image") or result["file"]).split("/", 1)[1]
+
+        self.assertEqual("image.png", upload("image.png"))
+        self.assertEqual("image-2.png", upload("image.png"))
+        self.assertEqual("image-3.png", upload("image.png"))
+        self.assertEqual("image.png", upload("image.png", unique=False))
+        self.assertEqual("my_file", upload("my file"))
+        self.assertEqual("my_file-2", upload("my file"))

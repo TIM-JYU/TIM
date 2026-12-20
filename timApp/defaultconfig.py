@@ -53,6 +53,16 @@ ZIP_PUSH_ALLOWED_NETWORKS = []
 # Minimum PIN length of new personal API keys. A key copied from another TIM
 # keeps the PIN set there.
 API_KEY_MIN_PIN_LENGTH = 6
+
+# A file of TIM addresses, one per line (such as https://tim.jyu.fi), whose
+# API keys are borrowed rather than copied: the copy asks that TIM whether
+# the key is valid and its folders, so that a key is deleted or changed in
+# one place. Read again when it changes. None means FILES_PATH/api_key_origins.txt.
+API_KEY_ORIGINS_FILE = None
+
+# How long a borrowed key works with the last answer of its home TIM when
+# that TIM does not answer; None means without a limit.
+API_KEY_ORIGIN_GRACE_HOURS = None
 FILES_PATH = "/tim_files"
 LOG_DIR = "/service/tim_logs/"
 LOG_FILE = "timLog.log"
@@ -68,6 +78,21 @@ How many old log files to keep.
 If 0, all log files are kept. Otherwise, only LOG_BACKUP_COUNT most recent log files are kept.
 """
 MAX_CONTENT_LENGTH = 50 * 1024 * 1024
+# The largest attachment that a folder transfer (ZIP download, pull, push,
+# sync) carries. Larger files are left out and listed, so that big videos
+# do not fill the server's memory. None: no limit.
+ZIP_TRANSFER_MAX_FILE_SIZE: int | None = 20 * 1024 * 1024
+# The most bytes of attachments in one folder export; the files after it
+# are left out in the same way. None: no limit.
+ZIP_EXPORT_MAX_FILES_TOTAL: int | None = 200 * 1024 * 1024
+# The largest file that a push may send alone, streamed to disk
+# (tim_sync --large-files). None: no limit.
+ZIP_TRANSFER_MAX_UPLOAD_SIZE: int | None = 2 * 1024 * 1024 * 1024
+# The number of this TIM in global ids: id = number * 2^37 + sequence.
+# -1: the ids are not global yet (32-bit, local to this TIM). From 0 on,
+# ZIP export keeps references by id instead of giving them the path of the
+# document, which assumes that ZIP import keeps the ids of documents.
+TIM_MACHINE_ID = -1
 PROFILE = False
 SECRET_KEY = "85db8764yhfZz7-U.-y968buyn89b54y8y45tg"
 PERMANENT_SESSION_LIFETIME = timedelta(days=14)

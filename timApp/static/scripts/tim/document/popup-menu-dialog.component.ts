@@ -53,13 +53,23 @@ enum RefStyle {
                     <div class="error" *ngIf="vctrl.notification" [innerText]="vctrl.notification"></div>
                     <div class="paragraphs pastePreview" *ngIf="content" [innerHtml]="content | purify"></div>
 
-                    <div class="flex rw align-center"
-                         *ngFor="let f of actions; let first = first"
+                    <ng-container *ngFor="let f of actions">
+                    <div *ngIf="f.heading" class="menu-heading">{{ f.heading }}</div>
+                    <label *ngIf="f.choice as choice" class="menu-choice"
+                           [title]="f.title ?? ''"
+                           [style.margin-top.px]="f.spacingBefore">
+                        <input type="radio" [name]="choice.group"
+                               [checked]="choice.checked"
+                               (change)="pick(f)">
+                        {{ f.desc }}
+                    </label>
+                    <div *ngIf="!f.choice" class="flex rw align-center"
                          [style.margin-top.px]="f.spacingBefore">
                         <button class="timButton btn-sm flex-grow-5"
                                 focusMe
-                                [enable]="first"
+                                [enable]="f === firstButton"
                                 [innerText]="f.desc"
+                                [title]="f.title ?? ''"
                                 (click)="callFunc($event, f)">
                         </button>
 
@@ -73,6 +83,7 @@ enum RefStyle {
                             <input type="radio" disabled style="margin: 5px 0 5px 15px; visibility: hidden">
                         </ng-template>
                     </div>
+                    </ng-container>
 
                     <div class="flex rw btn-group"
                          style="padding-top: 10px; margin-right: 28px"
@@ -89,6 +100,20 @@ enum RefStyle {
             </ng-container>
         </tim-dialog-frame>
     `,
+    styles: [
+        `
+            .menu-heading {
+                font-weight: bold;
+                margin: 4px 0 2px;
+            }
+
+            .menu-choice {
+                display: block;
+                margin: 0 0 2px 0.5em;
+                font-weight: normal;
+            }
+        `,
+    ],
 })
 export class PopupMenuDialogComponent extends AngularDialogComponent<
     IPopupParams,
@@ -123,6 +148,21 @@ export class PopupMenuDialogComponent extends AngularDialogComponent<
 
     get editbutton() {
         return this.p.editbutton;
+    }
+
+    /** The first entry that is a button, which gets the focus. */
+    get firstButton() {
+        return this.actions.find((a) => !a.choice);
+    }
+
+    /** Pick a radio button entry: the menu stays open. */
+    pick(f: IMenuFunctionEntry) {
+        for (const a of this.p.actions) {
+            if (a.choice && a.choice.group === f.choice?.group) {
+                a.choice.checked = a === f;
+            }
+        }
+        void f.func(new MouseEvent("click"));
     }
 
     get actions() {

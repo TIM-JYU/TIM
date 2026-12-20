@@ -273,7 +273,7 @@ msgid "The document changed during the save; try again."
 msgstr ""
 
 #, python-format
-msgid "The text has unresolved notes about the blocks %(blocks)s. Combine the changes and delete the notes before saving."
+msgid "The text has unresolved notes, starting at “%(line)s”. Combine the changes and delete the notes before saving. If the notes are an example in a code fence, make the outer fence longer than the inner ones, for example ````` around ```."
 msgstr ""
 
 msgid "the saved document"
@@ -285,8 +285,8 @@ msgstr "ZIP-synkronisering"
 msgid "Folder"
 msgstr "Mapp"
 
-msgid "The key works only in this folder and its subfolders. You need manage access to the folder. You can also paste the address of the folder."
-msgstr "Nyckeln fungerar bara i den här mappen och dess undermappar. Du behöver hanteringsrätt till mappen. Du kan också klistra in mappens adress."
+msgid "The key works only in these folders and their subfolders. Separate several folders with commas. You need manage access to each folder. You can also paste the address of a folder."
+msgstr "Nyckeln fungerar bara i dessa mappar och deras undermappar. Skilj flera mappar åt med kommatecken. Du behöver hanteringsrätt till varje mapp. Du kan också klistra in adressen till en mapp."
 
 msgid "Invalid folder for the API key."
 msgstr "Ogiltig mapp för API-nyckeln."
@@ -294,3 +294,27 @@ msgstr "Ogiltig mapp för API-nyckeln."
 #, python-format
 msgid "Folder %(folder)s not found, or you do not have manage access to it."
 msgstr "Mappen %(folder)s hittades inte, eller så har du inte hanteringsrätt till den."
+
+#, python-format
+msgid "%(folder)s is a document, not a folder. Give the folder that contains it, or move the document into a folder of its own."
+msgstr "%(folder)s är ett dokument, inte en mapp. Ange mappen där det finns, eller flytta dokumentet till en egen mapp."
+
+#, python-format
+msgid "Left out by the source TIM: the file (%(size)s) is larger than its limit for one file."
+msgstr "Utelämnad av käll-TIM: filen (%(size)s) är större än dess gräns för en fil."
+
+#, python-format
+msgid "Left out by the source TIM: the files of the transfer together exceed its limit (this file %(size)s)."
+msgstr "Utelämnad av käll-TIM: överföringens filer överskrider tillsammans dess gräns (den här filen %(size)s)."
+
+msgid "The original document of the translation is not in TIM."
+msgstr "Översättningens originaldokument finns inte i TIM."
+
+msgid "Unknown language of the translation."
+msgstr "Översättningens språk är okänt."
+
+msgid "Missing manage access to the original document of the translation."
+msgstr "Hanteringsrätt till översättningens originaldokument saknas."
+
+msgid "The file was fetched from another document than the one now at this path in TIM. Pull first, or push with --force."
+msgstr "Filen hämtades från ett annat dokument än det som nu finns på denna sökväg i TIM. Gör först pull, eller push med --force."

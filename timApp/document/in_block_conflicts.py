@@ -150,9 +150,13 @@ def apply_in_block_conflicts(
         if content_conflict_type(entry) != "both_changed":
             continue
         versions = entry.get("blocks") or {}
-        base, tim, incoming = (versions.get(k) for k in ("base", "tim", "incoming"))
         block_id = str(entry["id"])
-        if base is None or tim is None or incoming is None or block_id not in chosen:
+        base: dict[str, Any] | None = versions.get("base")
+        tim: dict[str, Any] | None = versions.get("tim")
+        incoming: dict[str, Any] | None = versions.get("incoming")
+        if base is None or tim is None or incoming is None:
+            continue
+        if block_id not in chosen:
             continue
         all_attrs = [
             without_conflict_class(b.get("attrs") or {}) for b in (base, tim, incoming)
@@ -215,7 +219,9 @@ def drop_resolved_conflict_classes(doc: Any, pars: list[Any] | None = None) -> i
         if pars is not None:
             par.classes = attrs.get("classes")
             # The class setter keeps the old hash, which would make the next
-            # rendering save the block again as nobody.
+            # rendering save the block again as nobody. DocParagraph has no
+            # public way to refresh the hash.
+            # noinspection PyProtectedMember
             par._compute_hash()
         else:
             doc.modify_paragraph(par.get_id(), par.md, attrs)

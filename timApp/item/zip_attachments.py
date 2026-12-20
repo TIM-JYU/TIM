@@ -1,0 +1,775 @@
+"""Attach the images and other files of a ZIP to TIM documents.
+
+A file in a ZIP is an attachment when its name has an extension. The
+documents of the ZIP are read from TIM after the import, with their macros
+expanded as in viewing them, preambles included. A reference
+``/images/<path>/name`` or ``/files/<path>/name`` whose path is a document
+of the imported folder, such as ``/images/%%docpath%%/name`` or
+``/images/%%kuvat%%/name`` with a macro ``kuvat`` for a path, attaches the
+file of that name in the folder of that document to it. A reference does not
+attach anything to the document it is in, unless it names that document,
+so an image shows only to those who can view the document it is attached to.
+A file that no document refers to is attached to the ``files`` document of
+its folder, which gets a list item that shows or links each of its files.
+
+An attachment whose newest upload of the same name in the document has
+the same content is not uploaded again, and one content is uploaded only
+once in an import: the other documents get the same upload.
+"""
+
+import hashlib
+import re
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
+from typing import Any, Callable, Iterable, NamedTuple
+from urllib.parse import urlparse
+
+import commonmark  # type: ignore[import-untyped]
+
+from timApp.document.docentry import DocEntry
+from timApp.document.docinfo import DocInfo
+from timApp.document.document import Document
+from timApp.document.documentparser import DocumentParser
+from timApp.document.viewcontext import default_view_ctx
+from timApp.folder.folder import Folder
+from timApp.item.block import Block, BlockType
+from timApp.item.validation import validate_item
+from timApp.timdb.sqa import db
+from timApp.upload.uploadedfile import UploadedFile
+from timApp.user.user import User
+from timApp.user.usergroup import UserGroup
+from timApp.util.utils import join_location
+
+try:
+    from flask_babel import gettext as _
+except ImportError:  # pragma: no cover
+    from gettext import gettext as _
+
+# The document of a folder that gets the files no document refers to.
+FILES_DOCUMENT_NAME = "files"
+
+IMAGE_EXTENSIONS = {
+    "apng",
+    "avif",
+    "bmp",
+    "gif",
+    "ico",
+    "jpeg",
+    "jpg",
+    "png",
+    "svg",
+    "webp",
+}
+
+DOCPATH_REFERENCE = re.compile(r"/(?:images|files)/%%docpath%%/([\w.-]+)")
+# A reference in expanded markdown: optional host, document path, file name.
+REFERENCE = re.compile(
+    r"(?:https?://([^/\s\"'()<>]+))?/(?:images|files)/([^\s\"'()<>?#]+)/([\w.-]+)"
+)
+# A reference to an upload by its id, as the editor makes them, also with
+# the path of the document before the id.
+ID_REFERENCE = re.compile(
+    r"(?:https?://([^/\s\"'()<>]+))?/(?:images|files)/"
+    r"(?:[^\s\"'()<>?#]+/)?(\d+)/([\w.-]+)"
+)
+# A reference to a file before expanding macros, for the name of the file.
+FILE_REFERENCE_NAME = re.compile(r"/(?:images|files)/[^\s\"'()<>]*/([\w.-]+)")
+# The start of a TIM block with attributes, which only a document has.
+TIM_BLOCK = re.compile(r"^(?:#-\s*\{|(?:`{3,}|~{3,})\s*\{)", re.MULTILINE)
+# The name of an upload referred to by its id, as a file of a ZIP.
+ID_FILE_NAME = re.compile(r"(\d+)_([\w.-]+)")
+
+
+# A list of the files of a push, with their SHA-1, also of those that the
+# push leaves out because TIM has them already.
+FILES_MANIFEST_NAME = ".tim-files.json"
+
+
+class FileInfo(NamedTuple):
+    """SHA-1 and size of a file of the other side, from a files manifest."""
+
+    sha1: str
+    # None in a manifest without sizes.
+    size: int | None = None
+
+
+def same_content(upload: UploadedFile, info: FileInfo) -> bool:
+    """Tell whether an upload has the content of a file of the other side.
+
+    The size is compared first, because it costs no reading.
+
+    :param upload: The upload in TIM.
+    :param info: SHA-1 and size of the file.
+    :return: True if the content is the same.
+    """
+    if info.size is not None:
+        try:
+            if upload.size != info.size:
+                return False
+        except OSError:
+            return False
+    return upload.sha1_digest == info.sha1
+
+
+@dataclass
+class Attachment:
+    path: str
+    data: bytes
+    # For a file that the ZIP leaves out: its SHA-1 and the upload in TIM
+    # that has the same content.
+    known_sha1: str | None = None
+    existing: Block | None = field(default=None, repr=False)
+    # A large file received alone: it is on disk and is moved into TIM.
+    source: Path | None = None
+
+    @property
+    def folder(self) -> str:
+        parent = str(PurePosixPath(self.path).parent)
+        return "" if parent == "." else parent
+
+    @property
+    def name(self) -> str:
+        return PurePosixPath(self.path).name
+
+    @property
+    def block_type(self) -> BlockType:
+        extension = self.name.rsplit(".", 1)[-1].lower()
+        return BlockType.Image if extension in IMAGE_EXTENSIONS else BlockType.File
+
+    @property
+    def list_item(self) -> str:
+        """Markdown list item for the files document."""
+        stem = self.name.rsplit(".", 1)[0]
+        if self.block_type == BlockType.Image:
+            return f"- ![{stem}](/images/%%docpath%%/{self.name})"
+        return f"- [{self.name}](/files/%%docpath%%/{self.name})"
+
+    @property
+    def sha1(self) -> str:
+        if self.known_sha1 is not None:
+            return self.known_sha1
+        return hashlib.sha1(self.data).hexdigest()
+
+    def content(self) -> bytes:
+        """Return the content, from TIM for a file that the ZIP left out."""
+        if self.existing is not None and not self.data:
+            upload = UploadedFile.find_by_id(self.existing.id)
+            if upload is not None:
+                return upload.data
+        return self.data
+
+
+def decoded(data: bytes | None) -> str | None:
+    """Return the text of a file, or None if it is not UTF-8 text.
+
+    :param data: Content of the file.
+    :return: The text, without a byte order mark.
+    """
+    if data is None:
+        return None
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return None
+    return None if "\0" in text else text
+
+
+def referred_file_names(texts: Iterable[str]) -> set[str]:
+    """Return the names that texts refer to as files, before expanding macros.
+
+    :param texts: Texts of the files of a ZIP.
+    :return: Names in references such as /files/%%docpath%%/name.
+    """
+    return {name for text in texts for name in FILE_REFERENCE_NAME.findall(text)}
+
+
+def is_attachment(
+    path: str,
+    data: bytes,
+    metadata: dict[str, dict[str, Any]],
+    referred: set[str],
+) -> bool:
+    """Tell whether a file of a ZIP is an attachment rather than a document.
+
+    Many documents have a dot in the name, such as lib.js for a plugin or
+    luento.tex, so the content decides more than the extension. In order:
+    the metadata; binary content is an attachment, also with a name
+    without a dot, because an upload may have such a name; text with a name
+    without a dot is a document; text with TIM blocks, such as a settings block, is a
+    document; an image extension is an attachment; text that another file
+    refers to as /files/.../name or /images/.../name is an attachment;
+    other text is a document.
+
+    :param path: Path of the file in the ZIP.
+    :param data: Content of the file.
+    :param metadata: ZIP metadata by path.
+    :param referred: Names that the files of the ZIP refer to as files.
+    :return: True if the file is an attachment.
+    """
+    meta_type = metadata.get(path, {}).get("type")
+    if meta_type is not None:
+        return meta_type != "document"
+    text = decoded(data)
+    if text is None:
+        return True
+    name = path.rsplit("/", 1)[-1]
+    if "." not in name:
+        return False
+    if TIM_BLOCK.search(text):
+        return False
+    if name.rsplit(".", 1)[-1].lower() in IMAGE_EXTENSIONS:
+        return True
+    return name in referred
+
+
+def with_macros(content: str) -> str:
+    """Return the text of the blocks that do not have nomacros="true".
+
+    In those blocks %%docpath%% is text, such as in an example.
+
+    :param content: Markdown of the document.
+    :return: Markdown of the other blocks.
+    """
+    return "\n".join(
+        str(block.get("md") or "")
+        for block in DocumentParser(content).get_blocks()
+        if str((block.get("attrs") or {}).get("nomacros")).lower() != "true"
+    )
+
+
+def referred_names(content: str) -> set[str]:
+    """Return the file names a document refers to with %%docpath%%.
+
+    :param content: Markdown of the document.
+    :return: Names in ``/images/%%docpath%%/name`` and
+        ``/files/%%docpath%%/name``, not in blocks with nomacros="true".
+    """
+    return set(DOCPATH_REFERENCE.findall(with_macros(content)))
+
+
+def document_references(
+    texts: Iterable[str], root_path: str, host: str
+) -> set[tuple[str, str]]:
+    """Find the references to documents of a folder in expanded markdown.
+
+    :param texts: Markdown with macros expanded.
+    :param root_path: TIM path of the folder.
+    :param host: Host name of this TIM; a reference with another host is
+        not to this TIM.
+    :return: Pairs of document path relative to the folder and file name.
+    """
+    prefix = f"{root_path}/" if root_path else ""
+    result: set[tuple[str, str]] = set()
+    for text in texts:
+        for ref_host, path, name in REFERENCE.findall(text):
+            if ref_host and ref_host != host:
+                continue
+            path = path.strip("/")
+            # /images/<document>/<id>/name refers to an upload by its id.
+            if path.rsplit("/", 1)[-1].isdigit():
+                continue
+            if path.startswith(prefix) and len(path) > len(prefix):
+                result.add((path[len(prefix) :], name))
+    return result
+
+
+def without_code(markdown: str) -> str:
+    """Return the markdown without its code blocks and inline code.
+
+    A reference in code, such as ``![](/images/%%docpath%%/a.png)`` in an
+    example, is not a reference to a file. The links and images keep
+    their addresses, and text and HTML stay as they are.
+
+    :param markdown: Markdown of a block that is not YAML.
+    :return: The text of the block outside code, one piece on each line.
+    """
+    pieces: list[str] = []
+    walker = commonmark.Parser().parse(markdown).walker()
+    while (event := walker.nxt()) is not None:
+        node, entering = event["node"], event["entering"]
+        if not entering or node.t in ("code", "code_block"):
+            continue
+        if node.t in ("link", "image") and node.destination:
+            pieces.append(node.destination)
+        elif node.t in ("text", "html_inline", "html_block") and node.literal:
+            pieces.append(node.literal)
+    return "\n".join(pieces)
+
+
+def expanded_texts(doc: DocInfo, wanted: Callable[[str], bool]) -> list[str]:
+    """Return the expanded markdown of the wanted blocks of a document.
+
+    Macros are expanded as in viewing the document, with its preambles
+    but without a user; blocks with nomacros keep their text. Code in
+    blocks other than plugins and settings is left out.
+
+    :param doc: The document.
+    :param wanted: Tells from the markdown of a block whether to expand it;
+        expanding every block of many documents would be slow.
+    :return: Expanded markdown of each such block.
+    """
+    # A new Document, so that nothing cached before the import is used.
+    document = Document(doc.id)
+    document.docinfo = doc
+    macroinfo = document.get_settings().get_macroinfo(default_view_ctx)
+    texts = []
+    for par in document.get_paragraphs():
+        if wanted(par.get_markdown()):
+            text = par.get_expanded_markdown(macroinfo, ignore_errors=True)
+            texts.append(text if par.is_yaml() else without_code(text))
+    return texts
+
+
+def may_refer_to_file(markdown: str) -> bool:
+    """Tell whether a block may refer to a file, so it is worth expanding.
+
+    :param markdown: Markdown of the block.
+    :return: True if it has a file path or a macro.
+    """
+    return "/images/" in markdown or "/files/" in markdown or "%%" in markdown
+
+
+def this_host() -> str:
+    """Return the host name of this TIM, as in references to it."""
+    from timApp.tim_app import app
+
+    return urlparse(app.config["TIM_HOST"]).netloc
+
+
+def attachment_documents(
+    attachments: list[Attachment],
+    references: Iterable[tuple[str, str]],
+    documents: set[str],
+) -> dict[str, list[str]]:
+    """Tell which documents each attachment goes to.
+
+    :param attachments: Attachments of the ZIP.
+    :param references: Pairs of document path and file name that the
+        documents refer to, relative to the imported folder.
+    :param documents: Paths of the ZIP documents; a reference to another
+        document is used only if it is a files document.
+    :return: Paths of the target documents by attachment path.
+    """
+    referred: dict[tuple[str, str], set[str]] = {}
+    for doc_path, name in references:
+        parsed = PurePosixPath(doc_path)
+        if doc_path not in documents and parsed.name != FILES_DOCUMENT_NAME:
+            continue
+        folder = str(parsed.parent).lstrip(".")
+        referred.setdefault((folder, name), set()).add(doc_path)
+    result: dict[str, list[str]] = {}
+    for attachment in attachments:
+        targets = sorted(referred.get((attachment.folder, attachment.name), set()))
+        if not targets:
+            targets = [
+                (
+                    join_location(attachment.folder, FILES_DOCUMENT_NAME)
+                    if attachment.folder
+                    else FILES_DOCUMENT_NAME
+                )
+            ]
+        result[attachment.path] = targets
+    return result
+
+
+def zip_references(
+    root_path: str, documents: set[str], names: set[str], changed: set[str]
+) -> dict[str, set[tuple[str, str]]]:
+    """Find what the imported documents refer to, as they are in TIM.
+
+    Only blocks that may refer to a file are expanded: in every document
+    the blocks that mention the name of a ZIP file, and in the changed
+    documents also the blocks with a file path or a macro.
+
+    :param root_path: TIM path of the imported folder.
+    :param documents: Paths of the ZIP documents relative to the folder.
+    :param names: Names of the ZIP files.
+    :param changed: Paths of the documents that the import created or
+        changed; their references to missing files are reported.
+    :return: Pairs of document path relative to the folder and file name
+        by the path of the document that refers to them.
+    """
+    host = this_host()
+
+    def mentions_name(markdown: str) -> bool:
+        return any(name in markdown for name in names)
+
+    def may_refer(markdown: str) -> bool:
+        return may_refer_to_file(markdown) or mentions_name(markdown)
+
+    result: dict[str, set[tuple[str, str]]] = {}
+    for path in sorted(documents):
+        wanted = may_refer if path in changed else mentions_name
+        if not names and wanted is mentions_name:
+            continue
+        doc = DocEntry.find_by_path(join_location(root_path, path))
+        if doc is not None:
+            result[path] = document_references(
+                expanded_texts(doc, wanted), root_path, host
+            )
+    return result
+
+
+def missing_files(
+    root_path: str,
+    references: dict[str, set[tuple[str, str]]],
+    changed: set[str],
+    attachments: list[Attachment],
+) -> list[dict[str, str]]:
+    """Find the files that changed documents refer to but that are nowhere.
+
+    A file is missing if the ZIP does not have it in the folder of the
+    document referred to and that document in TIM has no file of the name.
+
+    :param root_path: TIM path of the imported folder.
+    :param references: References by the path of the referring document.
+    :param changed: Paths of the documents created or changed by the import.
+    :param attachments: Attachments of the ZIP.
+    :return: {document, path} for each missing file, path relative to the
+        folder as the file would be in the ZIP.
+    """
+    in_zip = {attachment.path for attachment in attachments}
+    missing: list[dict[str, str]] = []
+    for doc_path in sorted(changed & references.keys()):
+        for target, name in sorted(references[doc_path]):
+            folder = str(PurePosixPath(target).parent).lstrip(".")
+            path = join_location(folder, name) if folder else name
+            if path in in_zip:
+                continue
+            doc = DocEntry.find_by_path(join_location(root_path, target))
+            if doc is not None and UploadedFile.find_first_child(doc.block, name):
+                continue
+            missing.append({"document": doc_path, "path": path})
+    return missing
+
+
+def _known_id_file(
+    root_path: str,
+    attachment: Attachment,
+    unchanged: list[dict[str, str]],
+    skipped: list[dict[str, str]],
+) -> bool:
+    """Handle a file named as an upload that documents refer to by its id.
+
+    An export names such a file <id>_<name>. If this TIM has that upload
+    with the same content, the file is unchanged; with other content it
+    cannot be updated, because a reference by id always gives the upload.
+    If this TIM has no such upload, as another TIM may not, the file is an
+    ordinary file of that name.
+
+    :param root_path: TIM path of the imported folder.
+    :param attachment: A file of the ZIP.
+    :param unchanged: Unchanged files, to which the file is added.
+    :param skipped: Skipped files, to which the file is added.
+    :return: True if the file was handled here.
+    """
+    match = ID_FILE_NAME.fullmatch(attachment.name)
+    if match is None:
+        return False
+    upload = UploadedFile.find_by_id(int(match.group(1)))
+    if upload is None or upload.filename != match.group(2):
+        return False
+    documents: list[str] = []
+    for parent in upload.block.parents:
+        doc = DocEntry.find_by_id(parent.id)
+        if doc is not None:
+            documents.append(doc.path)
+    prefix = f"{root_path}/"
+    document = next(
+        (path[len(prefix) :] for path in documents if path.startswith(prefix)),
+        documents[0] if documents else "",
+    )
+    if upload.sha1_digest == attachment.sha1:
+        unchanged.append({"path": attachment.path, "document": document})
+    else:
+        skipped.append(
+            {
+                "path": attachment.path,
+                "reason": _(
+                    "The file has changed, but documents refer to it by its id, "
+                    "which always gives the old file. Give the file a new name "
+                    "and refer to it as /images/%%docpath%%/name."
+                ),
+            }
+        )
+    return True
+
+
+def attach_files(
+    root_path: str,
+    attachments: list[Attachment],
+    documents: set[str],
+    imported: set[str],
+    changed: set[str],
+    user: User,
+    owner: UserGroup,
+    left_out: set[tuple[str, str]] | None = None,
+) -> dict[str, Any]:
+    """Attach the files of a ZIP to TIM documents.
+
+    The caller commits.
+
+    :param root_path: TIM path of the folder the ZIP is imported to.
+    :param attachments: Attachments of the ZIP.
+    :param documents: Paths of the ZIP documents; their references are
+        read from TIM after the import.
+    :param imported: Paths of the ZIP documents that were imported; files
+        of a skipped document are skipped too.
+    :param changed: Paths of the ZIP documents that the import created or
+        changed; their references to missing files are reported.
+    :param user: The importing user.
+    :param owner: Owner of new documents and uploads.
+    :param left_out: (file path, document path) pairs not to attach: the
+        source left out the document's own file of that path.
+    :return: attached and unchanged as lists of {path, document}, skipped
+        as a list of {path, reason}, missing as a list of {document, path}
+        of files that changed documents refer to but that are nowhere, and
+        documents as the paths of the documents that got files, which an
+        import must not delete.
+    """
+    attached: list[dict[str, str]] = []
+    unchanged: list[dict[str, str]] = []
+    skipped: list[dict[str, str]] = []
+    used_documents: set[str] = set()
+    uploads: dict[tuple[str, str], Block] = {}
+    attachments = [
+        attachment
+        for attachment in attachments
+        if not _known_id_file(root_path, attachment, unchanged, skipped)
+    ]
+    by_document = zip_references(
+        root_path, documents, {a.name for a in attachments}, changed
+    )
+    references = set().union(*by_document.values())
+    targets = attachment_documents(attachments, references, documents)
+    for attachment in attachments:
+        sha1 = attachment.sha1
+        for doc_path in targets[attachment.path]:
+            if left_out and (attachment.path, doc_path) in left_out:
+                continue
+            if doc_path in documents and doc_path not in imported:
+                skipped.append(
+                    {
+                        "path": attachment.path,
+                        "reason": _("The document of the file was skipped."),
+                    }
+                )
+                continue
+            target = join_location(root_path, doc_path)
+            doc = DocEntry.find_by_path(target)
+            if doc is None:
+                parent = target.rsplit("/", 1)[0]
+                folder = Folder.find_by_path(parent)
+                if folder is None or not user.can_write_to_folder(folder):
+                    skipped.append(
+                        {
+                            "path": attachment.path,
+                            "reason": _("Missing edit access to parent folder."),
+                        }
+                    )
+                    continue
+                validate_item(target, BlockType.Document)
+                doc = DocEntry.create(target, owner, title=FILES_DOCUMENT_NAME)
+                db.session.flush()
+            elif not user.has_edit_access(doc):
+                skipped.append(
+                    {
+                        "path": attachment.path,
+                        "reason": _("Missing edit access to document."),
+                    }
+                )
+                continue
+            used_documents.add(doc_path)
+            if PurePosixPath(
+                doc_path
+            ).name == FILES_DOCUMENT_NAME and attachment.name not in referred_names(
+                doc.document.export_markdown()
+            ):
+                doc.document.add_paragraph(attachment.list_item)
+            result = {"path": attachment.path, "document": doc_path}
+            key = (attachment.name, sha1)
+            newest = UploadedFile.find_first_child(doc.block, attachment.name)
+            if newest is not None and newest.sha1_digest == sha1:
+                uploads.setdefault(key, newest.block)
+                unchanged.append(result)
+                continue
+            block = uploads.get(key)
+            if block is None and attachment.existing is not None:
+                block = attachment.existing
+            # An older upload of the document cannot be linked again.
+            if block is None or block in doc.block.children:
+                if attachment.source is not None and attachment.source.is_file():
+                    upload = UploadedFile.save_new(
+                        attachment.name,
+                        attachment.block_type,
+                        original_file=attachment.source,
+                    )
+                    # The source is moved; a second copy is read from TIM.
+                    attachment.existing = upload.block
+                else:
+                    upload = UploadedFile.save_new(
+                        attachment.name,
+                        attachment.block_type,
+                        file_data=attachment.content(),
+                    )
+                upload.block.set_owner(owner)
+                block = upload.block
+                uploads[key] = block
+            doc.block.children.append(block)
+            attached.append(result)
+    return {
+        "attached": attached,
+        "unchanged": unchanged,
+        "skipped": skipped,
+        "missing": missing_files(root_path, by_document, changed, attachments),
+        "documents": used_documents,
+    }
+
+
+def files_to_export(
+    root_path: str,
+    documents: dict[str, DocInfo],
+    local: dict[str, FileInfo] | None = None,
+    conflicts: list[dict[str, str]] | None = None,
+) -> dict[str, UploadedFile]:
+    """Find the files of exported documents that the documents refer to.
+
+    A file referred to by the path of an exported document goes to the
+    folder of that document with its name. A file referred to by its id
+    goes as <id>_<name> to the folder of the exported document it belongs
+    to; one that belongs to no exported document stays in TIM only.
+
+    :param root_path: TIM path of the exported folder.
+    :param documents: Exported documents by path relative to the folder.
+    :param local: Files that the importing side has, by path; a file with
+        the same content there is left out.
+    :param conflicts: If given, gets {path, document} for each document
+        whose own file of a name is left out because another document of
+        the folder has a different file of that name.
+    :return: The files by their path in the ZIP; the first reference wins
+        when two files would get the same path.
+    """
+    host = this_host()
+    by_id = {doc.id: path for path, doc in documents.items()}
+    result: dict[str, UploadedFile] = {}
+    for path, doc in sorted(documents.items()):
+        texts = expanded_texts(doc, may_refer_to_file)
+        for target, name in sorted(document_references(texts, root_path, host)):
+            target_doc = documents.get(target)
+            if target_doc is None:
+                continue
+            upload = UploadedFile.find_first_child(target_doc.block, name)
+            if upload is None:
+                continue
+            folder = str(PurePosixPath(target).parent).lstrip(".")
+            zip_path = join_location(folder, name) if folder else name
+            kept = result.setdefault(zip_path, upload)
+            conflict = {"path": zip_path, "document": target}
+            if (
+                conflicts is not None
+                and kept.id != upload.id
+                and conflict not in conflicts
+                and (kept.size != upload.size or kept.sha1_digest != upload.sha1_digest)
+            ):
+                conflicts.append(conflict)
+        for ref_host, block_id, name in ID_REFERENCE.findall("\n".join(texts)):
+            if ref_host and ref_host != host:
+                continue
+            upload = UploadedFile.find_by_id(int(block_id))
+            if upload is None or upload.filename != name:
+                continue
+            owners = sorted(by_id[p.id] for p in upload.block.parents if p.id in by_id)
+            if not owners:
+                continue
+            owner = path if path in owners else owners[0]
+            folder = str(PurePosixPath(owner).parent).lstrip(".")
+            file_name = f"{block_id}_{name}"
+            result.setdefault(
+                join_location(folder, file_name) if folder else file_name, upload
+            )
+    if local:
+        result = {
+            path: upload
+            for path, upload in result.items()
+            if path not in local or not same_content(upload, local[path])
+        }
+    return result
+
+
+def find_known_upload(
+    root_path: str, path: str, info: FileInfo, user: User
+) -> Block | None:
+    """Find an upload in TIM that a pushed file need not be sent for.
+
+    It is the newest upload of the name in a document of the file's folder,
+    or the upload that an <id>_<name> file names, with the same content,
+    in a document that the user can view.
+
+    :param root_path: TIM path of the folder pushed to.
+    :param path: Path of the file relative to the folder.
+    :param info: SHA-1 and size of the file.
+    :param user: The pushing user.
+    :return: The block of the upload, or None.
+    """
+    parsed = PurePosixPath(path)
+    match = ID_FILE_NAME.fullmatch(parsed.name)
+    if match is not None:
+        upload = UploadedFile.find_by_id(int(match.group(1)))
+        if (
+            upload is not None
+            and upload.filename == match.group(2)
+            and same_content(upload, info)
+            and any(
+                doc is not None and user.has_view_access(doc)
+                for doc in (DocEntry.find_by_id(p.id) for p in upload.block.parents)
+            )
+        ):
+            return upload.block
+    folder_path = str(parsed.parent).lstrip(".")
+    folder = Folder.find_by_path(
+        join_location(root_path, folder_path) if folder_path else root_path
+    )
+    if folder is None:
+        return None
+    for doc in folder.get_all_documents(include_subdirs=False):
+        if not user.has_view_access(doc):
+            continue
+        upload = UploadedFile.find_first_child(doc.block, parsed.name)
+        if upload is not None and same_content(upload, info):
+            return upload.block
+    return None
+
+
+def _safe_relative_path(path: str) -> bool:
+    """Tell whether a path stays inside the folder it is relative to."""
+    parts = path.split("/")
+    return (
+        bool(path)
+        and "\\" not in path
+        and all(part and part not in (".", "..") for part in parts)
+    )
+
+
+def read_files_manifest(value: Any) -> dict[str, FileInfo]:
+    """Validate a files manifest: a list of {path, sha1, size}.
+
+    :param value: The parsed JSON; size may be missing.
+    :return: SHA-1 and size by path.
+    :raises ValueError: If the manifest is invalid.
+    """
+    if not isinstance(value, list):
+        raise ValueError("The files manifest must be a list.")
+    result: dict[str, FileInfo] = {}
+    for item in value:
+        size = item.get("size") if isinstance(item, dict) else None
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("path"), str)
+            or not isinstance(item.get("sha1"), str)
+            or not re.fullmatch(r"[0-9a-f]{40}", item["sha1"])
+            or (size is not None and (not isinstance(size, int) or size < 0))
+            or not _safe_relative_path(item["path"])
+        ):
+            raise ValueError("Invalid entry in the files manifest.")
+        result[item["path"]] = FileInfo(item["sha1"], size)
+    return result

@@ -459,6 +459,9 @@ def upload_file():
         raise RouteException("Missing doc_id")
     d = DocEntry.find_by_id(int(doc_id))
     verify_edit_access(d)
+    if request.form.get("unique_name") == "true" and file.filename:
+        taken = {f.filename for f in UploadedFile.find_all_children(d.block)}
+        file.filename = free_file_name(secure_filename(file.filename), taken)
     try:
         attachment_params = json.loads(request.form.get("attachmentParams"))
         autostamp = attachment_params[len(attachment_params) - 1]
@@ -622,6 +625,28 @@ def upload_and_stamp_attachment(
 
     # TODO: In case of raised errors give proper no-upload response?
     return json_response({"file": f"{str(f.id)}/{stamped_filename}"})
+
+
+def free_file_name(name: str, taken: set[str]) -> str:
+    """Return the name, or with a number added if a file has it already.
+
+    A reference without an id, such as /images/%%docpath%%/name, gives the
+    newest file of the name, so a new file of an old name would replace an
+    older image in the document.
+
+    :param name: Name of the new file, such as image.png.
+    :param taken: Names of the files of the document.
+    :return: A name not in taken, such as image-2.png.
+    """
+    if name not in taken:
+        return name
+    stem, dot, extension = name.rpartition(".")
+    if not stem:
+        stem, dot, extension = name, "", ""
+    number = 2
+    while f"{stem}-{number}{dot}{extension}" in taken:
+        number += 1
+    return f"{stem}-{number}{dot}{extension}"
 
 
 def upload_image_or_file(d: DocInfo, file):

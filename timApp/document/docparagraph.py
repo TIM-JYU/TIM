@@ -1238,9 +1238,9 @@ class DocParagraph:
 
         can_recurse = True
 
-        prev_par: DocParagraph = self.doc.get_previous_par(self)
+        prev_par = self.doc.get_previous_par(self)
         if prev_par is not None:  # check for too deep recursion
-            if prev_par == self:
+            if prev_par.is_identical_to(self):
                 can_recurse = False
                 checked_pars.add(self.get_id())
             elif prev_par.get_id() in checked_pars:

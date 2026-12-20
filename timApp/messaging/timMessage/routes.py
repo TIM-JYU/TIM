@@ -457,7 +457,6 @@ def create_tim_message(
 @tim_message.post("/reply")
 def reply_to_tim_message(options: ReplyOptions, message: MessageBody) -> Response:
     current_user = get_current_user_object()
-    # noinspection PyTypeChecker
     sender_email: str = current_user.email
 
     message_options = MessageOptions(

@@ -1,6 +1,5 @@
 """Routes for the clipboard."""
 from dataclasses import dataclass
-from typing import Optional
 
 from flask import current_app
 from flask import g
@@ -109,7 +108,18 @@ def paste_from_clipboard(
     par_before: str | None = None,
     par_after: str | None = None,
     as_ref: bool = False,
+    ref_path: str | None = None,
 ):
+    """Paste the clipboard before or after a paragraph.
+
+    :param doc_id: The document, also in wd.docentry.
+    :param par_before: Paste before this paragraph.
+    :param par_after: Paste after this paragraph, if par_before is not given.
+    :param as_ref: Paste references to the copied paragraphs.
+    :param ref_path: "relative" or "full" refers to the documents by a path
+        relative to this document or by their full path instead of id; see
+        Clipboard.UserClipboard.paste_before.
+    """
     verify_logged_in()
     verify_edit_access(wd.docentry)
 
@@ -130,9 +140,9 @@ def paste_from_clipboard(
 
     try:
         if par_before and not par_after:
-            pars = clip.paste_before(doc, par_before, as_ref)
+            pars = clip.paste_before(doc, par_before, as_ref, ref_path)
         elif not par_before and par_after:
-            pars = clip.paste_after(doc, par_after, as_ref)
+            pars = clip.paste_after(doc, par_after, as_ref, ref_path)
         else:
             raise RouteException(
                 "Missing required parameter in request: par_before or par_after (not both)"

@@ -4,6 +4,7 @@ import base64
 import binascii
 import hashlib
 import json
+import os
 import re
 import secrets
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from datetime import datetime, timedelta
 from typing import Callable
 from urllib.parse import unquote, urlsplit
 
+import requests
 from flask import current_app
 from flask_babel import gettext as _, lazy_gettext
 from flask_babel.speaklater import LazyString  # type: ignore[import-untyped]
@@ -34,6 +36,11 @@ PREFIX_PATTERN = re.compile(r"[0-9A-F]{%d}\Z" % KEY_PREFIX_LENGTH)
 BCRYPT_PATTERN = re.compile(r"\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}\Z")
 MAX_TRANSFER_TEXT_LENGTH = 2000
 MAX_TARGET_LENGTH = 1024
+MAX_ORIGIN_LENGTH = 512
+ORIGIN_STATUS_ROUTE = "/api/personal-key/status"
+# How long a borrowed key uses the answer of its home TIM before asking again.
+ORIGIN_CHECK_INTERVAL = timedelta(minutes=10)
+ORIGIN_PATTERN = re.compile(r"https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?\Z")
 
 
 @dataclass(frozen=True)
@@ -62,7 +69,33 @@ class ApiKeyScope:
     """Tell whether a key with a target may be used for a requested object."""
 
 
-def _folder_target(path: str) -> str:
+def folder_targets(target: str) -> list[str]:
+    """Return the folders of a key's target.
+
+    :param target: Target from _folder_target: folders separated by commas.
+    :return: The folder paths; empty for an empty target.
+    """
+    return [p for p in target.split(",") if p]
+
+
+def _folder_target(paths: str) -> str:
+    """Return the folders of a key, separated by commas.
+
+    A key may work in several folders, so that it need not be made for a
+    folder above them all. TIM names cannot have commas.
+
+    :param paths: Folder paths or addresses separated by commas.
+    :return: The paths as given by _one_folder, without repeats.
+    :raises ValueError: If a path is invalid or the paths are too long.
+    """
+    folders = list(dict.fromkeys(_one_folder(p) for p in paths.split(",")))
+    target = ",".join(folders)
+    if len(target) > MAX_TARGET_LENGTH:
+        raise ValueError(_("Invalid folder for the API key."))
+    return target
+
+
+def _one_folder(path: str) -> str:
     """Return a folder path without surrounding slashes.
 
     A TIM address such as https://tim.jyu.fi/view/a/b gives a/b: the server
@@ -91,30 +124,51 @@ def _folder_target(path: str) -> str:
     return path
 
 
-def _check_folder_target(user: User, path: str) -> None:
-    """Require an existing folder that the user can manage.
+def _check_folder_target(user: User, target: str) -> None:
+    """Require existing folders that the user can manage.
 
-    :raises ValueError: If there is no such folder.
+    :raises ValueError: If a folder is missing, is a document, or is not
+        managed by the user.
     """
+    from timApp.document.docentry import DocEntry
     from timApp.folder.folder import Folder
 
-    folder = Folder.find_by_path(path)
-    if folder is None or not user.has_manage_access(folder):
-        raise ValueError(
-            _("Folder %(folder)s not found, or you do not have manage access to it.")
-            % {"folder": path}
-        )
+    for path in folder_targets(target):
+        folder = Folder.find_by_path(path)
+        if folder is None:
+            # Say so only to a user who can see the document anyway.
+            doc = DocEntry.find_by_path(path, try_translation=False)
+            if doc is not None and user.has_view_access(doc):
+                raise ValueError(
+                    _(
+                        "%(folder)s is a document, not a folder. Give the folder "
+                        "that contains it, or move the document into a folder "
+                        "of its own."
+                    )
+                    % {"folder": path}
+                )
+        if folder is None or not user.has_manage_access(folder):
+            raise ValueError(
+                _(
+                    "Folder %(folder)s not found, or you do not have manage "
+                    "access to it."
+                )
+                % {"folder": path}
+            )
 
 
 def in_folder_target(target: str, path: str) -> bool:
-    """Tell whether a folder path is a key's target folder or under it.
+    """Tell whether a folder path is a folder of a key or under one.
 
-    :param target: Target of the key; empty for a key made before keys had
-        one, which is valid nowhere.
+    :param target: Target of the key, folders separated by commas; empty
+        for a key made before keys had one, which is valid nowhere.
     :param path: Folder path without surrounding slashes.
     :return: True if the key may be used for the folder.
     """
-    return bool(target) and (path == target or path.startswith(target + "/"))
+    return any(
+        path == folder or path.startswith(folder + "/")
+        for folder in folder_targets(target)
+    )
 
 
 ZIP_PUSH = ApiKeyScope(
@@ -122,8 +176,9 @@ ZIP_PUSH = ApiKeyScope(
     title=lazy_gettext("ZIP synchronization"),
     target_label=lazy_gettext("Folder"),
     target_help=lazy_gettext(
-        "The key works only in this folder and its subfolders. You need manage "
-        "access to the folder. You can also paste the address of the folder."
+        "The key works only in these folders and their subfolders. Separate "
+        "several folders with commas. You need manage access to each folder. "
+        "You can also paste the address of a folder."
     ),
     parse_target=_folder_target,
     check_target=_check_folder_target,
@@ -168,6 +223,13 @@ class PersonalApiKey(db.Model):
     # transfer key. For a folder a path and not an ID, because a key copied
     # to another TIM must work there too.
     target: Mapped[str] = mapped_column(String(MAX_TARGET_LENGTH))
+    # The TIM where a borrowed key was made, such as https://tim.jyu.fi; None
+    # for a key made here or copied without one. That TIM tells whether the
+    # key is valid and its target, which is then kept in target; an empty
+    # target means that the key was not valid there.
+    origin: Mapped[str | None] = mapped_column(String(MAX_ORIGIN_LENGTH))
+    # When the home TIM last answered.
+    origin_checked: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_auth_attempt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=get_current_time
@@ -225,6 +287,7 @@ def export_api_key(key: PersonalApiKey, owner: str) -> str:
         "hash": key.secret_hash,
         "scope": key.scope,
         "target": key.target,
+        "origin": key.origin or own_origin(),
     }
     raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
     return f"{label}:" + base64.urlsafe_b64encode(raw).decode().rstrip("=")
@@ -265,7 +328,16 @@ def parse_exported_api_key(text: str) -> dict[str, str]:
             "one, such as a folder."
         )
     data["target"] = SCOPES[data["scope"]].parse_target(data["target"])
-    return {k: data[k] for k in ("owner", "name", "prefix", "hash", "scope", "target")}
+    origin = data.get("origin", "")
+    if not isinstance(origin, str) or (
+        origin and not ORIGIN_PATTERN.fullmatch(origin.rstrip("/"))
+    ):
+        raise ValueError("The copied API key is damaged.")
+    data["origin"] = origin.rstrip("/")
+    return {
+        k: data[k]
+        for k in ("owner", "name", "prefix", "hash", "scope", "target", "origin")
+    }
 
 
 def import_api_key(user: User, name: str, data: dict[str, str]) -> PersonalApiKey:
@@ -293,17 +365,185 @@ def import_api_key(user: User, name: str, data: dict[str, str]) -> PersonalApiKe
     )
     if exists is not None:
         raise ValueError("You already have this API key.")
+    home = data.get("origin") or ""
+    # A key from this TIM or from an untrusted one is copied as before: it
+    # is kept here as it is, with no origin.
+    origin = (
+        home if home and home != own_origin() and home in trusted_origins() else None
+    )
+    target = data["target"]
+    checked = None
+    if origin is not None:
+        # The home TIM must know the key, so that a key text made up by
+        # someone else is not accepted.
+        status = fetch_origin_status(origin, data)
+        if status is None:
+            raise ValueError(
+                f"Could not reach {origin}, where the key was made. Try again later."
+            )
+        if not status:
+            raise ValueError(
+                f"{origin}, where the key was made, does not have this key."
+            )
+        target = status
+        checked = get_current_time()
     key = PersonalApiKey(
         user_id=user_id,
         name=name,
         prefix=data["prefix"],
         secret_hash=data["hash"],
         scope=data["scope"],
-        target=data["target"],
+        target=target,
+        origin=origin,
+        origin_checked=checked,
     )
     db.session.add(key)
     db.session.flush()
     return key
+
+
+def own_origin() -> str:
+    """Return the address of this TIM, as other TIMs know it (TIM_HOST)."""
+    return str(current_app.config.get("TIM_HOST") or "").rstrip("/")
+
+
+_trusted_cache: tuple[str, float, frozenset[str]] = ("", -1.0, frozenset())
+
+
+def trusted_origins() -> frozenset[str]:
+    """Return the TIMs whose keys are borrowed rather than copied.
+
+    The file API_KEY_ORIGINS_FILE has one address per line, such as
+    https://tim.jyu.fi; # starts a comment. It is read again when it
+    changes, so that no restart is needed. Without the file, no TIM is
+    trusted and keys are copied.
+
+    :return: The addresses without a trailing slash.
+    """
+    global _trusted_cache
+    path = current_app.config.get("API_KEY_ORIGINS_FILE") or os.path.join(
+        current_app.config.get("FILES_PATH", "/tim_files"), "api_key_origins.txt"
+    )
+    try:
+        mtime = os.stat(path).st_mtime
+    except OSError:
+        return frozenset()
+    if _trusted_cache[:2] != (path, mtime):
+        try:
+            with open(path, encoding="utf-8") as f:
+                lines = f.read().splitlines()
+        except OSError:
+            return frozenset()
+        origins = frozenset(
+            line.split("#", 1)[0].strip().rstrip("/")
+            for line in lines
+            if line.split("#", 1)[0].strip()
+        )
+        _trusted_cache = (path, mtime, origins)
+    return _trusted_cache[2]
+
+
+def key_status(owner: str, prefix: str, secret_hash: str, scope: str) -> str | None:
+    """Return the target of a key made on this TIM, for a TIM that borrows it.
+
+    Only keys made here are told; a key borrowed from elsewhere is not.
+
+    :param owner: Username of the key owner.
+    :param prefix: Prefix of the key.
+    :param secret_hash: Stored hash of the key.
+    :param scope: Scope of the key.
+    :return: The target, or None if there is no such key.
+    """
+    return db.session.scalar(
+        select(PersonalApiKey.target)
+        .join(User, User.id == PersonalApiKey.user_id)
+        .where(
+            User.name == owner,
+            PersonalApiKey.prefix == prefix,
+            PersonalApiKey.secret_hash == secret_hash,
+            PersonalApiKey.scope == scope,
+            PersonalApiKey.origin.is_(None),
+        )
+    )
+
+
+def fetch_origin_status(origin: str, data: dict[str, str]) -> str | None:
+    """Ask the home TIM of a borrowed key for its target.
+
+    :param origin: Address of the home TIM.
+    :param data: owner, prefix, hash and scope of the key.
+    :return: The target; "" if the home TIM does not have the key or the key
+        has no target there; None if the home TIM did not answer properly.
+    """
+    # Plain HTTP only where the configuration allows it, as in tests.
+    # noinspection HttpUrlsUsage
+    if origin.startswith("http://") and not current_app.config.get(
+        "ZIP_PUSH_ALLOW_HTTP"
+    ):
+        return None
+    try:
+        response = requests.post(
+            origin + ORIGIN_STATUS_ROUTE,
+            json={k: data[k] for k in ("owner", "prefix", "hash", "scope")},
+            timeout=(5, 10),
+            allow_redirects=False,
+        )
+        if response.status_code != 200:
+            return None
+        target = response.json().get("target")
+    except (requests.RequestException, ValueError, AttributeError):
+        return None
+    if target is None:
+        return ""
+    if not isinstance(target, str):
+        return None
+    try:
+        return SCOPES[data["scope"]].parse_target(target) if target else ""
+    except ValueError:
+        return None
+
+
+def borrowed_target(key: PersonalApiKey, owner: str) -> str:
+    """Return the target of a borrowed key, asking its home TIM when needed.
+
+    The answer is used for ORIGIN_CHECK_INTERVAL. If the home TIM does not
+    answer, the last answer is used, for at most API_KEY_ORIGIN_GRACE_HOURS
+    if that is set.
+
+    :param key: Borrowed key.
+    :param owner: Username of the key owner.
+    :return: The target; "" if the key is not valid.
+    """
+    assert key.origin is not None
+    if key.origin not in trusted_origins():
+        return ""
+    now = get_current_time()
+    checked = key.origin_checked
+    if checked is not None and now - checked < ORIGIN_CHECK_INTERVAL:
+        return key.target
+    status = fetch_origin_status(
+        key.origin,
+        {
+            "owner": owner,
+            "prefix": key.prefix,
+            "hash": key.secret_hash,
+            "scope": key.scope,
+        },
+    )
+    if status is None:
+        grace = current_app.config.get("API_KEY_ORIGIN_GRACE_HOURS")
+        if grace is not None and (
+            checked is None or now - checked > timedelta(hours=grace)
+        ):
+            return ""
+        return key.target
+    with db.engine.begin() as conn:
+        conn.execute(
+            update(PersonalApiKey)
+            .where(PersonalApiKey.id == key.id)
+            .values(target=status, origin_checked=now)
+        )
+    return status
 
 
 def verify_api_key(
@@ -348,6 +588,7 @@ def verify_api_key(
                 PersonalApiKey.user_id,
                 PersonalApiKey.secret_hash,
                 PersonalApiKey.target,
+                PersonalApiKey.origin,
             )
         ).all()
     digest = _digest(username, secret, pin)
@@ -357,10 +598,18 @@ def verify_api_key(
     user = db.session.get(User, row.user_id)
     if user is None or user.is_deleted:
         return None
+    target = row.target
+    if row.origin is not None:
+        key = db.session.get(PersonalApiKey, row.id)
+        assert key is not None
+        db.session.refresh(key)
+        target = borrowed_target(key, username)
+        if not target:
+            return None
     with db.engine.begin() as conn:
         conn.execute(
             update(PersonalApiKey)
             .where(PersonalApiKey.id == row.id)
             .values(last_auth_attempt=None)
         )
-    return row.user_id, row.target
+    return row.user_id, target

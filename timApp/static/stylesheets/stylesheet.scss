@@ -1013,6 +1013,26 @@ pareditor {
         }
     }
 
+    // The citations of a paragraph on the Help tab: the labels in one
+    // column, the citations filling the rest of the row.
+    .tab-content > .active .cite-table {
+        flex: 1 1 100%;
+
+        th {
+            padding: 2px 0.5em 2px 4px;
+            font-weight: normal;
+            white-space: nowrap;
+        }
+
+        td {
+            width: 100%;
+        }
+
+        .form-control {
+            width: 100%;
+        }
+    }
+
     .formula-editor-tab {
         width: 100%;
     }

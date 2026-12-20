@@ -2,16 +2,8 @@
 
 A real line conflict of a merge is shown inside the conflicting block, so
 that resolving it never changes the block ID. The block gets the class
-CONFLICT_CLASS and Git's conflict markers around the conflicting lines::
-
-    #- {id="..." .tim-conflict}
-    <<<<<<< [conflict] CONFLICT: the lines up to ||||||| are the version of ...
-    - a changed here
-    ||||||| [conflict] original:
-    - a
-    =======
-    - a changed there
-    >>>>>>> [conflict base=MHg2YjJl] your editor
+CONFLICT_CLASS and Git's conflict markers around the conflicting lines, as in
+the example in the comment below.
 
 The lines after ||||||| are the original text, the common base of the
 versions, as Git shows them with merge.conflictStyle=diff3; the part may be
@@ -36,6 +28,17 @@ are kinds of conflicts.
 This module has no TIM dependencies, so that the parser can use it.
 """
 
+# An example of a block with a conflict note:
+#
+#     #- {id="..." .tim-conflict}
+#     <<<<<<< [conflict] CONFLICT: the lines up to ||||||| are the version of ...
+#     - a changed here
+#     ||||||| [conflict] original:
+#     - a
+#     =======
+#     - a changed there
+#     >>>>>>> [conflict base=MHg2YjJl] your editor
+
 import re
 from dataclasses import dataclass
 
@@ -49,8 +52,8 @@ START_MARKER = "<<<<<<< [conflict]"
 BASE_MARKER = "||||||| [conflict]"
 SPLITTER = "======="
 END_MARKER = ">>>>>>> [conflict"
-_START_RE = re.compile(r"^<<<<<<< \[conflict\]")
-_END_RE = re.compile(r"^>>>>>>> \[conflict(?: [^\]]*)?\]")
+_START_RE = re.compile(r"^<<<<<<< \[conflict]")
+_END_RE = re.compile(r"^>>>>>>> \[conflict(?: [^]]*)?]")
 # Lines that Git or a text editor could take as conflict markers.
 _MARKER_LIKE_RE = re.compile(r"^(<<<<<<<|>>>>>>>|\|\|\|\|\|\|\||=======$)")
 
@@ -106,15 +109,15 @@ def find_conflict_notes(lines: list[str]) -> tuple[list[ConflictNote], list[int]
     i = 0
     while i < len(lines):
         if _START_RE.match(lines[i]):
-            end = next(
+            end: int = next(
                 (j for j in range(i + 1, len(lines)) if is_note_line(lines[j])),
-                None,
+                -1,
             )
-            inner = range(i + 1, end or len(lines))
+            inner = range(i + 1, end if end >= 0 else len(lines))
             splitters = [j for j in inner if lines[j] == SPLITTER]
             bases = [j for j in inner if _is_base_line(lines[j])]
             if (
-                end is not None
+                end >= 0
                 and _END_RE.match(lines[end])
                 and len(splitters) == 1
                 and len(bases) <= 1

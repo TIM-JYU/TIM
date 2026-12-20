@@ -331,3 +331,81 @@ stem: x
         d2_par = d2.document.get_paragraphs()[-1]
         self.assertEqual("a", d2_par.attrs["ra"])
         self.assertEqual(str(d.id), d2_par.attrs["rd"])
+
+    def test_paste_as_ref_by_path(self):
+        self.login_test1()
+        d = self.try_create_doc(initial_par=["1", "2"])
+        d2 = self.try_create_doc(initial_par="test")
+        p1, p2 = d.document.get_paragraphs()
+        self.copy(d, p1, p2)
+        self.paste(
+            d2, par_after=d2.document.get_paragraphs()[0], as_ref=True, ref_path="full"
+        )
+        d2.document.clear_mem_cache()
+        pars = d2.document.get_paragraphs()
+        self.assertEqual([d.path, d.path], [p.get_attr("rd") for p in pars[1:]])
+        self.assertEqual(
+            [p1.get_id(), p2.get_id()], [p.get_attr("rp") for p in pars[1:]]
+        )
+        # The reference by path finds the paragraph.
+        self.assertEqual("1", pars[1].get_referenced_pars()[0].get_markdown())
+
+    def test_paste_area_as_ref_by_path(self):
+        self.login_test1()
+        d = self.try_create_doc(
+            initial_par="""
+#- {area=a}
+
+#-
+1
+
+#- {area_end=a}
+        """
+        )
+        d_pars = d.document.get_paragraphs()
+        self.copy(d, d_pars[0], d_pars[-1], area_name="a")
+        d2 = self.try_create_doc(initial_par="test")
+        self.paste(
+            d2, par_after=d2.document.get_paragraphs()[0], as_ref=True, ref_path="full"
+        )
+        d2.document.clear_mem_cache()
+        par = d2.document.get_paragraphs()[-1]
+        self.assertEqual("a", par.get_attr("ra"))
+        self.assertEqual(d.path, par.get_attr("rd"))
+
+    def test_paste_as_ref_by_relative_path(self):
+        self.login_test1()
+        base = self.get_personal_item_path("relpaste")
+        koti = self.try_create_doc(f"{base}/koti", initial_par="Koti")
+        p = koti.document.get_paragraphs()[0]
+        self.copy(koti, p, p)
+        cases = [
+            (f"{base}/ohjeet", "koti"),
+            (f"{base}/tehtavat/viikko1/t1", "../../koti"),
+        ]
+        for path, rd in cases:
+            with self.subTest(path=path):
+                d = self.try_create_doc(path, initial_par="x")
+                self.paste(
+                    d,
+                    par_after=d.document.get_paragraphs()[0],
+                    as_ref=True,
+                    ref_path="relative",
+                )
+                d.document.clear_mem_cache()
+                par = d.document.get_paragraphs()[-1]
+                self.assertEqual(rd, par.get_attr("rd"))
+                self.assertEqual("Koti", par.get_referenced_pars()[0].get_markdown())
+
+    def test_relative_doc_path(self):
+        from timApp.item.zip_export import relative_doc_path
+
+        self.assertEqual("koti", relative_doc_path("k/x/koti", "k/x"))
+        self.assertEqual("../koti", relative_doc_path("k/x/koti", "k/x/t"))
+        self.assertEqual("t/v/t1", relative_doc_path("k/x/t/v/t1", "k/x"))
+        self.assertEqual("../../tie/y", relative_doc_path("k/tie/y", "k/ohj1/a"))
+        # Not out of the top folder, nor out of a user's own folder.
+        self.assertIsNone(relative_doc_path("kurssit/y", "users/vesal/x"))
+        self.assertIsNone(relative_doc_path("users/kalle/tiedot", "users/vesal"))
+        self.assertEqual("x/d", relative_doc_path("users/vesal/x/d", "users/vesal"))
+        self.assertIsNone(relative_doc_path("koti", ""))

@@ -222,6 +222,8 @@ all_models = (
     UserGroupDoc,
     UserGroupMember,
     UserLoginCode,
+    PersonalApiKey,
+    ZipSyncState,
     UserNote,
     UserSession,
     Velp,

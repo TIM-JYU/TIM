@@ -38,8 +38,12 @@
                         Ask filename</label>
                     <label class="font-weight-normal margin-5-right"
                     title="Use folder/document in URL; keep resource ID for this version, or remove it when sharing to link to latest version.">
-                        <input type="checkbox" ng-model="$ctrl.useDocumentName"/>
+                        <input type="checkbox" ng-model="$ctrl.useDocumentName" ng-change="$ctrl.useDocumentNameChanged()"/>
                         Use document name</label>
+                    <label class="font-weight-normal margin-5-right"
+                    title="Refer to the file as /images/%%docpath%%/name, which survives moving and copying the document and is the form of ZIP sync. The name is made unique in the document.">
+                        <input type="checkbox" ng-model="$ctrl.useDocpath" ng-change="$ctrl.useDocpathChanged()"/>
+                        Use %%docpath%%</label>
                 </div>
                 <div class="select-file">
                     <input type="file" ngf-select="$ctrl.onFilesSelect($files, $invalidFiles)" ngf-multiple="true">
@@ -90,12 +94,21 @@
            title="General TIM Help">TIM
             Help</a>
         <span class="margin-4">To cite this paragraph:</span>
-        <input readonly
-               class="form-control"
-               type="text"
-               ng-model="$ctrl.citeText"
-               title="Copy this line to cite this paragraph"
-               ng-focus="$ctrl.selectAllText($event)"/>
+        <table class="cite-table">
+            <tr ng-if="$ctrl.citePathText"
+                title="Works also in another TIM that has the document in the same path, but breaks if the document is moved or renamed">
+                <th>By path</th>
+                <td><input readonly class="form-control" type="text"
+                           ng-model="$ctrl.citePathText"
+                           ng-focus="$ctrl.selectAllText($event)"/></td>
+            </tr>
+            <tr title="Keeps working when the document is moved or renamed, but only in this TIM">
+                <th>By id</th>
+                <td><input readonly class="form-control" type="text"
+                           ng-model="$ctrl.citeText"
+                           ng-focus="$ctrl.selectAllText($event)"/></td>
+            </tr>
+        </table>
         <a href="https://tim.jyu.fi/view/tim/TIM-ohjeet#viitteen-katsominen" target="_blank"
            title="Help for references"><i class="helpButton glyphicon glyphicon-question-sign"></i></a>
     </uib-tab>

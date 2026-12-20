@@ -11923,12 +11923,12 @@ Separate multiple addresses with commas or write each address on a new line.</so
         <target state="translated">Copiar y cerrar</target>
       </trans-unit>
       <trans-unit id="personalApiKeysRenameHelp" datatype="html">
-        <source>Select a key to edit its name.</source>
-        <target state="translated">Selecciona una clave para editar su nombre.</target>
+        <source>Select a key to edit its name and folders. A change applies only on this TIM; copies of the key on other TIMs keep their folders.</source>
+        <target state="translated">Selecciona una clave para editar su nombre y carpetas. El cambio solo se aplica en este TIM; las copias de la clave en otros TIM mantienen sus carpetas.</target>
       </trans-unit>
       <trans-unit id="personalApiKeysRename" datatype="html">
-        <source>Rename</source>
-        <target state="translated">Cambiar nombre</target>
+        <source>Save</source>
+        <target state="translated">Guardar</target>
       </trans-unit>
       <trans-unit id="personalApiKeysCancel" datatype="html">
         <source>Cancel</source>
@@ -12724,6 +12724,58 @@ Separate multiple addresses with commas or write each address on a new line.</so
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
           <context context-type="linenumber">489</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysBorrowed" datatype="html">
+        <source>borrowed from <x id="INTERPOLATION" equiv-text="{{key.origin}}"/></source>
+        <target state="translated">prestada de <x id="INTERPOLATION" equiv-text="{{key.origin}}"/></target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysBorrowedEdit" datatype="html">
+        <source>This key is borrowed from <x id="INTERPOLATION" equiv-text="{{origin}}"/>. Change its folders there.</source>
+        <target state="translated">Esta clave está prestada de <x id="INTERPOLATION" equiv-text="{{origin}}"/>. Cambia sus carpetas allí.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysConfirmImport" datatype="html">
+        <source>Add the key <x id="name" equiv-text="copied.name"/> of the user <x id="owner" equiv-text="copied.owner"/>, which works in the folders <x id="folders" equiv-text="copied.target"/>, made on <x id="origin" equiv-text="copied.origin"/>? Add only a key that you made yourself.</source>
+        <target state="translated">¿Añadir la clave <x id="name" equiv-text="copied.name"/> del usuario <x id="owner" equiv-text="copied.owner"/>, que funciona en las carpetas <x id="folders" equiv-text="copied.target"/>, creada en <x id="origin" equiv-text="copied.origin"/>? Añade solo una clave que hayas creado tú.</target>
+      </trans-unit>
+      <trans-unit id="zipTransferSectionTitle" datatype="html">
+        <source>ZIP import and transfer between TIMs</source>
+        <target state="new">ZIP import and transfer between TIMs</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">65,66</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="1627747898512834862" datatype="html">
+        <source>Permanent link to paragraph</source>
+        <target state="new">Permanent link to paragraph</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">66,67</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferKeyHelp" datatype="html">
+        <source>Push, pull and sync need an API key made on the remote TIM for the remote folder. A key for this folder is needed by tim_sync and by other TIMs that connect here.</source>
+        <target state="new">Push, pull and sync need an API key made on the remote TIM for the remote folder. A key for this folder is needed by tim_sync and by other TIMs that connect here.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">190,191</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferLocalKey" datatype="html">
+        <source>Create an API key for this folder</source>
+        <target state="new">Create an API key for this folder</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">194,196</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferRemoteKey" datatype="html">
+        <source>Create an API key for the remote folder on <x id="INTERPOLATION" equiv-text="{{hostOf(url)}}"/></source>
+        <target state="new">Create an API key for the remote folder on <x id="INTERPOLATION" equiv-text="{{hostOf(url)}}"/></target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">199,200</context>
         </context-group>
       </trans-unit>
     </body>

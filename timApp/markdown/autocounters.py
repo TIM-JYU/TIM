@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from typing import Union, TYPE_CHECKING, Any
 
 import attr
-from jinja2 import Undefined, StrictUndefined
+from jinja2 import Undefined
 from jinja2.sandbox import SandboxedEnvironment
 
 if TYPE_CHECKING:
@@ -1001,19 +1001,13 @@ class TimRecursiveSettingsEnvironment(TimSandboxedEnvironment):
     so that dynamic macros and control blocks remain intact for the final rendering phase.
     """
 
-    def __init__(
-        self,
-        macro_delimiter: str = "%%",
-        autoescape: bool = False,
-        lstrip_blocks: bool = True,
-        trim_blocks: bool = True,
-    ) -> None:
+    def __init__(self, macro_delimiter: str = "%%") -> None:
         """Initializes the recursive settings environment.
 
+        Autoescaping and block whitespace control are off, as block tags are
+        not evaluated here.
+
         :param macro_delimiter: Delimiter used for macro variables.
-        :param autoescape: Whether to autoescape HTML characters.
-        :param lstrip_blocks: Whether to strip leading spaces and tabs from the start of a line to a block.
-        :param trim_blocks: Whether to remove the first newline after a block.
         """
         super().__init__(
             macro_delimiter=macro_delimiter,

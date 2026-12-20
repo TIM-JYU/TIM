@@ -2,19 +2,22 @@
 """Local synchronization script for TIM folder ZIP exports."""
 
 import argparse
+import base64
 import getpass
+import hashlib
 import http.client
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.parse
 import uuid
 import zipfile
 from datetime import datetime
-from pathlib import Path
-from typing import Any
+from pathlib import Path, PurePosixPath
+from typing import Any, BinaryIO, Callable, TypeVar
 
 try:
     import keyring  # type: ignore[import-not-found]
@@ -23,8 +26,14 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 1
+SCRIPT_VERSION = 23
+T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
+# The same as in timApp.item.zip_attachments, which the script cannot import.
+FILES_MANIFEST_NAME = ".tim-files.json"
+# The push result in the ZIP that a sync returns (timApp.item.zip_push).
+SYNC_RESULT_NAME = ".tim-push-result.json"
+ID_FILE_NAME = re.compile(r"\d+_[\w.-]+")
 SCRIPT_FILE = Path(__file__).name
 IGNORED_TOP_NAMES = {
     SCRIPT_FILE,
@@ -32,12 +41,187 @@ IGNORED_TOP_NAMES = {
     "__pycache__",
     ".venv",
 }
-IGNORED_SUFFIXES = (".pyc", ".zip")
+# .part: a large file being downloaded (fetch_large_files).
+IGNORED_SUFFIXES = (".pyc", ".zip", ".part")
+# Rules like those of .gitignore for items that are not synchronized at all.
+IGNORE_FILE = ".timignore"
+# Files that Windows writes into folders. "!desktop.ini" in .timignore
+# synchronizes them after all.
+DEFAULT_IGNORES = ("Thumbs.db", "desktop.ini")
+# A translation is name[lang] locally and name/lang in TIM.
+TRANSLATION_NAME = re.compile(r"\[([\w-]+)]$")
 # TIM versions of documents that a push skipped, and previous local versions
 # of documents that a push imported only partially. Hidden, so
 # build_push_zip never sends them.
 REMOTE_COPY_DIR = ".tim-remote"
 LOCAL_BACKUP_DIR = ".tim-local"
+
+
+def _glob_regex(glob: str) -> str:
+    """Translate a .timignore glob to a regular expression.
+
+    * and ? do not match a slash, ** matches anything and **/ any folders.
+
+    :param glob: The glob, without a leading or trailing slash.
+    :return: The regular expression.
+    """
+    out: list[str] = []
+    i = 0
+    while i < len(glob):
+        if glob.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+            continue
+        if glob.startswith("**", i):
+            out.append(".*")
+            i += 2
+            continue
+        c = glob[i]
+        end = glob.find("]", i + 2) if c == "[" else -1
+        if c == "*":
+            out.append("[^/]*")
+        elif c == "?":
+            out.append("[^/]")
+        elif end != -1:
+            body = glob[i + 1 : end]
+            if body.startswith("!"):
+                body = "^" + body[1:]
+            out.append("[" + body.replace("\\", "\\\\") + "]")
+            i = end + 1
+            continue
+        else:
+            out.append(re.escape(c))
+        i += 1
+    return "".join(out)
+
+
+# The rules of a .timignore by the file's path, with the time and size of
+# the file that they were read from.
+_ignore_cache: dict[Path, tuple[tuple[int, int], list[tuple[str, bool, bool]]]] = {}
+
+
+def ignore_rules(root: Path) -> list[tuple[str, bool, bool]]:
+    """Return the rules of DEFAULT_IGNORES and the .timignore of root.
+
+    A rule is (regular expression, directories only, negated). Lines are
+    globs; # starts a comment, ! makes an exception, a leading slash or one
+    inside the glob anchors it to root, and a trailing slash makes it match
+    only folders.
+
+    :param root: Root directory of the local TIM folder.
+    :return: The rules in their order.
+    """
+    path = root / IGNORE_FILE
+    try:
+        stat = path.stat()
+        stamp = (stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        stamp = (0, -1)
+    cached = _ignore_cache.get(path)
+    if cached is not None and cached[0] == stamp:
+        return cached[1]
+    lines = list(DEFAULT_IGNORES)
+    if stamp[1] >= 0:
+        try:
+            lines += path.read_text(encoding="utf-8-sig").splitlines()
+        except (OSError, UnicodeDecodeError) as e:
+            raise SystemExit(f"Cannot read {path}: {e}")
+    rules: list[tuple[str, bool, bool]] = []
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        negated = line.startswith("!")
+        line = line[1:].strip() if negated else line
+        dir_only = line.endswith("/")
+        line = line.rstrip("/")
+        anchored = "/" in line
+        line = line.lstrip("/")
+        if not line:
+            continue
+        prefix = "" if anchored else "(?:.*/)?"
+        rules.append((prefix + _glob_regex(line), dir_only, negated))
+    _ignore_cache[path] = (stamp, rules)
+    return rules
+
+
+def is_ignored_by_rules(root: Path, rel_path: str, is_dir: bool = False) -> bool:
+    """Tell whether .timignore (or DEFAULT_IGNORES) leaves out a path.
+
+    A path is ignored if a rule matches it or one of its folders. An
+    exception (!) keeps a path that a rule matches, but not one inside an
+    ignored folder, because the folder is left out whole. The same rules are
+    sent to TIM by ignore_pattern.
+
+    :param root: Root directory of the local TIM folder.
+    :param rel_path: Path relative to root, with slashes; a translation
+        name[lang] is matched as name/lang, as in TIM.
+    :param is_dir: Whether the path is a folder.
+    :return: True if the path is ignored.
+    """
+    path = TRANSLATION_NAME.sub(r"/\1", rel_path)
+    whole = kept = False
+    for regex, dir_only, negated in ignore_rules(root):
+        if not negated and re.fullmatch(f"{regex}/.+", path, re.IGNORECASE):
+            return True
+        if (is_dir or not dir_only) and re.fullmatch(regex, path, re.IGNORECASE):
+            if negated:
+                kept = True
+            else:
+                whole = True
+    return whole and not kept
+
+
+def ignore_pattern(root: Path, folder: str) -> str | None:
+    """Return a regular expression that matches the TIM paths of the ignored items.
+
+    TIM leaves these items out of a pull and keeps them in a push, also a
+    forced one, as with the exclusion pattern of a ZIP. TIM does not know
+    which items are folders, so a rule that ends with / matches documents too.
+
+    :param root: Root directory of the local TIM folder.
+    :param folder: The TIM folder that root is synchronized with.
+    :return: The expression, or None without rules.
+    """
+    rules = ignore_rules(root)
+    ignored = "|".join(r for r, _, negated in rules if not negated)
+    kept = "|".join(r for r, _, negated in rules if negated)
+    if not ignored:
+        return None
+    prefix = re.escape(folder.strip("/")) + "/"
+    exception = f"(?!{prefix}(?:{kept})$)" if kept else ""
+    return f"(?i:^{prefix}(?:{ignored})/.+$|^{exception}{prefix}(?:{ignored})$)"
+
+
+def push_exclude(root: Path, folder: str) -> str | None:
+    """Return the exclusion pattern of the metadata joined with .timignore.
+
+    :param root: Root directory of the local TIM folder.
+    :param folder: The TIM folder that root is synchronized with.
+    :return: The pattern, or None if nothing is excluded.
+    """
+    exclude = read_metadata(root).get("exclude")
+    patterns = [
+        p for p in (exclude, ignore_pattern(root, folder)) if isinstance(p, str) and p
+    ]
+    if len(patterns) < 2:
+        return patterns[0] if patterns else None
+    return "|".join(f"(?:{p})" for p in patterns)
+
+
+def exclude_fields(root: Path, folder: str) -> dict[str, str]:
+    """Return the request fields that keep excluded items out of a pull.
+
+    A ZIP exported with an exclusion pattern stores it in its metadata;
+    TIM is asked to leave the same items out of later pulls, and the items
+    that .timignore leaves out too.
+
+    :param root: Root directory of the extracted TIM folder.
+    :param folder: The TIM folder that root is synchronized with.
+    :return: {"exclude": pattern}, or {} without a pattern.
+    """
+    exclude = push_exclude(root, folder)
+    return {"exclude": exclude} if exclude else {}
 
 
 def read_metadata(root: Path) -> dict[str, Any]:
@@ -89,43 +273,62 @@ def get_source_config(metadata: dict[str, Any]) -> dict[str, str] | None:
     return {"url": url, "folder": folder, "username": username}
 
 
-def keyring_service(url: str) -> str:
-    """Return the keyring service name for a TIM server URL.
+def keyring_service(url: str, folder: str) -> str:
+    """Return the keyring service name for a folder of a TIM server.
+
+    A key works only in its folder and the subfolders, so keys are kept
+    by folder.
 
     :param url: Base URL of the TIM server.
+    :param folder: TIM folder path.
     :return: Service identifier for keyring.
     """
-    return f"tim-zip-sync:{url.rstrip('/')}"
+    return f"tim-zip-sync:{url.rstrip('/')}|{folder.strip('/')}"
 
 
-def load_credentials(url: str, username: str) -> tuple[str, str] | None:
-    """Load API key and PIN from the OS keyring if available.
+def folder_and_parents(folder: str) -> list[str]:
+    """Return a folder and the folders above it, nearest first.
+
+    :param folder: TIM folder path, such as a/b.
+    :return: Such as ["a/b", "a", ""].
+    """
+    parts = [part for part in folder.strip("/").split("/") if part]
+    return ["/".join(parts[:i]) for i in range(len(parts), -1, -1)]
+
+
+def load_credentials(url: str, username: str, folder: str) -> tuple[str, str] | None:
+    """Load the API key and PIN of a folder from the OS keyring if available.
+
+    A key saved for a folder above is found too, as it works also here.
 
     :param url: Base URL of the TIM server.
     :param username: TIM username.
+    :param folder: TIM folder path.
     :return: Tuple of (api_key, pin) or None.
     """
     if keyring is None:
         return None
-    raw = keyring.get_password(keyring_service(url), username)
-    if not raw:
-        return None
-    try:
-        data = json.loads(raw)
+    for candidate in folder_and_parents(folder):
+        raw = keyring.get_password(keyring_service(url, candidate), username)
+        if not raw:
+            continue
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
         key = data.get("key")
         pin = data.get("pin")
         if isinstance(key, str) and isinstance(pin, str) and key and pin:
             return key, pin
-    except json.JSONDecodeError:
-        return None
     return None
 
 
-def save_credentials(url: str, username: str, key: str, pin: str) -> bool:
-    """Store API key and PIN in the OS keyring if available.
+def save_credentials(url: str, username: str, folder: str, key: str, pin: str) -> bool:
+    """Store the API key and PIN of a folder in the OS keyring if available.
 
     :param url: Base URL of the TIM server.
     :param username: TIM username.
+    :param folder: TIM folder path.
     :param key: Personal API key.
     :param pin: Key PIN.
     :return: True if saved to keyring, False if keyring is unavailable.
@@ -133,8 +336,32 @@ def save_credentials(url: str, username: str, key: str, pin: str) -> bool:
     if keyring is None:
         return False
     payload = json.dumps({"key": key, "pin": pin})
-    keyring.set_password(keyring_service(url), username, payload)
+    keyring.set_password(keyring_service(url, folder), username, payload)
     return True
+
+
+WRONG_FOLDER_KEY_ERRORS = (
+    "This API key works only in the folder",
+    "This API key has no folder",
+)
+
+
+def is_wrong_folder_key(message: str) -> bool:
+    """Tell whether TIM refused a key because it is for another folder.
+
+    :param message: Error message of a failed request.
+    :return: True for a key of another folder or without a folder.
+    """
+    return any(text in message for text in WRONG_FOLDER_KEY_ERRORS)
+
+
+def is_invalid_key(message: str) -> bool:
+    """Tell whether TIM refused the key or PIN, such as a removed key.
+
+    :param message: Error message of a failed request.
+    :return: True if TIM did not accept the key and PIN.
+    """
+    return "Invalid API credentials" in message
 
 
 def prompt_value(label: str, default: str = "") -> str:
@@ -156,13 +383,42 @@ def prompt_value(label: str, default: str = "") -> str:
             return default
 
 
+def mask_key(key: str) -> str:
+    """Return the start of an API key for showing it on the screen.
+
+    The ID and the prefix are what TIM's key list shows, so they tell which
+    key it is without showing the secret.
+
+    :param key: Full API key, such as 2_556E61BD... .
+    :return: Such as 2_556E6..., or the first characters of another text.
+    """
+    match = re.fullmatch(r"([0-9]+[-_])([0-9A-Fa-f]{5})[0-9A-Fa-f]*", key)
+    if match:
+        return f"{match[1]}{match[2]}..."
+    return f"{key[:4]}..."
+
+
+def ask_same_key(other_url: str) -> bool:
+    """Ask whether to use the API key and PIN of another TIM URL.
+
+    :param other_url: URL whose key and PIN would be used.
+    :return: True unless the user answers no.
+    """
+    try:
+        answer = input(f"Same API key and PIN as for {other_url}? [Y/n]: ")
+    except KeyboardInterrupt as exc:
+        raise SystemExit("\nCancelled.") from exc
+    return answer.strip().lower() in ("", "y", "yes")
+
+
 def prompt_credentials(default_key: str | None = None) -> tuple[str, str]:
     """Prompt for API key and PIN without echoing PIN.
 
-    :param default_key: Optional existing API key suggested when pressing Enter.
+    :param default_key: Optional existing API key used when pressing Enter;
+        only its start is shown.
     :return: Tuple of (api_key, pin).
     """
-    suffix = f" [{default_key}]" if default_key else ""
+    suffix = f" [{mask_key(default_key)}]" if default_key else ""
     while True:
         try:
             key = input(f"API key{suffix}: ").strip()
@@ -207,22 +463,39 @@ def split_urls(value: str) -> list[str]:
 
 
 def get_credentials(
-    url: str, username: str, cache: dict[str, tuple[str, str]]
+    url: str,
+    username: str,
+    folder: str,
+    cache: dict[str, tuple[str, str]],
+    other_urls: list[str] | None = None,
 ) -> tuple[str, str]:
-    """Return the API key and PIN for a TIM server, asking for them if needed.
+    """Return the API key and PIN for a folder of a TIM server.
+
+    Asks for them if none is saved for the folder or a folder above it.
+    If another URL of the same sync has a key, offers that one first, so a
+    key copied to many TIMs is typed only once.
 
     :param url: Base URL of the TIM server.
     :param username: TIM username.
+    :param folder: TIM folder path.
     :param cache: Credentials already entered in this run, by URL; updated.
+    :param other_urls: The other URLs of the same sync.
     :return: Tuple of (api_key, pin).
     """
     if url in cache:
         return cache[url]
-    creds = load_credentials(url, username)
+    creds = load_credentials(url, username, folder)
     if creds is None:
-        print(f"Credentials for {url} (user: {username})")
-        creds = prompt_credentials()
-        if save_credentials(url, username, *creds):
+        print(f"Credentials for {url}, folder {folder} (user: {username})")
+        for other in other_urls or []:
+            known = cache.get(other) or load_credentials(other, username, folder)
+            if known:
+                if ask_same_key(other):
+                    creds = known
+                break
+        if creds is None:
+            creds = prompt_credentials()
+        if save_credentials(url, username, folder, *creds):
             print("Saved credentials to OS keyring.")
         else:
             print(
@@ -231,6 +504,52 @@ def get_credentials(
             )
     cache[url] = creds
     return creds
+
+
+def run_with_key(
+    url: str,
+    config: dict[str, str],
+    cache: dict[str, tuple[str, str]],
+    action: Callable[[str, str], T],
+) -> T:
+    """Run an action with the key of the folder, asking for another if needed.
+
+    TIM refuses a key of another folder, and a removed key or a wrong PIN,
+    before it changes anything, so the action is run again with the key
+    that the user gives. For a refused key or PIN the user is asked first,
+    and only when the input is a terminal.
+
+    :param url: Base URL of the TIM server.
+    :param config: Sync configuration with username and folder.
+    :param cache: Credentials already entered in this run, by URL; updated.
+    :param action: Called with the API key and PIN.
+    :return: What the action returns.
+    """
+    username, folder = config["username"], config["folder"]
+    others = [u for u in split_urls(config.get("url", "")) if u != url]
+    key, pin = get_credentials(url, username, folder, cache, others)
+    try:
+        return action(key, pin)
+    except SystemExit as e:
+        message = str(e)
+        if is_wrong_folder_key(message):
+            print(e)
+            print(f"Give a key made for the folder {folder} or a folder above it.")
+        elif is_invalid_key(message) and sys.stdin.isatty():
+            print(e)
+            print(
+                f"TIM did not accept the saved key and PIN for {url}, folder "
+                f"{folder}: the key may have been removed or the PIN is wrong."
+            )
+            answer = input("Enter a new key and PIN? [y/N]: ").strip().lower()
+            if answer != "y":
+                raise
+        else:
+            raise
+        cache[url] = prompt_credentials()
+        if save_credentials(url, username, folder, *cache[url]):
+            print("Saved credentials to OS keyring.")
+        return action(*cache[url])
 
 
 def normalize_remote_folder(raw_folder: str) -> str:
@@ -316,13 +635,18 @@ def setup_sync(
 
     creds: dict[str, tuple[str, str]] = {}
     saved = True
+    first = ""
     for target in split_urls(url):
         if "," in url:
             print(f"Credentials for {target}")
-        existing_creds = load_credentials(target, username)
-        default_key = existing_creds[0] if existing_creds else None
-        creds[target] = prompt_credentials(default_key=default_key)
-        saved = save_credentials(target, username, *creds[target]) and saved
+        if first and ask_same_key(first):
+            creds[target] = creds[first]
+        else:
+            existing_creds = load_credentials(target, username, folder)
+            default_key = existing_creds[0] if existing_creds else None
+            creds[target] = prompt_credentials(default_key=default_key)
+            first = first or target
+        saved = save_credentials(target, username, folder, *creds[target]) and saved
 
     source["url"] = url
     source["folder"] = folder
@@ -341,11 +665,16 @@ def setup_sync(
     return config, creds
 
 
-def should_ignore(rel_path: Path) -> bool:
+def should_ignore(
+    rel_path: Path, root: Path | None = None, is_dir: bool = False
+) -> bool:
     """Return True if a relative path should be excluded from push archives.
 
     :param rel_path: Path relative to the sync root.
-    :return: True when the path is local tooling or temporary data.
+    :param root: The sync root, whose .timignore is used; None uses only the
+        fixed rules.
+    :param is_dir: Whether the path is a folder, for rules that end with /.
+    :return: True when the path is local tooling, temporary data or ignored.
     """
     parts = rel_path.parts
     if not parts:
@@ -356,21 +685,380 @@ def should_ignore(rel_path: Path) -> bool:
         return True
     if rel_path.name.endswith(IGNORED_SUFFIXES):
         return True
+    if root is not None and rel_path.as_posix() != METADATA_FILE:
+        return is_ignored_by_rules(root, rel_path.as_posix(), is_dir)
     return False
 
 
-def build_push_zip(root: Path) -> bytes:
+def is_binary(path: Path) -> bool:
+    """Tell whether a file is not UTF-8 text, so it cannot be a document.
+
+    :param path: The file.
+    :return: True if the content is not UTF-8 or has a zero byte.
+    """
+    try:
+        text = path.read_bytes().decode("utf-8-sig")
+    except (OSError, UnicodeDecodeError):
+        return True
+    return "\0" in text
+
+
+def local_files(root: Path) -> dict[str, tuple[str, int]]:
+    """Find the local files that may be attachments, with their SHA-1.
+
+    They are the files that the metadata does not list as documents and
+    whose name has a dot or is <id>_<name>, or that are binary. TIM decides which of them are
+    attachments; a document among them is always sent.
+
+    :param root: Root directory of the local TIM folder.
+    :return: SHA-1 and size by relative path.
+    """
+    documents = {
+        item.get("path")
+        for item in read_metadata(root).get("items", [])
+        if isinstance(item, dict) and item.get("type") == "document"
+    }
+    result: dict[str, tuple[str, int]] = {}
+    for current, dirs, files in os.walk(root):
+        cur_path = Path(current)
+        rel_dir = cur_path.relative_to(root)
+        dirs[:] = [d for d in dirs if not should_ignore(rel_dir / d, root, True)]
+        for name in files:
+            rel = (rel_dir / name).as_posix()
+            if (
+                should_ignore(rel_dir / name, root)
+                or rel in documents
+                or rel == METADATA_FILE
+            ):
+                continue
+            if (
+                "." in name
+                or ID_FILE_NAME.fullmatch(name)
+                or is_binary(cur_path / name)
+            ):
+                digest = hashlib.sha1()
+                with open(cur_path / name, "rb") as f:
+                    for chunk in iter(lambda: f.read(1 << 20), b""):
+                        digest.update(chunk)
+                result[rel] = (digest.hexdigest(), (cur_path / name).stat().st_size)
+    return result
+
+
+def manifest_json(files: dict[str, tuple[str, int]]) -> str:
+    """Return a files manifest as JSON: a list of {path, sha1, size}.
+
+    :param files: SHA-1 and size by relative path.
+    :return: The JSON text.
+    """
+    return json.dumps(
+        [
+            {"path": path, "sha1": sha1, "size": size}
+            for path, (sha1, size) in sorted(files.items())
+        ]
+    )
+
+
+def known_files(
+    config: dict[str, str], key: str, pin: str, files: dict[str, tuple[str, int]]
+) -> tuple[set[str], int | None, int | None] | None:
+    """Ask TIM which files it has already with the same content.
+
+    :param config: Sync configuration dictionary with a single URL.
+    :param key: Personal API key.
+    :param pin: Key PIN.
+    :param files: SHA-1 and size by relative path.
+    :return: Paths that TIM has, the largest file that TIM takes in a push
+        and the largest that it takes alone (None: no limit), or None if TIM
+        cannot tell (an older TIM).
+    """
+    status, body = post_multipart(
+        config["url"],
+        "/api/zip-transfer/files",
+        {
+            "username": config["username"],
+            "key": key,
+            "pin": pin,
+            "folder": config["folder"],
+            "files": manifest_json(files),
+        },
+    )
+    if status == 404:
+        return None
+    if status >= 400:
+        raise SystemExit(
+            f"Checking files failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
+        )
+    try:
+        answer = json.loads(body.decode("utf-8"))
+        known = answer.get("known", [])
+        limit = answer.get("max_file_size")
+        upload_limit = answer.get("max_upload_size")
+    except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
+        return None
+    paths = {path for path in known if isinstance(path, str)} & files.keys()
+    return paths, positive_or_none(limit), positive_or_none(upload_limit)
+
+
+def positive_or_none(value: object) -> int | None:
+    """Return a size limit from TIM, or None if it is not a positive int.
+
+    :param value: The value of the answer.
+    :return: The limit or None.
+    """
+    return value if type(value) is int and value > 0 else None
+
+
+def megabytes(size: int) -> str:
+    """Return a size in bytes as megabytes for messages.
+
+    :param size: Size in bytes.
+    :return: Such as 280.0 MB.
+    """
+    return f"{size / (1024 * 1024):.1f} MB"
+
+
+def drop_large_files(
+    files: dict[str, tuple[str, int]],
+    limit: int | None,
+    known: set[str] | None = None,
+    alone: bool = False,
+) -> set[str]:
+    """Leave out of a push the files that TIM would not take, and tell so.
+
+    A file that TIM has already, such as one fetched with --large-files, is
+    not sent anyway and stays in the manifest.
+
+    :param files: SHA-1 and size by relative path; the large ones are removed.
+    :param limit: The largest file that TIM takes, or None.
+    :param known: Paths of the files that TIM has already.
+    :param alone: The files are sent alone after the push; tell nothing.
+    :return: Paths of the files left out.
+    """
+    if limit is None:
+        return set()
+    known = known or set()
+    large = sorted(
+        path
+        for path, (_sha1, size) in files.items()
+        if size > limit and path not in known
+    )
+    for path in large:
+        if not alone:
+            print(
+                f"Not pushed, larger than the limit of TIM ({megabytes(limit)}): "
+                f"{path} ({megabytes(files[path][1])})"
+            )
+        del files[path]
+    if large and not alone:
+        print("Send them alone with --large-files.")
+    return set(large)
+
+
+def upload_large_files(
+    root: Path,
+    config: dict[str, str],
+    key: str,
+    pin: str,
+    large: dict[str, tuple[str, int]],
+    limit: int | None,
+) -> None:
+    """Send files that a push left out for their size, one request per file.
+
+    The file is read from disk in parts as the body of the request, so it
+    need not fit in memory nor in the request size limit of TIM. TIM
+    attaches it as in a push.
+
+    :param root: Root directory of the local TIM folder.
+    :param config: Sync configuration dictionary with a single URL.
+    :param key: Personal API key.
+    :param pin: Key PIN.
+    :param large: SHA-1 and size by relative path.
+    :param limit: The largest file that TIM takes alone, or None.
+    """
+    print("Sending the files left out of the push for their size:")
+    credentials = {"username": config["username"], "key": key, "pin": pin}
+    conflicts = read_metadata(root).get("file_conflicts")
+    for path, (sha1, size) in sorted(large.items()):
+        if limit is not None and size > limit:
+            print(
+                f"  {path} ({megabytes(size)}): not sent, larger than the "
+                f"limit of TIM for one file ({megabytes(limit)})"
+            )
+            continue
+        query = {"folder": config["folder"], "path": path, "sha1": sha1}
+        # The documents whose own file of the name TIM left out of a pull.
+        not_to = [
+            item["document"]
+            for item in (conflicts if isinstance(conflicts, list) else [])
+            if isinstance(item, dict)
+            and item.get("path") == path
+            and isinstance(item.get("document"), str)
+        ]
+        if not_to:
+            query["not_to"] = json.dumps(not_to)
+        try:
+            status, body = post_file(
+                config["url"],
+                "/api/zip-transfer/upload",
+                query,
+                credentials,
+                root / path,
+            )
+        except (OSError, http.client.HTTPException) as e:
+            print(f"  {path}: failed: {e or type(e).__name__}")
+            continue
+        if status == 404 and b"Remote folder" not in body:
+            print("  This TIM cannot receive large files.")
+            return
+        if status >= 400:
+            print(
+                f"  {path}: failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
+            )
+            continue
+        try:
+            result = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            result = {}
+        attached = [
+            str(item.get("document"))
+            for item in _result_list(result, "attached")
+            if isinstance(item, dict)
+        ]
+        if attached:
+            print(f"  {path} ({megabytes(size)}) -> {', '.join(attached)}")
+        elif _result_list(result, "unchanged"):
+            print(f"  {path}: TIM has it already")
+        for item in _result_list(result, "skipped"):
+            if isinstance(item, dict):
+                print(f"  {path}: skipped: {item.get('reason')}")
+
+
+def keep_local_urls(root: Path, data: bytes) -> bytes:
+    """Keep the TIM URLs of the local metadata in pulled metadata.
+
+    TIM writes only its own address there, so a pull with one of several
+    URLs, or with an address that TIM knows by another name, would
+    otherwise change the URLs of the folder.
+
+    :param root: Root directory of the local TIM folder.
+    :param data: The pulled metadata file.
+    :return: The metadata with the local URLs, if the folder has any.
+    """
+    try:
+        local = json.loads((root / METADATA_FILE).read_text(encoding="utf-8"))
+        pulled = json.loads(data.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return data
+    local_source = local.get("source") if isinstance(local, dict) else None
+    pulled_source = pulled.get("source") if isinstance(pulled, dict) else None
+    if not isinstance(local_source, dict) or not isinstance(pulled_source, dict):
+        return data
+    url = local_source.get("url")
+    if not isinstance(url, str) or not url or pulled_source.get("url") == url:
+        return data
+    pulled_source["url"] = url
+    return json.dumps(pulled, ensure_ascii=False, indent=2).encode("utf-8")
+
+
+def keep_local_exclude(root: Path, data: bytes) -> bytes:
+    """Keep the exclusion pattern of the local metadata in pulled metadata.
+
+    A pull sends the pattern joined with .timignore, and TIM writes what it
+    got, which is not kept: .timignore is joined again at every transfer.
+
+    :param root: Root directory of the local TIM folder.
+    :param data: The pulled metadata file.
+    :return: The metadata with the local pattern, or without one.
+    """
+    try:
+        pulled = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return data
+    if not isinstance(pulled, dict) or "exclude" not in pulled:
+        return data
+    try:
+        local = read_metadata(root).get("exclude")
+    except (OSError, ValueError, SystemExit):
+        return data
+    if pulled["exclude"] == local:
+        return data
+    if isinstance(local, str) and local:
+        pulled["exclude"] = local
+    else:
+        del pulled["exclude"]
+    return json.dumps(pulled, ensure_ascii=False, indent=2).encode("utf-8")
+
+
+def report_left_out_files(data: bytes, found: list[dict] | None = None) -> bytes:
+    """Tell which files TIM left out of a pull, and drop the size list.
+
+    The files left out for their size are not kept in the local metadata,
+    so that the list is not pushed back. The file conflicts (another file
+    or a document has the path in the folder) are kept: a push sends them
+    back, so that TIM does not attach the local file to the documents
+    whose own file of the name was left out.
+
+    :param data: The pulled metadata file.
+    :param found: If given, the entries of the list are added to it.
+    :return: The metadata without the list.
+    """
+    try:
+        metadata = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return data
+    if not isinstance(metadata, dict):
+        return data
+    conflicts = metadata.get("file_conflicts")
+    if isinstance(conflicts, list) and conflicts:
+        print("Left out of the pull, because the folder has another file")
+        print("or a document of the same path (rename one of them in TIM):")
+        for item in conflicts:
+            if isinstance(item, dict):
+                document = item.get("document")
+                own = f" (the own file of {document})" if document else ""
+                print(f"  {item.get('path')}{own}")
+    if "left_out_files" not in metadata:
+        return data
+    left_out = metadata.pop("left_out_files")
+    if isinstance(left_out, list) and left_out:
+        print("Left out of the pull by the size limits of TIM:")
+        for item in left_out:
+            if isinstance(item, dict) and type(item.get("size")) is int:
+                print(f"  {item.get('path')} ({megabytes(item['size'])})")
+                if found is not None:
+                    found.append(item)
+        if found is None:
+            print("Fetch them one at a time with --large-files.")
+    return json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8")
+
+
+def build_push_zip(
+    root: Path,
+    leave_out: set[str] | None = None,
+    manifest: dict[str, tuple[str, int]] | None = None,
+    exclude: str | None = None,
+) -> bytes:
     """Create an in-memory ZIP archive of local TIM content for pushing.
 
     :param root: Root directory of the extracted TIM folder.
+    :param leave_out: Relative paths of files that TIM has already.
+    :param manifest: SHA-1 and size by relative path of the files that may be
+        attachments; listed in the ZIP so that TIM can use the files left out.
+    :param exclude: The exclusion pattern for the metadata in the ZIP (see
+        push_exclude), so that TIM keeps the items that it matches.
     :return: Raw ZIP file bytes.
     """
+    leave_out = leave_out or set()
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        if manifest:
+            zf.writestr(FILES_MANIFEST_NAME, manifest_json(manifest))
         for current, dirs, files in os.walk(root):
             cur_path = Path(current)
             rel_dir = cur_path.relative_to(root)
-            dirs[:] = sorted(d for d in dirs if not should_ignore(rel_dir / d))
+            dirs[:] = sorted(
+                d for d in dirs if not should_ignore(rel_dir / d, root, True)
+            )
             if rel_dir != Path("."):
                 zinfo = zipfile.ZipInfo(rel_dir.as_posix() + "/")
                 mtime = datetime.fromtimestamp(cur_path.stat().st_mtime)
@@ -386,7 +1074,7 @@ def build_push_zip(root: Path) -> bytes:
             for filename in sorted(files):
                 file_path = cur_path / filename
                 rel_file = file_path.relative_to(root)
-                if should_ignore(rel_file):
+                if should_ignore(rel_file, root) or rel_file.as_posix() in leave_out:
                     continue
                 zinfo = zipfile.ZipInfo(rel_file.as_posix())
                 mtime = datetime.fromtimestamp(file_path.stat().st_mtime)
@@ -398,8 +1086,30 @@ def build_push_zip(root: Path) -> bytes:
                     mtime.minute,
                     mtime.second,
                 )
-                zf.writestr(zinfo, file_path.read_bytes())
+                data = file_path.read_bytes()
+                if rel_file.as_posix() == METADATA_FILE:
+                    data = _with_exclude(data, exclude)
+                zf.writestr(zinfo, data)
     return buf.getvalue()
+
+
+def _with_exclude(data: bytes, exclude: str | None) -> bytes:
+    """Return the metadata with the given exclusion pattern.
+
+    :param data: The local metadata file.
+    :param exclude: The pattern, or None to leave the metadata as it is.
+    :return: The metadata to send.
+    """
+    if exclude is None:
+        return data
+    try:
+        metadata = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return data
+    if not isinstance(metadata, dict) or metadata.get("exclude") == exclude:
+        return data
+    metadata["exclude"] = exclude
+    return json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8")
 
 
 def encode_multipart(
@@ -438,6 +1148,7 @@ def post_multipart(
     endpoint: str,
     fields: dict[str, str],
     files: dict[str, tuple[str, bytes]] | None = None,
+    sink: BinaryIO | None = None,
 ) -> tuple[int, bytes]:
     """Send a multipart POST request to TIM using the standard library.
 
@@ -445,11 +1156,11 @@ def post_multipart(
     :param endpoint: API path relative to the base URL.
     :param fields: Form fields to send.
     :param files: Optional files to upload.
+    :param sink: If given, a response with status 200 is written to it in
+        parts instead of being read into memory, and the body returned is
+        empty.
     :return: Tuple of (HTTP status code, response body bytes).
     """
-    parsed = urllib.parse.urlsplit(base_url)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise SystemExit(f"Invalid TIM URL: {base_url}")
     """
     if parsed.scheme == "http":
         print(
@@ -458,13 +1169,7 @@ def post_multipart(
         )
     """
     content_type, body = encode_multipart(fields, files)
-    conn_cls = (
-        http.client.HTTPSConnection
-        if parsed.scheme == "https"
-        else http.client.HTTPConnection
-    )
-    prefix = parsed.path.rstrip("/")
-    conn = conn_cls(parsed.netloc, timeout=60)
+    conn, prefix = open_connection(base_url)
     try:
         conn.request(
             "POST",
@@ -475,6 +1180,77 @@ def post_multipart(
                 "Content-Length": str(len(body)),
             },
         )
+        resp = conn.getresponse()
+        if sink is not None and resp.status == 200:
+            while chunk := resp.read(1024 * 1024):
+                sink.write(chunk)
+            return resp.status, b""
+        return resp.status, resp.read()
+    finally:
+        conn.close()
+
+
+def open_connection(base_url: str) -> tuple[http.client.HTTPConnection, str]:
+    """Open a connection to TIM.
+
+    :param base_url: Base URL of the TIM server.
+    :return: The connection and the path prefix of the URL.
+    """
+    parsed = urllib.parse.urlsplit(base_url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise SystemExit(f"Invalid TIM URL: {base_url}")
+    conn_cls = (
+        http.client.HTTPSConnection
+        if parsed.scheme == "https"
+        else http.client.HTTPConnection
+    )
+    return conn_cls(parsed.netloc, timeout=60, blocksize=1024 * 1024), (
+        parsed.path.rstrip("/")
+    )
+
+
+def post_file(
+    base_url: str,
+    endpoint: str,
+    query: dict[str, str],
+    credentials: dict[str, str],
+    path: Path,
+) -> tuple[int, bytes]:
+    """Send a file as the body of a POST request, read from disk in parts.
+
+    The credentials go in the Authorization header, which proxies do not
+    log, and the other fields in the query.
+
+    :param base_url: Base URL of the TIM server.
+    :param endpoint: API path relative to the base URL.
+    :param query: Query fields.
+    :param credentials: username, key and pin.
+    :param path: The file.
+    :return: Tuple of (HTTP status code, response body bytes).
+    """
+    conn, prefix = open_connection(base_url)
+    auth = base64.b64encode(json.dumps(credentials).encode("utf-8")).decode("ascii")
+    try:
+        try:
+            with path.open("rb") as body:
+                conn.request(
+                    "POST",
+                    f"{prefix}{endpoint}?{urllib.parse.urlencode(query)}",
+                    body=body,
+                    headers={
+                        "Content-Type": "application/octet-stream",
+                        "Content-Length": str(path.stat().st_size),
+                        "Authorization": f"TimTransfer {auth}",
+                    },
+                )
+        except (OSError, http.client.HTTPException) as e:
+            # TIM refuses a file before reading it and closes the connection;
+            # its answer may have arrived.
+            try:
+                resp = conn.getresponse()
+                return resp.status, resp.read()
+            except (OSError, http.client.HTTPException):
+                raise e from None
         resp = conn.getresponse()
         return resp.status, resp.read()
     finally:
@@ -525,7 +1301,8 @@ def _back_up(root: Path, name: str, data: bytes) -> None:
 def remove_local_only_files(root: Path, keep: set[str]) -> list[str]:
     """Move synchronized local files that are not in keep under LOCAL_BACKUP_DIR.
 
-    Only files that a push would send are considered. Folders left empty
+    Only files that a push would send are considered, and not files that
+    may be attachments (see local_files). Folders left empty
     and not in keep are removed.
 
     :param root: Root directory of the local TIM folder.
@@ -538,12 +1315,20 @@ def remove_local_only_files(root: Path, keep: set[str]) -> list[str]:
     for current, dirs, files in os.walk(root):
         cur_path = Path(current)
         rel_dir = cur_path.relative_to(root)
-        dirs[:] = sorted(d for d in dirs if not should_ignore(rel_dir / d))
+        dirs[:] = sorted(d for d in dirs if not should_ignore(rel_dir / d, root, True))
         if rel_dir != Path("."):
             folders.append(rel_dir)
         for name in sorted(files):
             rel = rel_dir / name
-            if should_ignore(rel) or rel.as_posix() in keep:
+            if should_ignore(rel, root) or rel.as_posix() in keep:
+                continue
+            # A pull does not bring a file that the local folder has with
+            # the same content, so an attachment is kept.
+            if (
+                "." in name
+                or ID_FILE_NAME.fullmatch(name)
+                or is_binary(cur_path / name)
+            ):
                 continue
             path = cur_path / name
             _back_up(root, rel.as_posix(), path.read_bytes())
@@ -582,6 +1367,7 @@ def extract_pull_zip(
     protected: set[str] | None = None,
     backup: set[str] | None = None,
     force: bool = False,
+    left_out: list[dict] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Extract pulled TIM content into the working directory.
 
@@ -597,6 +1383,8 @@ def extract_pull_zip(
     :param backup: Relative document paths whose local files are backed up.
     :param force: Back up and update every differing file, ignoring
         protected and backup.
+    :param left_out: If given, the files that TIM left out for their size
+        are added to it, to be fetched alone.
     :return: Paths of updated content files (not the metadata file or remote
         copies) and the paths that were backed up.
     """
@@ -608,15 +1396,26 @@ def extract_pull_zip(
     with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
         for info in zf.infolist():
             name = info.filename
-            if name == SCRIPT_FILE:
+            if name in (SCRIPT_FILE, SYNC_RESULT_NAME):
                 continue
             target = (root / name).resolve()
             if target != resolved_root and resolved_root not in target.parents:
                 raise SystemExit(f"Unsafe path in pulled ZIP: {name}")
+            # TIM leaves the ignored items out; this keeps also the files
+            # that it does not know as items, such as attachments.
+            if name != METADATA_FILE and is_ignored_by_rules(
+                root, name.rstrip("/"), info.is_dir()
+            ):
+                continue
             if info.is_dir():
                 target.mkdir(parents=True, exist_ok=True)
                 continue
             data = zf.read(info)
+            if name == METADATA_FILE:
+                data = keep_local_exclude(
+                    root,
+                    keep_local_urls(root, report_left_out_files(data, left_out)),
+                )
             if name == METADATA_FILE and protected:
                 data = _merge_pulled_metadata(root, data, protected)
             elif name in protected:
@@ -672,7 +1471,11 @@ def _summary_text(counts: Any) -> str:
     return ", ".join(parts)
 
 
-def print_push_result(raw: bytes, config: dict[str, str] | None = None) -> None:
+def print_push_result(
+    raw: bytes,
+    config: dict[str, str] | None = None,
+    coming: set[str] | None = None,
+) -> None:
     """Print a concise summary of a ZIP push response.
 
     Lists skipped and partially imported items, rights that could not be
@@ -681,7 +1484,10 @@ def print_push_result(raw: bytes, config: dict[str, str] | None = None) -> None:
 
     :param raw: JSON response bytes from TIM.
     :param config: Sync configuration used to build document links, if given.
+    :param coming: Paths of files sent alone after the push; they are not
+        reported missing.
     """
+    coming_names = {PurePosixPath(path).name for path in coming or set()}
     try:
         data = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
@@ -705,6 +1511,19 @@ def print_push_result(raw: bytes, config: dict[str, str] | None = None) -> None:
             text = _summary_text(counts)
             if text:
                 print(f"  {path}: {text}")
+    attached = _result_list(data, "attached_files")
+    unchanged_files = _result_list(data, "unchanged_files")
+    if attached or unchanged_files:
+        print(f"Files: {len(attached)} attached, {len(unchanged_files)} unchanged.")
+        for item in attached:
+            if isinstance(item, dict):
+                print(f"  {item.get('path')} -> {item.get('document')}")
+    for item in _result_list(data, "missing_files"):
+        if (
+            isinstance(item, dict)
+            and PurePosixPath(str(item.get("path"))).name not in coming_names
+        ):
+            print(f"Warning: missing file {item.get('document')}: {item.get('path')}")
     deleted = _result_list(data, "deleted")
     if deleted:
         print("Moved to the TIM trash (not in the local folder):")
@@ -783,7 +1602,12 @@ def deleted_in_tim_paths(raw: bytes) -> set[str]:
 
 
 def do_push(
-    root: Path, config: dict[str, str], key: str, pin: str, force: bool = False
+    root: Path,
+    config: dict[str, str],
+    key: str,
+    pin: str,
+    force: bool = False,
+    large_files: bool = False,
 ) -> tuple[set[str], set[str], set[str]]:
     """Package and push the local folder to TIM.
 
@@ -797,10 +1621,26 @@ def do_push(
         deleted locally is moved to the TIM trash if TIM has not changed it
         since the last pull, and a document deleted in TIM is not created
         again if its local file has not changed.
+    :param large_files: Send the files that are too large for the push
+        alone after it.
     :return: Tuple of (skipped paths, partially imported paths, paths
         deleted in TIM whose local files are unchanged).
     """
-    archive = build_push_zip(root)
+    # Files that TIM has already with the same content are not sent.
+    files = local_files(root)
+    answer = known_files(config, key, pin, files) if files else None
+    large: dict[str, tuple[str, int]] = {}
+    upload_limit = None
+    if answer is not None:
+        known, limit, upload_limit = answer
+        all_files = dict(files)
+        too_large = drop_large_files(files, limit, known, large_files)
+        large = {path: all_files[path] for path in too_large if large_files}
+        archive = build_push_zip(
+            root, known | too_large, files, push_exclude(root, config["folder"])
+        )
+    else:
+        archive = build_push_zip(root, exclude=push_exclude(root, config["folder"]))
     fields = {
         "username": config["username"],
         "key": key,
@@ -821,7 +1661,9 @@ def do_push(
         raise SystemExit(
             f"Push failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
         )
-    print_push_result(body, config)
+    print_push_result(body, config, set(large))
+    if large:
+        upload_large_files(root, config, key, pin, large, upload_limit)
     skipped, partial = not_fully_pushed_paths(body)
     return skipped, partial, deleted_in_tim_paths(body)
 
@@ -835,6 +1677,7 @@ def do_pull(
     backup: set[str] | None = None,
     force: bool = False,
     deleted_in_tim: set[str] | None = None,
+    large_files: bool = False,
 ) -> None:
     """Pull the latest folder ZIP from TIM and extract it locally.
 
@@ -848,6 +1691,7 @@ def do_pull(
         local-only files are moved under LOCAL_BACKUP_DIR.
     :param deleted_in_tim: Paths that the push reported deleted in TIM; their
         local files are moved under LOCAL_BACKUP_DIR if TIM still lacks them.
+    :param large_files: Fetch the files left out for their size one at a time.
     """
     status, body = post_multipart(
         config["url"],
@@ -857,13 +1701,193 @@ def do_pull(
             "key": key,
             "pin": pin,
             "folder": config["folder"],
+            # TIM leaves out the files that the local folder has already.
+            "files": manifest_json(local_files(root)),
+            **exclude_fields(root, config["folder"]),
         },
     )
     if status >= 400:
         raise SystemExit(
             f"Pull failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
         )
-    updated, backed_up = extract_pull_zip(root, body, protected, backup, force)
+    fetch = large_file_fetcher(root, config, key, pin) if large_files else None
+    apply_pull(root, body, protected, backup, force, deleted_in_tim, fetch)
+
+
+def do_sync(
+    root: Path,
+    config: dict[str, str],
+    key: str,
+    pin: str,
+    large_files: bool = False,
+) -> bool:
+    """Push the local folder and pull the result in one request to TIM.
+
+    Like do_push followed by do_pull, but TIM authenticates once and the
+    pull sees exactly what the push left.
+
+    :param root: Root directory of the extracted TIM folder.
+    :param config: Sync configuration dictionary with a single URL.
+    :param key: Personal API key.
+    :param pin: Key PIN.
+    :param large_files: Send and fetch the files that are too large for the
+        transfer one at a time.
+    :return: False if TIM has no sync request (an older TIM); then nothing
+        was done.
+    """
+    files = local_files(root)
+    answer = known_files(config, key, pin, files) if files else (set(), None, None)
+    if answer is None:
+        return False
+    known, limit, upload_limit = answer
+    all_files = dict(files)
+    too_large = drop_large_files(files, limit, known, large_files)
+    known |= too_large
+    large = {path: all_files[path] for path in too_large if large_files}
+    status, body = post_multipart(
+        config["url"],
+        "/api/zip-transfer/sync",
+        {
+            "username": config["username"],
+            "key": key,
+            "pin": pin,
+            "folder": config["folder"],
+            "files": manifest_json(files),
+            **exclude_fields(root, config["folder"]),
+        },
+        {
+            "file": (
+                "transfer.zip",
+                build_push_zip(
+                    root, known, files, push_exclude(root, config["folder"])
+                ),
+            )
+        },
+    )
+    if status == 404:
+        return False
+    if status >= 400:
+        raise SystemExit(
+            f"Sync failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
+        )
+    try:
+        with zipfile.ZipFile(io.BytesIO(body), "r") as zf:
+            result = zf.read(SYNC_RESULT_NAME)
+    except (zipfile.BadZipFile, KeyError) as e:
+        raise SystemExit(f"Sync failed: invalid response from TIM ({e})") from e
+    print_push_result(result, config, set(large))
+    if large:
+        upload_large_files(root, config, key, pin, large, upload_limit)
+    skipped, partial = not_fully_pushed_paths(result)
+    apply_pull(
+        root,
+        body,
+        skipped,
+        partial,
+        deleted_in_tim=deleted_in_tim_paths(result),
+        fetch=large_file_fetcher(root, config, key, pin) if large_files else None,
+    )
+    return True
+
+
+def large_file_fetcher(
+    root: Path, config: dict[str, str], key: str, pin: str
+) -> Callable[[list[dict]], None]:
+    """Return a function that fetches the files left out of a pull.
+
+    :param root: Root directory of the local TIM folder.
+    :param config: Sync configuration dictionary with a single URL.
+    :param key: Personal API key.
+    :param pin: Key PIN.
+    :return: Called with the left_out_files entries of the pull.
+    """
+    return lambda items: fetch_large_files(root, config, key, pin, items)
+
+
+def fetch_large_files(
+    root: Path, config: dict[str, str], key: str, pin: str, items: list[dict]
+) -> None:
+    """Fetch files that TIM left out of a pull, one request per file.
+
+    TIM sends each file from disk and it is written here in parts, so
+    neither side keeps it in memory. A local file of the same path is kept:
+    TIM leaves out only files that the local folder lacks or has with other
+    content, and the local one may be newer.
+
+    :param root: Root directory of the local TIM folder.
+    :param config: Sync configuration dictionary with a single URL.
+    :param key: Personal API key.
+    :param pin: Key PIN.
+    :param items: The left_out_files entries: path, size and id.
+    """
+    resolved_root = root.resolve()
+    print("Fetching the files left out for their size:")
+    for item in items:
+        path, file_id = item.get("path"), item.get("id")
+        if not isinstance(path, str) or type(file_id) is not int:
+            continue
+        target = (root / path).resolve()
+        if resolved_root not in target.parents:
+            raise SystemExit(f"Unsafe path in pulled metadata: {path}")
+        if target.exists():
+            print(f"  {path}: kept the local file, which differs from TIM")
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        part = target.with_name(target.name + ".part")
+        try:
+            with part.open("wb") as sink:
+                status, body = post_multipart(
+                    config["url"],
+                    "/api/zip-transfer/file",
+                    {
+                        "username": config["username"],
+                        "key": key,
+                        "pin": pin,
+                        "folder": config["folder"],
+                        "id": str(file_id),
+                    },
+                    sink=sink,
+                )
+        except (OSError, http.client.HTTPException) as e:
+            part.unlink(missing_ok=True)
+            print(f"  {path}: failed: {e or type(e).__name__}")
+            continue
+        if status != 200:
+            part.unlink(missing_ok=True)
+            print(
+                f"  {path}: failed (HTTP {status}): "
+                f"{body.decode('utf-8', 'replace')}"
+            )
+            continue
+        os.replace(part, target)
+        print(f"  {path} ({megabytes(target.stat().st_size)})")
+
+
+def apply_pull(
+    root: Path,
+    body: bytes,
+    protected: set[str] | None = None,
+    backup: set[str] | None = None,
+    force: bool = False,
+    deleted_in_tim: set[str] | None = None,
+    fetch: Callable[[list[dict]], None] | None = None,
+) -> None:
+    """Extract a pulled folder ZIP locally and report what changed.
+
+    See do_pull for the parameters; body is the ZIP. fetch, if given, gets
+    the files that TIM left out for their size.
+    """
+    # TIM kept these, so the local folder shows them again.
+    missing = {path for path in protected or set() if not (root / path).exists()}
+    protected = (protected or set()) - missing
+    left_out: list[dict] | None = [] if fetch is not None else None
+    updated, backed_up = extract_pull_zip(
+        root, body, protected, backup, force, left_out
+    )
+    if fetch is not None and left_out:
+        fetch(left_out)
+    restored = sorted(path for path in missing if (root / path).exists())
+    updated = [path for path in updated if path not in missing]
     removed: list[str] = []
     with zipfile.ZipFile(io.BytesIO(body), "r") as zf:
         keep = {name.rstrip("/") for name in zf.namelist()}
@@ -877,6 +1901,10 @@ def do_pull(
     )
     for path in updated:
         print(f"  {path}")
+    if restored:
+        print("Restored from TIM (deleted locally, but kept in TIM):")
+        for path in restored:
+            print(f"  {path}")
     if protected:
         print(
             "Kept local files that the push skipped; "
@@ -984,12 +2012,12 @@ def print_status(root: Path, metadata: dict) -> int:
             )
         for url in urls:
             label = f" ({url})" if len(urls) > 1 else ""
-            creds = load_credentials(url, config["username"])
+            creds = load_credentials(url, config["username"], config["folder"])
             if creds:
                 api_key, pin = creds
                 print(
                     f"  Keyring{label}: found "
-                    f"(key={api_key}, pin={'set' if pin else 'missing'})"
+                    f"(key={mask_key(api_key)}, pin={'set' if pin else 'missing'})"
                 )
             else:
                 print(f"  Keyring{label}: not found for this URL and username")
@@ -1000,13 +2028,21 @@ def select_url(urls: list[str], wanted: str) -> str:
     """Return the configured URL that --url names.
 
     :param urls: Configured TIM URLs.
-    :param wanted: Full URL, or a part of one that matches only one URL,
-        such as a host name.
+    :param wanted: Full URL, a host name or its first part (exam04 for
+        exam04.tim.education), or a part of one that matches only one URL.
+        A full URL or host wins over a part, so that exam04 is not also
+        exam04-01.
     :return: The selected URL.
     :raises SystemExit: If no URL or several URLs match.
     """
     normalized = wanted.strip().rstrip("/").lower()
-    exact = [u for u in urls if u.lower() == normalized]
+
+    def host(url: str) -> str:
+        return (urllib.parse.urlsplit(url).hostname or "").lower()
+
+    exact = [
+        u for u in urls if normalized in (u.lower(), host(u), host(u).split(".")[0])
+    ]
     matches = exact or [u for u in urls if normalized and normalized in u.lower()]
     if len(matches) == 1:
         return matches[0]
@@ -1091,6 +2127,12 @@ def main() -> None:
         help="Do not ask before a force push or pull",
     )
     parser.add_argument(
+        "--large-files",
+        action="store_true",
+        help="Also send and fetch the files that are too large for a push or "
+        "pull, one at a time",
+    )
+    parser.add_argument(
         "--no-self-update",
         action="store_true",
         help="Do not replace this script with a newer version from TIM",
@@ -1115,24 +2157,26 @@ def main() -> None:
             print_status(root, metadata)
             return
 
-        config = get_source_config(metadata)
+        found = get_source_config(metadata)
         creds: dict[str, tuple[str, str]] = {}
 
         # Before anything else, so that the whole run, also a pull of
         # metadata in a newer form, is done by the newest script.
-        if config is not None and not args.no_self_update:
-            check_url = split_urls(config["url"])[0]
+        if found is not None and not args.no_self_update:
+            check_url = split_urls(found["url"])[0]
             if args.url:
-                check_url = select_url(split_urls(config["url"]), args.url)
+                check_url = select_url(split_urls(found["url"]), args.url)
             if update_script(check_url):
                 rerun_updated_script()
 
-        if config is None or args.setup:
+        if found is None or args.setup:
             config, creds = setup_sync(root, metadata)
             if not args.push and not args.pull and not args.force:
                 answer = input("Setup complete. Synchronize now? [y/N]: ")
                 if answer.strip().lower() != "y":
                     return
+        else:
+            config = found
 
         urls = split_urls(config["url"])
         if args.url:
@@ -1160,33 +2204,58 @@ def main() -> None:
             raise SystemExit("Cancelled.")
 
         if args.pull:
-            key, pin = get_credentials(urls[0], config["username"], creds)
-            do_pull(root, config, key, pin, force=args.force)
+            run_with_key(
+                urls[0],
+                config,
+                creds,
+                lambda key, pin: do_pull(
+                    root,
+                    config,
+                    key,
+                    pin,
+                    force=args.force,
+                    large_files=args.large_files,
+                ),
+            )
             return
 
         if not (args.push or args.force or several):
             target = dict(config, url=urls[0])
-            key, pin = get_credentials(urls[0], config["username"], creds)
-            skipped, partial, deleted_in_tim = do_push(root, target, key, pin)
-            do_pull(
-                root,
-                target,
-                key,
-                pin,
-                skipped,
-                partial,
-                deleted_in_tim=deleted_in_tim,
-            )
+
+            def sync(key: str, pin: str) -> None:
+                if do_sync(root, target, key, pin, args.large_files):
+                    return
+                skipped, partial, deleted_in_tim = do_push(
+                    root, target, key, pin, large_files=args.large_files
+                )
+                do_pull(
+                    root,
+                    target,
+                    key,
+                    pin,
+                    skipped,
+                    partial,
+                    deleted_in_tim=deleted_in_tim,
+                    large_files=args.large_files,
+                )
+
+            run_with_key(urls[0], config, creds, sync)
             return
 
         failed: list[str] = []
         for url in urls:
             target = dict(config, url=url)
-            key, pin = get_credentials(url, config["username"], creds)
             if several:
                 print(f"== {url} ==")
             try:
-                do_push(root, target, key, pin, args.force)
+                run_with_key(
+                    url,
+                    target,
+                    creds,
+                    lambda key, pin: do_push(
+                        root, target, key, pin, args.force, args.large_files
+                    ),
+                )
             except (SystemExit, OSError) as e:
                 if not several:
                     raise

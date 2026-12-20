@@ -272,7 +272,7 @@ msgid "The document changed during the save; try again."
 msgstr ""
 
 #, python-format
-msgid "The text has unresolved notes about the blocks %(blocks)s. Combine the changes and delete the notes before saving."
+msgid "The text has unresolved notes, starting at “%(line)s”. Combine the changes and delete the notes before saving. If the notes are an example in a code fence, make the outer fence longer than the inner ones, for example ````` around ```."
 msgstr ""
 
 msgid "the saved document"
@@ -284,8 +284,8 @@ msgstr "Sincronizzazione ZIP"
 msgid "Folder"
 msgstr "Cartella"
 
-msgid "The key works only in this folder and its subfolders. You need manage access to the folder. You can also paste the address of the folder."
-msgstr "La chiave funziona solo in questa cartella e nelle sue sottocartelle. Serve il permesso di gestione sulla cartella. Puoi anche incollare l'indirizzo della cartella."
+msgid "The key works only in these folders and their subfolders. Separate several folders with commas. You need manage access to each folder. You can also paste the address of a folder."
+msgstr "La chiave funziona solo in queste cartelle e nelle loro sottocartelle. Separa più cartelle con virgole. Ti serve il permesso di gestione su ogni cartella. Puoi anche incollare l'indirizzo di una cartella."
 
 msgid "Invalid folder for the API key."
 msgstr "Cartella non valida per la chiave API."
@@ -293,3 +293,27 @@ msgstr "Cartella non valida per la chiave API."
 #, python-format
 msgid "Folder %(folder)s not found, or you do not have manage access to it."
 msgstr "Cartella %(folder)s non trovata, oppure non hai il permesso di gestione su di essa."
+
+#, python-format
+msgid "%(folder)s is a document, not a folder. Give the folder that contains it, or move the document into a folder of its own."
+msgstr "%(folder)s è un documento, non una cartella. Indica la cartella che lo contiene oppure sposta il documento in una cartella a sé."
+
+#, python-format
+msgid "Left out by the source TIM: the file (%(size)s) is larger than its limit for one file."
+msgstr "Escluso dal TIM di origine: il file (%(size)s) supera il suo limite per un file."
+
+#, python-format
+msgid "Left out by the source TIM: the files of the transfer together exceed its limit (this file %(size)s)."
+msgstr "Escluso dal TIM di origine: i file del trasferimento superano insieme il suo limite (questo file %(size)s)."
+
+msgid "The original document of the translation is not in TIM."
+msgstr "Il documento originale della traduzione non è in TIM."
+
+msgid "Unknown language of the translation."
+msgstr "La lingua della traduzione è sconosciuta."
+
+msgid "Missing manage access to the original document of the translation."
+msgstr "Manca il permesso di gestione del documento originale della traduzione."
+
+msgid "The file was fetched from another document than the one now at this path in TIM. Pull first, or push with --force."
+msgstr "Il file è stato preso da un documento diverso da quello che ora si trova in questo percorso in TIM. Fai prima pull, o push con --force."

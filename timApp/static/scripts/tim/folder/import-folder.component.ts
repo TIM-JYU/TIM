@@ -59,6 +59,14 @@ interface RemoteConnection {
 @Component({
     selector: "tim-import-folder",
     template: `
+        <details class="zip-transfer" id="import-zip" [open]="open"
+                 (toggle)="onToggle($event)">
+        <summary>
+            <span i18n="@@zipTransferSectionTitle">ZIP import and transfer between TIMs</span>
+            <a href="#import-zip" class="headerlink" title="Permanent link to paragraph"
+               i18n-title><span class="header-anchor">#</span></a>
+        </summary>
+        <div class="zip-transfer-body">
         <tim-alert severity="info" i18n>
             Changes are merged block by block. A ZIP exported from this TIM, a
             sync with another TIM, and tim_sync use the previous version as the
@@ -179,6 +187,19 @@ interface RemoteConnection {
         <p i18n="@@zipPullWarning">Pull imports the remote folder into this folder. It can overwrite changes here; check the result and keep a backup.</p>
         <p i18n="@@zipPushStorageHelp">Saving stores the address, folder, username, and API key in this browser for this user and source folder. The PIN is not saved. The key is accessible to scripts on this TIM site and to other users of this browser profile.</p>
         <p i18n="@@remoteConnectionClearHelp">To remove the saved connection, empty all fields and save.</p>
+        <p i18n="@@zipTransferKeyHelp">Push, pull and sync need an API key made on the remote TIM for the remote folder. A key for this folder is needed by tim_sync and by other TIMs that connect here.</p>
+        <ul class="api-key-links">
+            <li *ngIf="canManage">
+                <a [href]="keyUrl('', folderPath)" target="_blank" rel="noopener"
+                   i18n="@@zipTransferLocalKey">Create an API key for this folder</a>
+            </li>
+            <ng-container *ngIf="remote.folder.trim()">
+                <li *ngFor="let url of remoteUrls()">
+                    <a [href]="keyUrl(url, remote.folder.trim())" target="_blank" rel="noopener"
+                       i18n="@@zipTransferRemoteKey">Create an API key for the remote folder on {{hostOf(url)}}</a>
+                </li>
+            </ng-container>
+        </ul>
         <div>
             <div class="form-group">
                 <label for="remote-tim-url" i18n>Remote TIM address</label>
@@ -302,9 +323,32 @@ interface RemoteConnection {
                 </ul>
             </div>
         </div>
+        </div>
+        </details>
     `,
     styles: [
         `
+        .zip-transfer {
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            margin-bottom: 20px;
+        }
+        .zip-transfer > summary {
+            cursor: pointer;
+            padding: 10px 15px;
+            background-color: #f5f5f5;
+            border-radius: 4px;
+        }
+        .zip-transfer[open] > summary {
+            border-bottom: 1px solid #ddd;
+            border-radius: 4px 4px 0 0;
+        }
+        .zip-transfer-body {
+            padding: 15px;
+        }
+        .api-key-links {
+            padding-left: 1.2em;
+        }
         .import-instructions > summary {
             cursor: pointer;
             list-style: none;
@@ -353,8 +397,49 @@ export class ImportFolderComponent {
         itemglobals().current_user.id
     }.${itemglobals().curr_item.id}`;
 
+    // The section is closed unless the address points to it.
+    open = location.hash === "#import-zip";
+    readonly canManage = itemglobals().curr_item.rights.manage;
+    readonly folderPath = itemglobals().curr_item.path;
+
     constructor(private http: HttpClient) {
         this.loadSavedRemote();
+    }
+
+    ngOnInit() {
+        window.addEventListener("hashchange", this.openOnHash);
+    }
+
+    ngOnDestroy() {
+        window.removeEventListener("hashchange", this.openOnHash);
+    }
+
+    private openOnHash = () => {
+        if (location.hash === "#import-zip") {
+            this.open = true;
+        }
+    };
+
+    onToggle(event: Event) {
+        this.open = (event.target as HTMLDetailsElement).open;
+    }
+
+    /** The settings page of a TIM (this one if base is empty), with a new
+     * ZIP synchronization key for the folder filled in. */
+    keyUrl(base: string, folder: string): string {
+        const query = new URLSearchParams({
+            apiKeyScope: "zip_push",
+            apiKeyTarget: folder,
+        });
+        return `${base}/settings?${query.toString()}#prefs_personalApiKeys`;
+    }
+
+    hostOf(url: string): string {
+        try {
+            return new URL(url).host;
+        } catch {
+            return url;
+        }
     }
 
     private normalizeRemoteFolder(rawPath: string): string {

@@ -99,6 +99,7 @@ def list_personal_api_keys() -> Response:
                     "created": k.created.isoformat(),
                     "scope": k.scope,
                     "target": k.target,
+                    "origin": k.origin,
                 }
                 for k in keys
             ],
@@ -158,6 +159,7 @@ def add_personal_api_key(
             "created": key.created.isoformat(),
             "scope": key.scope,
             "target": key.target,
+            "origin": key.origin,
             "key": secret,
         }
     )
@@ -179,26 +181,47 @@ def validate_personal_api_key_name(name: str) -> str:
 
 
 @settings_page.put("/personalApiKeys/<int:key_id>")
-def rename_personal_api_key(key_id: int, name: str) -> Response:
-    """Rename a key owned by the current user.
+def edit_personal_api_key(
+    key_id: int, name: str, target: str | None = None
+) -> Response:
+    """Rename a key owned by the current user and change its target.
+
+    The target is checked as when the key is made. It changes only on this
+    TIM; copies of the key on other TIMs keep theirs.
 
     :param key_id: Key ID.
     :param name: New display name.
-    :return: The validated name.
+    :param target: New target, such as the folders of a ZIP transfer key;
+        None keeps the target.
+    :return: The validated name and target.
     :raises NotExist: If the user does not own the key or it does not exist.
-    :raises RouteException: If the name is invalid.
+    :raises RouteException: If the name, scope or target is invalid.
     """
     name = validate_personal_api_key_name(name)
+    user = get_current_user_object()
     key = db.session.scalar(
-        select(PersonalApiKey).filter_by(
-            id=key_id, user_id=get_current_user_object().id
-        )
+        select(PersonalApiKey).filter_by(id=key_id, user_id=user.id)
     )
     if key is None:
         raise NotExist()
+    if target is not None and key.origin is not None:
+        if target != key.target:
+            raise RouteException(
+                f"This key is borrowed from {key.origin}; change its folders there."
+            )
+    elif target is not None:
+        key_scope = SCOPES.get(key.scope)
+        if key_scope is None:
+            raise RouteException("Invalid API key scope")
+        try:
+            target = key_scope.parse_target(target)
+            key_scope.check_target(user, target)
+        except ValueError as e:
+            raise RouteException(str(e)) from e
+        key.target = target
     key.name = name
     db.session.commit()
-    return json_response({"name": key.name})
+    return json_response({"name": key.name, "target": key.target})
 
 
 @settings_page.get("/personalApiKeys/<int:key_id>/export")
@@ -249,6 +272,7 @@ def import_personal_api_key(text: str, name: str = "") -> Response:
             "created": key.created.isoformat(),
             "scope": key.scope,
             "target": key.target,
+            "origin": key.origin,
         }
     )
 

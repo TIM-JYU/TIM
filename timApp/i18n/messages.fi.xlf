@@ -11915,12 +11915,12 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
         <target state="translated">Kopioi ja sulje</target>
       </trans-unit>
       <trans-unit id="personalApiKeysRenameHelp" datatype="html">
-        <source>Select a key to edit its name.</source>
-        <target state="translated">Muokkaa avaimen nimeä valitsemalla avain.</target>
+        <source>Select a key to edit its name and folders. A change applies only on this TIM; copies of the key on other TIMs keep their folders.</source>
+        <target state="translated">Muokkaa avaimen nimeä ja hakemistoja valitsemalla avain. Muutos koskee vain tätä TIMiä; avaimen kopiot muissa TIMeissä pitävät omat hakemistonsa.</target>
       </trans-unit>
       <trans-unit id="personalApiKeysRename" datatype="html">
-        <source>Rename</source>
-        <target state="translated">Muuta nimi</target>
+        <source>Save</source>
+        <target state="translated">Tallenna</target>
       </trans-unit>
       <trans-unit id="personalApiKeysCancel" datatype="html">
         <source>Cancel</source>
@@ -12716,6 +12716,58 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
           <context context-type="linenumber">489</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysBorrowed" datatype="html">
+        <source>borrowed from <x id="INTERPOLATION" equiv-text="{{key.origin}}"/></source>
+        <target state="translated">lainattu kohteesta <x id="INTERPOLATION" equiv-text="{{key.origin}}"/></target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysBorrowedEdit" datatype="html">
+        <source>This key is borrowed from <x id="INTERPOLATION" equiv-text="{{origin}}"/>. Change its folders there.</source>
+        <target state="translated">Avain on lainattu kohteesta <x id="INTERPOLATION" equiv-text="{{origin}}"/>. Muuta sen hakemistot siellä.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysConfirmImport" datatype="html">
+        <source>Add the key <x id="name" equiv-text="copied.name"/> of the user <x id="owner" equiv-text="copied.owner"/>, which works in the folders <x id="folders" equiv-text="copied.target"/>, made on <x id="origin" equiv-text="copied.origin"/>? Add only a key that you made yourself.</source>
+        <target state="translated">Lisätäänkö käyttäjän <x id="owner" equiv-text="copied.owner"/> avain <x id="name" equiv-text="copied.name"/>, joka toimii hakemistoissa <x id="folders" equiv-text="copied.target"/> ja on tehty kohteessa <x id="origin" equiv-text="copied.origin"/>? Lisää vain avain, jonka olet itse tehnyt.</target>
+      </trans-unit>
+      <trans-unit id="zipTransferSectionTitle" datatype="html">
+        <source>ZIP import and transfer between TIMs</source>
+        <target state="translated">ZIP-tuonti ja siirto TIMien välillä</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">65,66</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="1627747898512834862" datatype="html">
+        <source>Permanent link to paragraph</source>
+        <target state="translated">Pysyvä linkki kappaleeseen</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">66,67</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferKeyHelp" datatype="html">
+        <source>Push, pull and sync need an API key made on the remote TIM for the remote folder. A key for this folder is needed by tim_sync and by other TIMs that connect here.</source>
+        <target state="translated">Push, Pull ja Sync tarvitsevat etä-TIMissä etähakemistolle tehdyn API-avaimen. Tämän hakemiston avainta tarvitsevat tim_sync ja muut TIMit, jotka ottavat yhteyden tänne.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">190,191</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferLocalKey" datatype="html">
+        <source>Create an API key for this folder</source>
+        <target state="translated">Tee API-avain tälle hakemistolle</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">194,196</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferRemoteKey" datatype="html">
+        <source>Create an API key for the remote folder on <x id="INTERPOLATION" equiv-text="{{hostOf(url)}}"/></source>
+        <target state="translated">Tee API-avain etähakemistolle TIMissä <x id="INTERPOLATION" equiv-text="{{hostOf(url)}}"/></target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">199,200</context>
         </context-group>
       </trans-unit>
     </body>

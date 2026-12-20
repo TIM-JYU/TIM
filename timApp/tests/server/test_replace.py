@@ -155,7 +155,7 @@ class ReplaceTest(TimRouteTest):
 
     def test_skip_invalid_yaml(self):
         self.login_test1()
-        d = self.create_doc(
+        d = self.try_create_doc(
             settings={"macros": {"a": "foo", "b": "bar"}},
             initial_par="""
 ``` {plugin=csPlugin}

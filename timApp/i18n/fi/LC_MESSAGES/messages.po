@@ -274,8 +274,8 @@ msgid "The document changed during the save; try again."
 msgstr "Dokumentti muuttui tallennuksen aikana; yritä uudelleen."
 
 #, python-format
-msgid "The text has unresolved notes about the blocks %(blocks)s. Combine the changes and delete the notes before saving."
-msgstr "Tekstissä on ratkaisemattomia huomautuksia lohkoista %(blocks)s. Yhdistä muutokset ja poista huomautukset ennen tallennusta."
+msgid "The text has unresolved notes, starting at “%(line)s”. Combine the changes and delete the notes before saving. If the notes are an example in a code fence, make the outer fence longer than the inner ones, for example ````` around ```."
+msgstr "Tekstissä on ratkaisemattomia huomautuksia, alkaen kohdasta “%(line)s”. Yhdistä muutokset ja poista huomautukset ennen tallennusta. Jos huomautukset ovat esimerkki koodiaitauksen sisällä, tee ulommasta aitauksesta pidempi kuin sisemmistä, esimerkiksi ````` aitauksen ``` ympärille."
 
 msgid "the saved document"
 msgstr "”tallennettu dokumentti”"
@@ -300,8 +300,8 @@ msgstr "ZIP-synkronointi"
 msgid "Folder"
 msgstr "Hakemisto"
 
-msgid "The key works only in this folder and its subfolders. You need manage access to the folder. You can also paste the address of the folder."
-msgstr "Avain toimii vain tässä hakemistossa ja sen alihakemistoissa. Tarvitset hakemistoon manage-oikeuden. Voit myös liittää hakemiston osoitteen."
+msgid "The key works only in these folders and their subfolders. Separate several folders with commas. You need manage access to each folder. You can also paste the address of a folder."
+msgstr "Avain toimii vain näissä hakemistoissa ja niiden alihakemistoissa. Erota useat hakemistot pilkuilla. Tarvitset jokaiseen hakemistoon manage-oikeuden. Voit myös liittää hakemiston osoitteen."
 
 msgid "Invalid folder for the API key."
 msgstr "Virheellinen hakemisto API-avaimelle."
@@ -309,3 +309,34 @@ msgstr "Virheellinen hakemisto API-avaimelle."
 #, python-format
 msgid "Folder %(folder)s not found, or you do not have manage access to it."
 msgstr "Hakemistoa %(folder)s ei löydy, tai sinulla ei ole siihen manage-oikeutta."
+
+#, python-format
+msgid "%(folder)s is a document, not a folder. Give the folder that contains it, or move the document into a folder of its own."
+msgstr "%(folder)s on dokumentti eikä hakemisto. Anna hakemisto, jossa se on, tai siirrä dokumentti omaan hakemistoonsa."
+
+#, python-format
+msgid "Left out by the source TIM: the file (%(size)s) is larger than its limit for one file."
+msgstr "Lähde-TIM jätti pois: tiedosto (%(size)s) on suurempi kuin sen raja yhdelle tiedostolle."
+
+#, python-format
+msgid "Left out by the source TIM: the files of the transfer together exceed its limit (this file %(size)s)."
+msgstr "Lähde-TIM jätti pois: siirron tiedostot ylittävät yhdessä sen rajan (tämä tiedosto %(size)s)."
+
+#, python-format
+msgid "Not attached to %(document)s: it has its own file of this name, but another document of the folder has a different one. Rename one of them in TIM."
+msgstr "Ei liitetty dokumenttiin %(document)s: sillä on oma tämänniminen tiedosto, mutta kansion toisella dokumentilla on eri tiedosto samalla nimellä. Nimeä toinen niistä uudelleen TIMissä."
+
+msgid "Left out of the ZIP: a document or folder has the same path."
+msgstr "Jätetty pois ZIPistä: dokumentilla tai kansiolla on sama polku."
+
+msgid "The original document of the translation is not in TIM."
+msgstr "Käännöksen alkuperäistä dokumenttia ei ole TIMissä."
+
+msgid "Unknown language of the translation."
+msgstr "Käännöksen kieli on tuntematon."
+
+msgid "Missing manage access to the original document of the translation."
+msgstr "Käännöksen alkuperäiseen dokumenttiin ei ole manage-oikeutta."
+
+msgid "The file was fetched from another document than the one now at this path in TIM. Pull first, or push with --force."
+msgstr "Tiedosto on haettu eri dokumentista kuin se, joka on nyt tässä polussa TIMissä. Tee ensin pull, tai push valitsimella --force."

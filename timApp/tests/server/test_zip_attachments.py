@@ -1,0 +1,622 @@
+"""Tests for the images and other files of a ZIP import."""
+
+import json
+import zipfile
+from collections.abc import Mapping
+from io import BytesIO
+
+from timApp.document.docentry import DocEntry
+from timApp.item.block import BlockType
+from timApp.item.zip_attachments import (
+    attachment_documents,
+    Attachment,
+    document_references,
+    is_attachment,
+    referred_file_names,
+)
+from timApp.tests.server.timroutetest import TimRouteTest
+from timApp.upload.uploadedfile import UploadedFile
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
+
+
+def make_zip(files: Mapping[str, bytes | str]) -> BytesIO:
+    buf = BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, data in files.items():
+            zf.writestr(name, data)
+    buf.seek(0)
+    return buf
+
+
+def uploads(path: str) -> list[UploadedFile]:
+    doc = DocEntry.find_by_path(path)
+    assert doc is not None
+    return UploadedFile.find_all_children(doc.block)
+
+
+class AttachmentTargetsTest(TimRouteTest):
+    def test_references(self):
+        texts = [
+            "![x](/images/r/a/x.png) /files/r/sub/files/y.pdf",
+            "![h](http://localhost/images/r/a/h.png)",
+            "![o](https://other.example/images/r/a/o.png)",
+            "![e](/images/elsewhere/a/e.png) /images/1891/image.png",
+            "![m](/images/%%docpath%%/m.png)",
+            "![i](/images/r/a/1901/kuva)",
+        ]
+        self.assertEqual(
+            {("a", "x.png"), ("sub/files", "y.pdf"), ("a", "h.png")},
+            document_references(texts, "r", "localhost"),
+        )
+
+    def test_document_or_attachment(self):
+        texts = ["[d](/files/%%docpath%%/data.csv)", "![](%%kuvat%%/muu.csv)"]
+        referred = referred_file_names(texts)
+        self.assertEqual({"data.csv"}, referred)
+        settings = '``` {settings=""}\nmacros: {}\n```\n<svg></svg>\n'
+        cases = {
+            "plain.md": (b"plain text", False),
+            "lib.js": (b"function f() {}", False),
+            "luento.tex": (b"\\section{A}", False),
+            "muu.csv": (b"a;b", False),
+            "kaavio.svg": (settings.encode(), False),
+            "kuva.svg": (b"<svg></svg>", True),
+            "kuva.png": (PNG, True),
+            "ohje.pdf": (b"%PDF-1.4\n\0\xff", True),
+            "data.csv": (b"a;b", True),
+            "noext": (b"text", False),
+            "1901_aaltoalvari": (PNG, True),
+            "aaltoalvari": (PNG, True),
+        }
+        for name, (data, expected) in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(expected, is_attachment(name, data, {}, referred))
+        # The metadata decides.
+        self.assertFalse(
+            is_attachment("kuva.png", PNG, {"kuva.png": {"type": "document"}}, set())
+        )
+
+    def test_targets(self):
+        references = {
+            ("a", "x.png"),
+            ("b", "x.png"),
+            ("files", "x.png"),
+            ("sub/c", "x.png"),
+            ("kuvat/files", "k.png"),
+            ("missing", "z.png"),
+        }
+        targets = attachment_documents(
+            [
+                Attachment("x.png", b""),
+                Attachment("y.pdf", b""),
+                Attachment("sub/x.png", b""),
+                Attachment("sub/z.png", b""),
+                Attachment("kuvat/k.png", b""),
+                Attachment("z.png", b""),
+            ],
+            references,
+            {"a", "b", "sub/c"},
+        )
+        self.assertEqual(
+            {
+                "x.png": ["a", "b", "files"],
+                "y.pdf": ["files"],
+                "sub/x.png": ["sub/c"],
+                "sub/z.png": ["sub/files"],
+                "kuvat/k.png": ["kuvat/files"],
+                # Only a ZIP document or a files document is a target.
+                "z.png": ["files"],
+            },
+            targets,
+        )
+
+
+class ZipAttachmentTest(TimRouteTest):
+    def test_files_go_to_the_documents_that_refer_to_them(self):
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-attach")
+        root = self.create_folder(root_path)
+        archive = {
+            "a": "![kuva](/images/%%docpath%%/kuva.png)\n",
+            "b": "Kuva: /images/%%docpath%%/kuva.png\n\n[pdf](/files/%%docpath%%/ohje.pdf)\n",
+            "kuva.png": PNG,
+            "ohje.pdf": b"%PDF-1.4",
+            "muu.png": PNG + b"1",
+            "sub/c": "![k](/images/%%docpath%%/k.png)\n",
+            "sub/k.png": PNG + b"2",
+        }
+        result = self.post(
+            f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")}
+        )
+        self.assertEqual([], result["skipped"])
+        self.assertEqual(
+            sorted(
+                [
+                    {"path": "kuva.png", "document": "a"},
+                    {"path": "kuva.png", "document": "b"},
+                    {"path": "ohje.pdf", "document": "b"},
+                    {"path": "muu.png", "document": "files"},
+                    {"path": "sub/k.png", "document": "sub/c"},
+                ],
+                key=str,
+            ),
+            sorted(result["attached_files"], key=str),
+        )
+        a = uploads(f"{root_path}/a")
+        b = uploads(f"{root_path}/b")
+        self.assertEqual(["kuva.png"], [f.filename for f in a])
+        self.assertEqual(BlockType.Image, a[0].block_type)
+        # One content is uploaded once and shared.
+        self.assertIn(a[0].id, [f.id for f in b])
+        pdf = [f for f in b if f.filename == "ohje.pdf"][0]
+        self.assertEqual(BlockType.File, pdf.block_type)
+        self.assertEqual(
+            ["muu.png"], [f.filename for f in uploads(f"{root_path}/files")]
+        )
+        files_doc = DocEntry.find_by_path(f"{root_path}/files")
+        assert files_doc is not None
+        self.assertEqual(
+            ["- ![muu](/images/%%docpath%%/muu.png)"],
+            [p.get_markdown() for p in files_doc.document.get_paragraphs()],
+        )
+        self.assertEqual(PNG, self.get(f"/files/{root_path}/a/kuva.png"))
+
+        # The same files again are not uploaded again.
+        result = self.post(
+            f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")}
+        )
+        self.assertEqual([], result["attached_files"])
+        self.assertEqual(5, len(result["unchanged_files"]))
+        self.assertEqual(1, len(uploads(f"{root_path}/a")))
+        self.assertEqual(1, len(files_doc.document.get_paragraphs()))
+
+        # A changed file is a new upload of the same name, which the
+        # reference without an id gives.
+        archive["kuva.png"] = PNG + b"new"
+        result = self.post(
+            f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")}
+        )
+        self.assertEqual(2, len(result["attached_files"]))
+        self.assertEqual(PNG + b"new", self.get(f"/files/{root_path}/b/kuva.png"))
+
+    def test_force_import_keeps_the_files_document(self):
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-attach-force")
+        root = self.create_folder(root_path)
+        archive = {"a": "teksti\n", "muu.png": PNG}
+        for _ in range(2):
+            result = self.post(
+                f"/unzip/{root['id']}",
+                data={"file": (make_zip(archive), "t.zip"), "force": "true"},
+            )
+            self.assertEqual([], result["deleted"])
+        self.assertIsNotNone(DocEntry.find_by_path(f"{root_path}/files"))
+
+    def test_macros_name_the_library(self):
+        """A macro of the settings or of a preamble gives the library document."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-attach-macros")
+        root = self.create_folder(root_path)
+        archive = {
+            "templates/preambles/preamble": '``` {settings=""}\n'
+            "macros:\n"
+            f"  kuvat: /images/{root_path}/kuvat/files\n"
+            "```\n",
+            "aikataulu": "![u](%%kuvat%%/uimahalli.png)\n",
+            "harjoitukset/h1": '``` {settings=""}\n'
+            "macros:\n"
+            f"  kirjasto: http://localhost/files/{root_path}/kuvat/kirjasto\n"
+            "```\n\n"
+            "![u](%%kuvat%%/uimahalli.png) [v](%%kirjasto%%/video.mp4)\n",
+            "kuvat/kirjasto": "Kirjasto\n",
+            "kuvat/uimahalli.png": PNG,
+            "kuvat/video.mp4": b"\0mp4",
+        }
+        result = self.post(
+            f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")}
+        )
+        self.assertEqual([], result["skipped"])
+        self.assertEqual(
+            sorted(
+                [
+                    {"path": "kuvat/uimahalli.png", "document": "kuvat/files"},
+                    {"path": "kuvat/video.mp4", "document": "kuvat/kirjasto"},
+                ],
+                key=str,
+            ),
+            sorted(result["attached_files"], key=str),
+        )
+        # Nothing is attached to the documents that refer to the files.
+        self.assertEqual([], uploads(f"{root_path}/aikataulu"))
+        self.assertEqual([], uploads(f"{root_path}/harjoitukset/h1"))
+        files_doc = DocEntry.find_by_path(f"{root_path}/kuvat/files")
+        assert files_doc is not None
+        self.assertEqual(
+            ["- ![uimahalli](/images/%%docpath%%/uimahalli.png)"],
+            [p.get_markdown() for p in files_doc.document.get_paragraphs()],
+        )
+        self.assertEqual(PNG, self.get(f"/files/{root_path}/kuvat/files/uimahalli.png"))
+
+    def test_missing_files(self):
+        """Changed documents that refer to files that are nowhere are reported."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-attach-missing")
+        root = self.create_folder(root_path)
+        archive = {
+            "a": "![k](/images/%%docpath%%/kuva.png) ![p](/images/%%docpath%%/puuttuu.png)\n"
+            '#- {nomacros="true"}\n![e](/images/%%docpath%%/esimerkki.png)\n'
+            # Code is an example, not a reference, but an image in a list is.
+            "#-\nEsim. `/files/%%docpath%%/rivi.txt`:\n\n"
+            "    ![c](/images/%%docpath%%/koodi.png)\n\n"
+            "```\n![d](/images/%%docpath%%/aita.png)\n```\n\n"
+            "1. Kohta\n\n    ![l](/images/%%docpath%%/lista.png)\n"
+            # A plugin is in a fence too, but its YAML is not code.
+            '``` {plugin="csPlugin"}\nheader: "![p](/images/%%docpath%%/plugin.png)"\n```\n',
+            "kuva.png": PNG,
+        }
+        result = self.post(
+            f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")}
+        )
+        self.assertEqual(
+            [
+                {"document": "a", "path": "lista.png"},
+                {"document": "a", "path": "plugin.png"},
+                {"document": "a", "path": "puuttuu.png"},
+            ],
+            result["missing_files"],
+        )
+        # A file that is in TIM already is not missing, though the ZIP
+        # does not have it.
+        del archive["kuva.png"]
+        archive["b"] = "![k](/images/%%docdir%%/a/kuva.png)\n"
+        result = self.post(
+            f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")}
+        )
+        self.assertIn("b", result["created_documents"])
+        self.assertEqual(
+            [], [m for m in result["missing_files"] if m["document"] == "b"]
+        )
+
+    def test_export_and_import_again(self):
+        """An export has the files the documents refer to; importing it again changes nothing."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-attach-export")
+        root = self.create_folder(root_path)
+        archive = {
+            "a": "![k](/images/%%docpath%%/kuva.png)\n",
+            "muu.png": PNG + b"1",
+            "kuvat/k.png": PNG + b"2",
+            "b": f"![k](/images/{root_path}/kuvat/files/k.png)\n",
+        }
+        self.post(f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")})
+        self.post(
+            f"/unzip/{root['id']}",
+            data={
+                "file": (make_zip({**archive, "kuva.png": PNG}), "t.zip"),
+            },
+        )
+        image = uploads(f"{root_path}/a")[0]
+        # A reference by id, as the editor makes them, to a file of another document.
+        self.post(
+            f"/unzip/{root['id']}",
+            data={
+                "file": (
+                    make_zip(
+                        {
+                            "c": f"![e](/images/{image.id}/kuva.png)\n",
+                            "d": f"![e](/images/{root_path}/a/{image.id}/kuva.png)\n",
+                        }
+                    ),
+                    "t.zip",
+                )
+            },
+        )
+        exported = self.json_post(f"/zip/{root['id']}", {"exclude": ""})
+        with zipfile.ZipFile(BytesIO(exported)) as zf:
+            names = set(zf.namelist())
+            self.assertEqual(PNG, zf.read("kuva.png"))
+            self.assertEqual(PNG + b"2", zf.read("kuvat/k.png"))
+            self.assertEqual(PNG, zf.read(f"{image.id}_kuva.png"))
+        self.assertLessEqual({"kuva.png", "muu.png", "kuvat/k.png"}, names)
+
+        result = self.post(
+            f"/unzip/{root['id']}", data={"file": (BytesIO(exported), "t.zip")}
+        )
+        self.assertEqual([], result["attached_files"])
+        self.assertEqual([], result["skipped"])
+        self.assertEqual([], result["missing_files"])
+        self.assertIn(
+            {"path": f"{image.id}_kuva.png", "document": "a"}, result["unchanged_files"]
+        )
+        self.assertEqual(["kuva.png"], [f.filename for f in uploads(f"{root_path}/a")])
+
+        # A changed file referred to by id cannot be updated.
+        with zipfile.ZipFile(BytesIO(exported)) as zf:
+            files = {n: zf.read(n) for n in zf.namelist() if not n.endswith("/")}
+        files[f"{image.id}_kuva.png"] = PNG + b"changed"
+        result = self.post(
+            f"/unzip/{root['id']}", data={"file": (make_zip(files), "t.zip")}
+        )
+        self.assertEqual(
+            [f"{image.id}_kuva.png"], [s["path"] for s in result["skipped"]]
+        )
+
+    def test_files_of_the_same_name_in_one_folder(self):
+        """Only one file of a name fits in a folder of the ZIP; the import
+        does not give it to the document whose own file was left out."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-attach-same-name")
+        root = self.create_folder(root_path)
+        reference = "![k](/images/%%docpath%%/kuva.png)\n"
+        for name, content in (("x", PNG + b"x"), ("y", PNG + b"y")):
+            self.post(
+                f"/unzip/{root['id']}",
+                data={
+                    "file": (make_zip({name: reference, "kuva.png": content}), "t.zip")
+                },
+            )
+        self.assertEqual(PNG + b"y", uploads(f"{root_path}/y")[0].data)
+        exported = self.json_post(f"/zip/{root['id']}", {"exclude": ""})
+        with zipfile.ZipFile(BytesIO(exported)) as zf:
+            self.assertEqual(PNG + b"x", zf.read("kuva.png"))
+            metadata = json.loads(zf.read(".tim-metadata.json"))
+        self.assertEqual(
+            [{"path": "kuva.png", "document": "y"}], metadata["file_conflicts"]
+        )
+
+        # Back to the same folder: the file of y stays.
+        result = self.post(
+            f"/unzip/{root['id']}", data={"file": (BytesIO(exported), "t.zip")}
+        )
+        self.assertEqual(
+            [("kuva.png", "file")], [(s["path"], s["kind"]) for s in result["skipped"]]
+        )
+        self.assertEqual([PNG + b"y"], [u.data for u in uploads(f"{root_path}/y")])
+
+        # To another folder: y gets no file rather than the file of x.
+        other_path = self.get_personal_item_path("zip-attach-same-name-2")
+        other = self.create_folder(other_path)
+        self.post(f"/unzip/{other['id']}", data={"file": (BytesIO(exported), "t.zip")})
+        self.assertEqual([PNG + b"x"], [u.data for u in uploads(f"{other_path}/x")])
+        self.assertEqual([], uploads(f"{other_path}/y"))
+
+    def test_large_file_is_received_alone(self):
+        """A file too large for a push is streamed to TIM and attached."""
+        import base64
+        import hashlib
+        from unittest import mock
+
+        from timApp.tim_app import app
+
+        self.login_test1()
+        path = self.get_personal_item_path("zip-upload")
+        root = self.create_folder(path)
+        archive = {"luennot": "[v](/files/%%docpath%%/luento.mp4)\n"}
+        self.post(f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")})
+        key = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "upload",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )["key"]
+        video = b"\0video" * 1000
+        sha1 = hashlib.sha1(video).hexdigest()
+
+        def upload(
+            data: bytes = video,
+            pin: str = "test",
+            file: str = "luento.mp4",
+            digest: str = sha1,
+            not_to: str | None = None,
+            **kwargs,
+        ):
+            auth = json.dumps({"username": "testuser1", "key": key, "pin": pin})
+            headers: list[tuple[str, str]] = [
+                (
+                    "Authorization",
+                    "TimTransfer " + base64.b64encode(auth.encode()).decode(),
+                ),
+                ("Content-Type", "application/octet-stream"),
+            ]
+            query = {"folder": path, "path": file, "sha1": digest}
+            if not_to is not None:
+                query["not_to"] = not_to
+            return self.post(
+                "/api/zip-transfer/upload",
+                query_string=query,
+                data=data,
+                headers=headers,
+                **kwargs,
+            )
+
+        # The request size limit of TIM does not apply.
+        with mock.patch.dict(app.config, {"MAX_CONTENT_LENGTH": 100}):
+            result = upload()
+        self.assertEqual(
+            {
+                "attached": [{"path": "luento.mp4", "document": "luennot"}],
+                "unchanged": [],
+                "skipped": [],
+            },
+            result,
+        )
+        files = uploads(f"{path}/luennot")
+        self.assertEqual(["luento.mp4"], [f.filename for f in files])
+        self.assertEqual(video, files[0].data)
+        # Readable like other uploads, not only by the owner as from mkstemp.
+        self.assertEqual(0o644, files[0].filesystem_path.stat().st_mode & 0o777)
+        storage = files[0].filesystem_path.parent.parent
+        self.assertEqual([], list(storage.glob(".transfer-*")))
+        self.assertEqual(
+            {
+                "attached": [],
+                "unchanged": [{"path": "luento.mp4", "document": "luennot"}],
+                "skipped": [],
+            },
+            upload(),
+        )
+        upload(digest="0" * 40, file="muu.mp4", expect_status=400)
+        upload(file="../muu.mp4", expect_status=400)
+        with mock.patch.dict(app.config, {"ZIP_TRANSFER_MAX_UPLOAD_SIZE": 100}):
+            upload(expect_status=400)
+        # A document whose own file of the name a pull left out gets none.
+        archive = {"toiset": "[v](/files/%%docpath%%/luento.mp4)\n"}
+        self.post(f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")})
+        changed = video + b"2"
+        result = upload(
+            data=changed,
+            digest=hashlib.sha1(changed).hexdigest(),
+            not_to=json.dumps(["toiset"]),
+        )
+        self.assertEqual(
+            [{"path": "luento.mp4", "document": "luennot"}], result["attached"]
+        )
+        self.assertEqual([], uploads(f"{path}/toiset"))
+        upload(not_to="toiset", expect_status=400)
+        upload(not_to="[1]", expect_status=400)
+
+        upload(pin="wrong", expect_status=403)
+        self.assertEqual([], list(storage.glob(".transfer-*")))
+
+    def test_large_files_are_left_out_of_an_export(self):
+        """Files over the limits stay in TIM and are listed; media is stored."""
+        from unittest import mock
+
+        from timApp.tim_app import app
+
+        self.login_test1()
+        root = self.create_folder(self.get_personal_item_path("zip-attach-large"))
+        archive = {
+            "a": "![b](/images/%%docpath%%/big.png)\n"
+            "![c](/images/%%docpath%%/c.png)\n"
+            "![s](/images/%%docpath%%/small.png)\n",
+            "big.png": PNG + b"x" * 100,
+            "c.png": PNG + b"y",
+            "small.png": PNG,
+        }
+        self.post(f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")})
+        limits = {"ZIP_TRANSFER_MAX_FILE_SIZE": 50, "ZIP_EXPORT_MAX_FILES_TOTAL": 30}
+        with mock.patch.dict(app.config, limits):
+            exported = self.json_post(f"/zip/{root['id']}", {"exclude": ""})
+        with zipfile.ZipFile(BytesIO(exported)) as zf:
+            names = set(zf.namelist())
+            self.assertIn("c.png", names)
+            self.assertNotIn("big.png", names)
+            self.assertNotIn("small.png", names)
+            self.assertEqual(zipfile.ZIP_STORED, zf.getinfo("c.png").compress_type)
+            self.assertEqual(zipfile.ZIP_DEFLATED, zf.getinfo("a").compress_type)
+            metadata = json.loads(zf.read(".tim-metadata.json"))
+        big = uploads(f"{self.get_personal_item_path('zip-attach-large')}/a")
+        ids = {u.filename: u.id for u in big}
+        self.assertEqual(
+            [
+                {
+                    "path": "big.png",
+                    "size": len(PNG) + 100,
+                    "limit": "file",
+                    "id": ids["big.png"],
+                },
+                {
+                    "path": "small.png",
+                    "size": len(PNG),
+                    "limit": "total",
+                    "id": ids["small.png"],
+                },
+            ],
+            metadata["left_out_files"],
+        )
+
+        # A client fetches a left-out file alone, by its id.
+        key = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "large",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )["key"]
+
+        def fetch(file_id: int | str, folder: str = "zip-attach-large", **kwargs):
+            return self.post(
+                "/api/zip-transfer/file",
+                data={
+                    "username": "testuser1",
+                    "key": key,
+                    "pin": "test",
+                    "folder": self.get_personal_item_path(folder),
+                    "id": str(file_id),
+                },
+                **kwargs,
+            )
+
+        self.assertEqual(PNG + b"x" * 100, fetch(ids["big.png"]))
+        # Not a file of the folder.
+        self.create_folder(self.get_personal_item_path("zip-attach-large3"))
+        fetch(ids["big.png"], "zip-attach-large3", expect_status=403)
+        fetch(root["id"], expect_status=404)
+        fetch("x", expect_status=400)
+
+        other = self.create_folder(self.get_personal_item_path("zip-attach-large2"))
+        result = self.post(
+            f"/unzip/{other['id']}", data={"file": (BytesIO(exported), "t.zip")}
+        )
+        self.assertEqual(
+            ["big.png", "small.png"],
+            [s["path"] for s in result["skipped"] if s["path"].endswith(".png")],
+        )
+        self.assertTrue(
+            all(
+                s["reason"].startswith("Left out by the source TIM")
+                for s in result["skipped"]
+                if s["path"].endswith(".png")
+            )
+        )
+
+    def test_files_left_out_of_a_push(self):
+        """A ZIP may leave out files that TIM has; its manifest lists them."""
+        import hashlib
+        import json
+
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-attach-manifest")
+        root = self.create_folder(root_path)
+        archive = {"a": "![k](/images/%%docpath%%/kuva.png)\n", "kuva.png": PNG}
+        self.post(f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")})
+        image = uploads(f"{root_path}/a")[0]
+
+        def manifest(files: dict[str, bytes]) -> str:
+            return json.dumps(
+                [
+                    {"path": path, "sha1": hashlib.sha1(data).hexdigest()}
+                    for path, data in files.items()
+                ]
+            )
+
+        # b refers to the file now too; the file is left out of the ZIP.
+        result = self.post(
+            f"/unzip/{root['id']}",
+            data={
+                "file": (
+                    make_zip(
+                        {
+                            "a": archive["a"],
+                            "b": "![k](/images/%%docpath%%/kuva.png)\n",
+                            ".tim-files.json": manifest(
+                                {"kuva.png": PNG, "puuttuu.png": PNG + b"x"}
+                            ),
+                        }
+                    ),
+                    "t.zip",
+                )
+            },
+        )
+        self.assertEqual(
+            [{"path": "kuva.png", "document": "b"}], result["attached_files"]
+        )
+        self.assertEqual(["puuttuu.png"], [s["path"] for s in result["skipped"]])
+        self.assertEqual([], result["missing_files"])
+        # The same upload, not a copy.
+        self.assertEqual([image.id], [f.id for f in uploads(f"{root_path}/b")])
