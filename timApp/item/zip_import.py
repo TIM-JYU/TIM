@@ -168,6 +168,58 @@ def create_zip_translation(
     return tr
 
 
+def keep_reference_forms(content: str, document: Document, folder: str) -> str:
+    """Give the references of a document text the rd that TIM has for them.
+
+    ZIP export writes rd="<id>" as the path of the document, so a file that
+    comes back unchanged would change the references in TIM. When a block
+    refers to the same document as the TIM block with its id, only in
+    another form (an id, a full path or a relative path), the form of TIM
+    is kept; a reference changed to another document is imported as such.
+
+    :param content: Text of the document from the ZIP.
+    :param document: The document in TIM.
+    :param folder: Folder of the document, for relative paths.
+    :return: The text, with the rd values of TIM where they mean the same.
+    """
+    tim_refs = {
+        par.get_id(): str(par.get_attr("rd"))
+        for par in document.get_paragraphs()
+        if par.get_attr("rd")
+    }
+    if not tim_refs:
+        return content
+    targets: dict[str, int] = {}
+
+    def target(rd: str) -> int:
+        if rd not in targets:
+            targets[rd] = (
+                int(rd) if rd.isdigit() else DocEntry.find_id_by_path(rd, folder)
+            )
+        return targets[rd]
+
+    lines = content.split("\n")
+    for block in DocumentParser(content).get_blocks():
+        rd = (block.get("attrs") or {}).get("rd")
+        tim_rd = tim_refs.get(block.get("id") or "")
+        if not isinstance(rd, str) or tim_rd is None or rd == tim_rd:
+            continue
+        if not target(rd) or target(rd) != target(tim_rd):
+            continue
+        # The attribute line of the block, which has its id.
+        marks = [
+            i
+            for i, line in enumerate(lines)
+            if line.lstrip().startswith(("#-", "```", "~~~"))
+            and f'id="{block["id"]}"' in line
+            and f'rd="{rd}"' in line
+        ]
+        if len(marks) == 1:
+            i = marks[0]
+            lines[i] = lines[i].replace(f'rd="{rd}"', f'rd="{tim_rd}"', 1)
+    return "\n".join(lines)
+
+
 @dataclass
 class ZipEntry:
     path: str
@@ -1337,6 +1389,13 @@ def import_zip_result(
             document = doc.document_as_current_user
             document.preload_option = PreloadOption.all
             original = document.export_markdown()
+            if not is_new:
+                kept = keep_reference_forms(entry.content, document, doc.location)
+                if kept != entry.content:
+                    entry.content = kept
+                    parser = DocumentParser(kept)
+                    blocks = parser.get_blocks()
+                    parser.add_missing_attributes()  # type: ignore[no-untyped-call]
             old_modified = doc.block.modified or doc.block.created
             if old_modified.tzinfo is None:
                 old_modified = old_modified.replace(tzinfo=timezone.utc)

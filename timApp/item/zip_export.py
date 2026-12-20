@@ -179,7 +179,10 @@ def export_with_reference_paths(doc: DocInfo, user: User) -> str:
     :param user: The exporting user.
     :return: The markdown, as export_markdown gives it.
     """
-    blocks = references_by_path([par.dict() for par in doc.document], user)
+    blocks = [par.dict() for par in doc.document]
+    # With global ids, an id refers to the same document in every TIM.
+    if current_app.config.get("TIM_MACHINE_ID", -1) < 0:
+        blocks = references_by_path(blocks, user)
     writer = DocumentWriter(blocks, export_ids=True)  # type: ignore[no-untyped-call]
     return writer.get_text()
 
