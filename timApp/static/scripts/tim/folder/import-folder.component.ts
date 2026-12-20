@@ -29,6 +29,9 @@ interface ImportResult {
     summary?: Record<string, MergeSummary>;
     partial: {path: string; reason: string; url: string}[];
     rights_issues: {path: string; reason: string}[];
+    // Files by their path and the document they were attached to.
+    attached_files?: {path: string; document: string}[];
+    unchanged_files?: {path: string; document: string}[];
     source_owners: {path: string; owners: string[]}[];
     // Set by sync and force transfers between TIM instances.
     sync_state_saved?: boolean;
@@ -133,6 +136,15 @@ interface RemoteConnection {
                 updated: {{ result.updated_documents.length }};
                 unchanged: {{ result.unchanged_documents.length }}.
                 Folders created: {{ result.created_folders.length }}.</p>
+            <p *ngIf="result.attached_files?.length || result.unchanged_files?.length" i18n="@@zipTransferFilesResult">Files attached: {{result.attached_files?.length ?? 0}}; unchanged: {{result.unchanged_files?.length ?? 0}}.</p>
+            <details *ngIf="result.attached_files?.length">
+                <summary i18n="@@zipTransferAttachedFiles">Attached files</summary>
+                <ul>
+                    <li *ngFor="let file of result.attached_files">
+                        {{file.path}} &rarr; <a [href]="documentUrl(file.document)" target="_blank" rel="noopener">{{file.document}}</a>
+                    </li>
+                </ul>
+            </details>
             <details>
                 <summary i18n>Processed items</summary>
                 <p *ngIf="result.created_documents.length" i18n>Created documents:</p>
@@ -294,6 +306,15 @@ interface RemoteConnection {
                     <ul>
                         <li *ngFor="let path of t.result.created_documents.concat(t.result.updated_documents)">
                             <a [href]="transferUrl(t, path)" target="_blank" rel="noopener">{{path}}</a>
+                        </li>
+                    </ul>
+                </details>
+                <p *ngIf="t.result.attached_files?.length || t.result.unchanged_files?.length" i18n="@@zipTransferFilesResult">Files attached: {{t.result.attached_files?.length ?? 0}}; unchanged: {{t.result.unchanged_files?.length ?? 0}}.</p>
+                <details *ngIf="t.result.attached_files?.length">
+                    <summary i18n="@@zipTransferAttachedFiles">Attached files</summary>
+                    <ul>
+                        <li *ngFor="let file of t.result.attached_files">
+                            {{file.path}} &rarr; <a [href]="transferUrl(t, file.document)" target="_blank" rel="noopener">{{file.document}}</a>
                         </li>
                     </ul>
                 </details>
