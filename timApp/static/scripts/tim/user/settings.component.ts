@@ -1615,7 +1615,37 @@ export class SettingsComponent implements DoCheck, AfterViewInit {
 
         window.addEventListener("touchmove", () => {}, {passive: false});
 
+        await this.prefillPersonalKey();
         await this.updateSelectedStyles();
+    }
+
+    /** Fill in a new personal key from the address, as the ZIP transfer
+     * section of a folder's manage page links here: ?apiKeyTarget=folder. */
+    private async prefillPersonalKey() {
+        const params = new URLSearchParams(location.search);
+        const target = params.get("apiKeyTarget");
+        if (!target) {
+            return;
+        }
+        await this.loadPersonalKeys();
+        if (!this.personalKeys) {
+            return;
+        }
+        const scope = params.get("apiKeyScope");
+        if (scope && this.personalKeys.scopes.some((s) => s.name === scope)) {
+            this.personalKeyScope = scope;
+        }
+        this.personalKeyTarget = target;
+        // The last part of the (first) folder is enough as a name: the key
+        // list shows the folders too, and the name can be changed.
+        const folder = target.split(",")[0].trim().replace(/\/+$/, "");
+        const name = folder.slice(folder.lastIndexOf("/") + 1) || folder;
+        this.personalKeyName = name.slice(0, this.personalKeys.maxNameLength);
+        this.cdr.detectChanges();
+        document
+            .getElementById("prefs_personalApiKeys")
+            ?.scrollIntoView({block: "start"});
+        document.getElementById("personal-api-key-pin")?.focus();
     }
 
     async ngAfterViewInit() {
