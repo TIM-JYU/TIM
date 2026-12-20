@@ -395,6 +395,16 @@ interface RemoteConnection {
         .import-instructions[open] > summary::before {
             content: "-";
         }
+        /* Bootstrap gives every summary display: block, which hides the
+           marker of HTML5; list-item brings it back, so that a row that opens
+           looks so. The rows with their own marker are left as they are. */
+        details:not(.zip-transfer):not(.import-instructions) > summary {
+            display: list-item;
+            cursor: pointer;
+        }
+        details:not(.zip-transfer):not(.import-instructions) > summary:hover {
+            text-decoration: underline;
+        }
         /* Bottom margin keeps wrapped buttons apart on narrow screens. */
         .transfer-buttons .timButton {
             margin: 0 0.5em 0.5em 0;
