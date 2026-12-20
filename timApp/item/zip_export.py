@@ -4,10 +4,11 @@ import shutil
 import struct
 import tempfile
 import zipfile
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from re import Pattern
-from typing import IO, Any, BinaryIO, cast
+from typing import IO, Any, BinaryIO, Callable, cast
 
 from flask import Response, current_app, send_file
 
@@ -97,6 +98,46 @@ STORED_SUFFIXES = frozenset(
 ZIP_FILE_OVERHEAD = 300
 
 
+@dataclass
+class ImporterLimits:
+    """What an importing TIM tells when it is asked which files it has."""
+
+    # Paths of the files that it has with the same content.
+    known: set[str]
+    # The largest ZIP that it takes, and the largest content of one.
+    max_size: int
+    max_unpacked_size: int
+    # The largest file that it wants in a ZIP; None: no limit.
+    max_file_size: int | None
+
+
+@dataclass
+class SeparateFile:
+    """A file of an export that is to be sent beside the ZIP."""
+
+    path: str
+    upload: UploadedFile
+    sha1: str
+    size: int
+    # Documents that must not get the file: they have their own file of the
+    # name, which was left out of the export (file_conflicts).
+    not_to: list[str]
+
+
+@dataclass
+class PushTarget:
+    """The importing TIM of an export that can also send files beside the ZIP."""
+
+    # Asks the importing TIM, given the files of the export by path. Not
+    # called if there are none.
+    ask: Callable[[dict[str, FileInfo]], ImporterLimits]
+    # Whether to send beside the ZIP also the files over the limit of one file.
+    large_files: bool
+    # Filled by the export: the files that the ZIP leaves out but that are
+    # to be sent after it. The ZIP does not tell that they are missing.
+    separate: list[SeparateFile] = field(default_factory=list)
+
+
 def transfer_storage() -> Path:
     """Return the directory for temporary files: the disk of the uploads.
 
@@ -150,6 +191,7 @@ def build_folder_zip(
     max_size: int | None = None,
     max_unpacked_size: int | None = None,
     list_known: bool = False,
+    target: PushTarget | None = None,
 ) -> IO[bytes]:
     """Build a folder ZIP with item metadata and permitted content.
 
@@ -171,6 +213,9 @@ def build_folder_zip(
     :param list_known: Whether to list the files left out because of
         local_files in a files manifest in the ZIP, so that the import can
         attach them also to documents that did not have them.
+    :param target: The TIM that the ZIP is pushed to. It is asked for the
+        files that it has and for its limits, instead of the parameters
+        above, and the files that it has are listed as with list_known.
     :return: The ZIP as a temporary file on disk, positioned at the
         beginning. The caller closes it, which deletes it.
     :raises RouteException: If the exclusion pattern or an archive path is invalid.
@@ -189,6 +234,7 @@ def build_folder_zip(
             max_size,
             max_unpacked_size,
             list_known,
+            target,
         )
         archive.seek(0)
     except BaseException:
@@ -208,6 +254,7 @@ def _write_folder_zip(
     max_size: int | None,
     max_unpacked_size: int | None,
     list_known: bool,
+    target: PushTarget | None,
 ) -> None:
     """Write the ZIP of build_folder_zip, which tells more of the parameters.
 
@@ -222,6 +269,7 @@ def _write_folder_zip(
     :param max_unpacked_size: The same for the content unpacked.
     :param list_known: Whether to list the files left out because of
         local_files in the ZIP.
+    :param target: The TIM that the ZIP is pushed to, or None.
     :raises RouteException: If an archive path is invalid.
     """
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -237,6 +285,26 @@ def _write_folder_zip(
             base_time=base_time,
             exported=exported,
         )
+        known: dict[str, FileInfo] = {}
+        conflicts: list[dict[str, str]] = []
+        files = files_to_export(f.path, exported, local_files, conflicts, known)
+        max_file_size = current_app.config.get("ZIP_TRANSFER_MAX_FILE_SIZE")
+        manifest: dict[str, FileInfo] = {}
+        if target is not None and files:
+            manifest = {
+                path: FileInfo(upload.sha1_digest, upload.size)
+                for path, upload in files.items()
+            }
+            importer = target.ask(manifest)
+            max_size = importer.max_size
+            max_unpacked_size = importer.max_unpacked_size
+            if importer.max_file_size is not None:
+                max_file_size = min(
+                    importer.max_file_size, max_file_size or importer.max_file_size
+                )
+            for path in importer.known & files.keys():
+                known[path] = manifest[path]
+                del files[path]
         # What is written last: the metadata, which takes less when deflated,
         # and the central directory, which repeats the header of each entry.
         reserved = len(json.dumps(metadata_items, indent=2).encode()) + sum(
@@ -248,18 +316,40 @@ def _write_folder_zip(
         if max_unpacked_size is not None:
             unpacked = sum(info.file_size for info in zf.infolist())
             rooms.append(max_unpacked_size - unpacked - reserved)
-        known: dict[str, FileInfo] = {}
-        conflicts: list[dict[str, str]] = []
+        if rooms:
+            # The files take room also when they are only listed.
+            listed = sum(
+                ZIP_FILE_OVERHEAD + 2 * len(path.encode()) for path in [*known, *files]
+            )
+            rooms = [room - listed for room in rooms]
         left_out = add_files_to_zip(
             zf,
-            f,
-            exported,
+            files,
             {item["path"] for item in metadata_items},
-            local_files,
             conflicts,
+            max_file_size,
             min(rooms, default=None),
-            known,
         )
+        if target is not None:
+            separate: set[str] = set()
+            for item in left_out:
+                if target.large_files or item["limit"] != "file":
+                    separate.add(str(item["path"]))
+            target.separate = [
+                SeparateFile(
+                    path,
+                    files[path],
+                    manifest[path].sha1,
+                    files[path].size,
+                    [
+                        c["document"]
+                        for c in conflicts
+                        if c["path"] == path and "document" in c
+                    ],
+                )
+                for path in sorted(separate)
+            ]
+            left_out = [item for item in left_out if item["path"] not in separate]
         host = (current_app.config.get("TIM_HOST") or "").rstrip("/")
         metadata: dict[str, Any] = {
             "version": 1,
@@ -284,7 +374,7 @@ def _write_folder_zip(
             zip_info_at(ZIP_METADATA_NAME, now),
             json.dumps(metadata, ensure_ascii=False, indent=2),
         )
-        if list_known and known:
+        if known and (list_known or target is not None):
             zf.writestr(
                 zip_info_at(FILES_MANIFEST_NAME, now), files_manifest_json(known)
             )
@@ -637,54 +727,38 @@ def add_folder_to_zip(
 
 def add_files_to_zip(
     zf: zipfile.ZipFile,
-    folder: Folder,
-    exported: dict[str, DocInfo],
+    uploads: dict[str, UploadedFile],
     used: set[str],
-    local_files: dict[str, FileInfo] | None = None,
-    conflicts: list[dict[str, str]] | None = None,
-    room: int | None = None,
-    known: dict[str, FileInfo] | None = None,
+    conflicts: list[dict[str, str]],
+    max_file: int | None,
+    room: int | None,
 ) -> list[dict]:
     """Add the files that the exported documents refer to.
 
-    A file larger than ZIP_TRANSFER_MAX_FILE_SIZE is left out. The others are
+    A file larger than max_file is left out. The others are
     added from the smallest until ZIP_EXPORT_MAX_FILES_TOTAL or the room is
     full, so that as few files as possible are left to be sent alone.
 
     :param zf: Open ZIP file handle.
-    :param folder: The exported folder.
-    :param exported: Exported documents by their ZIP path.
+    :param uploads: The files by their path in the ZIP.
     :param used: ZIP paths of the documents and folders; a file of the same
         path is left out.
-    :param local_files: Files that the importing side has, by path; those
-        with the same content are left out.
-    :param conflicts: If given, gets the files left out because of their
-        path: {path, document} when another document of the folder has a
-        file of the same name, {path} when a document or folder has the path.
+    :param conflicts: Gets {path} for the files left out because a document
+        or folder has the path.
+    :param max_file: Size of the largest file to add; None: no limit.
     :param room: Bytes that the files may take in the ZIP; None: no limit.
-    :param known: Gets the files left out because of local_files.
     :return: The files left out for their size: path, size, limit ("file"
         or "total") and the id of the upload, by which a client can fetch it
         alone (/api/zip-transfer/file).
     """
-    max_file = current_app.config.get("ZIP_TRANSFER_MAX_FILE_SIZE")
     max_total = current_app.config.get("ZIP_EXPORT_MAX_FILES_TOTAL")
-    if known is None:
-        known = {}
     files: list[tuple[int, str, UploadedFile]] = []
-    for path, upload in sorted(
-        files_to_export(folder.path, exported, local_files, conflicts, known).items()
-    ):
+    for path, upload in sorted(uploads.items()):
         if path in used or path == ZIP_METADATA_NAME:
-            if conflicts is not None:
-                conflicts.append({"path": path})
+            conflicts.append({"path": path})
             continue
         files.append((upload.size, path, upload))
     if room is not None:
-        room -= sum(
-            ZIP_FILE_OVERHEAD + 2 * len(path.encode())
-            for path in [*known, *(path for _size, path, _upload in files)]
-        )
         max_total = room if max_total is None else min(max_total, room)
     total = 0
     left_out: list[dict] = []

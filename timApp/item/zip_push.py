@@ -36,11 +36,15 @@ from timApp.item.zip_attachments import (
     _safe_relative_path,
     attach_files,
     files_manifest_json,
+    FileInfo,
     find_known_upload,
     folder_files,
     read_files_manifest,
 )
 from timApp.item.zip_export import (
+    ImporterLimits,
+    PushTarget,
+    SeparateFile,
     build_folder_zip,
     send_zip,
     transfer_storage,
@@ -77,7 +81,11 @@ zip_push = Blueprint("zip_push", __name__)
 
 # After this many failures in a row the other files are not tried, as the
 # remote TIM probably does not answer.
-MAX_FETCH_FAILURES = 3
+MAX_FILE_FAILURES = 3
+# Limits of a remote TIM that does not tell them: the defaults of TIM.
+DEFAULT_REQUEST_SIZE = 50 * 1024 * 1024
+# Room for the other form fields in the request of a push.
+FORM_FIELDS_SIZE = 16 * 1024
 
 
 def required_text(value: object, field: str, max_length: int) -> str:
@@ -231,6 +239,10 @@ def push_to_remote(
     changed here since then. After a force push the folders are the same
     again, so that time is saved.
 
+    The files that the remote TIM has already are not sent. Those that do
+    not fit in the ZIP are sent one by one after it; a file over the limit of
+    one file is sent only if the request has large_files.
+
     :param source: Local source folder; the caller checks manage access.
     :param req: Validated transfer request.
     :param remote: The remote TIM of the request.
@@ -241,8 +253,27 @@ def push_to_remote(
     # Force ignores the last sync: the destination becomes like the source.
     state = None if force else find_sync_state(source.id, req.url, req.folder)
     exported_at = get_current_time()
+    upload_limit: int | None = None
+
+    def ask(files: dict[str, FileInfo]) -> ImporterLimits:
+        """Ask the remote TIM which files it has; see PushTarget.
+
+        :param files: The files of the export by path.
+        :return: The known files and the limits of the remote TIM.
+        """
+        nonlocal upload_limit
+        answer = remote.ask_files(files_manifest_json(files))
+        upload_limit = answer.max_upload_size
+        return ImporterLimits(
+            answer.known,
+            (answer.max_request_size or DEFAULT_REQUEST_SIZE) - FORM_FIELDS_SIZE,
+            answer.max_unpacked_size or MAX_UNCOMPRESSED_SIZE,
+            answer.max_file_size,
+        )
+
+    target = PushTarget(ask, req.large_files)
     with build_folder_zip(
-        source, base_time=state.local_synced_at if state else None
+        source, base_time=state.local_synced_at if state else None, target=target
     ) as archive:
         result = remote.push(
             archive,
@@ -250,11 +281,85 @@ def push_to_remote(
             base_time=state.remote_synced_at if state else None,
             source_name=folder_display_name(source.path),
         )
+    if target.separate:
+        send_separate_files(remote, target.separate, upload_limit, result)
     if force:
         _record_sync(
             source, req, result, exported_at, _parse_time(result.get("imported_at"))
         )
     return result, exported_at
+
+
+def error_text(e: Exception) -> str:
+    """Return the message of an error for the result of a transfer.
+
+    :param e: The error.
+    :return: The message, without the HTTP status of a RouteException.
+    """
+    described = e.description if isinstance(e, RouteException) else None
+    return described or str(e)
+
+
+def send_separate_files(
+    remote: RemoteTim,
+    files: list[SeparateFile],
+    limit: int | None,
+    result: dict[str, Any],
+) -> None:
+    """Send the files that did not go in the ZIP of a push, one by one.
+
+    A file that fails is told in skipped, and the others are still sent.
+
+    :param remote: The remote TIM of the push.
+    :param files: The files to send.
+    :param limit: The largest file that the remote takes, or None.
+    :param result: Import result of the push, to which the files are added as
+        if they had been in the ZIP.
+    """
+    attached: list[dict[str, str]] = []
+    unchanged: list[dict[str, str]] = []
+    skipped: list[dict[str, str]] = []
+    failures = 0
+    error = ""
+    for file in files:
+        if limit is not None and file.size > limit:
+            reason = _("The file is larger than the limit of the remote TIM.")
+            skipped.append({"path": file.path, "reason": reason})
+            continue
+        if failures < MAX_FILE_FAILURES:
+            try:
+                with file.upload.filesystem_path.open("rb") as content:
+                    answer = remote.upload_file(
+                        file.path, file.sha1, file.size, content, file.not_to
+                    )
+                attached.extend(answer["attached"])
+                unchanged.extend(answer["unchanged"])
+                skipped.extend(answer["skipped"])
+                failures = 0
+                continue
+            except (RouteException, OSError) as e:
+                failures += 1
+                error = error_text(e)
+        reason = _("Could not send the file to the remote TIM: %(error)s") % {
+            "error": error
+        }
+        skipped.append({"path": file.path, "reason": reason})
+    arrived = {item["path"] for item in [*attached, *unchanged]}
+    missing = result.get("missing_files")
+    if isinstance(missing, list):
+        # The import did not know that the files were coming.
+        result["missing_files"] = [
+            item
+            for item in missing
+            if not isinstance(item, dict) or item.get("path") not in arrived
+        ]
+    for name, items in (
+        ("attached_files", attached),
+        ("unchanged_files", unchanged),
+        ("skipped", [{**item, "kind": "file"} for item in skipped]),
+    ):
+        old = result.get(name)
+        result[name] = [*(old if isinstance(old, list) else []), *items]
 
 
 def left_out_fetcher(remote: RemoteTim, directory: Path, large: bool) -> FetchLeftOut:
@@ -290,7 +395,7 @@ def left_out_fetcher(remote: RemoteTim, directory: Path, large: bool) -> FetchLe
                 reason = _("The file is larger than the limit of this TIM.")
                 failed.append({"path": path, "reason": reason})
                 continue
-            if failures < MAX_FETCH_FAILURES:
+            if failures < MAX_FILE_FAILURES:
                 try:
                     with target.open("wb") as sink:
                         remote.fetch_file(item["id"], sink, size)
@@ -303,8 +408,7 @@ def left_out_fetcher(remote: RemoteTim, directory: Path, large: bool) -> FetchLe
                 except (RouteException, OSError) as e:
                     target.unlink(missing_ok=True)
                     failures += 1
-                    described = e.description if isinstance(e, RouteException) else None
-                    error = described or str(e)
+                    error = error_text(e)
             reason = _("Could not fetch the file from the source TIM: %(error)s") % {
                 "error": error
             }
@@ -547,7 +651,8 @@ def known_files() -> Response:
     The form has the files as JSON, a list of {path, sha1}, paths relative
     to the folder.
 
-    :return: JSON with the paths of the files that TIM has as known.
+    :return: JSON with the paths of the files that TIM has as known, and the
+        size limits of TIM for a push.
     :raises AccessDenied: If authentication fails.
     :raises RouteException: If the list is invalid.
     """
@@ -571,6 +676,9 @@ def known_files() -> Response:
             # The client leaves larger files out of the push.
             "max_file_size": current_app.config.get("ZIP_TRANSFER_MAX_FILE_SIZE"),
             "max_upload_size": current_app.config.get("ZIP_TRANSFER_MAX_UPLOAD_SIZE"),
+            # The whole request of a push, and the content of its ZIP.
+            "max_request_size": current_app.config["MAX_CONTENT_LENGTH"],
+            "max_unpacked_size": MAX_UNCOMPRESSED_SIZE,
         }
     )
 

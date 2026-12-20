@@ -176,3 +176,50 @@ class ZipPushNetworkTest(unittest.TestCase):
                 remote.pull(BytesIO(), 3, 5, "[]")
             # The address is checked once, so every request goes to it.
             resolve.assert_called_once()
+
+    def test_answers_about_files_are_validated(self):
+        """Limits that are missing or odd are None; a bad list is refused."""
+        remote = RemoteTim("https://example.com", "u", "k", "p", "folder", False, [])
+
+        def answer(content: object):
+            """Make the remote answer with a JSON value.
+
+            :param content: The value.
+            :return: The patch, to be used in with.
+            """
+
+            def post(*args):
+                sink = next(a for a in args if isinstance(a, BytesIO))
+                sink.write(json.dumps(content).encode())
+
+            return patch.object(RemoteTim, "_post", side_effect=post)
+
+        with answer({"known": ["a.png"], "max_file_size": 5, "max_upload_size": "x"}):
+            files = remote.ask_files("[]")
+        self.assertEqual({"a.png"}, files.known)
+        self.assertEqual(5, files.max_file_size)
+        self.assertIsNone(files.max_upload_size)
+        self.assertIsNone(files.max_request_size)
+        for value in ([], {}, {"known": [1]}):
+            with (
+                self.subTest(value=value),
+                answer(value),
+                self.assertRaises(RouteException),
+            ):
+                remote.ask_files("[]")
+        good = {
+            "attached": [{"path": "a.png", "document": "d"}],
+            "unchanged": [],
+            "skipped": [],
+        }
+        with answer(good):
+            self.assertEqual(
+                good, remote.upload_file("a.png", "0" * 40, 1, BytesIO(b"a"), [])
+            )
+        for value in ([], {**good, "attached": [1]}, {**good, "skipped": None}):
+            with (
+                self.subTest(value=value),
+                answer(value),
+                self.assertRaises(RouteException),
+            ):
+                remote.upload_file("a.png", "0" * 40, 1, BytesIO(b"a"), [])

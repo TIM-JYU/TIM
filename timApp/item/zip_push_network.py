@@ -1,15 +1,17 @@
 """Network policy and transport for server-to-server ZIP transfers."""
 
+import base64
 import ipaddress
 import json
 import socket
 import ssl
 from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
 from datetime import datetime
 from io import BytesIO
 from types import TracebackType
-from typing import IO
-from urllib.parse import urlsplit
+from typing import IO, Any
+from urllib.parse import urlencode, urlsplit
 
 import urllib3
 from urllib3 import Timeout
@@ -19,6 +21,8 @@ from urllib3.filepost import choose_boundary, encode_multipart_formdata
 from timApp.util.flask.requesthelper import RouteException
 
 MAX_REMOTE_RESPONSE = 1024 * 1024
+# The answer has the path of each known file.
+MAX_FILES_RESPONSE = 16 * 1024 * 1024
 # Bodies are sent and received in parts of this size. The time limit of sending
 # is for each part, so a part must be small enough for a slow connection.
 CHUNK_SIZE = 64 * 1024
@@ -153,6 +157,20 @@ def resolve_push_target(
         raise RouteException("Remote TIM address is not allowed by network policy.")
     address = str(sorted(addresses, key=lambda a: (a.version, int(a)))[0])
     return parsed.scheme, hostname, port, address
+
+
+@dataclass
+class RemoteFiles:
+    """What a remote TIM answers when asked which files it has.
+
+    The sizes are None if the remote TIM has no such limit or does not tell.
+    """
+
+    known: set[str]
+    max_request_size: int | None
+    max_unpacked_size: int | None
+    max_file_size: int | None
+    max_upload_size: int | None
 
 
 def file_chunks(file: IO[bytes]) -> Iterator[bytes]:
@@ -304,6 +322,7 @@ class RemoteTim:
         content_type: str,
         sink: IO[bytes],
         max_size: int,
+        headers: dict[str, str] | None = None,
     ) -> None:
         """POST a body in parts and write the response to a file in parts.
 
@@ -313,6 +332,7 @@ class RemoteTim:
         :param content_type: Content type of the body.
         :param sink: File to which the response is written.
         :param max_size: Maximum response size in bytes.
+        :param headers: More request headers.
         :raises RouteException: If policy, connection, status or size checks fail.
         """
         pool, host = self._connect()
@@ -325,6 +345,7 @@ class RemoteTim:
                     "Host": host,
                     "Content-Type": content_type,
                     "Content-Length": str(size),
+                    **(headers or {}),
                 },
                 redirect=False,
                 preload_content=False,
@@ -371,6 +392,102 @@ class RemoteTim:
         )
         self._post(path, body, size, content_type, sink, max_size)
 
+    @staticmethod
+    def _json(answer: BytesIO) -> Any:
+        """Parse a JSON response.
+
+        :param answer: The response.
+        :return: The decoded value.
+        :raises RouteException: If the response is not JSON.
+        """
+        try:
+            return json.loads(answer.getvalue())
+        except (ValueError, UnicodeDecodeError) as e:
+            raise RouteException("Remote TIM returned invalid JSON.") from e
+
+    def ask_files(self, files: str) -> RemoteFiles:
+        """Ask which files the remote folder has already, and the limits there.
+
+        :param files: Manifest of the files to push, as JSON.
+        :return: The answer.
+        :raises RouteException: If the request fails or the answer is invalid.
+        """
+        answer = BytesIO()
+        self._post_form(
+            "/api/zip-transfer/files", {"files": files}, answer, MAX_FILES_RESPONSE
+        )
+        result = self._json(answer)
+        known = result.get("known") if isinstance(result, dict) else None
+        if not isinstance(known, list) or not all(isinstance(p, str) for p in known):
+            raise RouteException("Remote TIM returned an invalid list of files.")
+
+        def limit(name: str) -> int | None:
+            """Read a size limit from the answer.
+
+            :param name: Name of the limit.
+            :return: The limit, or None if it is missing or not positive.
+            """
+            value = result.get(name)
+            return value if type(value) is int and value > 0 else None
+
+        return RemoteFiles(
+            set(known),
+            limit("max_request_size"),
+            limit("max_unpacked_size"),
+            limit("max_file_size"),
+            limit("max_upload_size"),
+        )
+
+    def upload_file(
+        self, path: str, sha1: str, size: int, content: IO[bytes], not_to: list[str]
+    ) -> dict[str, list[dict[str, str]]]:
+        """Send one file that did not go in the ZIP of a push.
+
+        :param path: Path of the file relative to the folder.
+        :param sha1: SHA-1 of the file.
+        :param size: Size of the file.
+        :param content: The file, positioned at its beginning.
+        :param not_to: Documents that must not get the file.
+        :return: attached, unchanged and skipped as in an import result.
+        :raises RouteException: If the transfer or remote response is invalid.
+        """
+        query = {"folder": self.folder, "path": path, "sha1": sha1}
+        if not_to:
+            query["not_to"] = json.dumps(not_to)
+        credentials = json.dumps(
+            {"username": self.username, "key": self.key, "pin": self.pin}
+        )
+        answer = BytesIO()
+        self._post(
+            f"/api/zip-transfer/upload?{urlencode(query)}",
+            file_chunks(content),
+            size,
+            "application/octet-stream",
+            answer,
+            MAX_REMOTE_RESPONSE,
+            {
+                "Authorization": "TimTransfer "
+                + base64.b64encode(credentials.encode()).decode()
+            },
+        )
+        result = self._json(answer)
+        lists: dict[str, list[dict[str, str]]] = {}
+        for name, other in (
+            ("attached", "document"),
+            ("unchanged", "document"),
+            ("skipped", "reason"),
+        ):
+            items = result.get(name) if isinstance(result, dict) else None
+            if not isinstance(items, list) or not all(
+                isinstance(item, dict)
+                and isinstance(item.get("path"), str)
+                and isinstance(item.get(other), str)
+                for item in items
+            ):
+                raise RouteException("Remote TIM returned an invalid upload result.")
+            lists[name] = items
+        return lists
+
     def push(
         self,
         archive: IO[bytes],
@@ -402,10 +519,7 @@ class RemoteTim:
         self._post_form(
             "/api/zip-transfer/push", fields, answer, MAX_REMOTE_RESPONSE, archive
         )
-        try:
-            result = json.loads(answer.getvalue())
-        except (ValueError, UnicodeDecodeError) as e:
-            raise RouteException("Remote TIM returned invalid JSON.") from e
+        result = self._json(answer)
         if not valid_import_result(result):
             raise RouteException("Remote TIM returned an invalid import result.")
         return result
