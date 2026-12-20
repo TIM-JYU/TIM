@@ -32,6 +32,7 @@ from timApp.upload.uploadedfile import UploadedFile, get_storage_path
 from timApp.user.user import User
 from timApp.util.flask.requesthelper import RouteException
 from timApp.util.utils import get_current_time, local_timezone
+from timApp.util.logger import StepTimer
 
 
 def get_item_modified_utc(item: Item) -> datetime:
@@ -222,6 +223,7 @@ def build_folder_zip(
     """
     compiled = get_pattern(exclude)
     archive = transfer_temp_file()
+    timer = StepTimer(f"ZIP export of {f.path}")
     try:
         _write_folder_zip(
             archive,
@@ -236,10 +238,12 @@ def build_folder_zip(
             list_known,
             target,
         )
+        size = archive.tell()
         archive.seek(0)
     except BaseException:
         archive.close()
         raise
+    timer.done(f"{size / (1024 * 1024):.1f} MB")
     return archive
 
 

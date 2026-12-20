@@ -24,7 +24,15 @@ interface ImportResult {
     // Older remote TIM versions do not return deleted and summary.
     deleted?: string[];
     not_recreated?: string[];
-    skipped: {path: string; reason: string; url?: string}[];
+    // A document skipped for its structure lists the errors, and the link to
+    // it where it came from, if that is another TIM.
+    skipped: {
+        path: string;
+        reason: string;
+        url?: string;
+        issues?: string[];
+        source_url?: string;
+    }[];
     marked: string[];
     summary?: Record<string, MergeSummary>;
     partial: {path: string; reason: string; url: string}[];
@@ -184,6 +192,7 @@ interface RemoteConnection {
                     <a *ngIf="item.url; else plainPath" [href]="item.url"
                        target="_blank" rel="noopener">{{ item.path }}</a>
                     <ng-template #plainPath>{{ item.path }}</ng-template>: {{ item.reason }}
+                    <ul *ngIf="item.issues?.length"><li *ngFor="let issue of item.issues">{{ issue }}</li></ul>
                 </li></ul>
             </div>
             <details *ngIf="result.source_owners.length">
@@ -340,6 +349,9 @@ interface RemoteConnection {
                 <ul>
                     <li *ngFor="let item of t.result.skipped">
                         <a [href]="transferUrl(t, item.path, item.url)" target="_blank" rel="noopener">{{item.path}}</a>: {{item.reason}}
+                        <a *ngIf="item.source_url" [href]="item.source_url" target="_blank" rel="noopener"
+                           i18n="@@zipTransferOpenSource">Open where it came from</a>
+                        <ul *ngIf="item.issues?.length"><li *ngFor="let issue of item.issues">{{issue}}</li></ul>
                     </li>
                     <li *ngFor="let item of t.result.partial">
                         <a [href]="transferUrl(t, item.path, item.url)" target="_blank" rel="noopener">{{item.path}}</a>: {{item.reason}}

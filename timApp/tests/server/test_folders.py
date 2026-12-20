@@ -584,6 +584,70 @@ class FolderCopyTest(TimRouteTest):
         assert stored is not None
         self.assertIn("after", stored.document.export_markdown())
 
+    def test_zip_document_with_structure_errors_is_skipped(self):
+        """The errors are listed as plain text with a link to the source."""
+        self.login_test1()
+        root = self.create_folder(self.get_personal_item_path("zip-structure"))
+        metadata = {
+            "version": 1,
+            "source": {"url": "https://other.tim/", "folder": "kurssit/k"},
+            "items": [{"path": "rikki", "type": "document"}],
+        }
+        archive = BytesIO()
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("rikki", '#- {area="a&b"}\nTeksti\n')
+            zf.writestr(ZIP_METADATA_NAME, json.dumps(metadata))
+        result = self.post(
+            f"/unzip/{root['id']}",
+            data={"file": (BytesIO(archive.getvalue()), "t.zip")},
+        )
+        self.assertEqual([], result["created_documents"])
+        [skip] = [s for s in result["skipped"] if s["path"] == "rikki"]
+        self.assertEqual(
+            (
+                "rikki",
+                "The document has errors in its structure. Fix them where it "
+                "came from, and transfer again.",
+                "https://other.tim/view/kurssit/k/rikki",
+            ),
+            (skip["path"], skip["reason"], skip["source_url"]),
+        )
+        # Each error on its own as plain text: not HTML, the name not escaped.
+        self.assertEqual(2, len(skip["issues"]), skip["issues"])
+        self.assertEqual("Illegal chars in area name 'a&b'", skip["issues"][0])
+        self.assertTrue(
+            skip["issues"][1].startswith(
+                "Area without end noticed for area 'a&b' in paragraph"
+            ),
+            skip["issues"],
+        )
+
+    def test_zip_translation_of_a_document_with_an_alias(self):
+        """A translation is found by the path of any alias of its document."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-tr-alias")
+        doc = self.try_create_doc(f"{root_path}/a/kissat", initial_par="Kissa")
+        self.try_create_translation(doc, doc_title="Cats", lang="en")
+        self.json_put(f"/alias/{doc.id}/{root_path}/kissat")
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        archive = BytesIO()
+        with zipfile.ZipFile(archive, "w") as zf:
+            # Newer than the translation, so that it replaces the text.
+            zf.writestr(
+                zipfile.ZipInfo("kissat[en]", (2099, 1, 1, 0, 0, 0)), "Cats sit\n"
+            )
+        result = self.post(
+            f"/unzip/{root.id}",
+            data={"file": (BytesIO(archive.getvalue()), "t.zip")},
+        )
+        self.assertEqual([], result["skipped"])
+        self.assertEqual([], result["created_documents"])
+        tr = DocEntry.find_by_path(f"{root_path}/a/kissat/en")
+        assert tr is not None
+        tr.document.clear_mem_cache()
+        self.assertIn("Cats sit", tr.document.export_markdown())
+
     def test_zip_translations(self):
         """A translation is <document>[<language>] in a ZIP, both ways."""
         self.login_test1()
@@ -706,6 +770,8 @@ class FolderCopyTest(TimRouteTest):
                 "require_confirm": True,
             },
             {"group": "missing-zip-group", "type": "edit"},
+            {"group": "missing-zip-group", "type": "view"},
+            {"group": "other-missing-group", "type": "view"},
         ]
         metadata = {
             "version": 1,
@@ -723,8 +789,19 @@ class FolderCopyTest(TimRouteTest):
             f'/unzip/{root["id"]}',
             data={"file": (BytesIO(data.getvalue()), "test.zip")},
         )
+        # Once for each item, with all the missing groups.
         self.assertEqual(
-            {"sub", "sub/doc"}, {issue["path"] for issue in result["rights_issues"]}
+            [
+                {
+                    "path": "sub",
+                    "reason": "Groups not found: missing-zip-group, other-missing-group",
+                },
+                {
+                    "path": "sub/doc",
+                    "reason": "Groups not found: missing-zip-group, other-missing-group",
+                },
+            ],
+            result["rights_issues"],
         )
         group = self.test_user_2.get_personal_group()
         importer = self.test_user_1.get_personal_group()

@@ -224,8 +224,8 @@ msgid "ZIP has no rights for this item."
 msgstr "ZIPissä ei ole oikeuksia tälle kohteelle."
 
 #, python-format
-msgid "Group not found: %(group)s"
-msgstr "Ryhmää ei löydy: %(group)s"
+msgid "Groups not found: %(groups)s"
+msgstr "Ryhmiä ei löydy: %(groups)s"
 
 #, python-format
 msgid "Cannot grant %(access)s to %(group)s."
@@ -324,6 +324,15 @@ msgstr "Lähde-TIM jätti pois: siirron tiedostot ylittävät yhdessä sen rajan
 
 msgid "Left out by the source TIM: the file is missing from its disk. Ask its administrator to restore it."
 msgstr "Lähde-TIM jätti pois: tiedosto puuttuu sen levyltä. Pyydä sen ylläpitäjää palauttamaan se."
+
+msgid "Merging the changes would break the structure of the document. Edit it on either side so that the changes do not overlap, and transfer again."
+msgstr "Muutosten yhdistäminen rikkoisi dokumentin rakenteen. Muokkaa sitä jommallakummalla puolella niin, etteivät muutokset mene päällekkäin, ja siirrä uudelleen."
+
+msgid "The document has errors in its structure. Fix them where it came from, and transfer again."
+msgstr "Dokumentin rakenteessa on virheitä. Korjaa ne lähteessä ja siirrä uudelleen."
+
+msgid "The document already has a translation in this language."
+msgstr "Dokumentilla on jo käännös tällä kielellä."
 
 msgid "The file is larger than the limit of the remote TIM."
 msgstr "Tiedosto on suurempi kuin etä-TIMin raja."

@@ -2,6 +2,7 @@
 import logging
 import os
 import sys
+import time
 
 from flask import Flask
 
@@ -60,6 +61,38 @@ def log_debug(message: str) -> None:
 
 def log_info(message: str) -> None:
     tim_logger.info(message)
+
+
+class StepTimer:
+    """Log how long the steps of a long operation take, such as a ZIP import.
+
+    Each step is logged as "<name>: <what> in <seconds> s", and done logs
+    the whole time, so that the log tells where the time goes.
+    """
+
+    def __init__(self, name: str) -> None:
+        """Start timing.
+
+        :param name: What is timed, at the start of each line.
+        """
+        self.name = name
+        self.started = self.last = time.monotonic()
+
+    def step(self, what: str) -> None:
+        """Log the time since the previous step.
+
+        :param what: What was done in the step.
+        """
+        now = time.monotonic()
+        log_info(f"{self.name}: {what} in {now - self.last:.1f} s")
+        self.last = now
+
+    def done(self, what: str = "done") -> None:
+        """Log the time since the start.
+
+        :param what: What was done in all.
+        """
+        log_info(f"{self.name}: {what} in {time.monotonic() - self.started:.1f} s")
 
 
 def log_error(message: str) -> None:

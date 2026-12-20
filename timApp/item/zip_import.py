@@ -1,5 +1,6 @@
 """Import documents and folders from a ZIP archive."""
 
+import html
 import json
 import re
 import stat
@@ -79,6 +80,7 @@ from timApp.document.block_merge import (
 )
 from timApp.document.block_merge_warnings import MergeSides, missing_block_message
 from timApp.document.version import Version
+from timApp.util.logger import StepTimer
 from timApp.document.version_blocks import (
     get_base_blocks,
     get_version_blocks,
@@ -124,6 +126,80 @@ def tim_item_path(root_path: str, path: str) -> str:
     return f"{join_location(root_path, parts[0])}/{parts[1]}"
 
 
+class StructureIssues(ValidationException):
+    """Errors in the structure of a document text, such as areas without an
+    end or task ids used twice, as a list of plain texts."""
+
+    def __init__(self, issues: list[str], merged: bool) -> None:
+        """Keep the issues.
+
+        :param issues: The issues as plain text.
+        :param merged: Whether merging the changes caused them; otherwise
+            they are in the document as it came.
+        """
+        super().__init__("; ".join(issues))
+        self.issues = issues
+        self.merged = merged
+
+
+def check_structure(parser: DocumentParser, merged: bool = False) -> None:
+    """Refuse a document text whose structure has any errors.
+
+    :param parser: The parsed text.
+    :param merged: Whether the text is the result of a merge.
+    :raises StructureIssues: If the structure has errors.
+    """
+    result = parser.validate_structure()
+    if result.issues:
+        # The texts escape the ids for HTML.
+        raise StructureIssues(
+            [html.unescape(issue) for issue in result.get_issue_list()], merged
+        )
+
+
+def structure_skip(
+    path: str, e: StructureIssues, zip_source: dict[str, Any]
+) -> dict[str, Any]:
+    """Tell that a document was not imported because of its structure.
+
+    :param path: The path of the document in the ZIP.
+    :param e: Its errors.
+    :param zip_source: The source of the ZIP; with its url and folder, the
+        entry gets a link to the document there, where it can be fixed.
+    :return: The skipped entry: path, reason, issues and maybe source_url.
+    """
+    if e.merged:
+        reason = _(
+            "Merging the changes would break the structure of the document. "
+            "Edit it on either side so that the changes do not overlap, and "
+            "transfer again."
+        )
+    else:
+        reason = _(
+            "The document has errors in its structure. Fix them where it "
+            "came from, and transfer again."
+        )
+    item: dict[str, Any] = {"path": path, "reason": reason, "issues": e.issues}
+    url, folder = zip_source.get("url"), zip_source.get("folder")
+    if not e.merged and isinstance(url, str) and url and isinstance(folder, str):
+        item[
+            "source_url"
+        ] = f"{url.rstrip('/')}/view/{tim_item_path(folder.strip('/'), path)}"
+    return item
+
+
+def is_translation_in(doc: DocInfo, lang: str) -> bool:
+    """Tell whether a document is a translation in a language.
+
+    :param doc: The document that a path found.
+    :param lang: The language of the translation looked for.
+    :return: True for a translation, not the original, in the language.
+    """
+    from timApp.document.translation.translation import Translation
+
+    return isinstance(doc, Translation) and doc.lang_id == lang
+
+
 def create_zip_translation(
     source_path: str, lang: str, title: str | None, user: User
 ) -> DocInfo:
@@ -156,6 +232,11 @@ def create_zip_translation(
     if not user.has_manage_access(source):
         raise AccessDenied(
             _("Missing manage access to the original document of the translation.")
+        )
+    if any(tr.lang_id == lang for tr in source.trs if tr.id != source.id):
+        # Normally found by its path before this; never a second one.
+        raise ValidationException(
+            _("The document already has a translation in this language.")
         )
     owner = user.get_personal_group()
     cite_doc = create_document_and_block(owner)
@@ -803,9 +884,11 @@ def restore_zip_rights(
     :param path: Relative archive path.
     :param metadata: Metadata indexed by path.
     :param user: Importing user.
-    :return: Rights that could not be restored and their reasons.
+    :return: Rights that could not be restored and their reasons. The groups
+        that this TIM does not have are told once for the item, as a list.
     """
     issues = []
+    missing: list[str] = []
     rights = metadata.get(path, {}).get("rights")
     if rights is None:
         if path in metadata:
@@ -817,12 +900,8 @@ def restore_zip_rights(
         group_name = right["group"]
         group = UserGroup.get_by_name(group_name)
         if group is None:
-            issues.append(
-                {
-                    "path": path,
-                    "reason": _("Group not found: %(group)s") % {"group": group_name},
-                }
-            )
+            if group_name not in missing:
+                missing.append(group_name)
             continue
         access_type = right["type"]
         if access_type == AccessType.owner:
@@ -853,6 +932,15 @@ def restore_zip_rights(
             require_confirm=right["require_confirm"],
         )
         item.block.accesses[key] = access
+    if missing:
+        issues.insert(
+            0,
+            {
+                "path": path,
+                "reason": _("Groups not found: %(groups)s")
+                % {"groups": ", ".join(missing)},
+            },
+        )
     return issues
 
 
@@ -1286,12 +1374,14 @@ def import_zip_result(
         if source_name
         else MergeSides(source="zip")
     )
+    timer = StepTimer(f"ZIP import into {root.path}")
     try:
         files_manifest: dict[str, FileInfo] = {}
         zip_source: dict[str, Any] = {}
         entries, metadata = read_zip(stream, files_manifest, zip_source)
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError) as e:
         raise RouteException(f"Cannot read ZIP archive: {e}") from e
+    timer.step(f"read {len(entries)} entries")
 
     # Checked before anything is imported.
     exclude_re = compile_exclude(zip_source.get("exclude"))
@@ -1357,6 +1447,7 @@ def import_zip_result(
         # No transaction is kept open while fetching.
         db.session.commit()
         fetched, failed = fetch_left_out(list(wanted.values()))
+        timer.step(f"fetched {len(fetched)} left-out files, {len(failed)} failed")
         attachments.extend(fetched)
         file_skips.extend(failed)
         tried = {a.path for a in fetched} | {item["path"] for item in failed}
@@ -1421,6 +1512,7 @@ def import_zip_result(
         isinstance(zip_source.get("folder"), str)
         and zip_source["folder"].strip("/") == root.path
     )
+    timer.step(f"imported {len(dirs)} folders")
     for entry in docs:
         path = entry.path
         if any(path.startswith(p + "/") for p in blocked):
@@ -1432,8 +1524,14 @@ def import_zip_result(
         item_path = join_location(root.path, tr_parts[0] if tr_parts else path)
         parent = Folder.find_by_path(item_path.rsplit("/", 1)[0])
         doc = DocEntry.find_by_path(target)
-        if tr_parts is not None and doc is not None and doc.path != target:
-            # Without the translation, the path finds the original.
+        if (
+            tr_parts is not None
+            and doc is not None
+            and not is_translation_in(doc, tr_parts[1])
+        ):
+            # Without the translation, the path finds the original. The path
+            # of a translation found is not compared, because it has the
+            # path of the first alias of its document, which can be another.
             doc = None
         if doc is None and (parent is None or not user.can_write_to_folder(parent)):
             skipped.append(
@@ -1493,7 +1591,7 @@ def import_zip_result(
             blocks = parser.get_blocks()
             stable_ids = all(p.get("id") for p in blocks)
             parser.add_missing_attributes()  # type: ignore[no-untyped-call]
-            parser.validate_structure().raise_if_has_any_issues()  # type: ignore[no-untyped-call]
+            check_structure(parser)
             is_new = doc is None
             if is_new and tr_parts is not None:
                 doc = create_zip_translation(
@@ -1594,7 +1692,7 @@ def import_zip_result(
                         blocks, old_pars, delete_missing, sides
                     )
                 merged_parser = DocumentParser(content)
-                merged_parser.validate_structure().raise_if_has_any_issues()  # type: ignore[no-untyped-call]
+                check_structure(merged_parser, merged=True)
                 # Without the conflict class, conflict lines are text.
                 broken = broken_notes_error(
                     [
@@ -1613,7 +1711,10 @@ def import_zip_result(
                 )
         except (AccessDenied, ValidationException, TimDbException) as e:
             db.session.rollback()
-            skipped.append({"path": path, "reason": str(e)})
+            if isinstance(e, StructureIssues):
+                skipped.append(structure_skip(path, e, zip_source))
+            else:
+                skipped.append({"path": path, "reason": str(e)})
             continue
         _old, _new, result = document.update(content, original, True)
         drop_resolved_conflict_classes(document)
@@ -1657,6 +1758,7 @@ def import_zip_result(
         ):
             marked.append(path)
     file_skips.extend(_left_out_file_notes(left_out))
+    timer.step(f"imported {len(docs)} documents")
     file_skips.extend(
         _unavailable_file_notes(zip_source.get("unavailable_files") or [])
     )
@@ -1673,6 +1775,10 @@ def import_zip_result(
         {(c["path"], c["document"]) for c in conflicts if c.get("document")},
     )
     db.session.commit()
+    timer.step(
+        f"attached {len(files['attached'])} files of {len(attachments)}, "
+        f"{len(files['unchanged'])} unchanged"
+    )
     file_skips.extend(files["skipped"])
     # Marked, so that a skipped file does not stop saving the sync state.
     skipped.extend({**item, "kind": "file"} for item in file_skips)
@@ -1691,6 +1797,10 @@ def import_zip_result(
         deleted += delete_documents_deleted_in_zip(
             root, metadata, {entry.path for entry in docs}, user, skipped
         )
+    timer.done(
+        f"{len(created_documents)} created, {len(updated_documents)} updated, "
+        f"{len(unchanged_documents)} unchanged, {len(deleted)} deleted"
+    )
     owners = [
         {
             "path": path,
