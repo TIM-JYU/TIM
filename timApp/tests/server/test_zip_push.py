@@ -210,6 +210,12 @@ class ZipPushTest(TimRouteTest):
         starts: list[bytes] = []
 
         def push(archive, **_kwargs):
+            """Note the start of the pushed ZIP instead of sending it.
+
+            :param archive: The ZIP file.
+            :param _kwargs: The other arguments of RemoteTim.push.
+            :return: A result of an import.
+            """
             starts.append(archive.read(2))
             return {"created_documents": ["doc"]}
 
@@ -377,6 +383,12 @@ class ZipPushTest(TimRouteTest):
         archive = self.json_post(f"/zip/{remote_folder.id}", {"exclude": ""})
 
         def pull(sink, *_args, **_kwargs):
+            """Give the prepared ZIP instead of pulling one.
+
+            :param sink: The file that gets the ZIP.
+            :param _args: The other arguments of RemoteTim.pull.
+            :param _kwargs: The keyword arguments of RemoteTim.pull.
+            """
             sink.write(archive)
 
         with patch.object(RemoteTim, "pull", side_effect=pull):
@@ -410,6 +422,12 @@ class ZipPushTest(TimRouteTest):
             return {"created_documents": ["doc"]}
 
         def pull(sink, *_args, **_kwargs):
+            """Give the prepared ZIP instead of pulling one.
+
+            :param sink: The file that gets the ZIP.
+            :param _args: The other arguments of RemoteTim.pull.
+            :param _kwargs: The keyword arguments of RemoteTim.pull.
+            """
             calls.append(("pull", None))
             sink.write(archive)
 
@@ -1223,6 +1241,7 @@ class TransferFilesTest(TimRouteTest):
         server, thread, self.data = ZipPushTest.start_remote(self.remote, key)
 
         def stop() -> None:
+            """Stop the test server of the remote TIM."""
             server.shutdown()
             thread.join()
             server.server_close()
@@ -1340,12 +1359,26 @@ class TransferFilesTest(TimRouteTest):
         fetched: list[int] = []
 
         def pull(remote, sink, *args, **kwargs):
+            """Pull, and note the files that came in the ZIP.
+
+            :param remote: The RemoteTim.
+            :param sink: The file that gets the ZIP.
+            :param args: The other arguments of RemoteTim.pull.
+            :param kwargs: The keyword arguments of RemoteTim.pull.
+            """
             original_pull(remote, sink, *args, **kwargs)
             with zipfile.ZipFile(sink) as zf:
                 sent.clear()
                 sent.update(n for n in zf.namelist() if n.endswith(".png"))
 
         def fetch(remote, file_id, sink, size):
+            """Fetch a file alone, and note its size.
+
+            :param remote: The RemoteTim.
+            :param file_id: The id of the file.
+            :param sink: The file that gets the content.
+            :param size: The expected size.
+            """
             fetched.append(size)
             original_fetch(remote, file_id, sink, size)
 
@@ -1401,6 +1434,14 @@ class TransferFilesTest(TimRouteTest):
         calls: list[int] = []
 
         def fetch(remote, file_id, sink, size):
+            """Fetch the first file, and fail on the others after a part.
+
+            :param remote: The RemoteTim.
+            :param file_id: The id of the file.
+            :param sink: The file that gets the content.
+            :param size: The expected size.
+            :raises RouteException: For every file but the first.
+            """
             calls.append(file_id)
             if len(calls) > 1:
                 sink.write(b"part")
@@ -1450,12 +1491,26 @@ class TransferFilesTest(TimRouteTest):
         uploaded: list[str] = []
 
         def push(remote, archive, **kwargs):
+            """Note the files in the ZIP, and push it.
+
+            :param remote: The RemoteTim.
+            :param archive: The ZIP file.
+            :param kwargs: The keyword arguments of RemoteTim.push.
+            :return: The result of the push.
+            """
             with zipfile.ZipFile(archive) as zf:
                 in_zip.clear()
                 in_zip.update(n for n in zf.namelist() if n.endswith(".png"))
             return original_push(remote, archive, **kwargs)
 
         def upload(remote, path, *args):
+            """Note the file, and send it alone.
+
+            :param remote: The RemoteTim.
+            :param path: The path of the file.
+            :param args: The other arguments of RemoteTim.upload_file.
+            :return: The answer of the remote TIM.
+            """
             uploaded.append(path)
             return original_upload(remote, path, *args)
 
@@ -1522,6 +1577,14 @@ class TransferFilesTest(TimRouteTest):
         calls: list[str] = []
 
         def upload(remote, path, *args):
+            """Send the first file, and fail on the others.
+
+            :param remote: The RemoteTim.
+            :param path: The path of the file.
+            :param args: The other arguments of RemoteTim.upload_file.
+            :return: The answer of the remote TIM.
+            :raises RouteException: For every file but the first.
+            """
             calls.append(path)
             if len(calls) > 1:
                 raise RouteException("Could not connect to remote TIM.")
