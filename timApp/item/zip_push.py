@@ -505,12 +505,15 @@ def sync_script() -> Response:
         caller = int(request.form.get("version", ""))
     except ValueError:
         caller = 0
+    script_file = tim_sync.__file__
     newer = tim_sync.SCRIPT_VERSION > caller
     return json_response(
         {
             "version": tim_sync.SCRIPT_VERSION,
             "script": (
-                Path(tim_sync.__file__).read_text(encoding="utf-8") if newer else None
+                Path(script_file).read_text(encoding="utf-8")
+                if newer and script_file is not None
+                else None
             ),
         }
     )

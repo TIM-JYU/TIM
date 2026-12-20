@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path, PurePosixPath
 from re import Pattern
+from typing import Any
 
 from flask import current_app
 
@@ -126,7 +127,7 @@ def build_folder_zip(
             zf, f, exported, {item["path"] for item in metadata_items}, local_files
         )
         host = (current_app.config.get("TIM_HOST") or "").rstrip("/")
-        metadata = {
+        metadata: dict[str, Any] = {
             "version": 1,
             "source": {
                 "url": host,

@@ -304,7 +304,7 @@ export class ClipboardHandler {
                 this.pasteBelow(e, par, asRef, asRef ? style : "id")
             ),
             {
-                func: (e) => {},
+                func: () => {},
                 desc: "Cancel",
                 show: true,
                 // Apart from the paste entries.

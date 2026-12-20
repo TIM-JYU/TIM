@@ -469,11 +469,11 @@ def _known_id_file(
     upload = UploadedFile.find_by_id(int(match.group(1)))
     if upload is None or upload.filename != match.group(2):
         return False
-    documents = [
-        doc.path
-        for doc in (DocEntry.find_by_id(p.id) for p in upload.block.parents)
-        if doc
-    ]
+    documents: list[str] = []
+    for parent in upload.block.parents:
+        doc = DocEntry.find_by_id(parent.id)
+        if doc is not None:
+            documents.append(doc.path)
     prefix = f"{root_path}/"
     document = next(
         (path[len(prefix) :] for path in documents if path.startswith(prefix)),

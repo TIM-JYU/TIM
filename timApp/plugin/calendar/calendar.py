@@ -454,22 +454,10 @@ def get_ical(opts: ICalFilterOptions) -> Response:
         buf.write(f"DTSTAMP:{dts}Z\r\n")
         buf.write(f"UID:{uuid.uuid4().hex[:9]}@tim.jyu.fi\r\n")
         buf.write(f"CREATED:{dts}Z\r\n")
-        title = event.title
-        location = event.location
-        message = event.message
-
-        if title is None:
-            title = ""
-            event.title = ""
-        buf.write(f"SUMMARY:{wrap_lines(title)}\r\n")
-        if location is None:
-            event.location = ""
-            location = ""
-        buf.write(f"LOCATION:{wrap_lines(location)}\r\n")
-        if message is None:
-            event.message = ""
-            message = ""
-        buf.write(f"DESCRIPTION:{wrap_lines(message)}\r\n")
+        # The columns are NOT NULL; "or" only guards an unsaved event.
+        buf.write(f"SUMMARY:{wrap_lines(event.title or '')}\r\n")
+        buf.write(f"LOCATION:{wrap_lines(event.location or '')}\r\n")
+        buf.write(f"DESCRIPTION:{wrap_lines(event.message or '')}\r\n")
         buf.write("END:VEVENT\r\n")
 
     buf.write("END:VCALENDAR\r\n")
@@ -525,7 +513,6 @@ def events_of_user(u: User, filter_opts: FilterOptions | None = None) -> list[Ev
     # Filter out any tags and groups
     if opts.tags is not None:
         stmt = stmt.join(EventTag, Event.tags)
-        # noinspection PyUnresolvedReferences
         event_filter &= EventTag.tag.in_(opts.tags)
 
     stmt = stmt.filter(event_filter)

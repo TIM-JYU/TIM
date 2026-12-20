@@ -97,7 +97,7 @@ MAX_MERGE_ATTEMPTS = 3
 
 
 # A translation in a ZIP: <document>[<language>], see translation_zip_path.
-TRANSLATION_PATH = re.compile(r"(?P<doc>.+)\[(?P<lang>[A-Za-z0-9-]+)\]")
+TRANSLATION_PATH = re.compile(r"(?P<doc>.+)\[(?P<lang>[A-Za-z0-9-]+)]")
 
 
 def translation_parts(path: str) -> tuple[str, str] | None:
@@ -191,18 +191,23 @@ def keep_reference_forms(content: str, document: Document, folder: str) -> str:
         return content
     targets: dict[str, int] = {}
 
-    def target(rd: str) -> int:
-        if rd not in targets:
-            targets[rd] = (
-                int(rd) if rd.isdigit() else DocEntry.find_id_by_path(rd, folder)
+    def target(value: str) -> int:
+        if value not in targets:
+            targets[value] = (
+                int(value)
+                if value.isdigit()
+                else DocEntry.find_id_by_path(value, folder)
             )
-        return targets[rd]
+        return targets[value]
 
     lines = content.split("\n")
     for block in DocumentParser(content).get_blocks():
-        rd = (block.get("attrs") or {}).get("rd")
+        attr = (block.get("attrs") or {}).get("rd")
+        if not isinstance(attr, str):
+            continue
+        rd = str(attr)
         tim_rd = tim_refs.get(block.get("id") or "")
-        if not isinstance(rd, str) or tim_rd is None or rd == tim_rd:
+        if tim_rd is None or rd == tim_rd:
             continue
         if not target(rd) or target(rd) != target(tim_rd):
             continue
@@ -964,7 +969,7 @@ def _left_out_file_notes(left_out: list[dict[str, Any]]) -> list[dict[str, str]]
     """
     notes = []
     for item in left_out:
-        size = f"{item['size'] / (1024 * 1024):.1f} MB"
+        size = f"{float(item['size']) / (1024 * 1024):.1f} MB"
         if item["limit"] == "file":
             reason = _(
                 "Left out by the source TIM: the file (%(size)s) is larger "
@@ -1212,7 +1217,7 @@ def import_zip_result(
             dirs.setdefault(str(parent_path), None)
             parent_path = parent_path.parent
     # A new translation needs its original document first.
-    docs.sort(key=lambda e: translation_parts(e.path) is not None)
+    docs.sort(key=lambda d: translation_parts(d.path) is not None)
     imported: list[str] = []
     created_documents: list[str] = []
     updated_documents: list[str] = []
@@ -1389,10 +1394,11 @@ def import_zip_result(
             document = doc.document_as_current_user
             document.preload_option = PreloadOption.all
             original = document.export_markdown()
+            incoming: str = entry.content
             if not is_new:
-                kept = keep_reference_forms(entry.content, document, doc.location)
-                if kept != entry.content:
-                    entry.content = kept
+                kept = keep_reference_forms(incoming, document, doc.location)
+                if kept != incoming:
+                    entry.content = incoming = kept
                     parser = DocumentParser(kept)
                     blocks = parser.get_blocks()
                     parser.add_missing_attributes()  # type: ignore[no-untyped-call]
@@ -1409,7 +1415,7 @@ def import_zip_result(
                 base_blocks is None
                 and not force
                 and not is_new
-                and original != entry.content
+                and original != incoming
                 and entry.modified < old_modified
             )
             if older and not stable_ids:
@@ -1433,7 +1439,7 @@ def import_zip_result(
                 read_version = document.get_version()
                 pars = get_pars_from_editor_text(
                     document,
-                    entry.content,
+                    incoming,
                     break_on_elements=True,
                     skip_access_check=True,
                 )

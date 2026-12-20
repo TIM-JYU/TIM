@@ -329,7 +329,7 @@ export class MergeReviewComponent implements OnChanges {
      */
     contextText(line: string) {
         const text = withoutBlockIds(line);
-        return /^#-\s*\{.*\}\s*$/.test(text) ? "#- …" : text;
+        return /^#-\s*\{.*}\s*$/.test(text) ? "#- …" : text;
     }
 
     /** Whether every part of a line is picked from the version alone. */

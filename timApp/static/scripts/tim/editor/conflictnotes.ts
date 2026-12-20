@@ -5,7 +5,7 @@
 
 const START = "<<<<<<< [conflict]";
 const BASE = "||||||| [conflict]";
-const END_RE = /^>>>>>>> \[conflict(?: [^\]]*)?\]/;
+const END_RE = /^>>>>>>> \[conflict(?: [^\]]*)?]/;
 const SPLITTER = "=======";
 
 export interface IConflictNote {

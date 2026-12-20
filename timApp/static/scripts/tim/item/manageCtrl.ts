@@ -120,14 +120,15 @@ export class PermCtrl implements IController {
     // Whether the user closed the panel; it is kept, with its picks, so that
     // it can be shown again.
     private mergeReviewHidden = false;
-    private mergeReviewSize = {
+    // Used by the template.
+    readonly mergeReviewSize = {
         width: `${Math.round(window.innerWidth * 0.5)}px`,
         height: null,
     };
     private textFollowTimer?: number;
     private mergeCaption = $localize`:@@parEditorMergeDiffCaption:Changes saved by others meanwhile`;
     private conflictCaption = $localize`:@@parEditorConflictDiffCaption:Unresolved conflict`;
-    private closeLabel = $localize`:@@manageMergeReviewClose:Close`;
+    readonly closeLabel = $localize`:@@manageMergeReviewClose:Close`;
 
     constructor() {
         this.newTranslation = {

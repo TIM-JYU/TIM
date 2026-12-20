@@ -3515,7 +3515,7 @@ parEditorModule.component("timEditorMenu", {
             role="menuitem">
             <a ng-if="item.header"
                href="#"
-               aria-expanded="{{ !!$ctrl.openGroups[item.group] }}"
+               ng-attr-aria-expanded="{{ !!$ctrl.openGroups[item.group] }}"
                ng-click="$ctrl.openGroups = $ctrl.openGroups || {};
                          $ctrl.openGroups[item.group] = !$ctrl.openGroups[item.group];
                          $event.preventDefault(); $event.stopPropagation()"><span

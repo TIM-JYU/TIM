@@ -204,11 +204,12 @@ def edit_personal_api_key(
     )
     if key is None:
         raise NotExist()
-    if target is not None and target != key.target and key.origin is not None:
-        raise RouteException(
-            f"This key is borrowed from {key.origin}; change its folders there."
-        )
-    if target is not None and key.origin is None:
+    if target is not None and key.origin is not None:
+        if target != key.target:
+            raise RouteException(
+                f"This key is borrowed from {key.origin}; change its folders there."
+            )
+    elif target is not None:
         key_scope = SCOPES.get(key.scope)
         if key_scope is None:
             raise RouteException("Invalid API key scope")

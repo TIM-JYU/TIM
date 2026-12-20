@@ -53,7 +53,7 @@ enum RefStyle {
                     <div class="error" *ngIf="vctrl.notification" [innerText]="vctrl.notification"></div>
                     <div class="paragraphs pastePreview" *ngIf="content" [innerHtml]="content | purify"></div>
 
-                    <ng-container *ngFor="let f of actions; let first = first">
+                    <ng-container *ngFor="let f of actions">
                     <div *ngIf="f.heading" class="menu-heading">{{ f.heading }}</div>
                     <label *ngIf="f.choice as choice" class="menu-choice"
                            [title]="f.title ?? ''"

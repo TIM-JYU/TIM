@@ -365,14 +365,14 @@ def import_api_key(user: User, name: str, data: dict[str, str]) -> PersonalApiKe
     )
     if exists is not None:
         raise ValueError("You already have this API key.")
-    origin = data.get("origin") or None
+    home = data.get("origin") or ""
+    # A key from this TIM or from an untrusted one is copied as before: it
+    # is kept here as it is, with no origin.
+    origin = (
+        home if home and home != own_origin() and home in trusted_origins() else None
+    )
     target = data["target"]
     checked = None
-    if origin is not None and (
-        origin == own_origin() or origin not in trusted_origins()
-    ):
-        # Copied as before: the key is kept here as it is.
-        origin = None
     if origin is not None:
         # The home TIM must know the key, so that a key text made up by
         # someone else is not accepted.
@@ -475,6 +475,8 @@ def fetch_origin_status(origin: str, data: dict[str, str]) -> str | None:
     :return: The target; "" if the home TIM does not have the key or the key
         has no target there; None if the home TIM did not answer properly.
     """
+    # Plain HTTP only where the configuration allows it, as in tests.
+    # noinspection HttpUrlsUsage
     if origin.startswith("http://") and not current_app.config.get(
         "ZIP_PUSH_ALLOW_HTTP"
     ):

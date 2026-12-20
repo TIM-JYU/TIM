@@ -298,11 +298,10 @@ def build_content_conflict_block(
             incoming = {k: v for k, v in incoming.items() if k != "id"}
         source = DocumentWriter([incoming]).get_text()  # type: ignore[no-untyped-call]
         md += "\n\n" + _fence(source.strip("\n"))
-    versions = {
-        attr: str(version["t"])
-        for attr, version in ((CONFLICT_BASE_ATTR, base), (CONFLICT_KEPT_ATTR, block))
-        if version is not None and version.get("t")
-    }
+    versions: dict[str, str] = {}
+    for attr, version in ((CONFLICT_BASE_ATTR, base), (CONFLICT_KEPT_ATTR, block)):
+        if version is not None and version.get("t"):
+            versions[attr] = str(version["t"])
     return _marker(block_id, conflict_type, md, **versions)
 
 

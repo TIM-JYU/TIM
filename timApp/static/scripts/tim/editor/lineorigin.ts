@@ -38,7 +38,7 @@ export interface IMergeTexts {
  * A block line, #- or the opening line of a code block, with its
  * attributes.
  */
-const BLOCK_LINE = /^((?:#|`{3,}|~{3,}).*?)\s*\{([^{}]*)\}\s*$/;
+const BLOCK_LINE = /^((?:#|`{3,}|~{3,}).*?)\s*\{([^{}]*)}\s*$/;
 
 /**
  * Leaves out the block IDs and the conflict classes (tim-conflict and its

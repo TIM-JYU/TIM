@@ -31,8 +31,9 @@ def is_public_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) ->
     :return: Whether the address is permitted without a network exception.
     """
     if isinstance(address, ipaddress.IPv6Address):
-        if address.ipv4_mapped is not None:
-            return address.ipv4_mapped.is_global
+        mapped = address.ipv4_mapped
+        if mapped is not None:
+            return mapped.is_global
         if any(address in network for network in TRANSITION_NETWORKS):
             return False
     return address.is_global
@@ -128,8 +129,10 @@ def resolve_push_target(
         port = port or (443 if parsed.scheme == "https" else 80)
         networks = [ipaddress.ip_network(n, strict=False) for n in allowed_networks]
         addresses = {
-            ipaddress.ip_address(info[4][0])
-            for info in socket.getaddrinfo(hostname, port, 0, socket.SOCK_STREAM)
+            ipaddress.ip_address(sockaddr[0])
+            for *_, sockaddr in socket.getaddrinfo(
+                hostname, port, 0, socket.SOCK_STREAM
+            )
         }
     except (OSError, ValueError, UnicodeError) as e:
         raise RouteException(

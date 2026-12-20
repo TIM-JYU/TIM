@@ -1,6 +1,5 @@
 """Routes for the clipboard."""
 from dataclasses import dataclass
-from typing import Optional
 
 from flask import current_app
 from flask import g
@@ -113,6 +112,9 @@ def paste_from_clipboard(
 ):
     """Paste the clipboard before or after a paragraph.
 
+    :param doc_id: The document, also in wd.docentry.
+    :param par_before: Paste before this paragraph.
+    :param par_after: Paste after this paragraph, if par_before is not given.
     :param as_ref: Paste references to the copied paragraphs.
     :param ref_path: "relative" or "full" refers to the documents by a path
         relative to this document or by their full path instead of id; see
