@@ -6,6 +6,7 @@ from io import BytesIO
 
 from sqlalchemy import event
 
+from timApp.item.deleting import TRASH_FOLDER_PATH
 from timApp.auth.accesstype import AccessType
 from timApp.document.docentry import DocEntry
 from timApp.folder.folder import Folder
@@ -621,6 +622,50 @@ class FolderCopyTest(TimRouteTest):
             ),
             skip["issues"],
         )
+
+    def test_zip_force_import_keeps_documents_with_other_paths(self):
+        """A path missing from the ZIP goes, but not the document's other paths."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-alias-force")
+        outside = self.try_create_doc(
+            f"{root_path}/sisalla", initial_par="Ulkopuolinen"
+        )
+        self.json_put(f"/alias/{outside.id}/{self.get_personal_item_path('ulkona')}")
+        both = self.try_create_doc(f"{root_path}/kaksi", initial_par="Kaksi")
+        self.json_put(f"/alias/{both.id}/{root_path}/kaksi-alias")
+        kept = self.try_create_doc(f"{root_path}/pidetty", initial_par="Pidetty")
+        self.json_put(f"/alias/{kept.id}/{root_path}/pidetty-alias")
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        archive = BytesIO()
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("pidetty", "Pidetty\n")
+        result = self.post(
+            f"/unzip/{root.id}",
+            data={"file": (BytesIO(archive.getvalue()), "t.zip"), "force": "true"},
+        )
+        # The document of two paths is told once, by the path found first.
+        [both_path, outside_path] = sorted(result["deleted"])
+        self.assertIn(both_path, ("kaksi", "kaksi-alias"))
+        self.assertEqual("sisalla", outside_path)
+        # The path outside the folder stays, and so does the document.
+        self.assertIsNone(DocEntry.find_by_path(f"{root_path}/sisalla"))
+        rest = DocEntry.find_by_path(self.get_personal_item_path("ulkona"))
+        assert rest is not None
+        self.assertEqual(outside.id, rest.id)
+        self.assertFalse(rest.path.startswith(TRASH_FOLDER_PATH))
+        # A document with all its paths in the folder goes to the trash.
+        self.assertIsNone(DocEntry.find_by_path(f"{root_path}/kaksi"))
+        self.assertIsNone(DocEntry.find_by_path(f"{root_path}/kaksi-alias"))
+        self.assertEqual(
+            [True],
+            [
+                a.path.startswith(TRASH_FOLDER_PATH + "/")
+                for a in DocEntry.find_all_by_id(both.id)
+            ],
+        )
+        # A document of which the ZIP has a path keeps its other paths.
+        self.assertIsNotNone(DocEntry.find_by_path(f"{root_path}/pidetty-alias"))
 
     def test_zip_translation_of_a_document_with_an_alias(self):
         """A translation is found by the path of any alias of its document."""
