@@ -10,6 +10,7 @@ from timApp.auth.api_key import PersonalApiKey
 from timApp.document.conflict_notes import strip_conflict_notes
 from timApp.document.docentry import DocEntry
 from timApp.item.zip_import import MISSING_PAR_ATTR
+from timApp.item.zip_push import only_files_skipped
 from timApp.item.zip_push_network import valid_import_result
 from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.timdb.sqa import db
@@ -18,6 +19,14 @@ from timApp.util.utils import get_current_time
 
 
 class ZipPushTest(TimRouteTest):
+    def test_skipped_files_do_not_stop_saving_the_sync_state(self):
+        self.assertTrue(only_files_skipped({}))
+        self.assertTrue(only_files_skipped({"skipped": []}))
+        file = {"path": "kuva.png", "reason": "r", "kind": "file"}
+        self.assertTrue(only_files_skipped({"skipped": [file]}))
+        document = {"path": "a", "reason": "r"}
+        self.assertFalse(only_files_skipped({"skipped": [file, document]}))
+
     def test_sync_script_is_sent_only_to_older_versions(self):
         from timApp.item import tim_sync
 

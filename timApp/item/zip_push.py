@@ -135,6 +135,19 @@ def _parse_time(value: object) -> datetime | None:
     return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
 
 
+def only_files_skipped(result: dict[str, Any]) -> bool:
+    """Tell whether an import skipped no document or folder.
+
+    :param result: Import result; its skipped files have kind "file".
+    :return: True if every skipped item is a file.
+    """
+    skipped = result.get("skipped")
+    return all(
+        isinstance(item, dict) and item.get("kind") == "file"
+        for item in (skipped if isinstance(skipped, list) else [])
+    )
+
+
 def _record_sync(
     folder: Folder,
     req: TransferRequest,
@@ -144,9 +157,11 @@ def _record_sync(
 ) -> None:
     """Save when the folders were the same, if the transfer made them so.
 
-    The state is not saved if an item was skipped, because the folders are
-    then not the same and a later merge would treat the difference as a
-    change. The result gets sync_state_saved telling which happened.
+    The state is not saved if a document or folder was skipped, because the
+    folders are then not the same and a later merge would treat the
+    difference as a change. Skipped files do not matter: the merge is of
+    documents only, and files are compared by content each time. The
+    result gets sync_state_saved telling which happened.
 
     :param folder: Local folder.
     :param req: Validated transfer request.
@@ -155,7 +170,9 @@ def _record_sync(
     :param remote_time: The time on the remote clock, or None if unknown.
     """
     saved = (
-        local_time is not None and remote_time is not None and not result.get("skipped")
+        local_time is not None
+        and remote_time is not None
+        and only_files_skipped(result)
     )
     if saved:
         assert local_time is not None and remote_time is not None
@@ -574,7 +591,9 @@ def receive_file() -> Response:
     Authorization header as base64 of JSON {username, key, pin}; the query
     has folder, path (relative to the folder) and sha1. The file is attached
     as in a push: to the documents of the folder that refer to it, or to
-    the files document of its folder.
+    the files document of its folder. The query may have not_to, a JSON
+    list of document paths (relative to the folder) that get no file: their
+    own file of the name was left out of a pull (file_conflicts).
 
     :return: attached, unchanged and skipped as in a push result.
     :raises AccessDenied: If authentication fails.
@@ -599,6 +618,12 @@ def receive_file() -> Response:
         raise RouteException("Invalid file path.")
     if len(sha1) != 40 or any(c not in "0123456789abcdef" for c in sha1):
         raise RouteException("Invalid SHA-1.")
+    try:
+        not_to = json.loads(request.args.get("not_to") or "[]")
+    except ValueError as e:
+        raise RouteException("Invalid not_to.") from e
+    if not isinstance(not_to, list) or not all(isinstance(d, str) for d in not_to):
+        raise RouteException("Invalid not_to.")
     size = request.content_length
     if size is None:
         raise RouteException("The size of the file is missing.")
@@ -646,6 +671,7 @@ def receive_file() -> Response:
             set(),
             user,
             user.get_personal_group(),
+            {(path, document) for document in not_to},
         )
         db.session.commit()
     finally:

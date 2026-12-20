@@ -26,7 +26,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 22
+SCRIPT_VERSION = 23
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -877,6 +877,7 @@ def upload_large_files(
     """
     print("Sending the files left out of the push for their size:")
     credentials = {"username": config["username"], "key": key, "pin": pin}
+    conflicts = read_metadata(root).get("file_conflicts")
     for path, (sha1, size) in sorted(large.items()):
         if limit is not None and size > limit:
             print(
@@ -884,11 +885,22 @@ def upload_large_files(
                 f"limit of TIM for one file ({megabytes(limit)})"
             )
             continue
+        query = {"folder": config["folder"], "path": path, "sha1": sha1}
+        # The documents whose own file of the name TIM left out of a pull.
+        not_to = [
+            item["document"]
+            for item in (conflicts if isinstance(conflicts, list) else [])
+            if isinstance(item, dict)
+            and item.get("path") == path
+            and isinstance(item.get("document"), str)
+        ]
+        if not_to:
+            query["not_to"] = json.dumps(not_to)
         try:
             status, body = post_file(
                 config["url"],
                 "/api/zip-transfer/upload",
-                {"folder": config["folder"], "path": path, "sha1": sha1},
+                query,
                 credentials,
                 root / path,
             )

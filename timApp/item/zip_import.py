@@ -1579,9 +1579,9 @@ def import_zip_result(
             p.get("attrs", {}).get(MISSING_PAR_ATTR) for p in merged_parser.get_blocks()
         ):
             marked.append(path)
-    skipped.extend(_left_out_file_notes(zip_source.get("left_out_files") or []))
+    file_skips = _left_out_file_notes(zip_source.get("left_out_files") or [])
     conflicts = zip_source.get("file_conflicts") or []
-    skipped.extend(_file_conflict_notes(conflicts))
+    file_skips.extend(_file_conflict_notes(conflicts))
     files = attach_files(
         root.path,
         attachments,
@@ -1593,7 +1593,9 @@ def import_zip_result(
         {(c["path"], c["document"]) for c in conflicts if c.get("document")},
     )
     db.session.commit()
-    skipped.extend(files["skipped"])
+    file_skips.extend(files["skipped"])
+    # Marked, so that a skipped file does not stop saving the sync state.
+    skipped.extend({**item, "kind": "file"} for item in file_skips)
     deleted: list[str] = []
     if force or base_time is not None:
         keep = set(dirs) | {entry.path for entry in docs} | files["documents"]

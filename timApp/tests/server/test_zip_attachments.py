@@ -369,7 +369,9 @@ class ZipAttachmentTest(TimRouteTest):
         result = self.post(
             f"/unzip/{root['id']}", data={"file": (BytesIO(exported), "t.zip")}
         )
-        self.assertEqual(["kuva.png"], [s["path"] for s in result["skipped"]])
+        self.assertEqual(
+            [("kuva.png", "file")], [(s["path"], s["kind"]) for s in result["skipped"]]
+        )
         self.assertEqual([PNG + b"y"], [u.data for u in uploads(f"{root_path}/y")])
 
         # To another folder: y gets no file rather than the file of x.
@@ -408,6 +410,7 @@ class ZipAttachmentTest(TimRouteTest):
             pin: str = "test",
             file: str = "luento.mp4",
             digest: str = sha1,
+            not_to: str | None = None,
             **kwargs,
         ):
             auth = json.dumps({"username": "testuser1", "key": key, "pin": pin})
@@ -418,9 +421,12 @@ class ZipAttachmentTest(TimRouteTest):
                 ),
                 ("Content-Type", "application/octet-stream"),
             ]
+            query = {"folder": path, "path": file, "sha1": digest}
+            if not_to is not None:
+                query["not_to"] = not_to
             return self.post(
                 "/api/zip-transfer/upload",
-                query_string={"folder": path, "path": file, "sha1": digest},
+                query_string=query,
                 data=data,
                 headers=headers,
                 **kwargs,
@@ -456,6 +462,22 @@ class ZipAttachmentTest(TimRouteTest):
         upload(file="../muu.mp4", expect_status=400)
         with mock.patch.dict(app.config, {"ZIP_TRANSFER_MAX_UPLOAD_SIZE": 100}):
             upload(expect_status=400)
+        # A document whose own file of the name a pull left out gets none.
+        archive = {"toiset": "[v](/files/%%docpath%%/luento.mp4)\n"}
+        self.post(f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")})
+        changed = video + b"2"
+        result = upload(
+            data=changed,
+            digest=hashlib.sha1(changed).hexdigest(),
+            not_to=json.dumps(["toiset"]),
+        )
+        self.assertEqual(
+            [{"path": "luento.mp4", "document": "luennot"}], result["attached"]
+        )
+        self.assertEqual([], uploads(f"{path}/toiset"))
+        upload(not_to="toiset", expect_status=400)
+        upload(not_to="[1]", expect_status=400)
+
         upload(pin="wrong", expect_status=403)
         self.assertEqual([], list(storage.glob(".transfer-*")))
 

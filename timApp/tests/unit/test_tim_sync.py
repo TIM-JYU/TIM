@@ -919,6 +919,39 @@ class TimSyncCredentialsTest(unittest.TestCase):
         self.assertIn("rikki.mp4: failed (HTTP 400)", text)
         self.assertIn("valtava.mp4 (0.0 MB): not sent", text)
 
+    def test_large_file_is_not_given_to_a_document_with_its_own(self):
+        """The file conflicts of the last pull go with an upload."""
+        import tempfile
+
+        sent: list[dict[str, str]] = []
+
+        # The signature of the replaced function.
+        # noinspection PyUnusedParameter
+        def post(base_url, endpoint, query, credentials, path):
+            sent.append(query)
+            return 200, b'{"attached": [], "unchanged": [], "skipped": []}'
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            conflicts = [
+                {"path": "video.mp4", "document": "y"},
+                {"path": "muu.mp4", "document": "z"},
+            ]
+            (root / tim_sync.METADATA_FILE).write_text(
+                json.dumps({"version": 1, "items": [], "file_conflicts": conflicts})
+            )
+            config = {"url": "https://t", "username": "u", "folder": "f"}
+            large = {"video.mp4": ("a" * 40, 5), "vapaa.mp4": ("b" * 40, 5)}
+            with (
+                mock.patch.object(tim_sync, "post_file", side_effect=post),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                tim_sync.upload_large_files(root, config, "k", "p", large, None)
+        self.assertEqual(
+            {"vapaa.mp4": None, "video.mp4": '["y"]'},
+            {q["path"]: q.get("not_to") for q in sent},
+        )
+
     def test_push_sends_large_files_only_when_asked(self):
         import tempfile
 
