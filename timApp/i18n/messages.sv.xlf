@@ -12056,6 +12056,22 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
           <context context-type="linenumber">254,256</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="zipTransferFilesResult" datatype="html">
+        <source>Files attached: <x id="INTERPOLATION" equiv-text="{{t.result.attached_files?.length ?? 0}}"/>; unchanged: <x id="INTERPOLATION_1" equiv-text="{{t.result.unchanged_files?.length ?? 0}}"/>.</source>
+        <target state="new">Files attached: <x id="INTERPOLATION" equiv-text="{{t.result.attached_files?.length ?? 0}}"/>; unchanged: <x id="INTERPOLATION_1" equiv-text="{{t.result.unchanged_files?.length ?? 0}}"/>.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">139</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferAttachedFiles" datatype="html">
+        <source>Attached files</source>
+        <target state="new">Attached files</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">141</context>
+        </context-group>
+      </trans-unit>
       <trans-unit id="zipTransferSummaryCounts" datatype="html">
         <source>changed <x id="INTERPOLATION" equiv-text="{{row.counts.changed}}"/>, added <x id="INTERPOLATION_1" equiv-text="{{row.counts.added}}"/>, deleted <x id="INTERPOLATION_2" equiv-text="{{row.counts.deleted}}"/>, moved <x id="INTERPOLATION_3" equiv-text="{{row.counts.moved}}"/>, conflicts <x id="INTERPOLATION_4" equiv-text="{{row.counts.conflicts}}"/></source>
         <target state="new">changed <x id="INTERPOLATION" equiv-text="{{row.counts.changed}}"/>, added <x id="INTERPOLATION_1" equiv-text="{{row.counts.added}}"/>, deleted <x id="INTERPOLATION_2" equiv-text="{{row.counts.deleted}}"/>, moved <x id="INTERPOLATION_3" equiv-text="{{row.counts.moved}}"/>, conflicts <x id="INTERPOLATION_4" equiv-text="{{row.counts.conflicts}}"/></target>
