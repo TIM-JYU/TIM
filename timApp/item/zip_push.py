@@ -71,6 +71,7 @@ from timApp.util.file_utils import compute_file_sha1
 from timApp.util.flask.requesthelper import NotExist, RouteException
 from timApp.util.flask.responsehelper import json_response, to_json_str
 from timApp.util.utils import get_current_time
+from timApp.util.logger import StepTimer
 
 try:
     from flask_babel import gettext as _
@@ -272,21 +273,26 @@ def push_to_remote(
         )
 
     target = PushTarget(ask, req.large_files)
+    timer = StepTimer(f"Push from {source.path} to {req.url}")
     with build_folder_zip(
         source, base_time=state.local_synced_at if state else None, target=target
     ) as archive:
+        timer.step("built the ZIP")
         result = remote.push(
             archive,
             force=force,
             base_time=state.remote_synced_at if state else None,
             source_name=folder_display_name(source.path),
         )
+    timer.step("sent the ZIP; the remote TIM imported it")
     if target.separate:
         send_separate_files(remote, target.separate, upload_limit, result)
+        timer.step(f"sent {len(target.separate)} files alone")
     if force:
         _record_sync(
             source, req, result, exported_at, _parse_time(result.get("imported_at"))
         )
+    timer.done()
     return result, exported_at
 
 
@@ -455,6 +461,7 @@ def pull_from_remote(
             if user.has_view_access(doc)
         ],
     )
+    timer = StepTimer(f"Pull from {req.url} into {destination.path}")
     with (
         transfer_temp_file() as archive,
         tempfile.TemporaryDirectory(
@@ -468,6 +475,8 @@ def pull_from_remote(
             files_manifest_json(files),
             base_time=state.remote_synced_at if state else None,
         )
+        size = archive.seek(0, 2)
+        timer.step(f"received {size / (1024 * 1024):.1f} MB")
         archive.seek(0)
         result = import_zip_result(
             destination.id,
@@ -485,6 +494,7 @@ def pull_from_remote(
             _parse_time(result.get("imported_at")),
             _parse_time(result.get("exported_at")),
         )
+    timer.done()
     return result
 
 

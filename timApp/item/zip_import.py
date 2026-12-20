@@ -79,6 +79,7 @@ from timApp.document.block_merge import (
 )
 from timApp.document.block_merge_warnings import MergeSides, missing_block_message
 from timApp.document.version import Version
+from timApp.util.logger import StepTimer
 from timApp.document.version_blocks import (
     get_base_blocks,
     get_version_blocks,
@@ -1286,12 +1287,14 @@ def import_zip_result(
         if source_name
         else MergeSides(source="zip")
     )
+    timer = StepTimer(f"ZIP import into {root.path}")
     try:
         files_manifest: dict[str, FileInfo] = {}
         zip_source: dict[str, Any] = {}
         entries, metadata = read_zip(stream, files_manifest, zip_source)
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError) as e:
         raise RouteException(f"Cannot read ZIP archive: {e}") from e
+    timer.step(f"read {len(entries)} entries")
 
     # Checked before anything is imported.
     exclude_re = compile_exclude(zip_source.get("exclude"))
@@ -1357,6 +1360,7 @@ def import_zip_result(
         # No transaction is kept open while fetching.
         db.session.commit()
         fetched, failed = fetch_left_out(list(wanted.values()))
+        timer.step(f"fetched {len(fetched)} left-out files, {len(failed)} failed")
         attachments.extend(fetched)
         file_skips.extend(failed)
         tried = {a.path for a in fetched} | {item["path"] for item in failed}
@@ -1421,6 +1425,7 @@ def import_zip_result(
         isinstance(zip_source.get("folder"), str)
         and zip_source["folder"].strip("/") == root.path
     )
+    timer.step(f"imported {len(dirs)} folders")
     for entry in docs:
         path = entry.path
         if any(path.startswith(p + "/") for p in blocked):
@@ -1657,6 +1662,7 @@ def import_zip_result(
         ):
             marked.append(path)
     file_skips.extend(_left_out_file_notes(left_out))
+    timer.step(f"imported {len(docs)} documents")
     file_skips.extend(
         _unavailable_file_notes(zip_source.get("unavailable_files") or [])
     )
@@ -1673,6 +1679,10 @@ def import_zip_result(
         {(c["path"], c["document"]) for c in conflicts if c.get("document")},
     )
     db.session.commit()
+    timer.step(
+        f"attached {len(files['attached'])} files of {len(attachments)}, "
+        f"{len(files['unchanged'])} unchanged"
+    )
     file_skips.extend(files["skipped"])
     # Marked, so that a skipped file does not stop saving the sync state.
     skipped.extend({**item, "kind": "file"} for item in file_skips)
@@ -1691,6 +1701,10 @@ def import_zip_result(
         deleted += delete_documents_deleted_in_zip(
             root, metadata, {entry.path for entry in docs}, user, skipped
         )
+    timer.done(
+        f"{len(created_documents)} created, {len(updated_documents)} updated, "
+        f"{len(unchanged_documents)} unchanged, {len(deleted)} deleted"
+    )
     owners = [
         {
             "path": path,
