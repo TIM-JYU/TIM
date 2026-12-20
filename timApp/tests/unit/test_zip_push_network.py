@@ -2,12 +2,13 @@ import json
 import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from io import BytesIO
 from unittest.mock import patch
 
 from timApp.item.zip_push_network import (
+    CHUNK_SIZE,
+    RemoteTim,
     resolve_push_target,
-    pull_zip,
-    send_zip_push,
     valid_import_result,
 )
 from timApp.util.flask.requesthelper import RouteException
@@ -96,16 +97,22 @@ class ZipPushNetworkTest(unittest.TestCase):
         thread.start()
         try:
             url = f"http://127.0.0.1:{server.server_port}"
-            push = (url, "user", "key", "pin", "folder", b"zip", True, ["127.0.0.1"])
-            self.assertEqual(send_zip_push(*push), self.result)
+            # Larger than one part, and read from its start wherever it is.
+            content = bytes(range(256)) * (CHUNK_SIZE // 100)
+            archive = BytesIO(content)
+            archive.read(10)
+            remote = RemoteTim(url, "user", "key", "pin", "folder", True, ["127.0.0.1"])
+            with remote:
+                self.assertEqual(remote.push(archive, force=True), self.result)
             assert server.received is not None
             path, body = server.received
             self.assertEqual(path, "/api/zip-transfer/push")
             self.assertIn(b'filename="transfer.zip"', body)
-            self.assertIn(b"zip", body)
+            self.assertEqual(1, body.count(b"\r\n\r\n" + content + b"\r\n--"))
+            self.assertIn(b'name="force"\r\n\r\ntrue\r\n', body)
             server.test_status = 302
-            with self.assertRaises(RouteException):
-                send_zip_push(*push)
+            with remote, self.assertRaises(RouteException):
+                remote.push(archive)
         finally:
             server.shutdown()
             thread.join()
@@ -122,13 +129,11 @@ class ZipPushNetworkTest(unittest.TestCase):
         ):
             response = pool.return_value.urlopen.return_value
             response.status = 200
-            response.read.return_value = response_data
-            self.assertEqual(
-                send_zip_push(
-                    "https://example.com", "u", "k", "p", "folder", b"zip", False, []
-                ),
-                self.result,
-            )
+            response.read.side_effect = [response_data, b""]
+            with RemoteTim(
+                "https://example.com", "u", "k", "p", "folder", False, []
+            ) as remote:
+                self.assertEqual(remote.push(BytesIO(b"zip")), self.result)
             self.assertEqual(pool.call_args.args, ("8.8.8.8", 443))
             self.assertEqual(pool.call_args.kwargs["server_hostname"], "example.com")
             self.assertEqual(pool.call_args.kwargs["assert_hostname"], "example.com")
@@ -139,22 +144,26 @@ class ZipPushNetworkTest(unittest.TestCase):
             patch(
                 "timApp.item.zip_push_network.resolve_push_target",
                 return_value=("https", "example.com", 443, "8.8.8.8"),
-            ),
+            ) as resolve,
             patch("timApp.item.zip_push_network.urllib3.HTTPSConnectionPool") as pool,
+            RemoteTim(
+                "https://example.com", "u", "k", "p", "folder", False, []
+            ) as remote,
         ):
             response = pool.return_value.urlopen.return_value
             response.status = 200
-            response.read.return_value = b"PKzip"
-            args = ("https://example.com", "u", "k", "p", "folder", False, [], 5)
-            self.assertEqual(pull_zip(*args), b"PKzip")
+            response.read.side_effect = [b"PK", b"zip", b""]
+            sink = BytesIO()
+            remote.pull(sink, 5)
+            self.assertEqual(b"PKzip", sink.getvalue())
             self.assertEqual(
                 pool.return_value.urlopen.call_args.args[1], "/api/zip-transfer/pull"
             )
-            response.read.assert_called_with(6)
-            response.read.return_value = b"longer"
+            response.read.side_effect = [b"PKz", b"ips", b""]
             with self.assertRaises(RouteException):
-                pull_zip(*args)
-            response.read.return_value = b""
+                remote.pull(BytesIO(), 5)
             response.status = 302
             with self.assertRaises(RouteException):
-                pull_zip(*args)
+                remote.pull(BytesIO(), 5)
+            # The address is checked once, so every request goes to it.
+            resolve.assert_called_once()

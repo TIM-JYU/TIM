@@ -4,17 +4,24 @@ import ipaddress
 import json
 import socket
 import ssl
+from collections.abc import Iterable, Iterator
 from datetime import datetime
+from io import BytesIO
+from types import TracebackType
+from typing import IO
 from urllib.parse import urlsplit
 
 import urllib3
 from urllib3 import Timeout
 from urllib3.exceptions import HTTPError
-from urllib3.filepost import encode_multipart_formdata
+from urllib3.filepost import choose_boundary, encode_multipart_formdata
 
 from timApp.util.flask.requesthelper import RouteException
 
 MAX_REMOTE_RESPONSE = 1024 * 1024
+# Bodies are sent and received in parts of this size. The time limit of sending
+# is for each part, so a part must be small enough for a slow connection.
+CHUNK_SIZE = 64 * 1024
 TRANSITION_NETWORKS = tuple(
     ipaddress.ip_network(network)
     for network in ("64:ff9b::/96", "64:ff9b:1::/48", "2002::/16", "2001::/32")
@@ -148,188 +155,253 @@ def resolve_push_target(
     return parsed.scheme, hostname, port, address
 
 
-def send_zip_push(
-    url: str,
-    username: str,
-    key: str,
-    pin: str,
-    folder: str,
-    archive: bytes,
-    allow_http: bool,
-    allowed_networks: list[str],
-    force: bool = False,
-    base_time: datetime | None = None,
-    source_name: str | None = None,
-) -> dict:
-    """Send an archive and validate the remote import result.
+def file_chunks(file: IO[bytes]) -> Iterator[bytes]:
+    """Read a file in parts, from its current position to the end."""
+    while chunk := file.read(CHUNK_SIZE):
+        yield chunk
 
-    :param url: Remote TIM origin.
-    :param username: Remote API key owner's username.
-    :param key: Full API key.
-    :param pin: PIN for the key.
-    :param folder: Existing remote destination folder path.
-    :param archive: ZIP data to import.
-    :param allow_http: Whether HTTP destinations are allowed.
-    :param allowed_networks: Additional allowed destination networks.
-    :param force: Make the remote folder exactly like the archive: no merge,
-        and remote items missing from the archive are moved to the trash.
-    :param base_time: Time on the remote TIM's clock whose document versions
-        the remote TIM uses as the Base of its merge, or None.
-    :param source_name: Name of the pushed folder for the remote marker texts.
-    :return: Validated import result from the remote TIM.
-    :raises RouteException: If the transfer or remote response is invalid.
+
+def multipart_body(
+    fields: dict[str, str], file: IO[bytes] | None = None
+) -> tuple[Iterable[bytes], int, str]:
+    """Encode a form so that its file is read only when it is sent.
+
+    :param fields: Text fields of the form.
+    :param file: Seekable file for the field "file", sent whole, or None.
+    :return: The body in parts, its size and its content type.
     """
-    data = transfer_zip(
-        url,
-        username,
-        key,
-        pin,
-        folder,
-        archive,
-        allow_http,
-        allowed_networks,
-        force=force,
-        base_time=base_time,
-        source_name=source_name,
+    boundary = choose_boundary()
+    if file is None:
+        body, content_type = encode_multipart_formdata(fields, boundary)
+        return [body], len(body), content_type
+    # The form with an empty file, to be cut where the content goes.
+    body, content_type = encode_multipart_formdata(
+        {**fields, "file": ("transfer.zip", b"", "application/zip")}, boundary
     )
-    try:
-        result = json.loads(data)
-    except (ValueError, UnicodeDecodeError) as e:
-        raise RouteException("Remote TIM returned invalid JSON.") from e
-    if not valid_import_result(result):
-        raise RouteException("Remote TIM returned an invalid import result.")
-    return result
+    end = f"\r\n--{boundary}--\r\n".encode()
+    start = body.removesuffix(end)
+    size = file.seek(0, 2)
+    file.seek(0)
+
+    def parts(content: IO[bytes]) -> Iterator[bytes]:
+        yield start
+        yield from file_chunks(content)
+        yield end
+
+    return parts(file), len(body) + size, content_type
 
 
-def pull_zip(
-    url: str,
-    username: str,
-    key: str,
-    pin: str,
-    folder: str,
-    allow_http: bool,
-    allowed_networks: list[str],
-    max_size: int,
-    base_time: datetime | None = None,
-) -> bytes:
-    """Fetch a remote folder archive using the key owner's credentials.
+class RemoteTim:
+    """A folder of another TIM, used with the API key of a user there.
 
-    :param url: Remote TIM origin.
-    :param username: Remote API key owner's username.
-    :param key: Full API key.
-    :param pin: PIN for the key.
-    :param folder: Existing remote source folder path.
-    :param allow_http: Whether HTTP destinations are allowed.
-    :param allowed_networks: Additional allowed destination networks.
-    :param max_size: Maximum accepted response size in bytes.
-    :param base_time: Time of the last sync on the remote clock; the remote
-        marks the documents unchanged since then in the ZIP metadata.
-    :return: Remote ZIP data, to be validated by the importer.
-    :raises RouteException: If the transfer fails or exceeds the size limit.
+    The address is checked against the network policy once, at the first
+    request, and every request goes to the checked IP address. Redirects are
+    rejected and HTTPS validates the original hostname. ZIPs are sent from
+    and received to files in parts, so they need not fit in memory.
     """
-    return transfer_zip(
-        url,
-        username,
-        key,
-        pin,
-        folder,
-        None,
-        allow_http,
-        allowed_networks,
-        max_size,
-        base_time=base_time,
-    )
 
+    def __init__(
+        self,
+        url: str,
+        username: str,
+        key: str,
+        pin: str,
+        folder: str,
+        allow_http: bool,
+        allowed_networks: list[str],
+    ) -> None:
+        """Keep what the requests need; nothing is sent yet.
 
-def transfer_zip(
-    url: str,
-    username: str,
-    key: str,
-    pin: str,
-    folder: str,
-    archive: bytes | None,
-    allow_http: bool,
-    allowed_networks: list[str],
-    max_size: int = MAX_REMOTE_RESPONSE,
-    force: bool = False,
-    base_time: datetime | None = None,
-    source_name: str | None = None,
-) -> bytes:
-    """POST a ZIP transfer request over a policy-checked, IP-pinned connection.
+        :param url: Remote TIM origin.
+        :param username: Remote API key owner's username.
+        :param key: Full API key.
+        :param pin: PIN for the key.
+        :param folder: Existing folder path in the remote TIM.
+        :param allow_http: Whether HTTP destinations are allowed.
+        :param allowed_networks: Additional allowed destination networks.
+        """
+        self.url = url
+        self.username = username
+        self.key = key
+        self.pin = pin
+        self.folder = folder
+        self.allow_http = allow_http
+        self.allowed_networks = allowed_networks
+        self._connection: tuple[urllib3.HTTPConnectionPool, str] | None = None
 
-    Redirects are rejected and HTTPS validates the original hostname.
+    def __enter__(self) -> "RemoteTim":
+        return self
 
-    :param url: Remote TIM origin.
-    :param username: Remote API key owner's username.
-    :param key: Full API key.
-    :param pin: PIN for the key.
-    :param folder: Remote folder path.
-    :param archive: ZIP data for push, or None for pull.
-    :param allow_http: Whether HTTP destinations are allowed.
-    :param allowed_networks: Additional allowed destination networks.
-    :param max_size: Maximum response size in bytes.
-    :param force: Ask the remote TIM to import a pushed archive in force mode.
-    :param base_time: Base time for the remote import of a pushed archive, or
-        for marking unchanged documents in a pulled archive.
-    :param source_name: Name of a pushed folder for the remote marker texts.
-    :return: Raw response body.
-    :raises RouteException: If policy, connection, status or size checks fail.
-    """
-    scheme, hostname, port, address = resolve_push_target(
-        url, allow_http, allowed_networks
-    )
-    fields: dict[str, str | tuple[str, bytes, str]] = {
-        "username": username,
-        "key": key,
-        "pin": pin,
-        "folder": folder,
-    }
-    if archive is not None:
-        fields["file"] = ("transfer.zip", archive, "application/zip")
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        connection = self._connection
+        if connection is not None:
+            connection[0].close()
+            self._connection = None
+
+    def _connect(self) -> tuple[urllib3.HTTPConnectionPool, str]:
+        """Return the pool of the checked address and the Host header.
+
+        :raises RouteException: If the address is invalid or not allowed.
+        """
+        connection = self._connection
+        if connection is not None:
+            return connection
+        scheme, hostname, port, address = resolve_push_target(
+            self.url, self.allow_http, self.allowed_networks
+        )
+        timeout = Timeout(connect=10, read=120)
+        pool: urllib3.HTTPConnectionPool
+        if scheme == "https":
+            pool = urllib3.HTTPSConnectionPool(
+                address,
+                port,
+                cert_reqs=ssl.CERT_REQUIRED,
+                assert_hostname=hostname,
+                server_hostname=hostname,
+                timeout=timeout,
+                retries=False,
+            )
+        else:
+            pool = urllib3.HTTPConnectionPool(
+                address, port, timeout=timeout, retries=False
+            )
+        host = f"[{hostname}]" if ":" in hostname else hostname
+        connection = (pool, f"{host}:{port}")
+        self._connection = connection
+        return connection
+
+    def _post(
+        self,
+        path: str,
+        body: Iterable[bytes],
+        size: int,
+        content_type: str,
+        sink: IO[bytes],
+        max_size: int,
+    ) -> None:
+        """POST a body in parts and write the response to a file in parts.
+
+        :param path: Path of the request.
+        :param body: The body in parts.
+        :param size: Size of the whole body.
+        :param content_type: Content type of the body.
+        :param sink: File to which the response is written.
+        :param max_size: Maximum response size in bytes.
+        :raises RouteException: If policy, connection, status or size checks fail.
+        """
+        pool, host = self._connect()
+        try:
+            response = pool.urlopen(
+                "POST",
+                path,
+                body=body,
+                headers={
+                    "Host": host,
+                    "Content-Type": content_type,
+                    "Content-Length": str(size),
+                },
+                redirect=False,
+                preload_content=False,
+            )
+            try:
+                if response.status != 200:
+                    raise RouteException(f"Remote TIM returned HTTP {response.status}.")
+                received = 0
+                while chunk := response.read(CHUNK_SIZE):
+                    received += len(chunk)
+                    if received > max_size:
+                        raise RouteException("Remote TIM response is too large.")
+                    sink.write(chunk)
+            finally:
+                response.close()
+        except HTTPError as e:
+            raise RouteException("Could not connect to remote TIM.") from e
+
+    def _post_form(
+        self,
+        path: str,
+        fields: dict[str, str],
+        sink: IO[bytes],
+        max_size: int,
+        file: IO[bytes] | None = None,
+    ) -> None:
+        """POST a form with the credentials and the folder; see _post.
+
+        :param path: Path of the request.
+        :param fields: More text fields.
+        :param sink: File to which the response is written.
+        :param max_size: Maximum response size in bytes.
+        :param file: File to send, or None.
+        """
+        body, size, content_type = multipart_body(
+            {
+                "username": self.username,
+                "key": self.key,
+                "pin": self.pin,
+                "folder": self.folder,
+                **fields,
+            },
+            file,
+        )
+        self._post(path, body, size, content_type, sink, max_size)
+
+    def push(
+        self,
+        archive: IO[bytes],
+        force: bool = False,
+        base_time: datetime | None = None,
+        source_name: str | None = None,
+    ) -> dict:
+        """Send an archive and validate the remote import result.
+
+        :param archive: Seekable ZIP to import; sent whole.
+        :param force: Make the remote folder exactly like the archive: no
+            merge, and remote items missing from the archive are moved to
+            the trash.
+        :param base_time: Time on the remote TIM's clock whose document
+            versions the remote TIM uses as the Base of its merge, or None.
+        :param source_name: Name of the pushed folder for the remote marker
+            texts.
+        :return: Validated import result from the remote TIM.
+        :raises RouteException: If the transfer or remote response is invalid.
+        """
+        fields: dict[str, str] = {}
         if force:
             fields["force"] = "true"
         if source_name:
             fields["source_name"] = source_name
-    if base_time is not None:
-        fields["base_time"] = base_time.isoformat()
-    body, content_type = encode_multipart_formdata(fields)
-    pool: urllib3.HTTPConnectionPool
-    if scheme == "https":
-        pool = urllib3.HTTPSConnectionPool(
-            address,
-            port,
-            cert_reqs=ssl.CERT_REQUIRED,
-            assert_hostname=hostname,
-            server_hostname=hostname,
-            timeout=Timeout(connect=10, read=120),
-            retries=False,
-        )
-    else:
-        pool = urllib3.HTTPConnectionPool(
-            address, port, timeout=Timeout(connect=10, read=120), retries=False
-        )
-    host = f"[{hostname}]" if ":" in hostname else hostname
-    try:
-        response = pool.urlopen(
-            "POST",
-            "/api/zip-transfer/push"
-            if archive is not None
-            else "/api/zip-transfer/pull",
-            body=body,
-            headers={"Host": f"{host}:{port}", "Content-Type": content_type},
-            redirect=False,
-            preload_content=False,
+        if base_time is not None:
+            fields["base_time"] = base_time.isoformat()
+        answer = BytesIO()
+        self._post_form(
+            "/api/zip-transfer/push", fields, answer, MAX_REMOTE_RESPONSE, archive
         )
         try:
-            data = response.read(max_size + 1)
-            if len(data) > max_size:
-                raise RouteException("Remote TIM response is too large.")
-            if response.status != 200:
-                raise RouteException(f"Remote TIM returned HTTP {response.status}.")
-            return data
-        finally:
-            response.close()
-    except HTTPError as e:
-        raise RouteException("Could not connect to remote TIM.") from e
-    finally:
-        pool.close()
+            result = json.loads(answer.getvalue())
+        except (ValueError, UnicodeDecodeError) as e:
+            raise RouteException("Remote TIM returned invalid JSON.") from e
+        if not valid_import_result(result):
+            raise RouteException("Remote TIM returned an invalid import result.")
+        return result
+
+    def pull(
+        self, sink: IO[bytes], max_size: int, base_time: datetime | None = None
+    ) -> None:
+        """Fetch the archive of the remote folder, to be validated by the importer.
+
+        :param sink: File to which the ZIP is written.
+        :param max_size: Maximum accepted response size in bytes.
+        :param base_time: Time of the last sync on the remote clock; the
+            remote marks the documents unchanged since then in the ZIP
+            metadata.
+        :raises RouteException: If the transfer fails or exceeds the size limit.
+        """
+        fields: dict[str, str] = {}
+        if base_time is not None:
+            fields["base_time"] = base_time.isoformat()
+        self._post_form("/api/zip-transfer/pull", fields, sink, max_size)

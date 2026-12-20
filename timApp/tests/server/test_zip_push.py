@@ -11,7 +11,7 @@ from timApp.document.conflict_notes import strip_conflict_notes
 from timApp.document.docentry import DocEntry
 from timApp.item.zip_import import MISSING_PAR_ATTR
 from timApp.item.zip_push import only_files_skipped
-from timApp.item.zip_push_network import valid_import_result
+from timApp.item.zip_push_network import RemoteTim, valid_import_result
 from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.timdb.sqa import db
 from timApp.tim_app import app
@@ -204,13 +204,16 @@ class ZipPushTest(TimRouteTest):
             "key": "key",
             "pin": "secret",
         }
-        with patch(
-            "timApp.item.zip_push.send_zip_push",
-            return_value={"created_documents": ["doc"]},
-        ) as send:
+        starts: list[bytes] = []
+
+        def push(archive, **_kwargs):
+            starts.append(archive.read(2))
+            return {"created_documents": ["doc"]}
+
+        with patch.object(RemoteTim, "push", side_effect=push) as send:
             response = self.json_post(f"/manage/zip-push/{folder.id}", data)
             self.assertEqual(response["created_documents"], ["doc"])
-            self.assertTrue(send.call_args.args[5].startswith(b"PK"))
+            self.assertEqual([b"PK"], starts)
             self.login_test2()
             self.json_post(f"/manage/zip-push/{folder.id}", data, expect_status=403)
             self.assertEqual(send.call_count, 1)
@@ -310,7 +313,7 @@ class ZipPushTest(TimRouteTest):
         self.create_folder(self.get_personal_item_path("private-pull"))
         folder = self.folder_at(self.get_personal_item_path("private-pull"))
         self.login_test2()
-        with patch("timApp.item.zip_push.pull_zip") as pull:
+        with patch.object(RemoteTim, "pull") as pull:
             self.json_post(
                 f"/manage/zip-push/{folder.id}/pull",
                 {
@@ -340,8 +343,9 @@ class ZipPushTest(TimRouteTest):
         source = self.get_personal_item_path("force-push-origin")
         self.try_create_doc(f"{source}/doc", initial_par="contents")
         folder = self.folder_at(source)
-        with patch(
-            "timApp.item.zip_push.send_zip_push",
+        with patch.object(
+            RemoteTim,
+            "push",
             return_value={"created_documents": [], "deleted": ["extra"]},
         ) as send:
             self.json_post(f"/manage/zip-push/{folder.id}", self.transfer_data())
@@ -369,7 +373,10 @@ class ZipPushTest(TimRouteTest):
         local_folder = self.folder_at(local)
         archive = self.json_post(f"/zip/{remote_folder.id}", {"exclude": ""})
 
-        with patch("timApp.item.zip_push.pull_zip", return_value=archive):
+        def pull(sink, *_args, **_kwargs):
+            sink.write(archive)
+
+        with patch.object(RemoteTim, "pull", side_effect=pull):
             result = self.json_post(
                 f"/manage/zip-push/{local_folder.id}/pull",
                 self.transfer_data(force=True),
@@ -399,13 +406,13 @@ class ZipPushTest(TimRouteTest):
             calls.append(("push", kwargs["force"]))
             return {"created_documents": ["doc"]}
 
-        def pull(*_args, **_kwargs):
+        def pull(sink, *_args, **_kwargs):
             calls.append(("pull", None))
-            return archive
+            sink.write(archive)
 
         with (
-            patch("timApp.item.zip_push.send_zip_push", side_effect=send),
-            patch("timApp.item.zip_push.pull_zip", side_effect=pull),
+            patch.object(RemoteTim, "push", side_effect=send),
+            patch.object(RemoteTim, "pull", side_effect=pull),
         ):
             result = self.json_post(
                 f"/manage/zip-push/{folder.id}/sync", self.transfer_data()
