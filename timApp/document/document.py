@@ -1634,9 +1634,13 @@ class Document:
             except ValueError:
                 from timApp.document.docentry import DocEntry
 
+                # A relative path is relative to the document that has the
+                # reference. A referenced document, whose reference is
+                # resolved through another one, has no DocInfo yet.
+                docinfo = self.get_docinfo()
                 ref_docid = DocEntry.find_id_by_path(
                     ref_docid_str,
-                    self.docinfo.location if self.docinfo else path,
+                    docinfo.location if docinfo else path,
                 )
                 if ref_docid == 0:
                     raise InvalidReferenceException(
