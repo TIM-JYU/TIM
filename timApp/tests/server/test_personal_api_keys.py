@@ -390,7 +390,7 @@ class PersonalApiKeyTest(TimRouteTest):
             expect_contains="users/test-user-2",
         )
         # A document is named as such, but only to those who can see it.
-        self.create_doc(f"{base}/c/doc")
+        self.try_create_doc(f"{base}/c/doc")
         self.json_post(
             "/settings/personalApiKeys",
             {"name": "k", "pin": "kissa", "target": f"{base}/c/doc"},
@@ -402,7 +402,7 @@ class PersonalApiKeyTest(TimRouteTest):
             },
         )
         self.login_test2()
-        hidden = self.create_doc(self.get_personal_item_path("keyfolders/doc"))
+        hidden = self.try_create_doc(self.get_personal_item_path("keyfolders/doc"))
         self.login_test1()
         self.json_post(
             "/settings/personalApiKeys",
@@ -420,26 +420,11 @@ class PersonalApiKeyTest(TimRouteTest):
         )
         self.assertEqual(f"{base}/a,{base}/b", created["target"])
 
-        def pull(folder: str, **kwargs):
-            stored = db.session.get(PersonalApiKey, created["id"])
-            db.session.refresh(stored)
-            stored.last_auth_attempt = None
-            db.session.commit()
-            return self.post(
-                "/api/zip-transfer/pull",
-                data={
-                    "username": "testuser1",
-                    "key": created["key"],
-                    "pin": "kissa",
-                    "folder": folder,
-                },
-                **kwargs,
-            )
-
         for folder in (f"{base}/a", f"{base}/a/sub", f"{base}/b"):
-            with zipfile.ZipFile(BytesIO(pull(folder))) as zf:
+            with zipfile.ZipFile(BytesIO(self.pull_with(created, folder))) as zf:
                 self.assertIn(".tim-metadata.json", zf.namelist())
-        pull(
+        self.pull_with(
+            created,
             f"{base}/c",
             expect_status=403,
             expect_contains=f"works only in the folder {base}/a, {base}/b and",
@@ -453,14 +438,37 @@ class PersonalApiKeyTest(TimRouteTest):
             {"name": "k2", "target": f"{base}/c"},
             expect_content={"name": "k2", "target": f"{base}/c"},
         )
-        pull(f"{base}/c")
-        pull(f"{base}/a", expect_status=403)
+        self.pull_with(created, f"{base}/c")
+        self.pull_with(created, f"{base}/a", expect_status=403)
         # Without a target only the name changes.
         self.json_put(
             url, {"name": "k3"}, expect_content={"name": "k3", "target": f"{base}/c"}
         )
         self.login_test2()
         self.json_put(url, {"name": "k", "target": f"{base}/a"}, expect_status=404)
+
+    def pull_with(self, created: dict, folder: str, **kwargs):
+        """Pull a folder with the key "kissa" that json_post created.
+
+        A successful authentication resets the attempt time, so the last
+        attempt is cleared first: the delay after a refused pull would
+        refuse the next one.
+        """
+        stored = db.session.get(PersonalApiKey, created["id"])
+        assert stored is not None
+        db.session.refresh(stored)
+        stored.last_auth_attempt = None
+        db.session.commit()
+        return self.post(
+            "/api/zip-transfer/pull",
+            data={
+                "username": "testuser1",
+                "key": created["key"],
+                "pin": "kissa",
+                "folder": folder,
+            },
+            **kwargs,
+        )
 
     def test_key_works_only_in_its_root(self):
         """A transfer outside the key's folder is refused before anything else."""
@@ -476,37 +484,27 @@ class PersonalApiKeyTest(TimRouteTest):
             {"name": "root", "pin": "kissa", "target": f"{base}/inside"},
         )
 
-        def pull(folder: str, **kwargs):
-            # A successful authentication resets the attempt time.
-            stored = db.session.get(PersonalApiKey, created["id"])
-            db.session.refresh(stored)
-            stored.last_auth_attempt = None
-            db.session.commit()
-            return self.post(
-                "/api/zip-transfer/pull",
-                data={
-                    "username": "testuser1",
-                    "key": created["key"],
-                    "pin": "kissa",
-                    "folder": folder,
-                },
-                **kwargs,
-            )
-
         for folder in (f"{base}/inside", f"{base}/inside/sub"):
-            with zipfile.ZipFile(BytesIO(pull(folder))) as zf:
+            with zipfile.ZipFile(BytesIO(self.pull_with(created, folder))) as zf:
                 self.assertIn(".tim-metadata.json", zf.namelist())
         for folder in (base, f"{base}/insider", "users"):
-            pull(
+            self.pull_with(
+                created,
                 folder,
                 expect_status=403,
                 expect_contains=f"works only in the folder {base}/inside",
             )
         # A key made before keys had a folder works nowhere.
         stored = db.session.get(PersonalApiKey, created["id"])
+        assert stored is not None
         stored.target = ""
         db.session.commit()
-        pull(f"{base}/inside", expect_status=403, expect_contains="has no folder")
+        self.pull_with(
+            created,
+            f"{base}/inside",
+            expect_status=403,
+            expect_contains="has no folder",
+        )
         self.delete(f"/settings/personalApiKeys/{created['id']}")
 
     # Borrowed keys: a key copied from a trusted home TIM asks that TIM for
@@ -524,7 +522,7 @@ class PersonalApiKeyTest(TimRouteTest):
             f.write(f"# trusted\n{self.HOME}/  # home TIM\n")
         app.config["API_KEY_ORIGINS_FILE"] = self.origins_file
         self.addCleanup(os.remove, self.origins_file)
-        self.addCleanup(app.config.__setitem__, "API_KEY_ORIGINS_FILE", None)
+        self.addCleanup(lambda: app.config.update(API_KEY_ORIGINS_FILE=None))
 
     def make_key(self) -> tuple[dict, str, dict]:
         """Make a key and return it, its copy text from HOME and its data."""

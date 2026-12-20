@@ -5,7 +5,8 @@ from timApp.tests.server.timroutetest import TimRouteTest
 
 
 class ManageMergeTest(TimRouteTest):
-    def load(self, d: DocInfo) -> tuple[str, dict]:
+    @staticmethod
+    def load(d: DocInfo) -> tuple[str, dict]:
         """Return the text and version that a manage page would load."""
         d.document.clear_mem_cache()
         return d.document.export_markdown(), {"ver": list(d.document.get_version())}
@@ -47,7 +48,7 @@ class ManageMergeTest(TimRouteTest):
 
     def test_same_change_by_both_is_saved_without_review(self):
         self.login_test1()
-        d = self.create_doc(initial_par=["first", "second"])
+        d = self.try_create_doc(initial_par=["first", "second"])
         text, version = self.load(d)
         self.edit_elsewhere(d, "first", "first edited")
         result = self.save(d, text.replace("first", "first edited"), text, version)
@@ -56,7 +57,7 @@ class ManageMergeTest(TimRouteTest):
 
     def test_unchanged_document_is_not_merged(self):
         self.login_test1()
-        d = self.create_doc(initial_par=["first", "second"])
+        d = self.try_create_doc(initial_par=["first", "second"])
         text, version = self.load(d)
         result = self.save(d, text.replace("first", "first edited"), text, version)
         self.assertFalse(result["merged"])
@@ -64,7 +65,7 @@ class ManageMergeTest(TimRouteTest):
 
     def test_change_to_another_block_is_kept(self):
         self.login_test1()
-        d = self.create_doc(initial_par=["first", "second"])
+        d = self.try_create_doc(initial_par=["first", "second"])
         text, version = self.load(d)
         self.edit_elsewhere(d, "second", "second by other")
         result = self.review_and_save(
@@ -76,7 +77,7 @@ class ManageMergeTest(TimRouteTest):
 
     def test_conflict_is_returned_to_the_editor_without_saving(self):
         self.login_test1()
-        d = self.create_doc(initial_par=["first", "second"])
+        d = self.try_create_doc(initial_par=["first", "second"])
         text, version = self.load(d)
         self.edit_elsewhere(d, "first", "first by other")
         saved_before, saved_version = self.load(d)
@@ -116,7 +117,7 @@ class ManageMergeTest(TimRouteTest):
 
     def test_block_added_elsewhere_is_kept(self):
         self.login_test1()
-        d = self.create_doc(initial_par=["first", "second"])
+        d = self.try_create_doc(initial_par=["first", "second"])
         text, version = self.load(d)
         other_text, other_version = self.load(d)
         self.save(d, other_text + "\n#-\nadded by other\n", other_text, other_version)
@@ -131,7 +132,7 @@ class ManageMergeTest(TimRouteTest):
         # text lacks that block too: the stale original must not make the
         # save delete the block again.
         self.login_test1()
-        d = self.create_doc(initial_par=["first", "second", "third"])
+        d = self.try_create_doc(initial_par=["first", "second", "third"])
         text, version = self.load(d)
         self.delete_par(d, d.document.get_paragraphs()[1].get_id())
         current, _ = self.load(d)
@@ -144,7 +145,7 @@ class ManageMergeTest(TimRouteTest):
 
     def test_stale_original_without_version_tells_to_reload(self):
         self.login_test1()
-        d = self.create_doc(initial_par=["first", "second", "third"])
+        d = self.try_create_doc(initial_par=["first", "second", "third"])
         text, _ = self.load(d)
         second = d.document.get_paragraphs()[1].get_id()
         self.delete_par(d, second)
@@ -162,7 +163,7 @@ class ManageMergeTest(TimRouteTest):
 
     def test_save_without_version_works_as_before(self):
         self.login_test1()
-        d = self.create_doc(initial_par=["first", "second"])
+        d = self.try_create_doc(initial_par=["first", "second"])
         text, _ = self.load(d)
         result = self.json_post(
             f"/update/{d.id}",
@@ -174,7 +175,7 @@ class ManageMergeTest(TimRouteTest):
     def test_saved_conflict_stays_saved_in_a_merge(self):
         """A merge marks only its own conflicts new, not ones saved earlier."""
         self.login_test1()
-        d = self.create_doc(initial_par=["first", "second"])
+        d = self.try_create_doc(initial_par=["first", "second"])
         stored = d.document.get_paragraphs()[0]
         notes = (
             "<<<<<<< [conflict] C\nmine\n=======\ntheirs\n"
@@ -195,7 +196,7 @@ class ManageMergeTest(TimRouteTest):
 
     def test_notes_saved_by_zip_import_may_stay(self):
         self.login_test1()
-        d = self.create_doc(initial_par=["first", "second"])
+        d = self.try_create_doc(initial_par=["first", "second"])
         text, version = self.load(d)
         # A new note, as a merge returns it, is not saved.
         note = (
@@ -215,7 +216,7 @@ class ManageMergeTest(TimRouteTest):
     def test_example_of_conflict_lines_in_a_too_short_fence(self):
         """An inner fence ends the outer one, so the example becomes a conflict."""
         self.login_test1()
-        d = self.create_doc()
+        d = self.try_create_doc()
         example = (
             "````git\n"
             "#- {.tim-conflict-new}\n"

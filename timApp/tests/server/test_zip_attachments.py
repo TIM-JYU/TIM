@@ -2,6 +2,7 @@
 
 import json
 import zipfile
+from collections.abc import Mapping
 from io import BytesIO
 
 from timApp.document.docentry import DocEntry
@@ -19,7 +20,7 @@ from timApp.upload.uploadedfile import UploadedFile
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
 
 
-def make_zip(files: dict[str, bytes | str]) -> BytesIO:
+def make_zip(files: Mapping[str, bytes | str]) -> BytesIO:
     buf = BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
         for name, data in files.items():
@@ -373,17 +374,18 @@ class ZipAttachmentTest(TimRouteTest):
             **kwargs,
         ):
             auth = json.dumps({"username": "testuser1", "key": key, "pin": pin})
+            headers: list[tuple[str, str]] = [
+                (
+                    "Authorization",
+                    "TimTransfer " + base64.b64encode(auth.encode()).decode(),
+                ),
+                ("Content-Type", "application/octet-stream"),
+            ]
             return self.post(
                 "/api/zip-transfer/upload",
                 query_string={"folder": path, "path": file, "sha1": digest},
                 data=data,
-                headers=[
-                    (
-                        "Authorization",
-                        "TimTransfer " + base64.b64encode(auth.encode()).decode(),
-                    ),
-                    ("Content-Type", "application/octet-stream"),
-                ],
+                headers=headers,
                 **kwargs,
             )
 
@@ -478,7 +480,7 @@ class ZipAttachmentTest(TimRouteTest):
             },
         )["key"]
 
-        def fetch(file_id: object, folder: str = "zip-attach-large", **kwargs):
+        def fetch(file_id: int | str, folder: str = "zip-attach-large", **kwargs):
             return self.post(
                 "/api/zip-transfer/file",
                 data={

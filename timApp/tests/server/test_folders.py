@@ -71,7 +71,7 @@ class FolderTest(TimRouteTest):
 
     def test_route_names_not_allowed_at_top_level(self):
         self.login_test1()
-        self.make_admin(self.current_user)
+        self.make_admin(self.test_user_1)
         for name in ("view", "manage", "teacher"):
             self.create_folder(
                 name,
@@ -528,13 +528,13 @@ class FolderCopyTest(TimRouteTest):
     def test_reference_needs_view_access(self):
         """A reference by id or by path needs view access, also in a ZIP."""
         self.login_test1()
-        secret = self.create_doc(
+        secret = self.try_create_doc(
             self.get_personal_item_path("ref-secret"), initial_par="S"
         )
         pid = secret.document.get_paragraphs()[0].get_id()
         root_path = self.get_personal_item_path("ref-import")
-        a = self.create_doc(f"{root_path}/a", initial_par="before")
-        old = self.create_doc(
+        a = self.try_create_doc(f"{root_path}/a", initial_par="before")
+        old = self.try_create_doc(
             f"{root_path}/old", initial_par=f'#- {{rd="{secret.id}" rp="{pid}"}}'
         )
         root = Folder.find_by_path(root_path)
@@ -549,7 +549,7 @@ class FolderCopyTest(TimRouteTest):
         root_id = root.id
         secret_path, secret_id = secret.path, secret.id
         self.login_test2()
-        own = self.create_doc(self.get_personal_item_path("ref-own"))
+        own = self.try_create_doc(self.get_personal_item_path("ref-own"))
         for rd in (secret_path, str(secret_id), "../test-user-1/ref-secret"):
             self.new_par(
                 own.document,
@@ -580,14 +580,16 @@ class FolderCopyTest(TimRouteTest):
             ],
             result["skipped"],
         )
-        self.assertIn("after", DocEntry.find_by_id(old.id).document.export_markdown())
+        stored = DocEntry.find_by_id(old.id)
+        assert stored is not None
+        self.assertIn("after", stored.document.export_markdown())
 
     def test_zip_translations(self):
         """A translation is <document>[<language>] in a ZIP, both ways."""
         self.login_test1()
         root_path = self.get_personal_item_path("zip-tr")
-        doc = self.create_doc(f"{root_path}/kissat", initial_par="Kissa")
-        tr = self.create_translation(doc, doc_title="Cats", lang="en")
+        doc = self.try_create_doc(f"{root_path}/kissat", initial_par="Kissa")
+        tr = self.try_create_translation(doc, doc_title="Cats", lang="en")
         tr_par = tr.document.get_paragraphs()[0]
         tr_par.set_markdown("Cat")
         tr.document.modify_paragraph_obj(tr_par.get_id(), tr_par)
@@ -644,13 +646,14 @@ class FolderCopyTest(TimRouteTest):
         """A file of a deleted document is not merged into a new one at its path."""
         self.login_test1()
         root_path = self.get_personal_item_path("zip-replaced")
-        old = self.create_doc(f"{root_path}/aikataulu", initial_par="Old text")
+        old = self.try_create_doc(f"{root_path}/aikataulu", initial_par="Old text")
         root = Folder.find_by_path(root_path)
         assert root is not None
         data = self.json_post(f"/zip/{root.id}", {"exclude": ""})
         assert isinstance(data, bytes)
         self.delete(f"/documents/{old.id}")
-        new = self.create_doc(f"{root_path}/aikataulu", initial_par="New text")
+        new = self.try_create_doc(f"{root_path}/aikataulu", initial_par="New text")
+        root_id = root.id
 
         def push(force: bool) -> dict:
             changed = BytesIO()
@@ -664,7 +667,7 @@ class FolderCopyTest(TimRouteTest):
                         content += b"\n\nAdded locally\n"
                     out.writestr(info, content)
             return self.post(
-                f"/unzip/{root.id}",
+                f"/unzip/{root_id}",
                 data={
                     "file": (BytesIO(changed.getvalue()), "t.zip"),
                     "force": "true" if force else "false",
@@ -743,12 +746,12 @@ class FolderCopyTest(TimRouteTest):
         """References by document id are exported with the path of the document."""
         self.login_test1()
         root_path = self.get_personal_item_path("zip-ref")
-        target = self.create_doc(f"{root_path}/kohde", initial_par="Teksti")
+        target = self.try_create_doc(f"{root_path}/kohde", initial_par="Teksti")
         self.login_test2()
-        hidden = self.create_doc(self.get_personal_item_path("zip-ref-hidden"))
+        hidden = self.try_create_doc(self.get_personal_item_path("zip-ref-hidden"))
         self.login_test1()
         par_id = target.document.get_paragraphs()[0].get_id()
-        self.create_doc(
+        self.try_create_doc(
             f"{root_path}/viittaaja",
             initial_par=f'#- {{rd="{target.id}" rp="{par_id}"}}\n\n'
             f'#- {{rd="{target.id}" ra="a"}}\n\n'
@@ -770,7 +773,7 @@ class FolderCopyTest(TimRouteTest):
         # The document in TIM is not changed.
         self.assertIn(
             f'rd="{target.id}"',
-            DocEntry.find_by_path(f"{root_path}/viittaaja").document.export_markdown(),
+            self.doc_markdown(f"{root_path}/viittaaja"),
         )
 
     def test_zip_folder_timestamps(self):

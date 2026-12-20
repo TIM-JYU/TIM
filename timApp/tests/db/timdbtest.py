@@ -98,7 +98,7 @@ class TimDbTest(unittest.TestCase):
         self,
         doc: Document,
         from_file,
-        initial_par: str | list[str],
+        initial_par: str | list[str] | None,
         settings,
         edit: list[tuple[str, str]] | None = None,
     ):

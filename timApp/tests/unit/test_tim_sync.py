@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import sys
 import tempfile
 import unittest
 import zipfile
@@ -580,12 +581,15 @@ class TimSyncForcePullTest(unittest.TestCase):
 class TimSyncSelfUpdateTest(unittest.TestCase):
     """Tests for replacing the script with a newer version from TIM."""
 
-    def run_update(self, response, old_text="old script"):
+    @staticmethod
+    def run_update(response, old_text="old script"):
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp) / "tim_sync.py"
             script.write_text(old_text, encoding="utf-8")
+            # The update replaces the file of the module.
+            file_of_module = tim_sync.__name__ + ".__file__"
             with (
-                mock.patch.object(tim_sync, "__file__", str(script)),
+                mock.patch(file_of_module, str(script)),
                 mock.patch.object(tim_sync, "post_multipart", **response) as post,
                 contextlib.redirect_stdout(io.StringIO()) as out,
             ):
@@ -706,6 +710,8 @@ class TimSyncCredentialsTest(unittest.TestCase):
         config = {"username": "u", "folder": "kurssit/uinti"}
         used = []
 
+        # The signature of the replaced function.
+        # noinspection PyUnusedParameter
         def action(key, pin):
             used.append(key)
             if key == "old":
@@ -743,6 +749,8 @@ class TimSyncCredentialsTest(unittest.TestCase):
             'credentials or attempt rate exceeded."}'
         )
 
+        # The signature of the replaced function.
+        # noinspection PyUnusedParameter
         def action(key, pin):
             if key == "old":
                 raise refused
@@ -762,7 +770,7 @@ class TimSyncCredentialsTest(unittest.TestCase):
                     tim_sync, "prompt_credentials", return_value=("new", "p")
                 ),
                 mock.patch.object(tim_sync, "save_credentials", return_value=True),
-                mock.patch.object(tim_sync.sys.stdin, "isatty", return_value=tty),
+                mock.patch.object(sys, "stdin", mock.Mock(isatty=lambda: tty)),
                 mock.patch("builtins.input", return_value=answer),
                 contextlib.redirect_stdout(io.StringIO()),
             ):
@@ -820,6 +828,8 @@ class TimSyncCredentialsTest(unittest.TestCase):
     def test_large_files_are_fetched_alone(self):
         import tempfile
 
+        # The signature of the replaced function.
+        # noinspection PyUnusedParameter
         def post(base_url, endpoint, fields, files=None, sink=None):
             self.assertEqual("/api/zip-transfer/file", endpoint)
             if fields["id"] == "2":
@@ -853,6 +863,8 @@ class TimSyncCredentialsTest(unittest.TestCase):
     def test_large_files_are_sent_alone(self):
         sent = []
 
+        # The signature of the replaced function.
+        # noinspection PyUnusedParameter
         def post(base_url, endpoint, query, credentials, path):
             self.assertEqual("/api/zip-transfer/upload", endpoint)
             self.assertEqual({"username": "u", "key": "k", "pin": "p"}, credentials)
@@ -925,6 +937,8 @@ class TimSyncCredentialsTest(unittest.TestCase):
 
         config = {"url": "https://t", "username": "u", "folder": "f"}
 
+        # The signature of the replaced function.
+        # noinspection PyUnusedParameter
         def send(base_url, endpoint, query, credentials, path):
             if query["path"] == "a.mp4":
                 raise ConnectionResetError("reset")
@@ -939,6 +953,8 @@ class TimSyncCredentialsTest(unittest.TestCase):
         self.assertIn("a.mp4: failed: reset", out.getvalue())
         self.assertIn("b.mp4 (0.0 MB) -> d", out.getvalue())
 
+        # The signature of the replaced function.
+        # noinspection PyUnusedParameter
         def fetch(base_url, endpoint, fields, files=None, sink=None):
             assert sink is not None
             if fields["id"] == "1":
@@ -971,7 +987,8 @@ class TimSyncCredentialsTest(unittest.TestCase):
             def request(self, *args, **kwargs):
                 raise BrokenPipeError("broken pipe")
 
-            def getresponse(self):
+            @staticmethod
+            def getresponse():
                 return mock.Mock(status=403, read=lambda: b"Invalid API credentials")
 
             def close(self):
@@ -1088,6 +1105,8 @@ class TimSyncCredentialsTest(unittest.TestCase):
     def test_other_errors_are_not_retried(self):
         config = {"username": "u", "folder": "f"}
 
+        # The signature of the replaced function.
+        # noinspection PyUnusedParameter
         def action(key, pin):
             raise SystemExit("Sync failed (HTTP 500): boom")
 
@@ -1261,7 +1280,8 @@ class TimSyncMainTest(unittest.TestCase):
         self.assertIn("https://a.example", str(cm.exception))
         self.assertNotIn("https://b.example", str(cm.exception))
 
-    def write_ignore(self, root: Path, text: str) -> None:
+    @staticmethod
+    def write_ignore(root: Path, text: str) -> None:
         (root / ".timignore").write_text(text, encoding="utf-8")
 
     def test_timignore_rules(self):
@@ -1302,7 +1322,9 @@ class TimSyncMainTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.write_ignore(root, "*.bak\n/muistio.txt\nluonnokset/\n!desktop.ini\n")
-            pattern = re.compile(tim_sync.ignore_pattern(root, "kurssit/uinti"))
+            pattern_text = tim_sync.ignore_pattern(root, "kurssit/uinti")
+            assert pattern_text is not None
+            pattern = re.compile(pattern_text)
             for path in (
                 "a.bak",
                 "s/a.bak",
@@ -1346,6 +1368,7 @@ class TimSyncMainTest(unittest.TestCase):
             (root / "luonnokset" / "draft").write_text("# Draft", encoding="utf-8")
 
             exclude = tim_sync.push_exclude(root, "kurssit/uinti")
+            assert exclude is not None
             self.assertTrue(exclude.startswith("(?:old)|"))
             self.assertEqual(
                 {"exclude": exclude}, tim_sync.exclude_fields(root, "kurssit/uinti")

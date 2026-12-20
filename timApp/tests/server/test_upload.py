@@ -267,7 +267,7 @@ texprint: "- %%selitys%% ([LIITE %%liiteNro%% / lista %%lista%%](%%server+linkki
     def test_upload_unique_name(self):
         """With unique_name, a name the document has already gets a number."""
         self.login_test1()
-        d = self.create_doc()
+        d = self.try_create_doc()
         png = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
 
         def upload(name: str, unique: bool = True) -> str:

@@ -19,9 +19,9 @@ class CopyCiteTest(TimRouteTest):
 
     def test_cite(self):
         self.login_test1()
-        d = self.create_doc(from_file=static_tim_doc("multiple_mmcqs.md"))
+        d = self.try_create_doc(from_file=static_tim_doc("multiple_mmcqs.md"))
         d.document.set_settings({"test": "hi"})
-        d2 = self.create_doc(cite=d.id)
+        d2 = self.try_create_doc(cite=d.id)
         self.assertEqual(
             {"source_document": d.id, "test": "hi"},
             d2.document.get_settings().get_yaml_block(),

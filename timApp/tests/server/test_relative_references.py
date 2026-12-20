@@ -7,31 +7,31 @@ class RelativeReferenceTest(TimRouteTest):
     def test_relative_references_in_both_directions_and_through_a_reference(self):
         self.login_test1()
         base = self.get_personal_item_path("relrefs")
-        koti = self.create_doc(f"{base}/koti", initial_par="Koti text")
+        koti = self.try_create_doc(f"{base}/koti", initial_par="Koti text")
         koti_par = koti.document.get_paragraphs()[0].get_id()
-        week = self.create_doc(
+        week = self.try_create_doc(
             f"{base}/tehtavat/viikko1/tehtava1", initial_par="Week text"
         )
         week_par = week.document.get_paragraphs()[0].get_id()
-        ohjeet = self.create_doc(
+        ohjeet = self.try_create_doc(
             f"{base}/ohjeet", initial_par=f'#- {{rd="koti" rp="{koti_par}"}}'
         )
-        tehtavaohjeet = self.create_doc(
+        tehtavaohjeet = self.try_create_doc(
             f"{base}/tehtavat/tehtavaohjeet",
             initial_par=f'#- {{rd="../koti" rp="{koti_par}"}}',
         )
         ref_par = tehtavaohjeet.document.get_paragraphs()[0].get_id()
-        down = self.create_doc(
+        down = self.try_create_doc(
             f"{base}/alas",
             initial_par=f'#- {{rd="tehtavat/viikko1/tehtava1" rp="{week_par}"}}',
         )
-        up = self.create_doc(
+        up = self.try_create_doc(
             f"{base}/tehtavat/viikko1/tehtava2",
             initial_par=f'#- {{rd="../../koti" rp="{koti_par}"}}',
         )
         # A reference to a reference: the inner ../koti is relative to
         # tehtavaohjeet, not to this document.
-        through = self.create_doc(
+        through = self.try_create_doc(
             f"{base}/tehtavat/viikko1/tehtava3",
             initial_par=f'#- {{rd="../tehtavaohjeet" rp="{ref_par}"}}',
         )
@@ -54,11 +54,11 @@ class RelativeReferenceTest(TimRouteTest):
 
         self.login_test1()
         base = self.get_personal_item_path("relrefs-trip")
-        koti = self.create_doc(f"{base}/koti", initial_par="Koti text")
-        muu = self.create_doc(f"{base}/muu", initial_par="Muu text")
+        koti = self.try_create_doc(f"{base}/koti", initial_par="Koti text")
+        muu = self.try_create_doc(f"{base}/muu", initial_par="Muu text")
         pid = koti.document.get_paragraphs()[0].get_id()
         mid = muu.document.get_paragraphs()[0].get_id()
-        self.create_doc(
+        self.try_create_doc(
             f"{base}/ohjeet",
             initial_par=[
                 f'#- {{rd="{koti.id}" rp="{pid}"}}',
@@ -67,6 +67,7 @@ class RelativeReferenceTest(TimRouteTest):
             ],
         )
         ohjeet = DocEntry.find_by_path(f"{base}/ohjeet")
+        assert ohjeet is not None
         before = ohjeet.document.export_markdown()
         root = Folder.find_by_path(base)
         assert root is not None
@@ -88,6 +89,7 @@ class RelativeReferenceTest(TimRouteTest):
                 f"/unzip/{root.id}", data={"file": (BytesIO(buf.getvalue()), "t.zip")}
             )
         ohjeet = DocEntry.find_by_path(f"{base}/ohjeet")
+        assert ohjeet is not None
         ohjeet.document.clear_mem_cache()
         after = ohjeet.document.export_markdown()
         # Unchanged references keep their form in TIM.
@@ -108,9 +110,9 @@ class RelativeReferenceTest(TimRouteTest):
 
         self.login_test1()
         base = self.get_personal_item_path("relrefs-global")
-        koti = self.create_doc(f"{base}/koti", initial_par="Koti text")
+        koti = self.try_create_doc(f"{base}/koti", initial_par="Koti text")
         pid = koti.document.get_paragraphs()[0].get_id()
-        self.create_doc(
+        self.try_create_doc(
             f"{base}/ohjeet", initial_par=f'#- {{rd="{koti.id}" rp="{pid}"}}'
         )
         root = Folder.find_by_path(base)

@@ -17,7 +17,7 @@ from timApp.tests.server.timroutetest import TimRouteTest
 
 class ParEditorMergeTest(TimRouteTest):
     def make_doc(self) -> tuple[DocInfo, list[str]]:
-        d = self.create_doc(initial_par=["first", "second", "third"])
+        d = self.try_create_doc(initial_par=["first", "second", "third"])
         return d, [p.get_id() for p in d.document.get_paragraphs()]
 
     def open_block(self, d: DocInfo, par_id: str) -> dict:
@@ -78,11 +78,13 @@ class ParEditorMergeTest(TimRouteTest):
         text = d.document.export_markdown()
         self.update_whole_doc(d, text.replace(old, new))
 
-    def doc_text(self, d: DocInfo) -> str:
+    @staticmethod
+    def doc_text(d: DocInfo) -> str:
         d.document.clear_mem_cache()
         return d.document.export_markdown()
 
-    def doc_text_pars(self, d: DocInfo) -> list[tuple[str, str]]:
+    @staticmethod
+    def doc_text_pars(d: DocInfo) -> list[tuple[str, str]]:
         d.document.clear_mem_cache()
         return [(p.get_id(), p.get_markdown()) for p in d.document.get_paragraphs()]
 
@@ -170,7 +172,7 @@ class ParEditorMergeTest(TimRouteTest):
     def test_heading_and_body_changes_are_merged_by_lines(self):
         """The edited block is compared with itself, line by line."""
         self.login_test1()
-        d = self.create_doc(initial_par="# Title\n\nbody")
+        d = self.try_create_doc(initial_par="# Title\n\nbody")
         par_id = d.document.get_paragraphs()[0].get_id()
         opened = self.open_block(d, par_id)
         self.edit_whole_doc(d, "body", "body by other")
@@ -184,7 +186,7 @@ class ParEditorMergeTest(TimRouteTest):
     def test_block_with_two_headings_stays_one_block(self):
         """The merge is returned in the form the editor opened it in."""
         self.login_test1()
-        d = self.create_doc(initial_par="## One\n\n#### Two\n\nbody\n\nend")
+        d = self.try_create_doc(initial_par="## One\n\n#### Two\n\nbody\n\nend")
         pars = d.document.get_paragraphs()
         self.assertEqual(1, len(pars))
         par_id = pars[0].get_id()
@@ -201,7 +203,7 @@ class ParEditorMergeTest(TimRouteTest):
 
     def test_same_line_conflict_note_names_the_versions(self):
         self.login_test1()
-        d = self.create_doc(initial_par="# Title\n\nbody")
+        d = self.try_create_doc(initial_par="# Title\n\nbody")
         par_id = d.document.get_paragraphs()[0].get_id()
         opened = self.open_block(d, par_id)
         self.edit_whole_doc(d, "body", "body by other")
@@ -252,7 +254,7 @@ class ParEditorMergeTest(TimRouteTest):
 
     def test_new_conflict_is_saved_as_it_is_if_its_class_is_changed(self):
         self.login_test1()
-        d = self.create_doc(initial_par="body")
+        d = self.try_create_doc(initial_par="body")
         par_id = d.document.get_paragraphs()[0].get_id()
         opened = self.open_block(d, par_id)
         self.edit_whole_doc(d, "body", "body by other")
@@ -274,7 +276,7 @@ class ParEditorMergeTest(TimRouteTest):
     def test_conflict_with_another_block_editor_is_new(self):
         """Two block editors open on the same block and save the same line."""
         self.login_test1()
-        d = self.create_doc(initial_par="first\n\nbody")
+        d = self.try_create_doc(initial_par="first\n\nbody")
         par_id = d.document.get_paragraphs()[0].get_id()
         opened_a = self.open_block(d, par_id)
         opened_b = self.open_block(d, par_id)
@@ -297,7 +299,7 @@ class ParEditorMergeTest(TimRouteTest):
             "<<<<<<< [conflict] C\nmine\n=======\ntheirs\n"
             ">>>>>>> [conflict base=x] ZIP"
         )
-        d = self.create_doc(initial_par="first")
+        d = self.try_create_doc(initial_par="first")
         par = d.document.get_paragraphs()[0]
         d.document.modify_paragraph(
             par.get_id(), f"start\n{notes}", {"classes": [CONFLICT_CLASS]}
@@ -319,7 +321,7 @@ class ParEditorMergeTest(TimRouteTest):
         must change too, or the block is saved with a hash that does not
         match it, and the next rendering saves it again as nobody."""
         self.login_test1()
-        d = self.create_doc(initial_par="first")
+        d = self.try_create_doc(initial_par="first")
         pars = get_pars_from_editor_text(
             d.document,
             f"#- {{.{CONFLICT_CLASS}}}\nstart\nmine",
@@ -334,7 +336,7 @@ class ParEditorMergeTest(TimRouteTest):
 
     def test_broken_conflict_lines_are_not_saved(self):
         self.login_test1()
-        d = self.create_doc(initial_par="first")
+        d = self.try_create_doc(initial_par="first")
         par_id = d.document.get_paragraphs()[0].get_id()
         opened = self.open_block(d, par_id)
         self.save_block(
@@ -350,7 +352,7 @@ class ParEditorMergeTest(TimRouteTest):
 
     def test_heading_conflict_is_resolved_in_one_block(self):
         self.login_test1()
-        d = self.create_doc(initial_par="# Title\n\nbody")
+        d = self.try_create_doc(initial_par="# Title\n\nbody")
         par_id = d.document.get_paragraphs()[0].get_id()
         opened = self.open_block(d, par_id)
         self.edit_whole_doc(d, "# Title", "# Title by other")
@@ -372,6 +374,13 @@ class ParEditorMergeTest(TimRouteTest):
         d, ids = self.make_doc()
         opened = self.open_area(d, ids[0], ids[2])
         self.edit_whole_doc(d, "third", "third by other")
+        text = self.save_first_edited(d, ids, opened)
+        self.assertIn("first edited", text)
+        self.assertIn("third by other", text)
+        self.assertNotIn("tim_conflict", text)
+
+    def save_first_edited(self, d: DocInfo, ids: list[str], opened: dict) -> str:
+        """Save the opened area with "first" edited, review, and return the text."""
         result = self.save_area(
             d,
             ids[0],
@@ -381,10 +390,7 @@ class ParEditorMergeTest(TimRouteTest):
             opened["version"],
         )
         self.review_and_save(d, result, None, ids, opened["version"])
-        text = self.doc_text(d)
-        self.assertIn("first edited", text)
-        self.assertIn("third by other", text)
-        self.assertNotIn("tim_conflict", text)
+        return self.doc_text(d)
 
     def move_second_first(self, d: DocInfo, second: str | None = None) -> None:
         """Move the second block before the first as someone else.
@@ -444,7 +450,7 @@ class ParEditorMergeTest(TimRouteTest):
 
     def test_changes_of_both_to_a_moved_block_are_merged_where_it_is(self):
         self.login_test1()
-        d = self.create_doc(initial_par=["first", "second\n\nline", "third"])
+        d = self.try_create_doc(initial_par=["first", "second\n\nline", "third"])
         ids = [p.get_id() for p in d.document.get_paragraphs()]
         opened = self.open_area(d, ids[0], ids[2])
         self.move_second_first(d, "second by other\n\nline")
@@ -535,16 +541,7 @@ class ParEditorMergeTest(TimRouteTest):
         d, ids = self.make_doc()
         opened = self.open_area(d, ids[0], ids[2])
         self.edit_whole_doc(d, "second\n", "second\n\n#-\nadded by other\n")
-        result = self.save_area(
-            d,
-            ids[0],
-            ids[2],
-            opened["text"].replace("first", "first edited"),
-            opened["version"],
-            opened["version"],
-        )
-        self.review_and_save(d, result, None, ids, opened["version"])
-        text = self.doc_text(d)
+        text = self.save_first_edited(d, ids, opened)
         self.assertIn("first edited", text)
         self.assertIn("added by other", text)
 
@@ -674,7 +671,7 @@ class ParEditorMergeTest(TimRouteTest):
     def test_only_editors_see_conflicts(self):
         """The view marks the document for its editors, who see conflicts."""
         self.login_test1()
-        d = self.create_doc(initial_par="body")
+        d = self.try_create_doc(initial_par="body")
         self.test_user_2.grant_access(d, AccessType.view)
         self.commit_db()
         self.assertIn('class="paragraphs doc-editable"', self.get(d.url))
@@ -684,7 +681,7 @@ class ParEditorMergeTest(TimRouteTest):
     def test_conflict_lines_without_the_class_are_text(self):
         """A guide may show a conflict line; it is no broken conflict."""
         self.login_test1()
-        d = self.create_doc(initial_par="body")
+        d = self.try_create_doc(initial_par="body")
         par_id = d.document.get_paragraphs()[0].get_id()
         opened = self.open_block(d, par_id)
         text = "A conflict starts with:\n\n<<<<<<< [conflict] CONFLICT: ..."
@@ -703,7 +700,7 @@ class ParEditorMergeTest(TimRouteTest):
     def test_saved_conflict_keeps_its_source_in_an_editor_merge(self):
         """A merge of editors does not change a conflict that a ZIP saved."""
         self.login_test1()
-        d = self.create_doc(initial_par="body")
+        d = self.try_create_doc(initial_par="body")
         par_id = d.document.get_paragraphs()[0].get_id()
         # A conflict that a ZIP import saved, in the first line.
         notes = (
@@ -728,7 +725,7 @@ class ParEditorMergeTest(TimRouteTest):
     def test_source_class_stays_when_conflict_is_left_out_of_it(self):
         """Deleting conflict- from the source class keeps it after a resolution."""
         self.login_test1()
-        d = self.create_doc(initial_par="body")
+        d = self.try_create_doc(initial_par="body")
         par_id = d.document.get_paragraphs()[0].get_id()
         d.document.modify_paragraph(
             par_id,

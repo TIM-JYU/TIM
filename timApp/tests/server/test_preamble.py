@@ -20,7 +20,7 @@ from timApp.user.usergroup import UserGroup
 
 class PreambleTestBase(TimRouteTest):
     def create_doc_and_preamble(self, folder: str):
-        d = self.create_doc(f"{folder}/a/b/test1")
+        d = self.try_create_doc(f"{folder}/a/b/test1")
         preamble_name = DEFAULT_PREAMBLE_DOC
         p1, p2, p3 = self.create_preambles(folder, preamble_name)
         p1.document.set_settings({"macros": {"a": "cat", "b": "dog", "d": "sheep"}})
@@ -29,13 +29,13 @@ class PreambleTestBase(TimRouteTest):
         return d, p1, p2, p3
 
     def create_preambles(self, folder: str, preamble_name: str):
-        p1 = self.create_doc(
+        p1 = self.try_create_doc(
             f"{folder}/{TEMPLATE_FOLDER_NAME}/{PREAMBLE_FOLDER_NAME}/{preamble_name}"
         )
-        p2 = self.create_doc(
+        p2 = self.try_create_doc(
             f"{folder}/a/{TEMPLATE_FOLDER_NAME}/{PREAMBLE_FOLDER_NAME}/{preamble_name}"
         )
-        p3 = self.create_doc(
+        p3 = self.try_create_doc(
             f"{folder}/a/b/{TEMPLATE_FOLDER_NAME}/{PREAMBLE_FOLDER_NAME}/{preamble_name}"
         )
         return p1, p2, p3
@@ -48,7 +48,7 @@ class PreambleTest(PreambleTestBase):
         d, p1, p2, p3 = self.create_doc_and_preamble(folder)
         d.document.set_settings({"macros": {"e": "fox"}})
 
-        d_no_preamble = self.create_doc(f"{folder}/a/b/nopreamble")
+        d_no_preamble = self.try_create_doc(f"{folder}/a/b/nopreamble")
         self.assertEqual(
             [p.path_without_lang for p in d.get_preamble_docs()],
             [
@@ -420,7 +420,7 @@ class PreambleTest5(TimRouteTest):
         p.document.set_settings({"extraGroupPreambleFolder": group_preamble_path})
 
         self.login_test2()
-        d = DocEntry.find_by_path(f"{folder}/testdoc")
+        d = DocEntry.try_find_by_path(f"{folder}/testdoc")
         d._preamble_docs = None  # Clear cached preamble docs
         d.document.settings_cache = None  # Clear cached settings
         macros_dict = d.document.get_settings().get_yaml_block().get("macros", {})
@@ -439,7 +439,7 @@ class PreambleTest5(TimRouteTest):
         )
 
         self.login_test3()
-        d = DocEntry.find_by_path(f"{folder}/testdoc")
+        d = DocEntry.try_find_by_path(f"{folder}/testdoc")
         d._preamble_docs = None  # Clear cached preamble docs
         d.document.settings_cache = None  # Clear cached settings
         macros_dict = d.document.get_settings().get_yaml_block().get("macros", {})
