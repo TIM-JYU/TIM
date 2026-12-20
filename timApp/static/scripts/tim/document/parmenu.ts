@@ -141,7 +141,10 @@ export class ParmenuHandler {
         par.preamble
     }">preamble document</a>.</p>
     
-    <p>Citation help: <code>${getCitePar(this.viewctrl.item.id, par)}</code></p>
+    <p>Citation help, by path (works in other TIMs too):
+    <code>${getCitePar(this.viewctrl.item.path, par)}</code></p>
+    <p>By id (survives moving and renaming):
+    <code>${getCitePar(this.viewctrl.item.id, par)}</code></p>
     `);
             }
             if (!par.isActionable()) {

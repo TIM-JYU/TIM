@@ -173,6 +173,10 @@ export function getParAnchor(par: Paragraph) {
     return `#${par.id}`;
 }
 
-export function getCitePar(docId: number, par: ParContext) {
-    return `#- {rd="${docId}" rl="no" rp="${par.originalPar.id}"}`;
+/**
+ * A block that cites the paragraph. A path works also in another TIM that has
+ * the document in the same path; an id survives moving and renaming.
+ */
+export function getCitePar(doc: number | string, par: ParContext) {
+    return `#- {rd="${doc}" rl="no" rp="${par.originalPar.id}"}`;
 }

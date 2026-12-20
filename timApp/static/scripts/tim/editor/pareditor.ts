@@ -463,6 +463,7 @@ export class PareditorController extends DialogController<
     private useDocumentName!: boolean;
     private useDocpath!: boolean;
     private citeText!: string; // $onInit
+    private citePathText!: string; // $onInit
     private docSettings?: IDocSettings;
     private memoMinutesSettings?: IMeetingMemoSettings;
     private uploadedFile?: string;
@@ -1486,6 +1487,7 @@ ${backTicks}
         this.changePositioning();
         this.lastTab = this.activeTab;
         this.citeText = this.getCiteText();
+        this.citePathText = this.getCitePathText();
         const sn = this.storage.wrap.get();
         let n = parseInt(sn ?? "-90", 10);
         if (isNaN(n)) {
@@ -1679,6 +1681,16 @@ ${backTicks}
             return "";
         }
         return getCitePar(this.getExtraData().docId, par);
+    }
+
+    /** The citation by the document's path, if the paragraph is in this page's document. */
+    getCitePathText(): string {
+        const par = this.getExtraData().par;
+        const item = documentglobals().curr_item;
+        if (!par || item.id !== this.getExtraData().docId) {
+            return "";
+        }
+        return getCitePar(item.path, par);
     }
 
     selectAllText(evt: Event) {

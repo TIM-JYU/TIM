@@ -93,7 +93,15 @@
         <a class="helpButton margin-4" href="https://tim.jyu.fi/view/tim/TIM-ohjeet" target="_blank"
            title="General TIM Help">TIM
             Help</a>
-        <span class="margin-4">To cite this paragraph:</span>
+        <span class="margin-4" ng-if="$ctrl.citePathText">To cite this paragraph by path (works in other TIMs too):</span>
+        <input readonly ng-if="$ctrl.citePathText"
+               class="form-control"
+               type="text"
+               ng-model="$ctrl.citePathText"
+               title="Copy this line to cite this paragraph"
+               ng-focus="$ctrl.selectAllText($event)"/>
+        <span class="margin-4" ng-if="$ctrl.citePathText">By id (survives moving and renaming):</span>
+        <span class="margin-4" ng-if="!$ctrl.citePathText">To cite this paragraph:</span>
         <input readonly
                class="form-control"
                type="text"
