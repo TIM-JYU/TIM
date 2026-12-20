@@ -617,6 +617,9 @@ def read_zip(
                     source["file_conflicts"] = _file_conflicts(
                         value.get("file_conflicts")
                     )
+                    source["unavailable_files"] = _unavailable_files(
+                        value.get("unavailable_files")
+                    )
                 for item in value["items"]:
                     if not isinstance(item, dict) or not isinstance(
                         item.get("path"), str
@@ -992,6 +995,40 @@ def _left_out_file_notes(left_out: list[dict[str, Any]]) -> list[dict[str, str]]
             ) % {"size": size}
         notes.append({"path": item["path"], "reason": reason})
     return notes
+
+
+def _unavailable_files(value: Any) -> list[dict[str, Any]]:
+    """Return the valid entries of the files whose content the source TIM
+    did not find on its disk.
+
+    :param value: The unavailable_files of the ZIP metadata.
+    :return: Entries with a str path.
+    """
+    if not isinstance(value, list):
+        return []
+    return [
+        item
+        for item in value[:MAX_ENTRIES]
+        if isinstance(item, dict) and isinstance(item.get("path"), str)
+    ]
+
+
+def _unavailable_file_notes(items: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """Tell which files the source TIM could not read from its disk.
+
+    :param items: Entries from _unavailable_files.
+    :return: Skipped entries for the import result.
+    """
+    return [
+        {
+            "path": item["path"],
+            "reason": _(
+                "Left out by the source TIM: the file is missing from its "
+                "disk. Ask its administrator to restore it."
+            ),
+        }
+        for item in items
+    ]
 
 
 def _file_conflicts(value: Any) -> list[dict[str, str]]:
@@ -1620,6 +1657,9 @@ def import_zip_result(
         ):
             marked.append(path)
     file_skips.extend(_left_out_file_notes(left_out))
+    file_skips.extend(
+        _unavailable_file_notes(zip_source.get("unavailable_files") or [])
+    )
     conflicts = zip_source.get("file_conflicts") or []
     file_skips.extend(_file_conflict_notes(conflicts))
     files = attach_files(

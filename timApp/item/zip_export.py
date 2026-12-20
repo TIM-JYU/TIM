@@ -287,7 +287,10 @@ def _write_folder_zip(
         )
         known: dict[str, FileInfo] = {}
         conflicts: list[dict[str, str]] = []
-        files = files_to_export(f.path, exported, local_files, conflicts, known)
+        unavailable: list[dict[str, Any]] = []
+        files = files_to_export(
+            f.path, exported, local_files, conflicts, known, unavailable
+        )
         max_file_size = current_app.config.get("ZIP_TRANSFER_MAX_FILE_SIZE")
         manifest: dict[str, FileInfo] = {}
         if target is not None and files:
@@ -367,6 +370,12 @@ def _write_folder_zip(
             metadata["left_out_files"] = left_out
         if conflicts:
             metadata["file_conflicts"] = conflicts
+        if unavailable:
+            # Missing from the disk of this TIM, so not in the ZIP; told to
+            # the importer so that it can list them.
+            metadata["unavailable_files"] = sorted(
+                unavailable, key=lambda item: item["path"]
+            )
         # Without an explicit ZipInfo, writestr would use the server's local
         # time (UTC in containers), which clients read as TIM's local time.
         now = get_current_time()

@@ -577,6 +577,60 @@ class ZipAttachmentTest(TimRouteTest):
             )
         )
 
+    def test_files_missing_from_disk_are_left_out(self):
+        """A file whose content is not on disk does not fail an export."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-attach-gone")
+        root = self.create_folder(root_path)
+        archive = {
+            "a": "![g](/images/%%docpath%%/gone.png)\n![k](/images/%%docpath%%/kept.png)\n",
+            "gone.png": PNG + b"g",
+            "kept.png": PNG,
+        }
+        self.post(f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")})
+        files = {u.filename: u for u in uploads(f"{root_path}/a")}
+        gone = files["gone.png"]
+        # Also a reference by id.
+        self.post(
+            f"/unzip/{root['id']}",
+            data={
+                "file": (
+                    make_zip(
+                        {
+                            **archive,
+                            "b": f"![i](/images/{gone.id}/gone.png)\n",
+                        }
+                    ),
+                    "t.zip",
+                )
+            },
+        )
+        path = gone.filesystem_path
+        moved = path.with_name("moved-away")
+        path.rename(moved)
+        try:
+            exported = self.json_post(f"/zip/{root['id']}", {"exclude": ""})
+        finally:
+            moved.rename(path)
+        with zipfile.ZipFile(BytesIO(exported)) as zf:
+            names = set(zf.namelist())
+            metadata = json.loads(zf.read(".tim-metadata.json"))
+        self.assertIn("kept.png", names)
+        self.assertNotIn("gone.png", names)
+        # Once, though both a path and an id refer to it.
+        self.assertEqual(
+            [{"path": "gone.png", "id": gone.id, "document": "a"}],
+            metadata["unavailable_files"],
+        )
+
+        other = self.create_folder(self.get_personal_item_path("zip-attach-gone2"))
+        result = self.post(
+            f"/unzip/{other['id']}", data={"file": (BytesIO(exported), "t.zip")}
+        )
+        notes = [s for s in result["skipped"] if "missing from its disk" in s["reason"]]
+        self.assertEqual(["gone.png"], [s["path"] for s in notes])
+        self.assertTrue(all(s["kind"] == "file" for s in notes))
+
     def test_export_fits_the_given_size(self):
         """Files that do not fit are left out, and no temporary file stays."""
         from flask import g

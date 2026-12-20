@@ -26,7 +26,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 23
+SCRIPT_VERSION = 24
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -990,7 +990,8 @@ def keep_local_exclude(root: Path, data: bytes) -> bytes:
 
 
 def report_left_out_files(data: bytes, found: list[dict] | None = None) -> bytes:
-    """Tell which files TIM left out of a pull, and drop the size list.
+    """Tell which files TIM left out of a pull, and drop the size list
+    and the list of files that TIM could not read.
 
     The files left out for their size are not kept in the local metadata,
     so that the list is not pushed back. The file conflicts (another file
@@ -1017,7 +1018,16 @@ def report_left_out_files(data: bytes, found: list[dict] | None = None) -> bytes
                 document = item.get("document")
                 own = f" (the own file of {document})" if document else ""
                 print(f"  {item.get('path')}{own}")
+    unavailable = metadata.pop("unavailable_files", None)
+    if isinstance(unavailable, list) and unavailable:
+        print("Left out of the pull, because TIM did not find them on its disk")
+        print("(ask the administrator of TIM to restore them):")
+        for item in unavailable:
+            if isinstance(item, dict):
+                print(f"  {item.get('path')} (id {item.get('id')})")
     if "left_out_files" not in metadata:
+        if unavailable is not None:
+            return json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8")
         return data
     left_out = metadata.pop("left_out_files")
     if isinstance(left_out, list) and left_out:
