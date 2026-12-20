@@ -733,7 +733,11 @@ def folder_files(root_path: str, documents: Iterable[DocInfo]) -> dict[str, File
 
 
 def files_manifest_json(files: dict[str, FileInfo]) -> str:
-    """Return a files manifest as JSON, as read_files_manifest reads it."""
+    """Return a files manifest as JSON, as read_files_manifest reads it.
+
+    :param files: SHA-1 and size by path.
+    :return: The JSON text: a list of {path, sha1, size}.
+    """
     return json.dumps(
         [
             {"path": path, "sha1": info.sha1, "size": info.size}

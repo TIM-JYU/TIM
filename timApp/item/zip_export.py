@@ -102,6 +102,8 @@ def transfer_storage() -> Path:
 
     The default directory, /tmp, is in memory in the containers of TIM, and
     files on this disk can be moved to be uploads.
+
+    :return: The directory, created if it did not exist.
     """
     storage = get_storage_path(BlockType.File)
     storage.mkdir(parents=True, exist_ok=True)
@@ -207,10 +209,20 @@ def _write_folder_zip(
     max_unpacked_size: int | None,
     list_known: bool,
 ) -> None:
-    """Write the ZIP of build_folder_zip, which tells the other parameters.
+    """Write the ZIP of build_folder_zip, which tells more of the parameters.
 
     :param archive: Seekable file to write to.
+    :param f: Source folder.
+    :param exclude: Regular expression for excluded paths, for the metadata.
     :param compiled: The compiled exclude.
+    :param include_script: Whether to include the local sync script.
+    :param base_time: Time of the last sync with the importing side, if any.
+    :param local_files: Files that the importing side has, by path.
+    :param max_size: The largest ZIP that the files may fill, or None.
+    :param max_unpacked_size: The same for the content unpacked.
+    :param list_known: Whether to list the files left out because of
+        local_files in the ZIP.
+    :raises RouteException: If an archive path is invalid.
     """
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
         user = get_current_user_object()

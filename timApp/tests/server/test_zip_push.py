@@ -1226,7 +1226,11 @@ class TransferFilesTest(TimRouteTest):
         self.addCleanup(stop)
 
     def add_files(self, path: str, files: dict[str, bytes | str]) -> None:
-        """Import files to a folder as a ZIP."""
+        """Import files to a folder as a ZIP.
+
+        :param path: TIM path of the folder.
+        :param files: Contents of the documents and files by name.
+        """
         buffer = BytesIO()
         with zipfile.ZipFile(buffer, "w") as zf:
             for name, content in files.items():
@@ -1235,7 +1239,12 @@ class TransferFilesTest(TimRouteTest):
         self.post(f"/unzip/{self.folder_at(path).id}", data={"file": (buffer, "t.zip")})
 
     def transfer(self, action: str = "", **extra: Any) -> Any:
-        """Push, or pull or sync with the action, and check that no file stays."""
+        """Transfer the local folder and check that no temporary file stays.
+
+        :param action: "" for a push, "/pull" or "/sync".
+        :param extra: More fields of the request, such as force.
+        :return: The result of the transfer.
+        """
         with self.temp_config(
             {
                 "ZIP_PUSH_ALLOW_HTTP": True,
@@ -1251,7 +1260,11 @@ class TransferFilesTest(TimRouteTest):
 
     @staticmethod
     def contents(path: str) -> dict[str, list[bytes]]:
-        """Return the uploads of a document by name, the newest first."""
+        """Return the uploads of a document.
+
+        :param path: TIM path of the document.
+        :return: Contents by file name, the newest first.
+        """
         result: dict[str, list[bytes]] = {}
         doc = DocEntry.try_find_by_path(path)
         for upload in UploadedFile.find_all_children(doc.block):
@@ -1259,6 +1272,7 @@ class TransferFilesTest(TimRouteTest):
         return result
 
     def test_pull_fetches_only_the_files_that_are_needed(self):
+        """Known files do not move, and those that do not fit come alone."""
         middle = {f"keski{i}.png": bytes([i]) * 900 for i in range(10)}
         names = [*middle, "iso.png"]
         self.start_transfer(
@@ -1339,6 +1353,7 @@ class TransferFilesTest(TimRouteTest):
             )
 
     def test_failed_fetch_does_not_stop_a_pull(self):
+        """Documents and the other files come, and the failures are told."""
         names = [f"iso{i}.png" for i in range(6)]
         files: dict[str, bytes | str] = {
             "a": "".join(f"![k](/images/%%docpath%%/{n})\n" for n in names)
@@ -1376,6 +1391,7 @@ class TransferFilesTest(TimRouteTest):
         )
 
     def test_pulled_large_file_is_not_given_to_a_document_with_its_own(self):
+        """The file conflicts of the export apply also to fetched files."""
         reference = "![k](/images/%%docpath%%/iso.png)\n"
         self.start_transfer("pull-own", {"x": reference, "iso.png": b"x" * 2000})
         self.add_files(self.remote, {"y": reference, "iso.png": b"y" * 2000})

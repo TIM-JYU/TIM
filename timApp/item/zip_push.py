@@ -272,6 +272,11 @@ def left_out_fetcher(remote: RemoteTim, directory: Path, large: bool) -> FetchLe
     def fetch(
         items: list[dict[str, Any]],
     ) -> tuple[list[Attachment], list[dict[str, str]]]:
+        """Fetch the files one by one; see FetchLeftOut.
+
+        :param items: Validated entries of left_out_files.
+        :return: The fetched files, and {path, reason} of those that failed.
+        """
         fetched: list[Attachment] = []
         failed: list[dict[str, str]] = []
         failures = 0

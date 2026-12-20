@@ -156,7 +156,11 @@ def resolve_push_target(
 
 
 def file_chunks(file: IO[bytes]) -> Iterator[bytes]:
-    """Read a file in parts, from its current position to the end."""
+    """Read a file in parts, from its current position to the end.
+
+    :param file: File to read.
+    :return: The content in parts of at most CHUNK_SIZE bytes.
+    """
     while chunk := file.read(CHUNK_SIZE):
         yield chunk
 
@@ -184,6 +188,11 @@ def multipart_body(
     file.seek(0)
 
     def parts(content: IO[bytes]) -> Iterator[bytes]:
+        """Give the form with the content of the file in its place.
+
+        :param content: The file, positioned at its beginning.
+        :return: The body in parts.
+        """
         yield start
         yield from file_chunks(content)
         yield end
@@ -230,6 +239,10 @@ class RemoteTim:
         self._connection: tuple[urllib3.HTTPConnectionPool, str] | None = None
 
     def __enter__(self) -> "RemoteTim":
+        """Start to use the remote TIM; it is connected at the first request.
+
+        :return: This object.
+        """
         return self
 
     def __exit__(
@@ -238,14 +251,22 @@ class RemoteTim:
         exc: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
+        """Close the connections; a later request checks the address again.
+
+        :param exc_type: Type of the exception that ended the use, or None.
+        :param exc: The exception, or None.
+        :param traceback: Traceback of the exception, or None.
+        """
         connection = self._connection
         if connection is not None:
             connection[0].close()
             self._connection = None
 
     def _connect(self) -> tuple[urllib3.HTTPConnectionPool, str]:
-        """Return the pool of the checked address and the Host header.
+        """Check the address, if it is not checked yet, and make its pool.
 
+        :return: The connection pool of the checked IP address, and the Host
+            header with the original hostname.
         :raises RouteException: If the address is invalid or not allowed.
         """
         connection = self._connection
