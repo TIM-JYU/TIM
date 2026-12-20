@@ -401,6 +401,8 @@ class ZipAttachmentTest(TimRouteTest):
         files = uploads(f"{path}/luennot")
         self.assertEqual(["luento.mp4"], [f.filename for f in files])
         self.assertEqual(video, files[0].data)
+        # Readable like other uploads, not only by the owner as from mkstemp.
+        self.assertEqual(0o644, files[0].filesystem_path.stat().st_mode & 0o777)
         storage = files[0].filesystem_path.parent.parent
         self.assertEqual([], list(storage.glob(".transfer-*")))
         self.assertEqual(

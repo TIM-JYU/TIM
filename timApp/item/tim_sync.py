@@ -26,7 +26,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 19
+SCRIPT_VERSION = 20
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -716,13 +716,17 @@ def upload_large_files(
                 f"limit of TIM for one file ({megabytes(limit)})"
             )
             continue
-        status, body = post_file(
-            config["url"],
-            "/api/zip-transfer/upload",
-            {"folder": config["folder"], "path": path, "sha1": sha1},
-            credentials,
-            root / path,
-        )
+        try:
+            status, body = post_file(
+                config["url"],
+                "/api/zip-transfer/upload",
+                {"folder": config["folder"], "path": path, "sha1": sha1},
+                credentials,
+                root / path,
+            )
+        except (OSError, http.client.HTTPException) as e:
+            print(f"  {path}: failed: {e or type(e).__name__}")
+            continue
         if status == 404 and b"Remote folder" not in body:
             print("  This TIM cannot receive large files.")
             return
@@ -902,8 +906,9 @@ def post_multipart(
     :param endpoint: API path relative to the base URL.
     :param fields: Form fields to send.
     :param files: Optional files to upload.
-    :param sink: If given, a successful response is written to it in parts
-        instead of being read into memory, and the body returned is empty.
+    :param sink: If given, a response with status 200 is written to it in
+        parts instead of being read into memory, and the body returned is
+        empty.
     :return: Tuple of (HTTP status code, response body bytes).
     """
     """
@@ -926,7 +931,7 @@ def post_multipart(
             },
         )
         resp = conn.getresponse()
-        if sink is not None and resp.status < 400:
+        if sink is not None and resp.status == 200:
             while chunk := resp.read(1024 * 1024):
                 sink.write(chunk)
             return resp.status, b""
@@ -976,17 +981,26 @@ def post_file(
     conn, prefix = open_connection(base_url)
     auth = base64.b64encode(json.dumps(credentials).encode("utf-8")).decode("ascii")
     try:
-        with path.open("rb") as body:
-            conn.request(
-                "POST",
-                f"{prefix}{endpoint}?{urllib.parse.urlencode(query)}",
-                body=body,
-                headers={
-                    "Content-Type": "application/octet-stream",
-                    "Content-Length": str(path.stat().st_size),
-                    "Authorization": f"TimTransfer {auth}",
-                },
-            )
+        try:
+            with path.open("rb") as body:
+                conn.request(
+                    "POST",
+                    f"{prefix}{endpoint}?{urllib.parse.urlencode(query)}",
+                    body=body,
+                    headers={
+                        "Content-Type": "application/octet-stream",
+                        "Content-Length": str(path.stat().st_size),
+                        "Authorization": f"TimTransfer {auth}",
+                    },
+                )
+        except (OSError, http.client.HTTPException) as e:
+            # TIM refuses a file before reading it and closes the connection;
+            # its answer may have arrived.
+            try:
+                resp = conn.getresponse()
+                return resp.status, resp.read()
+            except (OSError, http.client.HTTPException):
+                raise e from None
         resp = conn.getresponse()
         return resp.status, resp.read()
     finally:
@@ -1552,20 +1566,25 @@ def fetch_large_files(
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
         part = target.with_name(target.name + ".part")
-        with part.open("wb") as sink:
-            status, body = post_multipart(
-                config["url"],
-                "/api/zip-transfer/file",
-                {
-                    "username": config["username"],
-                    "key": key,
-                    "pin": pin,
-                    "folder": config["folder"],
-                    "id": str(file_id),
-                },
-                sink=sink,
-            )
-        if status >= 400:
+        try:
+            with part.open("wb") as sink:
+                status, body = post_multipart(
+                    config["url"],
+                    "/api/zip-transfer/file",
+                    {
+                        "username": config["username"],
+                        "key": key,
+                        "pin": pin,
+                        "folder": config["folder"],
+                        "id": str(file_id),
+                    },
+                    sink=sink,
+                )
+        except (OSError, http.client.HTTPException) as e:
+            part.unlink(missing_ok=True)
+            print(f"  {path}: failed: {e or type(e).__name__}")
+            continue
+        if status != 200:
             part.unlink(missing_ok=True)
             print(
                 f"  {path}: failed (HTTP {status}): "

@@ -915,6 +915,76 @@ class TimSyncCredentialsTest(unittest.TestCase):
                 tim_sync.do_push(root, config, "k", "p", large_files=large_files)
                 self.assertEqual(large_files, upload.called)
 
+    def test_broken_connections_skip_only_one_large_file(self):
+        import tempfile
+
+        config = {"url": "https://t", "username": "u", "folder": "f"}
+
+        def send(base_url, endpoint, query, credentials, path):
+            if query["path"] == "a.mp4":
+                raise ConnectionResetError("reset")
+            return 200, b'{"attached": [{"document": "d"}]}'
+
+        with (
+            mock.patch.object(tim_sync, "post_file", side_effect=send),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            large = {"a.mp4": ("a" * 40, 5), "b.mp4": ("b" * 40, 5)}
+            tim_sync.upload_large_files(Path("."), config, "k", "p", large, None)
+        self.assertIn("a.mp4: failed: reset", out.getvalue())
+        self.assertIn("b.mp4 (0.0 MB) -> d", out.getvalue())
+
+        def fetch(base_url, endpoint, fields, files=None, sink=None):
+            assert sink is not None
+            if fields["id"] == "1":
+                sink.write(b"half")
+                raise TimeoutError("timed out")
+            if fields["id"] == "2":
+                # A proxy redirect is not the file.
+                return 302, b"<html>moved</html>"
+            sink.write(b"video")
+            return 200, b""
+
+        items = [
+            {"path": "katkesi.mp4", "id": 1},
+            {"path": "ohjattu.mp4", "id": 2},
+            {"path": "tuli.mp4", "id": 3},
+        ]
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(tim_sync, "post_multipart", side_effect=fetch),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            root = Path(tmp)
+            tim_sync.fetch_large_files(root, config, "k", "p", items)
+            self.assertEqual(["tuli.mp4"], sorted(p.name for p in root.iterdir()))
+            self.assertIn("katkesi.mp4: failed: timed out", out.getvalue())
+            self.assertIn("ohjattu.mp4: failed (HTTP 302)", out.getvalue())
+
+    def test_upload_answer_is_read_after_a_refused_body(self):
+        class Conn:
+            def request(self, *args, **kwargs):
+                raise BrokenPipeError("broken pipe")
+
+            def getresponse(self):
+                return mock.Mock(status=403, read=lambda: b"Invalid API credentials")
+
+            def close(self):
+                pass
+
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.mp4"
+            path.write_bytes(b"x")
+            with mock.patch.object(
+                tim_sync, "open_connection", return_value=(Conn(), "")
+            ):
+                self.assertEqual(
+                    (403, b"Invalid API credentials"),
+                    tim_sync.post_file("https://t", "/u", {}, {}, path),
+                )
+
     def test_files_sent_alone_are_not_reported_missing(self):
         result = json.dumps(
             {

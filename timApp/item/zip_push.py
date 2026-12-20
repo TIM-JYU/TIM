@@ -608,6 +608,8 @@ def receive_file() -> Response:
     storage = get_storage_path(BlockType.File)
     storage.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(prefix=".transfer-", dir=storage)
+    # mkstemp makes the file 0600; other uploads are readable like this.
+    os.chmod(name, 0o644)
     received = Path(name)
     try:
         digest = hashlib.sha1()
