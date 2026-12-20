@@ -19,8 +19,15 @@ class Arguments:
 
 
 def run(args: Arguments) -> None:
-    # Each key is validated in its own transaction to keep the locks short
-    # Run in the database container, where psql does not ask for a password
+    """Validates the foreign keys that are marked as NOT VALID.
+
+    Each key is validated in its own transaction, so that the locks stay short.
+    A key that has rows without a matching row is reported as a warning
+    and left NOT VALID.
+    psql runs in the database container, where it does not ask for a password.
+
+    :param args: The command line arguments.
+    """
     run_compose(
         [
             "exec",
@@ -57,6 +64,10 @@ END $$
 
 
 def init(parser: ArgumentParser) -> None:
+    """Adds the arguments of the command.
+
+    :param parser: The parser of the command.
+    """
     parser.add_argument(
         "--test-db",
         help="If specified, validate the foreign keys of the test database",

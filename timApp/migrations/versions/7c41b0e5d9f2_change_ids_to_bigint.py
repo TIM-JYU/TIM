@@ -153,6 +153,21 @@ WHERE i.indisprimary
 
 
 def change_id_type(old_type: str, new_type: str) -> None:
+    """Changes the type of the id columns and of every column that refers to them.
+
+    The columns are the primary keys of GLOBAL_ID_TABLES and LOCAL_ID_TABLES,
+    the columns that refer to them directly or through another table,
+    and COLUMNS_WITHOUT_FOREIGN_KEY. Columns that already have another type are skipped,
+    so a partly converted database can be converted again.
+
+    The foreign keys of the columns are dropped first and recreated as NOT VALID.
+    The changed tables are analyzed at the end,
+    because the change removes their statistics.
+    Fails if a table stays locked for more than 30 seconds.
+
+    :param old_type: The current type of the columns, such as "integer".
+    :param new_type: The type to change the columns to, such as "bigint".
+    """
     conn = op.get_bind()
     # Fail instead of waiting if TIM is still using the tables.
     conn.execute(text("SET LOCAL lock_timeout = '30s'"))
@@ -199,6 +214,13 @@ def change_id_type(old_type: str, new_type: str) -> None:
 
 
 def set_sequence_limit(tables: list[str], limit: str) -> None:
+    """Makes the id sequences of the tables bigint and sets their largest value.
+
+    Tables whose id does not come from a sequence are skipped.
+
+    :param tables: Names of the tables whose sequences are changed.
+    :param limit: The limit as SQL, such as "MAXVALUE 137438953471" or "NO MAXVALUE".
+    """
     conn = op.get_bind()
     for (sequence,) in conn.execute(FIND_SEQUENCES, {"tables": tables}).all():
         if sequence:
@@ -206,12 +228,19 @@ def set_sequence_limit(tables: list[str], limit: str) -> None:
 
 
 def upgrade():
+    """Changes the ids to bigint.
+
+    The global sequences are limited to the range of machine 0.
+    """
     change_id_type("integer", "bigint")
     set_sequence_limit(GLOBAL_ID_TABLES, f"MAXVALUE {MAX_ID}")
     set_sequence_limit(LOCAL_ID_TABLES, "NO MAXVALUE")
 
 
 def downgrade():
-    # Fails if the database already has ids that do not fit in an integer.
+    """Changes the ids back to integer.
+
+    Fails if the database already has ids that do not fit in an integer.
+    """
     change_id_type("bigint", "integer")
     set_sequence_limit(GLOBAL_ID_TABLES + LOCAL_ID_TABLES, "NO MAXVALUE")
