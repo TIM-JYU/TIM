@@ -659,7 +659,16 @@ def update_document(doc_id):
         synchronize_translations(docinfo, edit_result)
     except ValidationWarning as e:
         return json_response({"error": str(e), "is_warning": True}, status_code=400)
-    except (TimDbException, ValidationException) as e:
+    except TimDbException as e:
+        if "Paragraph not found" in str(e):
+            # The original text names a block that is no longer in the
+            # document: it was loaded before someone saved the document.
+            raise RouteException(
+                "The document has changed since the editor was opened "
+                f"({e}). Copy your text, reload the page and save again."
+            )
+        raise RouteException(str(e))
+    except ValidationException as e:
         raise RouteException(str(e))
     pars = doc.get_paragraphs()
     return manage_response(

@@ -126,6 +126,40 @@ class ManageMergeTest(TimRouteTest):
         self.assertIn("added by other", result["fulltext"])
         self.assertIn("second edited", result["fulltext"])
 
+    def test_block_deleted_elsewhere_stays_deleted(self):
+        # The editor was loaded before another save deleted a block, and its
+        # text lacks that block too: the stale original must not make the
+        # save delete the block again.
+        self.login_test1()
+        d = self.create_doc(initial_par=["first", "second", "third"])
+        text, version = self.load(d)
+        self.delete_par(d, d.document.get_paragraphs()[1].get_id())
+        current, _ = self.load(d)
+        result = self.save(d, current.replace("first", "first edited"), text, version)
+        self.assertTrue(result["merged"])
+        self.assertTrue(result["saved"])
+        self.assertIn("first edited", result["fulltext"])
+        self.assertNotIn("second", result["fulltext"])
+        self.assertIn("third", result["fulltext"])
+
+    def test_stale_original_without_version_tells_to_reload(self):
+        self.login_test1()
+        d = self.create_doc(initial_par=["first", "second", "third"])
+        text, _ = self.load(d)
+        second = d.document.get_paragraphs()[1].get_id()
+        self.delete_par(d, second)
+        current, _ = self.load(d)
+        self.json_post(
+            f"/update/{d.id}",
+            {"fulltext": current.replace("first", "first edited"), "original": text},
+            expect_status=400,
+            expect_content={
+                "error": "The document has changed since the editor was opened "
+                f"(Document {d.id}: Paragraph not found: {second}). "
+                "Copy your text, reload the page and save again."
+            },
+        )
+
     def test_save_without_version_works_as_before(self):
         self.login_test1()
         d = self.create_doc(initial_par=["first", "second"])
