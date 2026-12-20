@@ -1,6 +1,7 @@
 from argparse import ArgumentParser
 
-from cli.commands.pg.query import run_psql
+from cli.config import get_config
+from cli.docker.run import run_compose
 
 info = {
     "help": "Validate foreign keys that are marked as NOT VALID",
@@ -19,8 +20,19 @@ class Arguments:
 
 def run(args: Arguments) -> None:
     # Each key is validated in its own transaction to keep the locks short
-    run_psql(
+    # Run in the database container, where psql does not ask for a password
+    run_compose(
         [
+            "exec",
+            "-T",
+            "postgresql-test" if args.test_db else "postgresql",
+            "psql",
+            "-h",
+            "localhost",
+            "-U",
+            "postgres",
+            "-d",
+            "tim-test" if args.test_db else get_config().project_name,
             "-c",
             """
 CREATE PROCEDURE pg_temp.validate_fks() LANGUAGE plpgsql AS $$
@@ -40,8 +52,7 @@ END $$
 """,
             "-c",
             "CALL pg_temp.validate_fks()",
-        ],
-        args.test_db,
+        ]
     )
 
 
