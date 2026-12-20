@@ -123,8 +123,14 @@ def build_folder_zip(
             base_time=base_time,
             exported=exported,
         )
+        conflicts: list[dict[str, str]] = []
         left_out = add_files_to_zip(
-            zf, f, exported, {item["path"] for item in metadata_items}, local_files
+            zf,
+            f,
+            exported,
+            {item["path"] for item in metadata_items},
+            local_files,
+            conflicts,
         )
         host = (current_app.config.get("TIM_HOST") or "").rstrip("/")
         metadata: dict[str, Any] = {
@@ -141,6 +147,8 @@ def build_folder_zip(
             metadata["exclude"] = exclude
         if left_out:
             metadata["left_out_files"] = left_out
+        if conflicts:
+            metadata["file_conflicts"] = conflicts
         # Without an explicit ZipInfo, writestr would use the server's local
         # time (UTC in containers), which clients read as TIM's local time.
         now = get_current_time()
@@ -504,6 +512,7 @@ def add_files_to_zip(
     exported: dict[str, DocInfo],
     used: set[str],
     local_files: dict[str, FileInfo] | None = None,
+    conflicts: list[dict[str, str]] | None = None,
 ) -> list[dict]:
     """Add the files that the exported documents refer to.
 
@@ -517,6 +526,9 @@ def add_files_to_zip(
         path is left out.
     :param local_files: Files that the importing side has, by path; those
         with the same content are left out.
+    :param conflicts: If given, gets the files left out because of their
+        path: {path, document} when another document of the folder has a
+        file of the same name, {path} when a document or folder has the path.
     :return: The files left out for their size: path, size, limit ("file"
         or "total") and the id of the upload, by which a client can fetch it
         alone (/api/zip-transfer/file).
@@ -526,9 +538,11 @@ def add_files_to_zip(
     total = 0
     left_out: list[dict] = []
     for path, upload in sorted(
-        files_to_export(folder.path, exported, local_files).items()
+        files_to_export(folder.path, exported, local_files, conflicts).items()
     ):
         if path in used or path == ZIP_METADATA_NAME:
+            if conflicts is not None:
+                conflicts.append({"path": path})
             continue
         size = upload.size
         if max_file is not None and size > max_file:

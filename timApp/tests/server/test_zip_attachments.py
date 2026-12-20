@@ -342,6 +342,43 @@ class ZipAttachmentTest(TimRouteTest):
             [f"{image.id}_kuva.png"], [s["path"] for s in result["skipped"]]
         )
 
+    def test_files_of_the_same_name_in_one_folder(self):
+        """Only one file of a name fits in a folder of the ZIP; the import
+        does not give it to the document whose own file was left out."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-attach-same-name")
+        root = self.create_folder(root_path)
+        reference = "![k](/images/%%docpath%%/kuva.png)\n"
+        for name, content in (("x", PNG + b"x"), ("y", PNG + b"y")):
+            self.post(
+                f"/unzip/{root['id']}",
+                data={
+                    "file": (make_zip({name: reference, "kuva.png": content}), "t.zip")
+                },
+            )
+        self.assertEqual(PNG + b"y", uploads(f"{root_path}/y")[0].data)
+        exported = self.json_post(f"/zip/{root['id']}", {"exclude": ""})
+        with zipfile.ZipFile(BytesIO(exported)) as zf:
+            self.assertEqual(PNG + b"x", zf.read("kuva.png"))
+            metadata = json.loads(zf.read(".tim-metadata.json"))
+        self.assertEqual(
+            [{"path": "kuva.png", "document": "y"}], metadata["file_conflicts"]
+        )
+
+        # Back to the same folder: the file of y stays.
+        result = self.post(
+            f"/unzip/{root['id']}", data={"file": (BytesIO(exported), "t.zip")}
+        )
+        self.assertEqual(["kuva.png"], [s["path"] for s in result["skipped"]])
+        self.assertEqual([PNG + b"y"], [u.data for u in uploads(f"{root_path}/y")])
+
+        # To another folder: y gets no file rather than the file of x.
+        other_path = self.get_personal_item_path("zip-attach-same-name-2")
+        other = self.create_folder(other_path)
+        self.post(f"/unzip/{other['id']}", data={"file": (BytesIO(exported), "t.zip")})
+        self.assertEqual([PNG + b"x"], [u.data for u in uploads(f"{other_path}/x")])
+        self.assertEqual([], uploads(f"{other_path}/y"))
+
     def test_large_file_is_received_alone(self):
         """A file too large for a push is streamed to TIM and attached."""
         import base64

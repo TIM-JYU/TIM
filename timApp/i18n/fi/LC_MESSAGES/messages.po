@@ -322,6 +322,13 @@ msgstr "Lähde-TIM jätti pois: tiedosto (%(size)s) on suurempi kuin sen raja yh
 msgid "Left out by the source TIM: the files of the transfer together exceed its limit (this file %(size)s)."
 msgstr "Lähde-TIM jätti pois: siirron tiedostot ylittävät yhdessä sen rajan (tämä tiedosto %(size)s)."
 
+#, python-format
+msgid "Not attached to %(document)s: it has its own file of this name, but another document of the folder has a different one. Rename one of them in TIM."
+msgstr "Ei liitetty dokumenttiin %(document)s: sillä on oma tämänniminen tiedosto, mutta kansion toisella dokumentilla on eri tiedosto samalla nimellä. Nimeä toinen niistä uudelleen TIMissä."
+
+msgid "Left out of the ZIP: a document or folder has the same path."
+msgstr "Jätetty pois ZIPistä: dokumentilla tai kansiolla on sama polku."
+
 msgid "The original document of the translation is not in TIM."
 msgstr "Käännöksen alkuperäistä dokumenttia ei ole TIMissä."
 

@@ -825,6 +825,17 @@ class TimSyncCredentialsTest(unittest.TestCase):
         plain = b'{"version": 1}'
         self.assertEqual(plain, tim_sync.report_left_out_files(plain))
 
+    def test_file_conflicts_are_told_and_kept(self):
+        """A push sends the conflicts back, so that TIM keeps the own files."""
+        conflicts = [{"path": "kuva.png", "document": "y"}]
+        data = json.dumps(
+            {"version": 1, "items": [], "file_conflicts": conflicts}
+        ).encode()
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            kept = json.loads(tim_sync.report_left_out_files(data))
+        self.assertEqual(conflicts, kept["file_conflicts"])
+        self.assertIn("kuva.png (the own file of y)", out.getvalue())
+
     def test_large_files_are_fetched_alone(self):
         import tempfile
 

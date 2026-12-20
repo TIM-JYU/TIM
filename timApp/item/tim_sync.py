@@ -26,7 +26,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 21
+SCRIPT_VERSION = 22
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -49,7 +49,7 @@ IGNORE_FILE = ".timignore"
 # synchronizes them after all.
 DEFAULT_IGNORES = ("Thumbs.db", "desktop.ini")
 # A translation is name[lang] locally and name/lang in TIM.
-TRANSLATION_NAME = re.compile(r"\[([\w-]+)\]$")
+TRANSLATION_NAME = re.compile(r"\[([\w-]+)]$")
 # TIM versions of documents that a push skipped, and previous local versions
 # of documents that a push imported only partially. Hidden, so
 # build_push_zip never sends them.
@@ -162,7 +162,7 @@ def is_ignored_by_rules(root: Path, rel_path: str, is_dir: bool = False) -> bool
     path = TRANSLATION_NAME.sub(r"/\1", rel_path)
     whole = kept = False
     for regex, dir_only, negated in ignore_rules(root):
-        if not negated and re.fullmatch(f"(?:{regex})/.+", path, re.IGNORECASE):
+        if not negated and re.fullmatch(f"{regex}/.+", path, re.IGNORECASE):
             return True
         if (is_dir or not dir_only) and re.fullmatch(regex, path, re.IGNORECASE):
             if negated:
@@ -978,10 +978,13 @@ def keep_local_exclude(root: Path, data: bytes) -> bytes:
 
 
 def report_left_out_files(data: bytes, found: list[dict] | None = None) -> bytes:
-    """Tell which files TIM left out of a pull, and drop the list.
+    """Tell which files TIM left out of a pull, and drop the size list.
 
-    The list is not kept in the local metadata, so that it is not pushed
-    back.
+    The files left out for their size are not kept in the local metadata,
+    so that the list is not pushed back. The file conflicts (another file
+    or a document has the path in the folder) are kept: a push sends them
+    back, so that TIM does not attach the local file to the documents
+    whose own file of the name was left out.
 
     :param data: The pulled metadata file.
     :param found: If given, the entries of the list are added to it.
@@ -991,7 +994,18 @@ def report_left_out_files(data: bytes, found: list[dict] | None = None) -> bytes
         metadata = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         return data
-    if not isinstance(metadata, dict) or "left_out_files" not in metadata:
+    if not isinstance(metadata, dict):
+        return data
+    conflicts = metadata.get("file_conflicts")
+    if isinstance(conflicts, list) and conflicts:
+        print("Left out of the pull, because the folder has another file")
+        print("or a document of the same path (rename one of them in TIM):")
+        for item in conflicts:
+            if isinstance(item, dict):
+                document = item.get("document")
+                own = f" (the own file of {document})" if document else ""
+                print(f"  {item.get('path')}{own}")
+    if "left_out_files" not in metadata:
         return data
     left_out = metadata.pop("left_out_files")
     if isinstance(left_out, list) and left_out:
@@ -2131,24 +2145,26 @@ def main() -> None:
             print_status(root, metadata)
             return
 
-        config = get_source_config(metadata)
+        found = get_source_config(metadata)
         creds: dict[str, tuple[str, str]] = {}
 
         # Before anything else, so that the whole run, also a pull of
         # metadata in a newer form, is done by the newest script.
-        if config is not None and not args.no_self_update:
-            check_url = split_urls(config["url"])[0]
+        if found is not None and not args.no_self_update:
+            check_url = split_urls(found["url"])[0]
             if args.url:
-                check_url = select_url(split_urls(config["url"]), args.url)
+                check_url = select_url(split_urls(found["url"]), args.url)
             if update_script(check_url):
                 rerun_updated_script()
 
-        if config is None or args.setup:
+        if found is None or args.setup:
             config, creds = setup_sync(root, metadata)
             if not args.push and not args.pull and not args.force:
                 answer = input("Setup complete. Synchronize now? [y/N]: ")
                 if answer.strip().lower() != "y":
                     return
+        else:
+            config = found
 
         urls = split_urls(config["url"])
         if args.url:

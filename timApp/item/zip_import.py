@@ -593,6 +593,9 @@ def read_zip(
                     source["left_out_files"] = _left_out_files(
                         value.get("left_out_files")
                     )
+                    source["file_conflicts"] = _file_conflicts(
+                        value.get("file_conflicts")
+                    )
                 for item in value["items"]:
                     if not isinstance(item, dict) or not isinstance(
                         item.get("path"), str
@@ -980,6 +983,45 @@ def _left_out_file_notes(left_out: list[dict[str, Any]]) -> list[dict[str, str]]
                 "Left out by the source TIM: the files of the transfer "
                 "together exceed its limit (this file %(size)s)."
             ) % {"size": size}
+        notes.append({"path": item["path"], "reason": reason})
+    return notes
+
+
+def _file_conflicts(value: Any) -> list[dict[str, str]]:
+    """Return the valid entries of the files that the export left out for
+    their path, or that a local folder got so from TIM.
+
+    :param value: The file_conflicts of the ZIP metadata.
+    :return: Entries with a str path and maybe a str document.
+    """
+    if not isinstance(value, list):
+        return []
+    return [
+        item
+        for item in value[:MAX_ENTRIES]
+        if isinstance(item, dict)
+        and isinstance(item.get("path"), str)
+        and isinstance(item.get("document", ""), str)
+    ]
+
+
+def _file_conflict_notes(conflicts: list[dict[str, str]]) -> list[dict[str, str]]:
+    """Tell which files are left out of the ZIP for their path.
+
+    :param conflicts: Entries from _file_conflicts.
+    :return: Skipped entries for the import result.
+    """
+    notes = []
+    for item in conflicts:
+        document = item.get("document")
+        if document:
+            reason = _(
+                "Not attached to %(document)s: it has its own file of this "
+                "name, but another document of the folder has a different "
+                "one. Rename one of them in TIM."
+            ) % {"document": document}
+        else:
+            reason = _("Left out of the ZIP: a document or folder has the same path.")
         notes.append({"path": item["path"], "reason": reason})
     return notes
 
@@ -1538,6 +1580,8 @@ def import_zip_result(
         ):
             marked.append(path)
     skipped.extend(_left_out_file_notes(zip_source.get("left_out_files") or []))
+    conflicts = zip_source.get("file_conflicts") or []
+    skipped.extend(_file_conflict_notes(conflicts))
     files = attach_files(
         root.path,
         attachments,
@@ -1546,6 +1590,7 @@ def import_zip_result(
         set(created_documents) | set(updated_documents),
         user,
         owner,
+        {(c["path"], c["document"]) for c in conflicts if c.get("document")},
     )
     db.session.commit()
     skipped.extend(files["skipped"])

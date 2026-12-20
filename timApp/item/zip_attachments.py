@@ -503,6 +503,7 @@ def attach_files(
     changed: set[str],
     user: User,
     owner: UserGroup,
+    left_out: set[tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
     """Attach the files of a ZIP to TIM documents.
 
@@ -518,6 +519,8 @@ def attach_files(
         changed; their references to missing files are reported.
     :param user: The importing user.
     :param owner: Owner of new documents and uploads.
+    :param left_out: (file path, document path) pairs not to attach: the
+        source left out the document's own file of that path.
     :return: attached and unchanged as lists of {path, document}, skipped
         as a list of {path, reason}, missing as a list of {document, path}
         of files that changed documents refer to but that are nowhere, and
@@ -542,6 +545,8 @@ def attach_files(
     for attachment in attachments:
         sha1 = attachment.sha1
         for doc_path in targets[attachment.path]:
+            if left_out and (attachment.path, doc_path) in left_out:
+                continue
             if doc_path in documents and doc_path not in imported:
                 skipped.append(
                     {
@@ -625,6 +630,7 @@ def files_to_export(
     root_path: str,
     documents: dict[str, DocInfo],
     local: dict[str, FileInfo] | None = None,
+    conflicts: list[dict[str, str]] | None = None,
 ) -> dict[str, UploadedFile]:
     """Find the files of exported documents that the documents refer to.
 
@@ -637,6 +643,9 @@ def files_to_export(
     :param documents: Exported documents by path relative to the folder.
     :param local: Files that the importing side has, by path; a file with
         the same content there is left out.
+    :param conflicts: If given, gets {path, document} for each document
+        whose own file of a name is left out because another document of
+        the folder has a different file of that name.
     :return: The files by their path in the ZIP; the first reference wins
         when two files would get the same path.
     """
@@ -650,11 +659,19 @@ def files_to_export(
             if target_doc is None:
                 continue
             upload = UploadedFile.find_first_child(target_doc.block, name)
-            if upload is not None:
-                folder = str(PurePosixPath(target).parent).lstrip(".")
-                result.setdefault(
-                    join_location(folder, name) if folder else name, upload
-                )
+            if upload is None:
+                continue
+            folder = str(PurePosixPath(target).parent).lstrip(".")
+            zip_path = join_location(folder, name) if folder else name
+            kept = result.setdefault(zip_path, upload)
+            conflict = {"path": zip_path, "document": target}
+            if (
+                conflicts is not None
+                and kept.id != upload.id
+                and conflict not in conflicts
+                and (kept.size != upload.size or kept.sha1_digest != upload.sha1_digest)
+            ):
+                conflicts.append(conflict)
         for ref_host, block_id, name in ID_REFERENCE.findall("\n".join(texts)):
             if ref_host and ref_host != host:
                 continue
