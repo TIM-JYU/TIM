@@ -136,9 +136,7 @@ export class ParmenuHandler {
             if (par.preamble) {
                 showMessageDialog(`
     <p>This paragraph is from a preamble document.
-    To comment or edit this, go to the corresponding <a href="/view/${
-        par.preamble
-    }">preamble document</a>.</p>
+    To comment or edit this, go to the corresponding <a href="/view/${par.preamble}">preamble document</a>.</p>
     `);
             }
             if (!par.isActionable()) {
