@@ -53,13 +53,15 @@ enum RefStyle {
                     <div class="error" *ngIf="vctrl.notification" [innerText]="vctrl.notification"></div>
                     <div class="paragraphs pastePreview" *ngIf="content" [innerHtml]="content | purify"></div>
 
+                    <ng-container *ngFor="let f of actions; let first = first">
+                    <div *ngIf="f.heading" class="menu-heading">{{ f.heading }}</div>
                     <div class="flex rw align-center"
-                         *ngFor="let f of actions; let first = first"
                          [style.margin-top.px]="f.spacingBefore">
                         <button class="timButton btn-sm flex-grow-5"
                                 focusMe
                                 [enable]="first"
                                 [innerText]="f.desc"
+                                [title]="f.title ?? ''"
                                 (click)="callFunc($event, f)">
                         </button>
 
@@ -73,6 +75,7 @@ enum RefStyle {
                             <input type="radio" disabled style="margin: 5px 0 5px 15px; visibility: hidden">
                         </ng-template>
                     </div>
+                    </ng-container>
 
                     <div class="flex rw btn-group"
                          style="padding-top: 10px; margin-right: 28px"
@@ -89,6 +92,14 @@ enum RefStyle {
             </ng-container>
         </tim-dialog-frame>
     `,
+    styles: [
+        `
+            .menu-heading {
+                font-weight: bold;
+                margin: 4px 0 2px;
+            }
+        `,
+    ],
 })
 export class PopupMenuDialogComponent extends AngularDialogComponent<
     IPopupParams,

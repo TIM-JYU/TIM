@@ -9,6 +9,10 @@ export interface IMenuFunctionEntry {
     closeAfter?: boolean;
     allowAsDefault?: boolean;
     spacingBefore?: number;
+    // A label shown above the entry, for a group of entries.
+    heading?: string;
+    // The tooltip of the entry.
+    title?: string;
 }
 
 export type MenuFunctionList = IMenuFunctionEntry[];

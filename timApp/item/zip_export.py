@@ -179,7 +179,22 @@ def export_with_reference_paths(doc: DocInfo, user: User) -> str:
     :param user: The exporting user.
     :return: The markdown, as export_markdown gives it.
     """
-    blocks = [par.dict() for par in doc.document]
+    blocks = references_by_path([par.dict() for par in doc.document], user)
+    writer = DocumentWriter(blocks, export_ids=True)  # type: ignore[no-untyped-call]
+    return writer.get_text()
+
+
+def references_by_path(blocks: list[dict], user: User) -> list[dict]:
+    """Give the blocks that refer to a document by id its path instead.
+
+    Only documents that the user can see get their path; other references
+    keep the id.
+
+    :param blocks: Blocks as DocParagraph.dict gives them; their attrs are
+        replaced, not changed.
+    :param user: The user whose view access is checked.
+    :return: The same blocks.
+    """
     paths: dict[str, str | None] = {}
     for block in blocks:
         attrs = block.get("attrs") or {}
@@ -196,8 +211,7 @@ def export_with_reference_paths(doc: DocInfo, user: User) -> str:
         if paths[ref]:
             # A copy, as the dict is the paragraph's own.
             block["attrs"] = {**attrs, "rd": paths[ref]}
-    writer = DocumentWriter(blocks, export_ids=True)  # type: ignore[no-untyped-call]
-    return writer.get_text()
+    return blocks
 
 
 def translation_zip_path(zip_path: str, lang_id: str) -> str:

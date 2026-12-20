@@ -331,3 +331,42 @@ stem: x
         d2_par = d2.document.get_paragraphs()[-1]
         self.assertEqual("a", d2_par.attrs["ra"])
         self.assertEqual(str(d.id), d2_par.attrs["rd"])
+
+    def test_paste_as_ref_by_path(self):
+        self.login_test1()
+        d = self.create_doc(initial_par=["1", "2"])
+        d2 = self.create_doc(initial_par="test")
+        p1, p2 = d.document.get_paragraphs()
+        self.copy(d, p1, p2)
+        self.paste(
+            d2, par_after=d2.document.get_paragraphs()[0], as_ref=True, ref_path=True
+        )
+        d2.document.clear_mem_cache()
+        pars = d2.document.get_paragraphs()
+        self.assertEqual([d.path, d.path], [p.attrs["rd"] for p in pars[1:]])
+        self.assertEqual([p1.get_id(), p2.get_id()], [p.attrs["rp"] for p in pars[1:]])
+        # The reference by path finds the paragraph.
+        self.assertEqual("1", pars[1].get_referenced_pars()[0].get_markdown())
+
+    def test_paste_area_as_ref_by_path(self):
+        self.login_test1()
+        d = self.create_doc(
+            initial_par="""
+#- {area=a}
+
+#-
+1
+
+#- {area_end=a}
+        """
+        )
+        d_pars = d.document.get_paragraphs()
+        self.copy(d, d_pars[0], d_pars[-1], area_name="a")
+        d2 = self.create_doc(initial_par="test")
+        self.paste(
+            d2, par_after=d2.document.get_paragraphs()[0], as_ref=True, ref_path=True
+        )
+        d2.document.clear_mem_cache()
+        par = d2.document.get_paragraphs()[-1]
+        self.assertEqual("a", par.attrs["ra"])
+        self.assertEqual(d.path, par.attrs["rd"])

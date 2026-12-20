@@ -109,7 +109,14 @@ def paste_from_clipboard(
     par_before: str | None = None,
     par_after: str | None = None,
     as_ref: bool = False,
+    ref_path: bool = False,
 ):
+    """Paste the clipboard before or after a paragraph.
+
+    :param as_ref: Paste references to the copied paragraphs.
+    :param ref_path: Refer to the documents by path instead of id, so that
+        the references work in another TIM that has them in the same path.
+    """
     verify_logged_in()
     verify_edit_access(wd.docentry)
 
@@ -130,9 +137,9 @@ def paste_from_clipboard(
 
     try:
         if par_before and not par_after:
-            pars = clip.paste_before(doc, par_before, as_ref)
+            pars = clip.paste_before(doc, par_before, as_ref, ref_path)
         elif not par_before and par_after:
-            pars = clip.paste_after(doc, par_after, as_ref)
+            pars = clip.paste_after(doc, par_after, as_ref, ref_path)
         else:
             raise RouteException(
                 "Missing required parameter in request: par_before or par_after (not both)"

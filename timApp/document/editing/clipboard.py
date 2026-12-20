@@ -159,11 +159,20 @@ class Clipboard:
             return par_objs
 
         def paste_before(
-            self, doc: Document, par_id: str, as_ref: bool = False
+            self,
+            doc: Document,
+            par_id: str,
+            as_ref: bool = False,
+            ref_path: bool = False,
         ) -> list[DocParagraph]:
             pars = self.read(as_ref)
             if pars is None:
                 raise TimDbException("There is nothing to paste.")
+            if as_ref and ref_path:
+                # zip_export imports much, so only when needed.
+                from timApp.item.zip_export import references_by_path
+
+                pars = references_by_path(pars, self.user)
             """
             metadata = self.read_metadata()
             if (
@@ -213,7 +222,11 @@ class Clipboard:
             return doc_pars
 
         def paste_after(
-            self, doc: Document, par_id: str, as_ref: bool = False
+            self,
+            doc: Document,
+            par_id: str,
+            as_ref: bool = False,
+            ref_path: bool = False,
         ) -> list[DocParagraph]:
             par_before = None
 
@@ -231,4 +244,4 @@ class Clipboard:
             finally:
                 i.close()
 
-            return self.paste_before(doc, par_before, as_ref)
+            return self.paste_before(doc, par_before, as_ref, ref_path)

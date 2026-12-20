@@ -68,22 +68,6 @@ export class ClipboardHandler {
         });
     }
 
-    pasteContentAbove(e: MouseEvent, par: ParContext) {
-        this.pasteAbove(e, par, false);
-    }
-
-    pasteRefAbove(e: MouseEvent, par: ParContext) {
-        this.pasteAbove(e, par, true);
-    }
-
-    pasteContentBelow(e: MouseEvent, par: ParContext) {
-        this.pasteBelow(e, par, false);
-    }
-
-    pasteRefBelow(e: MouseEvent, par: ParContext) {
-        this.pasteBelow(e, par, true);
-    }
-
     async deleteFromSource(s: ParContext) {
         const r = await to(
             $http.post<IClipBoardResponse>(
@@ -154,7 +138,8 @@ export class ClipboardHandler {
     async pasteAbove(
         e: MouseEvent,
         parOrArea: ParContext | undefined,
-        asRef: boolean
+        asRef: boolean,
+        refPath = false
     ) {
         const r = await to(
             $http.post<IParResponse>(
@@ -162,6 +147,7 @@ export class ClipboardHandler {
                 {
                     par_before: parOrArea ? parOrArea.originalPar.id : null,
                     as_ref: asRef,
+                    ref_path: refPath,
                 }
             )
         );
@@ -181,13 +167,19 @@ export class ClipboardHandler {
         );
     }
 
-    async pasteBelow(e: MouseEvent, parOrArea: ParContext, asRef: boolean) {
+    async pasteBelow(
+        e: MouseEvent,
+        parOrArea: ParContext,
+        asRef: boolean,
+        refPath = false
+    ) {
         const r = await to(
             $http.post<IParResponse>(
                 "/clipboard/paste/" + this.viewctrl.docId,
                 {
                     par_after: parOrArea.originalPar.id,
                     as_ref: asRef,
+                    ref_path: refPath,
                 }
             )
         );
@@ -240,39 +232,53 @@ export class ClipboardHandler {
         const isOutside = refAreaInclusion === ParAreaInclusionKind.Outside;
         const isStart = refAreaInclusion === ParAreaInclusionKind.IsStart;
         const isEnd = refAreaInclusion === ParAreaInclusionKind.IsEnd;
+        const {allowPasteRef, allowPasteContent} = this.viewctrl.clipMeta;
+        const group = (
+            heading: string,
+            show: boolean,
+            paste: (e: MouseEvent, asRef: boolean, refPath: boolean) => unknown
+        ): MenuFunctionList => {
+            const entries: MenuFunctionList = [
+                {
+                    func: (e) => paste(e, true, false),
+                    desc: "Reference by id",
+                    title:
+                        "Refers to the document by its id: keeps working when the document is moved or renamed, but only in this TIM.",
+                    show: show && allowPasteRef,
+                },
+                {
+                    func: (e) => paste(e, true, true),
+                    desc: "Reference by path",
+                    title:
+                        "Refers to the document by its path: works also in another TIM that has the document in the same path, but breaks if the document is moved or renamed.",
+                    show: show && allowPasteRef,
+                },
+                {
+                    func: (e) => paste(e, false, false),
+                    desc: "Content",
+                    title: "Pastes a copy of the paragraphs, independent of the original.",
+                    show: show && allowPasteContent,
+                },
+            ];
+            const first = entries.find((f) => f.show);
+            if (first) {
+                first.heading = heading;
+            }
+            return entries;
+        };
         return [
-            {
-                func: (e) => this.pasteRefAbove(e, par),
-                desc: "Above, as a reference",
-                show:
-                    this.viewctrl.clipMeta.allowPasteRef &&
-                    (isStart || isOutside),
-            },
-            {
-                func: (e) => this.pasteContentAbove(e, par),
-                desc: "Above, as content",
-                show:
-                    this.viewctrl.clipMeta.allowPasteContent &&
-                    (isStart || isOutside),
-            },
-            {
-                func: (e) => this.pasteRefBelow(e, par),
-                desc: "Below, as a reference",
-                show:
-                    this.viewctrl.clipMeta.allowPasteRef &&
-                    (isEnd || isOutside),
-            },
-            {
-                func: (e) => this.pasteContentBelow(e, par),
-                desc: "Below, as content",
-                show:
-                    this.viewctrl.clipMeta.allowPasteContent &&
-                    (isEnd || isOutside),
-            },
+            ...group("Above, as", isStart || isOutside, (e, asRef, refPath) =>
+                this.pasteAbove(e, par, asRef, refPath)
+            ),
+            ...group("Below, as", isEnd || isOutside, (e, asRef, refPath) =>
+                this.pasteBelow(e, par, asRef, refPath)
+            ),
             {
                 func: (e) => {},
                 desc: "Cancel",
                 show: true,
+                // Apart from the paste entries.
+                spacingBefore: 12,
             },
         ];
     }

@@ -1197,6 +1197,7 @@ class TimRouteTestBase(TimDbTest):
         par_before: DocParagraph | None = None,
         par_after: DocParagraph | None = None,
         as_ref: bool = False,
+        ref_path: bool = False,
         **kwargs,
     ):
         self.json_post(
@@ -1205,6 +1206,7 @@ class TimRouteTestBase(TimDbTest):
                 "par_before": par_before.get_id() if par_before else None,
                 "par_after": par_after.get_id() if par_after else None,
                 "as_ref": as_ref,
+                "ref_path": ref_path,
             },
             **kwargs,
         )
