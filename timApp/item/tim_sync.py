@@ -26,7 +26,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 20
+SCRIPT_VERSION = 21
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -43,6 +43,13 @@ IGNORED_TOP_NAMES = {
 }
 # .part: a large file being downloaded (fetch_large_files).
 IGNORED_SUFFIXES = (".pyc", ".zip", ".part")
+# Rules like those of .gitignore for items that are not synchronized at all.
+IGNORE_FILE = ".timignore"
+# Files that Windows writes into folders. "!desktop.ini" in .timignore
+# synchronizes them after all.
+DEFAULT_IGNORES = ("Thumbs.db", "desktop.ini")
+# A translation is name[lang] locally and name/lang in TIM.
+TRANSLATION_NAME = re.compile(r"\[([\w-]+)\]$")
 # TIM versions of documents that a push skipped, and previous local versions
 # of documents that a push imported only partially. Hidden, so
 # build_push_zip never sends them.
@@ -50,17 +57,171 @@ REMOTE_COPY_DIR = ".tim-remote"
 LOCAL_BACKUP_DIR = ".tim-local"
 
 
-def exclude_fields(root: Path) -> dict[str, str]:
+def _glob_regex(glob: str) -> str:
+    """Translate a .timignore glob to a regular expression.
+
+    * and ? do not match a slash, ** matches anything and **/ any folders.
+
+    :param glob: The glob, without a leading or trailing slash.
+    :return: The regular expression.
+    """
+    out: list[str] = []
+    i = 0
+    while i < len(glob):
+        if glob.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+            continue
+        if glob.startswith("**", i):
+            out.append(".*")
+            i += 2
+            continue
+        c = glob[i]
+        end = glob.find("]", i + 2) if c == "[" else -1
+        if c == "*":
+            out.append("[^/]*")
+        elif c == "?":
+            out.append("[^/]")
+        elif end != -1:
+            body = glob[i + 1 : end]
+            if body.startswith("!"):
+                body = "^" + body[1:]
+            out.append("[" + body.replace("\\", "\\\\") + "]")
+            i = end + 1
+            continue
+        else:
+            out.append(re.escape(c))
+        i += 1
+    return "".join(out)
+
+
+# The rules of a .timignore by the file's path, with the time and size of
+# the file that they were read from.
+_ignore_cache: dict[Path, tuple[tuple[int, int], list[tuple[str, bool, bool]]]] = {}
+
+
+def ignore_rules(root: Path) -> list[tuple[str, bool, bool]]:
+    """Return the rules of DEFAULT_IGNORES and the .timignore of root.
+
+    A rule is (regular expression, directories only, negated). Lines are
+    globs; # starts a comment, ! makes an exception, a leading slash or one
+    inside the glob anchors it to root, and a trailing slash makes it match
+    only folders.
+
+    :param root: Root directory of the local TIM folder.
+    :return: The rules in their order.
+    """
+    path = root / IGNORE_FILE
+    try:
+        stat = path.stat()
+        stamp = (stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        stamp = (0, -1)
+    cached = _ignore_cache.get(path)
+    if cached is not None and cached[0] == stamp:
+        return cached[1]
+    lines = list(DEFAULT_IGNORES)
+    if stamp[1] >= 0:
+        try:
+            lines += path.read_text(encoding="utf-8-sig").splitlines()
+        except (OSError, UnicodeDecodeError) as e:
+            raise SystemExit(f"Cannot read {path}: {e}")
+    rules: list[tuple[str, bool, bool]] = []
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        negated = line.startswith("!")
+        line = line[1:].strip() if negated else line
+        dir_only = line.endswith("/")
+        line = line.rstrip("/")
+        anchored = "/" in line
+        line = line.lstrip("/")
+        if not line:
+            continue
+        prefix = "" if anchored else "(?:.*/)?"
+        rules.append((prefix + _glob_regex(line), dir_only, negated))
+    _ignore_cache[path] = (stamp, rules)
+    return rules
+
+
+def is_ignored_by_rules(root: Path, rel_path: str, is_dir: bool = False) -> bool:
+    """Tell whether .timignore (or DEFAULT_IGNORES) leaves out a path.
+
+    A path is ignored if a rule matches it or one of its folders. An
+    exception (!) keeps a path that a rule matches, but not one inside an
+    ignored folder, because the folder is left out whole. The same rules are
+    sent to TIM by ignore_pattern.
+
+    :param root: Root directory of the local TIM folder.
+    :param rel_path: Path relative to root, with slashes; a translation
+        name[lang] is matched as name/lang, as in TIM.
+    :param is_dir: Whether the path is a folder.
+    :return: True if the path is ignored.
+    """
+    path = TRANSLATION_NAME.sub(r"/\1", rel_path)
+    whole = kept = False
+    for regex, dir_only, negated in ignore_rules(root):
+        if not negated and re.fullmatch(f"(?:{regex})/.+", path, re.IGNORECASE):
+            return True
+        if (is_dir or not dir_only) and re.fullmatch(regex, path, re.IGNORECASE):
+            if negated:
+                kept = True
+            else:
+                whole = True
+    return whole and not kept
+
+
+def ignore_pattern(root: Path, folder: str) -> str | None:
+    """Return a regular expression that matches the TIM paths of the ignored items.
+
+    TIM leaves these items out of a pull and keeps them in a push, also a
+    forced one, as with the exclusion pattern of a ZIP. TIM does not know
+    which items are folders, so a rule that ends with / matches documents too.
+
+    :param root: Root directory of the local TIM folder.
+    :param folder: The TIM folder that root is synchronized with.
+    :return: The expression, or None without rules.
+    """
+    rules = ignore_rules(root)
+    ignored = "|".join(r for r, _, negated in rules if not negated)
+    kept = "|".join(r for r, _, negated in rules if negated)
+    if not ignored:
+        return None
+    prefix = re.escape(folder.strip("/")) + "/"
+    exception = f"(?!{prefix}(?:{kept})$)" if kept else ""
+    return f"(?i:^{prefix}(?:{ignored})/.+$|^{exception}{prefix}(?:{ignored})$)"
+
+
+def push_exclude(root: Path, folder: str) -> str | None:
+    """Return the exclusion pattern of the metadata joined with .timignore.
+
+    :param root: Root directory of the local TIM folder.
+    :param folder: The TIM folder that root is synchronized with.
+    :return: The pattern, or None if nothing is excluded.
+    """
+    exclude = read_metadata(root).get("exclude")
+    patterns = [
+        p for p in (exclude, ignore_pattern(root, folder)) if isinstance(p, str) and p
+    ]
+    if len(patterns) < 2:
+        return patterns[0] if patterns else None
+    return "|".join(f"(?:{p})" for p in patterns)
+
+
+def exclude_fields(root: Path, folder: str) -> dict[str, str]:
     """Return the request fields that keep excluded items out of a pull.
 
     A ZIP exported with an exclusion pattern stores it in its metadata;
-    TIM is asked to leave the same items out of later pulls.
+    TIM is asked to leave the same items out of later pulls, and the items
+    that .timignore leaves out too.
 
     :param root: Root directory of the extracted TIM folder.
+    :param folder: The TIM folder that root is synchronized with.
     :return: {"exclude": pattern}, or {} without a pattern.
     """
-    exclude = read_metadata(root).get("exclude")
-    return {"exclude": exclude} if isinstance(exclude, str) and exclude else {}
+    exclude = push_exclude(root, folder)
+    return {"exclude": exclude} if exclude else {}
 
 
 def read_metadata(root: Path) -> dict[str, Any]:
@@ -504,11 +665,16 @@ def setup_sync(
     return config, creds
 
 
-def should_ignore(rel_path: Path) -> bool:
+def should_ignore(
+    rel_path: Path, root: Path | None = None, is_dir: bool = False
+) -> bool:
     """Return True if a relative path should be excluded from push archives.
 
     :param rel_path: Path relative to the sync root.
-    :return: True when the path is local tooling or temporary data.
+    :param root: The sync root, whose .timignore is used; None uses only the
+        fixed rules.
+    :param is_dir: Whether the path is a folder, for rules that end with /.
+    :return: True when the path is local tooling, temporary data or ignored.
     """
     parts = rel_path.parts
     if not parts:
@@ -519,6 +685,8 @@ def should_ignore(rel_path: Path) -> bool:
         return True
     if rel_path.name.endswith(IGNORED_SUFFIXES):
         return True
+    if root is not None and rel_path.as_posix() != METADATA_FILE:
+        return is_ignored_by_rules(root, rel_path.as_posix(), is_dir)
     return False
 
 
@@ -554,11 +722,11 @@ def local_files(root: Path) -> dict[str, tuple[str, int]]:
     for current, dirs, files in os.walk(root):
         cur_path = Path(current)
         rel_dir = cur_path.relative_to(root)
-        dirs[:] = [d for d in dirs if not should_ignore(rel_dir / d)]
+        dirs[:] = [d for d in dirs if not should_ignore(rel_dir / d, root, True)]
         for name in files:
             rel = (rel_dir / name).as_posix()
             if (
-                should_ignore(rel_dir / name)
+                should_ignore(rel_dir / name, root)
                 or rel in documents
                 or rel == METADATA_FILE
             ):
@@ -780,6 +948,35 @@ def keep_local_urls(root: Path, data: bytes) -> bytes:
     return json.dumps(pulled, ensure_ascii=False, indent=2).encode("utf-8")
 
 
+def keep_local_exclude(root: Path, data: bytes) -> bytes:
+    """Keep the exclusion pattern of the local metadata in pulled metadata.
+
+    A pull sends the pattern joined with .timignore, and TIM writes what it
+    got, which is not kept: .timignore is joined again at every transfer.
+
+    :param root: Root directory of the local TIM folder.
+    :param data: The pulled metadata file.
+    :return: The metadata with the local pattern, or without one.
+    """
+    try:
+        pulled = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return data
+    if not isinstance(pulled, dict) or "exclude" not in pulled:
+        return data
+    try:
+        local = read_metadata(root).get("exclude")
+    except (OSError, ValueError, SystemExit):
+        return data
+    if pulled["exclude"] == local:
+        return data
+    if isinstance(local, str) and local:
+        pulled["exclude"] = local
+    else:
+        del pulled["exclude"]
+    return json.dumps(pulled, ensure_ascii=False, indent=2).encode("utf-8")
+
+
 def report_left_out_files(data: bytes, found: list[dict] | None = None) -> bytes:
     """Tell which files TIM left out of a pull, and drop the list.
 
@@ -813,6 +1010,7 @@ def build_push_zip(
     root: Path,
     leave_out: set[str] | None = None,
     manifest: dict[str, tuple[str, int]] | None = None,
+    exclude: str | None = None,
 ) -> bytes:
     """Create an in-memory ZIP archive of local TIM content for pushing.
 
@@ -820,6 +1018,8 @@ def build_push_zip(
     :param leave_out: Relative paths of files that TIM has already.
     :param manifest: SHA-1 and size by relative path of the files that may be
         attachments; listed in the ZIP so that TIM can use the files left out.
+    :param exclude: The exclusion pattern for the metadata in the ZIP (see
+        push_exclude), so that TIM keeps the items that it matches.
     :return: Raw ZIP file bytes.
     """
     leave_out = leave_out or set()
@@ -830,7 +1030,9 @@ def build_push_zip(
         for current, dirs, files in os.walk(root):
             cur_path = Path(current)
             rel_dir = cur_path.relative_to(root)
-            dirs[:] = sorted(d for d in dirs if not should_ignore(rel_dir / d))
+            dirs[:] = sorted(
+                d for d in dirs if not should_ignore(rel_dir / d, root, True)
+            )
             if rel_dir != Path("."):
                 zinfo = zipfile.ZipInfo(rel_dir.as_posix() + "/")
                 mtime = datetime.fromtimestamp(cur_path.stat().st_mtime)
@@ -846,7 +1048,7 @@ def build_push_zip(
             for filename in sorted(files):
                 file_path = cur_path / filename
                 rel_file = file_path.relative_to(root)
-                if should_ignore(rel_file) or rel_file.as_posix() in leave_out:
+                if should_ignore(rel_file, root) or rel_file.as_posix() in leave_out:
                     continue
                 zinfo = zipfile.ZipInfo(rel_file.as_posix())
                 mtime = datetime.fromtimestamp(file_path.stat().st_mtime)
@@ -858,8 +1060,30 @@ def build_push_zip(
                     mtime.minute,
                     mtime.second,
                 )
-                zf.writestr(zinfo, file_path.read_bytes())
+                data = file_path.read_bytes()
+                if rel_file.as_posix() == METADATA_FILE:
+                    data = _with_exclude(data, exclude)
+                zf.writestr(zinfo, data)
     return buf.getvalue()
+
+
+def _with_exclude(data: bytes, exclude: str | None) -> bytes:
+    """Return the metadata with the given exclusion pattern.
+
+    :param data: The local metadata file.
+    :param exclude: The pattern, or None to leave the metadata as it is.
+    :return: The metadata to send.
+    """
+    if exclude is None:
+        return data
+    try:
+        metadata = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return data
+    if not isinstance(metadata, dict) or metadata.get("exclude") == exclude:
+        return data
+    metadata["exclude"] = exclude
+    return json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8")
 
 
 def encode_multipart(
@@ -1065,12 +1289,12 @@ def remove_local_only_files(root: Path, keep: set[str]) -> list[str]:
     for current, dirs, files in os.walk(root):
         cur_path = Path(current)
         rel_dir = cur_path.relative_to(root)
-        dirs[:] = sorted(d for d in dirs if not should_ignore(rel_dir / d))
+        dirs[:] = sorted(d for d in dirs if not should_ignore(rel_dir / d, root, True))
         if rel_dir != Path("."):
             folders.append(rel_dir)
         for name in sorted(files):
             rel = rel_dir / name
-            if should_ignore(rel) or rel.as_posix() in keep:
+            if should_ignore(rel, root) or rel.as_posix() in keep:
                 continue
             # A pull does not bring a file that the local folder has with
             # the same content, so an attachment is kept.
@@ -1151,12 +1375,21 @@ def extract_pull_zip(
             target = (root / name).resolve()
             if target != resolved_root and resolved_root not in target.parents:
                 raise SystemExit(f"Unsafe path in pulled ZIP: {name}")
+            # TIM leaves the ignored items out; this keeps also the files
+            # that it does not know as items, such as attachments.
+            if name != METADATA_FILE and is_ignored_by_rules(
+                root, name.rstrip("/"), info.is_dir()
+            ):
+                continue
             if info.is_dir():
                 target.mkdir(parents=True, exist_ok=True)
                 continue
             data = zf.read(info)
             if name == METADATA_FILE:
-                data = keep_local_urls(root, report_left_out_files(data, left_out))
+                data = keep_local_exclude(
+                    root,
+                    keep_local_urls(root, report_left_out_files(data, left_out)),
+                )
             if name == METADATA_FILE and protected:
                 data = _merge_pulled_metadata(root, data, protected)
             elif name in protected:
@@ -1377,9 +1610,11 @@ def do_push(
         all_files = dict(files)
         too_large = drop_large_files(files, limit, known, large_files)
         large = {path: all_files[path] for path in too_large if large_files}
-        archive = build_push_zip(root, known | too_large, files)
+        archive = build_push_zip(
+            root, known | too_large, files, push_exclude(root, config["folder"])
+        )
     else:
-        archive = build_push_zip(root)
+        archive = build_push_zip(root, exclude=push_exclude(root, config["folder"]))
     fields = {
         "username": config["username"],
         "key": key,
@@ -1442,7 +1677,7 @@ def do_pull(
             "folder": config["folder"],
             # TIM leaves out the files that the local folder has already.
             "files": manifest_json(local_files(root)),
-            **exclude_fields(root),
+            **exclude_fields(root, config["folder"]),
         },
     )
     if status >= 400:
@@ -1492,9 +1727,16 @@ def do_sync(
             "pin": pin,
             "folder": config["folder"],
             "files": manifest_json(files),
-            **exclude_fields(root),
+            **exclude_fields(root, config["folder"]),
         },
-        {"file": ("transfer.zip", build_push_zip(root, known, files))},
+        {
+            "file": (
+                "transfer.zip",
+                build_push_zip(
+                    root, known, files, push_exclude(root, config["folder"])
+                ),
+            )
+        },
     )
     if status == 404:
         return False

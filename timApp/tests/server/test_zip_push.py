@@ -1038,6 +1038,79 @@ class ZipPushTest(TimRouteTest):
         self.assertIsNotNone(DocEntry.find_by_path(f"{dest}/drafts/d"))
         self.assertIsNotNone(DocEntry.find_by_path(f"{dest}/public"))
 
+    def test_timignore_items_stay_in_tim_and_out_of_a_pull(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        from timApp.item import tim_sync
+
+        self.login_test1()
+        dest = self.get_personal_item_path("push-timignore")
+        self.create_folder(dest)
+        self.create_doc(f"{dest}/public", initial_par="Public")
+        self.create_doc(f"{dest}/muistio", initial_par="Notes")
+        self.create_doc(f"{dest}/other", initial_par="Other")
+        self.create_folder(f"{dest}/luonnokset")
+        self.create_doc(f"{dest}/luonnokset/d", initial_par="Draft")
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "timignore",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            local = Path(tmp)
+            (local / ".tim-metadata.json").write_text(
+                json.dumps({"version": 1, "items": []}), encoding="utf-8"
+            )
+            (local / ".timignore").write_text(
+                "/MUISTIO\nluonnokset/\n", encoding="utf-8"
+            )
+            (local / "public").write_text("#- \nPublic", encoding="utf-8")
+            exclude = tim_sync.push_exclude(local, dest)
+            assert exclude is not None
+            data = tim_sync.build_push_zip(local, exclude=exclude)
+
+        def request(route: str, zip_data: bytes | None) -> set[str]:
+            fields = {
+                "username": "testuser1",
+                "key": created["key"],
+                "pin": "test",
+                "folder": dest,
+                "exclude": exclude,
+            }
+            if zip_data is not None:
+                fields["file"] = (BytesIO(zip_data), "t.zip")
+            archive = self.post(f"/api/zip-transfer/{route}", data=fields)
+            if route == "push":
+                return set()
+            with zipfile.ZipFile(BytesIO(archive)) as zf:
+                return set(zf.namelist())
+
+        names = request("pull", None)
+        self.assertIn("public", names)
+        self.assertFalse({"muistio", "luonnokset/d"} & names)
+        # A forced push trashes what the local folder lacks, but not the
+        # items that .timignore leaves out.
+        self.post(
+            "/api/zip-transfer/push",
+            data={
+                "username": "testuser1",
+                "key": created["key"],
+                "pin": "test",
+                "folder": dest,
+                "force": "true",
+                "file": (BytesIO(data), "t.zip"),
+            },
+        )
+        self.assertIsNone(DocEntry.find_by_path(f"{dest}/other"))
+        self.assertIsNotNone(DocEntry.find_by_path(f"{dest}/muistio"))
+        self.assertIsNotNone(DocEntry.find_by_path(f"{dest}/luonnokset/d"))
+        self.assertIsNotNone(DocEntry.find_by_path(f"{dest}/public"))
+
     def test_sync_pushes_and_returns_the_pull(self):
         import hashlib
         import json

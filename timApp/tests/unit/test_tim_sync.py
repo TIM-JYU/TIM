@@ -666,12 +666,17 @@ class TimSyncExcludeTest(unittest.TestCase):
     def test_exclusion_pattern_of_metadata_is_sent(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            self.assertEqual({}, tim_sync.exclude_fields(root))
+            # Thumbs.db and desktop.ini are always left out.
+            only_defaults = tim_sync.exclude_fields(root, "k")["exclude"]
+            self.assertIn("Thumbs", only_defaults)
             (root / ".tim-metadata.json").write_text(
                 json.dumps({"version": 1, "items": [], "exclude": "drafts"}),
                 encoding="utf-8",
             )
-            self.assertEqual({"exclude": "drafts"}, tim_sync.exclude_fields(root))
+            self.assertEqual(
+                {"exclude": f"(?:drafts)|(?:{only_defaults})"},
+                tim_sync.exclude_fields(root, "k"),
+            )
 
 
 class TimSyncCredentialsTest(unittest.TestCase):
@@ -1255,3 +1260,126 @@ class TimSyncMainTest(unittest.TestCase):
         self.assertEqual(2, push.call_count)
         self.assertIn("https://a.example", str(cm.exception))
         self.assertNotIn("https://b.example", str(cm.exception))
+
+    def write_ignore(self, root: Path, text: str) -> None:
+        (root / ".timignore").write_text(text, encoding="utf-8")
+
+    def test_timignore_rules(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.write_ignore(
+                root,
+                "# comment\n*.bak\n/muistio.txt\nluonnokset/\n"
+                "!desktop.ini\nsub/**/x?.md\nkissat\n!luonnokset/tarkea\n",
+            )
+            cases = [
+                ("a.bak", False, True),
+                ("s/a.bak", False, True),
+                ("muistio.txt", False, True),
+                ("s/muistio.txt", False, False),
+                ("luonnokset", True, True),
+                ("luonnokset", False, False),
+                # An exception does not bring back a file in an ignored folder.
+                ("luonnokset/tarkea", False, True),
+                ("desktop.ini", False, False),
+                ("Thumbs.db", False, True),
+                ("s/THUMBS.DB", False, True),
+                ("sub/a/b/x1.md", False, True),
+                ("sub/x1.md", False, True),
+                ("sub/x12.md", False, False),
+                ("kissat[en-GB]", False, True),
+                ("kissa", False, False),
+            ]
+            for path, is_dir, expected in cases:
+                with self.subTest(path=path, is_dir=is_dir):
+                    self.assertEqual(
+                        expected, tim_sync.is_ignored_by_rules(root, path, is_dir)
+                    )
+
+    def test_timignore_pattern_matches_the_same_tim_paths(self):
+        import re
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.write_ignore(root, "*.bak\n/muistio.txt\nluonnokset/\n!desktop.ini\n")
+            pattern = re.compile(tim_sync.ignore_pattern(root, "kurssit/uinti"))
+            for path in (
+                "a.bak",
+                "s/a.bak",
+                "muistio.txt",
+                "s/muistio.txt",
+                "luonnokset",
+                "luonnokset/x",
+                "luonnokset/desktop.ini",
+                "desktop.ini",
+                "thumbs.db",
+                "kissa",
+            ):
+                with self.subTest(path=path):
+                    self.assertEqual(
+                        tim_sync.is_ignored_by_rules(root, path, path == "luonnokset"),
+                        bool(pattern.search(f"kurssit/uinti/{path}")),
+                    )
+            self.assertFalse(pattern.search("muu/a.bak"))
+
+    def test_timignore_rules_are_read_again_when_changed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertFalse(tim_sync.is_ignored_by_rules(root, "a.bak"))
+            self.write_ignore(root, "*.bak\n")
+            self.assertTrue(tim_sync.is_ignored_by_rules(root, "a.bak"))
+            self.write_ignore(root, "*.bak\n!a.bak\n# longer\n")
+            self.assertFalse(tim_sync.is_ignored_by_rules(root, "a.bak"))
+
+    def test_push_leaves_out_ignored_files_and_tells_tim_to_keep_them(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".tim-metadata.json").write_text(
+                json.dumps({"version": 1, "items": [], "exclude": "old"}),
+                encoding="utf-8",
+            )
+            self.write_ignore(root, "luonnokset/\n*.bak\n")
+            (root / "doc").write_text("# Hello", encoding="utf-8")
+            (root / "doc.bak").write_text("# Old", encoding="utf-8")
+            (root / "Thumbs.db").write_bytes(b"\0thumbs")
+            (root / "luonnokset").mkdir()
+            (root / "luonnokset" / "draft").write_text("# Draft", encoding="utf-8")
+
+            exclude = tim_sync.push_exclude(root, "kurssit/uinti")
+            self.assertTrue(exclude.startswith("(?:old)|"))
+            self.assertEqual(
+                {"exclude": exclude}, tim_sync.exclude_fields(root, "kurssit/uinti")
+            )
+            self.assertNotIn("doc.bak", tim_sync.local_files(root))
+            self.assertNotIn("Thumbs.db", tim_sync.local_files(root))
+            raw = tim_sync.build_push_zip(root, exclude=exclude)
+            with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+                self.assertEqual({".tim-metadata.json", "doc"}, set(zf.namelist()))
+                metadata = json.loads(zf.read(".tim-metadata.json"))
+            self.assertEqual(exclude, metadata["exclude"])
+            # The local metadata keeps its own pattern.
+            self.assertEqual("old", tim_sync.read_metadata(root)["exclude"])
+
+    def test_pull_does_not_write_ignored_files_or_keep_the_sent_pattern(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".tim-metadata.json").write_text(
+                json.dumps({"version": 1, "items": []}), encoding="utf-8"
+            )
+            self.write_ignore(root, "luonnokset/\n*.bak\n")
+            (root / "doc.bak").write_text("local", encoding="utf-8")
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr(
+                    ".tim-metadata.json",
+                    json.dumps({"version": 1, "items": [], "exclude": "sent"}),
+                )
+                zf.writestr("doc", "# Hello")
+                zf.writestr("doc.bak", "from TIM")
+                zf.writestr("luonnokset/", "")
+                zf.writestr("luonnokset/draft", "# Draft")
+            updated, _ = tim_sync.extract_pull_zip(root, buf.getvalue())
+            self.assertEqual(["doc"], updated)
+            self.assertEqual("local", (root / "doc.bak").read_text(encoding="utf-8"))
+            self.assertFalse((root / "luonnokset").exists())
+            self.assertNotIn("exclude", tim_sync.read_metadata(root))
