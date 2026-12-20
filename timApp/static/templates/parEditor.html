@@ -93,21 +93,22 @@
         <a class="helpButton margin-4" href="https://tim.jyu.fi/view/tim/TIM-ohjeet" target="_blank"
            title="General TIM Help">TIM
             Help</a>
-        <span class="margin-4" ng-if="$ctrl.citePathText">To cite this paragraph by path (works in other TIMs too):</span>
-        <input readonly ng-if="$ctrl.citePathText"
-               class="form-control"
-               type="text"
-               ng-model="$ctrl.citePathText"
-               title="Copy this line to cite this paragraph"
-               ng-focus="$ctrl.selectAllText($event)"/>
-        <span class="margin-4" ng-if="$ctrl.citePathText">By id (survives moving and renaming):</span>
-        <span class="margin-4" ng-if="!$ctrl.citePathText">To cite this paragraph:</span>
-        <input readonly
-               class="form-control"
-               type="text"
-               ng-model="$ctrl.citeText"
-               title="Copy this line to cite this paragraph"
-               ng-focus="$ctrl.selectAllText($event)"/>
+        <span class="margin-4">To cite this paragraph:</span>
+        <table class="cite-table">
+            <tr ng-if="$ctrl.citePathText"
+                title="Works also in another TIM that has the document in the same path, but breaks if the document is moved or renamed">
+                <th>By path</th>
+                <td><input readonly class="form-control" type="text"
+                           ng-model="$ctrl.citePathText"
+                           ng-focus="$ctrl.selectAllText($event)"/></td>
+            </tr>
+            <tr title="Keeps working when the document is moved or renamed, but only in this TIM">
+                <th>By id</th>
+                <td><input readonly class="form-control" type="text"
+                           ng-model="$ctrl.citeText"
+                           ng-focus="$ctrl.selectAllText($event)"/></td>
+            </tr>
+        </table>
         <a href="https://tim.jyu.fi/view/tim/TIM-ohjeet#viitteen-katsominen" target="_blank"
            title="Help for references"><i class="helpButton glyphicon glyphicon-question-sign"></i></a>
     </uib-tab>
