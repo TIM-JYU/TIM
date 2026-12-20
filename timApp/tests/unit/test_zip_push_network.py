@@ -189,6 +189,10 @@ class ZipPushNetworkTest(unittest.TestCase):
             """
 
             def post(*args):
+                """Write the value to the sink of the request.
+
+                :param args: The arguments of RemoteTim._post.
+                """
                 sink = next(a for a in args if isinstance(a, BytesIO))
                 sink.write(json.dumps(content).encode())
 

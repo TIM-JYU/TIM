@@ -825,6 +825,20 @@ class TimSyncCredentialsTest(unittest.TestCase):
         plain = b'{"version": 1}'
         self.assertEqual(plain, tim_sync.report_left_out_files(plain))
 
+    def test_unavailable_files_are_told_and_not_kept(self):
+        """Files missing from the disk of TIM are listed with their id."""
+        data = json.dumps(
+            {
+                "version": 1,
+                "items": [],
+                "unavailable_files": [{"path": "A1-1.mp4", "id": 630696}],
+            }
+        ).encode()
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            kept = json.loads(tim_sync.report_left_out_files(data))
+        self.assertNotIn("unavailable_files", kept)
+        self.assertIn("A1-1.mp4 (id 630696)", out.getvalue())
+
     def test_file_conflicts_are_told_and_kept(self):
         """A push sends the conflicts back, so that TIM keeps the own files."""
         conflicts = [{"path": "kuva.png", "document": "y"}]

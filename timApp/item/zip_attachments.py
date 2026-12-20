@@ -633,6 +633,7 @@ def files_to_export(
     local: dict[str, FileInfo] | None = None,
     conflicts: list[dict[str, str]] | None = None,
     known: dict[str, FileInfo] | None = None,
+    unavailable: list[dict[str, Any]] | None = None,
 ) -> dict[str, UploadedFile]:
     """Find the files of exported documents that the documents refer to.
 
@@ -649,9 +650,31 @@ def files_to_export(
         whose own file of a name is left out because another document of
         the folder has a different file of that name.
     :param known: If given, gets the files left out because of local.
+    :param unavailable: If given, gets {path, id, document} for each file
+        that TIM has but whose content is missing from its disk; such a file
+        is left out instead of failing the export.
     :return: The files by their path in the ZIP; the first reference wins
         when two files would get the same path.
     """
+    missing_ids: set[int] = set()
+
+    def readable(upload: UploadedFile, zip_path: str, document: str) -> bool:
+        """Tell whether the content of a file is on disk, and note it if not.
+
+        :param upload: The file.
+        :param zip_path: Its path in the ZIP.
+        :param document: Path of the exported document it belongs to.
+        :return: True if the file can be read.
+        """
+        if upload.filesystem_path.is_file():
+            return True
+        if unavailable is not None and upload.id not in missing_ids:
+            missing_ids.add(upload.id)
+            unavailable.append(
+                {"path": zip_path, "id": upload.id, "document": document}
+            )
+        return False
+
     host = this_host()
     by_id = {doc.id: path for path, doc in documents.items()}
     result: dict[str, UploadedFile] = {}
@@ -666,6 +689,8 @@ def files_to_export(
                 continue
             folder = str(PurePosixPath(target).parent).lstrip(".")
             zip_path = join_location(folder, name) if folder else name
+            if not readable(upload, zip_path, target):
+                continue
             kept = result.setdefault(zip_path, upload)
             conflict = {"path": zip_path, "document": target}
             if (
@@ -687,9 +712,9 @@ def files_to_export(
             owner = path if path in owners else owners[0]
             folder = str(PurePosixPath(owner).parent).lstrip(".")
             file_name = f"{block_id}_{name}"
-            result.setdefault(
-                join_location(folder, file_name) if folder else file_name, upload
-            )
+            zip_path = join_location(folder, file_name) if folder else file_name
+            if readable(upload, zip_path, owner):
+                result.setdefault(zip_path, upload)
     if local:
         for path, upload in list(result.items()):
             info = local.get(path)
