@@ -246,6 +246,28 @@ class TimSyncTest(unittest.TestCase):
         self.assertIn("Rights: a: Group not found: g", output)
         self.assertNotIn("TODO", output)
 
+    def test_print_push_result_lists_structure_errors(self):
+        """Each error is on a line of its own, then the source address."""
+        output = self._push_output(
+            {
+                "skipped": [
+                    {
+                        "path": "rikki",
+                        "reason": "The document has errors in its structure.",
+                        "issues": ["Area without end", "Duplicate task id 't'"],
+                        "source_url": "https://other.tim/view/k/rikki",
+                    }
+                ],
+            }
+        )
+        self.assertIn(
+            "  Skipped: rikki: The document has errors in its structure.\n"
+            "      - Area without end\n"
+            "      - Duplicate task id 't'\n"
+            "      https://other.tim/view/k/rikki\n",
+            output,
+        )
+
     def test_print_push_result_files(self):
         output = self._push_output(
             {

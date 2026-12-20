@@ -1,5 +1,6 @@
 """Import documents and folders from a ZIP archive."""
 
+import html
 import json
 import re
 import stat
@@ -125,6 +126,80 @@ def tim_item_path(root_path: str, path: str) -> str:
     return f"{join_location(root_path, parts[0])}/{parts[1]}"
 
 
+class StructureIssues(ValidationException):
+    """Errors in the structure of a document text, such as areas without an
+    end or task ids used twice, as a list of plain texts."""
+
+    def __init__(self, issues: list[str], merged: bool) -> None:
+        """Keep the issues.
+
+        :param issues: The issues as plain text.
+        :param merged: Whether merging the changes caused them; otherwise
+            they are in the document as it came.
+        """
+        super().__init__("; ".join(issues))
+        self.issues = issues
+        self.merged = merged
+
+
+def check_structure(parser: DocumentParser, merged: bool = False) -> None:
+    """Refuse a document text whose structure has any errors.
+
+    :param parser: The parsed text.
+    :param merged: Whether the text is the result of a merge.
+    :raises StructureIssues: If the structure has errors.
+    """
+    result = parser.validate_structure()
+    if result.issues:
+        # The texts escape the ids for HTML.
+        raise StructureIssues(
+            [html.unescape(issue) for issue in result.get_issue_list()], merged
+        )
+
+
+def structure_skip(
+    path: str, e: StructureIssues, zip_source: dict[str, Any]
+) -> dict[str, Any]:
+    """Tell that a document was not imported because of its structure.
+
+    :param path: The path of the document in the ZIP.
+    :param e: Its errors.
+    :param zip_source: The source of the ZIP; with its url and folder, the
+        entry gets a link to the document there, where it can be fixed.
+    :return: The skipped entry: path, reason, issues and maybe source_url.
+    """
+    if e.merged:
+        reason = _(
+            "Merging the changes would break the structure of the document. "
+            "Edit it on either side so that the changes do not overlap, and "
+            "transfer again."
+        )
+    else:
+        reason = _(
+            "The document has errors in its structure. Fix them where it "
+            "came from, and transfer again."
+        )
+    item: dict[str, Any] = {"path": path, "reason": reason, "issues": e.issues}
+    url, folder = zip_source.get("url"), zip_source.get("folder")
+    if not e.merged and isinstance(url, str) and url and isinstance(folder, str):
+        item[
+            "source_url"
+        ] = f"{url.rstrip('/')}/view/{tim_item_path(folder.strip('/'), path)}"
+    return item
+
+
+def is_translation_in(doc: DocInfo, lang: str) -> bool:
+    """Tell whether a document is a translation in a language.
+
+    :param doc: The document that a path found.
+    :param lang: The language of the translation looked for.
+    :return: True for a translation, not the original, in the language.
+    """
+    from timApp.document.translation.translation import Translation
+
+    return isinstance(doc, Translation) and doc.lang_id == lang
+
+
 def create_zip_translation(
     source_path: str, lang: str, title: str | None, user: User
 ) -> DocInfo:
@@ -157,6 +232,11 @@ def create_zip_translation(
     if not user.has_manage_access(source):
         raise AccessDenied(
             _("Missing manage access to the original document of the translation.")
+        )
+    if any(tr.lang_id == lang for tr in source.trs if tr.id != source.id):
+        # Normally found by its path before this; never a second one.
+        raise ValidationException(
+            _("The document already has a translation in this language.")
         )
     owner = user.get_personal_group()
     cite_doc = create_document_and_block(owner)
@@ -1444,8 +1524,14 @@ def import_zip_result(
         item_path = join_location(root.path, tr_parts[0] if tr_parts else path)
         parent = Folder.find_by_path(item_path.rsplit("/", 1)[0])
         doc = DocEntry.find_by_path(target)
-        if tr_parts is not None and doc is not None and doc.path != target:
-            # Without the translation, the path finds the original.
+        if (
+            tr_parts is not None
+            and doc is not None
+            and not is_translation_in(doc, tr_parts[1])
+        ):
+            # Without the translation, the path finds the original. The path
+            # of a translation found is not compared, because it has the
+            # path of the first alias of its document, which can be another.
             doc = None
         if doc is None and (parent is None or not user.can_write_to_folder(parent)):
             skipped.append(
@@ -1505,7 +1591,7 @@ def import_zip_result(
             blocks = parser.get_blocks()
             stable_ids = all(p.get("id") for p in blocks)
             parser.add_missing_attributes()  # type: ignore[no-untyped-call]
-            parser.validate_structure().raise_if_has_any_issues()  # type: ignore[no-untyped-call]
+            check_structure(parser)
             is_new = doc is None
             if is_new and tr_parts is not None:
                 doc = create_zip_translation(
@@ -1606,7 +1692,7 @@ def import_zip_result(
                         blocks, old_pars, delete_missing, sides
                     )
                 merged_parser = DocumentParser(content)
-                merged_parser.validate_structure().raise_if_has_any_issues()  # type: ignore[no-untyped-call]
+                check_structure(merged_parser, merged=True)
                 # Without the conflict class, conflict lines are text.
                 broken = broken_notes_error(
                     [
@@ -1625,7 +1711,10 @@ def import_zip_result(
                 )
         except (AccessDenied, ValidationException, TimDbException) as e:
             db.session.rollback()
-            skipped.append({"path": path, "reason": str(e)})
+            if isinstance(e, StructureIssues):
+                skipped.append(structure_skip(path, e, zip_source))
+            else:
+                skipped.append({"path": path, "reason": str(e)})
             continue
         _old, _new, result = document.update(content, original, True)
         drop_resolved_conflict_classes(document)

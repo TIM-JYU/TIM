@@ -26,7 +26,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 24
+SCRIPT_VERSION = 25
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -1456,10 +1456,23 @@ def _result_list(data: dict[str, Any], key: str) -> list[Any]:
 
 
 def _issue_text(item: Any) -> str:
-    """Format a {path, reason} item of a push response."""
-    if isinstance(item, dict):
-        return f"{item.get('path', '?')}: {item.get('reason', '')}"
-    return str(item)
+    """Format a {path, reason} item of a push response.
+
+    The structure errors of a document, if listed, follow on lines of their
+    own, and then the address of the document where it came from.
+
+    :param item: The item.
+    :return: The text, maybe of several lines.
+    """
+    if not isinstance(item, dict):
+        return str(item)
+    text = f"{item.get('path', '?')}: {item.get('reason', '')}"
+    issues = item.get("issues")
+    if isinstance(issues, list):
+        text += "".join(f"\n      - {issue}" for issue in issues)
+    if isinstance(item.get("source_url"), str):
+        text += f"\n      {item['source_url']}"
+    return text
 
 
 def _summary_text(counts: Any) -> str:

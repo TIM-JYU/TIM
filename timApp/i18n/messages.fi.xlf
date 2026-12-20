@@ -12182,6 +12182,14 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
           <context context-type="linenumber">284,285</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="zipTransferOpenSource" datatype="html">
+        <source>Open where it came from</source>
+        <target state="translated">Avaa lähteessä</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">347</context>
+        </context-group>
+      </trans-unit>
       <trans-unit id="zipSyncStateNotSaved" datatype="html">
         <source>The folders are not the same because some items were skipped, so this sync was not saved as the starting point of the next one. Fix the skipped items and sync again.</source>
         <target state="translated">Kansiot eivät ole samat, koska osa kohteista ohitettiin, joten tätä synkronointia ei tallennettu seuraavan synkronoinnin lähtökohdaksi. Korjaa ohitetut kohteet ja synkronoi uudelleen.</target>
