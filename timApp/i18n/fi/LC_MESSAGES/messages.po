@@ -322,6 +322,33 @@ msgstr "Lähde-TIM jätti pois: tiedosto (%(size)s) on suurempi kuin sen raja yh
 msgid "Left out by the source TIM: the files of the transfer together exceed its limit (this file %(size)s)."
 msgstr "Lähde-TIM jätti pois: siirron tiedostot ylittävät yhdessä sen rajan (tämä tiedosto %(size)s)."
 
+msgid "The file is larger than the limit of the remote TIM."
+msgstr "Tiedosto on suurempi kuin etä-TIMin raja."
+
+msgid "The file is larger than the limit of this TIM."
+msgstr "Tiedosto on suurempi kuin tämän TIMin raja."
+
+#, python-format
+msgid "Could not send the file to the remote TIM: %(error)s"
+msgstr "Tiedostoa ei voitu lähettää etä-TIMiin: %(error)s"
+
+#, python-format
+msgid "Could not fetch the file from the source TIM: %(error)s"
+msgstr "Tiedostoa ei voitu hakea lähde-TIMistä: %(error)s"
+
+#, python-format
+msgid "Remote TIM returned HTTP %(status)s."
+msgstr "Etä-TIM vastasi HTTP-virheellä %(status)s."
+
+msgid "Remote TIM response is too large."
+msgstr "Etä-TIMin vastaus on liian suuri."
+
+msgid "Could not connect to remote TIM."
+msgstr "Etä-TIMiin ei saatu yhteyttä."
+
+msgid "The file was not received whole."
+msgstr "Tiedostoa ei saatu kokonaan."
+
 #, python-format
 msgid "Not attached to %(document)s: it has its own file of this name, but another document of the folder has a different one. Rename one of them in TIM."
 msgstr "Ei liitetty dokumenttiin %(document)s: sillä on oma tämänniminen tiedosto, mutta kansion toisella dokumentilla on eri tiedosto samalla nimellä. Nimeä toinen niistä uudelleen TIMissä."

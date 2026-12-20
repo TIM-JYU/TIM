@@ -20,6 +20,11 @@ from urllib3.filepost import choose_boundary, encode_multipart_formdata
 
 from timApp.util.flask.requesthelper import RouteException
 
+try:
+    from flask_babel import gettext as _
+except ImportError:  # pragma: no cover
+    from gettext import gettext as _
+
 MAX_REMOTE_RESPONSE = 1024 * 1024
 # The answer has the path of each known file.
 MAX_FILES_RESPONSE = 16 * 1024 * 1024
@@ -352,17 +357,20 @@ class RemoteTim:
             )
             try:
                 if response.status != 200:
-                    raise RouteException(f"Remote TIM returned HTTP {response.status}.")
+                    raise RouteException(
+                        _("Remote TIM returned HTTP %(status)s.")
+                        % {"status": response.status}
+                    )
                 received = 0
                 while chunk := response.read(CHUNK_SIZE):
                     received += len(chunk)
                     if received > max_size:
-                        raise RouteException("Remote TIM response is too large.")
+                        raise RouteException(_("Remote TIM response is too large."))
                     sink.write(chunk)
             finally:
                 response.close()
         except HTTPError as e:
-            raise RouteException("Could not connect to remote TIM.") from e
+            raise RouteException(_("Could not connect to remote TIM.")) from e
 
     def _post_form(
         self,
@@ -568,4 +576,4 @@ class RemoteTim:
         start = sink.tell()
         self._post_form("/api/zip-transfer/file", {"id": str(file_id)}, sink, size)
         if sink.tell() - start != size:
-            raise RouteException("The file was not received whole.")
+            raise RouteException(_("The file was not received whole."))

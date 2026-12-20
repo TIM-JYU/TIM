@@ -250,6 +250,14 @@ interface RemoteConnection {
                 </label>
                 <span id="remote-tim-force-help" class="help-block" i18n="@@zipTransferForceHelp">Force does not merge. Documents get the source content, and documents and folders missing from the source are moved to the trash in the destination. Sync cannot be forced.</span>
             </div>
+            <div class="checkbox">
+                <label>
+                    <input type="checkbox" [(ngModel)]="remoteLargeFiles" [disabled]="pushing"
+                           aria-describedby="remote-tim-large-files-help">
+                    <ng-container i18n="@@zipTransferLargeFiles">Transfer also large files</ng-container>
+                </label>
+                <span id="remote-tim-large-files-help" class="help-block" i18n="@@zipTransferLargeFilesHelp">Without this, files over the size limit of TIM (20 MB by default) are left out and listed in the result. Large files, such as videos, can take several minutes. A file that the destination already has is not sent again.</span>
+            </div>
             <p *ngIf="remoteUrls().length > 1" role="status" i18n="@@zipPushSeveralHelp">This connection has {{remoteUrls().length}} addresses, so only a force push to each of them is possible: the files would share a common base with at most one of them. To sync or pull, use one address.</p>
             <div class="transfer-buttons">
             <button type="button" class="timButton" (click)="saveRemote()" i18n>Save connection</button>
@@ -389,6 +397,7 @@ export class ImportFolderComponent {
     remoteCleared = false;
     remoteStorageError = false;
     remoteForce = false;
+    remoteLargeFiles = false;
     pushing = false;
     transferResults: TransferResult[] = [];
     transferFailures: {url: string; message: string}[] = [];
@@ -807,6 +816,7 @@ export class ImportFolderComponent {
                     key: this.remote.keyPrefix.trim(),
                     pin: this.remotePin,
                     force: force,
+                    large_files: this.remoteLargeFiles,
                 }
             )
         );
