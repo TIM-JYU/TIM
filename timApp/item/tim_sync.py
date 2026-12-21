@@ -26,7 +26,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 26
+SCRIPT_VERSION = 27
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -1141,7 +1141,9 @@ def _push_metadata(root: Path, data: bytes, exclude: str | None) -> bytes:
 
     It gets the given exclusion pattern, and each document whose local file
     has the SHA-1 that TIM gave it in the last pull gets unchanged_since_base,
-    so that TIM does not merge it. The mark is removed from the others.
+    so that TIM does not merge it. The mark is removed from the others. The
+    items that .timignore leaves out are dropped, so that TIM, also an older
+    one, does not take them for items deleted here.
 
     :param root: Root directory of the local TIM folder.
     :param data: The local metadata file.
@@ -1157,6 +1159,19 @@ def _push_metadata(root: Path, data: bytes, exclude: str | None) -> bytes:
     if exclude is not None:
         metadata["exclude"] = exclude
     items = metadata.get("items")
+    if isinstance(items, list):
+        items = metadata["items"] = [
+            item
+            for item in items
+            if not (
+                isinstance(item, dict)
+                and isinstance(item.get("path"), str)
+                and item["path"]
+                and is_ignored_by_rules(
+                    root, item["path"], item.get("type") == "folder"
+                )
+            )
+        ]
     for item in items if isinstance(items, list) else []:
         if not isinstance(item, dict) or item.get("type") != "document":
             continue

@@ -1,4 +1,6 @@
 from datetime import timedelta
+import json
+import re
 from typing import Any
 from io import BytesIO
 import threading
@@ -945,6 +947,42 @@ class ZipPushTest(TimRouteTest):
         )
         self.assertEqual([], result["deleted"])
         self.assertIsNotNone(DocEntry.find_by_path(f"{path}/b"))
+
+    def test_sync_deletions_keep_excluded_and_other_paths(self):
+        """A document left out by the exclusion pattern (.timignore) is not
+        deleted, and one with a path outside the folder loses only this one."""
+        self.login_test1()
+        path = self.get_personal_item_path("sync-delete-excluded")
+        outside = self.get_personal_item_path("sync-delete-outside")
+        for name in ("a", "ignored", "alias"):
+            self.try_create_doc(f"{path}/{name}", initial_par=name)
+        alias = DocEntry.find_by_path(f"{path}/alias")
+        assert alias is not None
+        self.json_put(f"/alias/{alias.id}/{outside}/alias")
+        folder_id = self.folder_at(path).id
+        archive = zipfile.ZipFile(
+            BytesIO(self.json_post(f"/zip/{folder_id}", {"exclude": ""}))
+        )
+        metadata = json.loads(archive.read(".tim-metadata.json"))
+        metadata["exclude"] = f"^{re.escape(path)}/ignored$"
+        out = BytesIO()
+        with zipfile.ZipFile(out, "w") as zf:
+            for info in archive.infolist():
+                if info.filename == ".tim-metadata.json":
+                    zf.writestr(info, json.dumps(metadata))
+                elif info.filename not in ("ignored", "alias"):
+                    zf.writestr(info, archive.read(info))
+        result = self.post(
+            f"/unzip/{folder_id}",
+            data={
+                "file": (BytesIO(out.getvalue()), "x.zip"),
+                "sync_deletions": "true",
+            },
+        )
+        self.assertEqual(["alias"], result["deleted"])
+        self.assertIsNotNone(DocEntry.find_by_path(f"{path}/ignored"))
+        self.assertIsNone(DocEntry.find_by_path(f"{path}/alias"))
+        self.assertEqual(alias.id, DocEntry.find_by_path(f"{outside}/alias").id)
 
     def test_tim_sync_does_not_recreate_documents_deleted_in_tim(self):
         self.login_test1()
