@@ -3,7 +3,8 @@
 - imagex `track`: drags recorded per session, unsaved moves survive a reload via
   localStorage, save markers, `init` positions.
 - csplugin `track`: typing / paste / run recorded in the log file and the answer summary,
-  in both the textarea and the ACE editor.
+  in both the textarea and the ACE editor; summaries of unsaved sessions survive a
+  reload via localStorage and expire after 7 days.
 """
 
 import json
@@ -350,8 +351,107 @@ class CsPluginTrackingTest(TrackingBrowserTestBase):
             text,
         )
 
+    def dispatch_clipboard(self, selector: str, event_type: str):
+        """Fires a copy/cut event on the current selection, like Ctrl+C / Ctrl+X does."""
+        self.drv.execute_script(
+            """
+            const el = document.querySelector(arguments[0]);
+            el.dispatchEvent(new ClipboardEvent(arguments[1], {
+                clipboardData: new DataTransfer(), bubbles: true, cancelable: true,
+            }));
+            """,
+            selector,
+            event_type,
+        )
+
     def click_save(self):
         self.find_element(xpath="//cs-runner//button[normalize-space()='Save']").click()
+
+    def own_paste_case(
+        self, mode: int, editor_css: str, typing_css: str, event_type: str
+    ):
+        """Copies/cuts text in the editor and pastes it back, then pastes text from outside.
+
+        Own pastes are counted only in ownPaste/ownPasteChars, outside pastes only in
+        paste/pasteChars.
+        """
+        own = "moved text"
+        outside = "text from elsewhere 123"
+        with self.temp_config({"EDIT_TRACK_LOG_FILE": LOG_NAME}):
+            d, editor = self.open_doc(CS_DOC.format(mode=mode), editor_css)
+            editor.click()
+            ActionChains(self.drv).send_keys(own).perform()
+            time.sleep(0.3)
+            # Select all of the typed text and copy/cut it
+            ActionChains(self.drv).key_down(Keys.CONTROL).send_keys("a").key_up(
+                Keys.CONTROL
+            ).perform()
+            time.sleep(0.3)
+            self.dispatch_clipboard(typing_css, event_type)
+            time.sleep(0.3)
+            # Paste the same text back twice, then something not copied from the editor
+            self.dispatch_paste(typing_css, own)
+            time.sleep(0.3)
+            self.dispatch_paste(typing_css, own)
+            time.sleep(0.3)
+            self.dispatch_paste(typing_css, outside)
+            time.sleep(0.3)
+            self.click_save()
+
+            s = next(
+                iter(
+                    self.wait_for_answers(f"{d.id}.t", 1)[0]
+                    .content_as_json["trackSummary"]
+                    .values()
+                )
+            )
+            self.assertEqual(
+                {
+                    "ownPaste": 2,
+                    "ownPasteChars": 2 * len(own),
+                    "paste": 1,
+                    "pasteChars": len(outside),
+                },
+                {
+                    k: s[k]
+                    for k in ("ownPaste", "ownPasteChars", "paste", "pasteChars")
+                },
+            )
+
+            events = self.wait_for_log_event("run")
+            code = {"copy": "c", "cut": "x"}[event_type]
+            copies = [e for e in events if e[0] == code]
+            self.assertEqual(1, len(copies))
+            self.assertEqual(len(own), copies[0][2])
+            # Every paste is still logged; own pastes share the hash of the copy
+            pastes = [e for e in events if e[0] == "p"]
+            self.assertEqual(
+                [len(own), len(own), len(outside)], [p[2] for p in pastes]
+            )
+            self.assertEqual([copies[0][3]] * 2, [p[3] for p in pastes[:2]])
+            self.assertNotEqual(copies[0][3], pastes[2][3])
+            # The copied text itself is never logged
+            self.assertNotIn(own, self.log_path.read_text())
+
+    def test_textarea_own_paste_after_copy(self):
+        self.own_paste_case(
+            0, "cs-normal-editor textarea", "cs-normal-editor textarea", "copy"
+        )
+
+    def test_textarea_own_paste_after_cut(self):
+        self.own_paste_case(
+            0, "cs-normal-editor textarea", "cs-normal-editor textarea", "cut"
+        )
+
+    def test_ace_own_paste_after_copy(self):
+        self.own_paste_case(
+            1, "cs-ace-editor .ace_editor", "cs-ace-editor textarea", "copy"
+        )
+
+    def test_ace_own_paste_after_cut(self):
+        self.own_paste_case(
+            1, "cs-ace-editor .ace_editor", "cs-ace-editor textarea", "cut"
+        )
 
     def run_case(self, mode: int, editor_css: str, typing_css: str):
         with self.temp_config({"EDIT_TRACK_LOG_FILE": LOG_NAME}):
@@ -382,6 +482,7 @@ class CsPluginTrackingTest(TrackingBrowserTestBase):
             self.assertGreaterEqual(s["typed"], len("hello world"))
             self.assertEqual(1, s["paste"])
             self.assertEqual(len("pasted text 123"), s["pasteChars"])
+            self.assertEqual((0, 0), (s["ownPaste"], s["ownPasteChars"]))
             self.assertEqual(1, s["away"])
             self.assertIsNotNone(s.get("firstEdit"))
 
@@ -408,6 +509,117 @@ class CsPluginTrackingTest(TrackingBrowserTestBase):
 
     def test_ace_tracking(self):
         self.run_case(1, "cs-ace-editor .ace_editor", "cs-ace-editor textarea")
+
+    def test_unsaved_summary_survives_reload(self):
+        """The summary of a session reloaded without saving is sent with the next answer."""
+        editor_css = "cs-normal-editor textarea"
+        d, editor = self.open_doc(CS_DOC.format(mode=0), editor_css)
+        task_id = f"{d.id}.t"
+        prefix = f"csTrack_{self.test_user_1.id}_{task_id}_"
+        self.clear_local_storage()
+        self.refresh()
+        editor = self.find_element_avoid_staleness(editor_css)
+        time.sleep(1)
+
+        # 1. Type without saving; leaving the page backs up the summary
+        editor.click()
+        ActionChains(self.drv).send_keys("lost text").perform()
+        time.sleep(0.3)
+        self.drv.execute_script("window.dispatchEvent(new Event('blur'));")
+        self.assertEqual(1, len(self.local_storage_keys(prefix)))
+        self.refresh()
+        editor = self.find_element_avoid_staleness(editor_css)
+        time.sleep(1)
+
+        # 2. New page load: type and save -> answer has both sessions
+        editor.click()
+        ActionChains(self.drv).send_keys("saved").perform()
+        time.sleep(0.3)
+        self.click_save()
+        answers = self.wait_for_answers(task_id, 1)
+        summaries = answers[0].content_as_json["trackSummary"]
+        self.assertEqual(2, len(summaries))
+        s1, s2 = sorted(summaries.values(), key=lambda s: s["t"])
+        self.assertGreaterEqual(s1["typed"], len("lost text"))
+        self.assertGreaterEqual(s2["typed"], len("saved"))
+        self.assertEqual([], self.local_storage_keys(prefix))
+
+    def test_expired_summaries_removed(self):
+        """Expired summaries of any task are removed when a tracked task loads;
+        a new summary expires STORAGE_MAX_AGE_MS (7 days) after its last update."""
+        editor_css = "cs-normal-editor textarea"
+        d, _ = self.open_doc(CS_DOC.format(mode=0), editor_css)
+        uid = self.test_user_1.id
+        prefix = f"csTrack_{uid}_{d.id}.t_"
+        other_prefix = f"csTrack_{uid}_{d.id}.other_"
+        self.clear_local_storage()
+        self.drv.execute_script(
+            """
+            const s = {t: 1, n: 3, typed: 5};
+            const now = Date.now();
+            localStorage.setItem(arguments[0] + 'old', JSON.stringify({exp: now - 1000, s: s}));
+            localStorage.setItem(arguments[0] + 'new', JSON.stringify({exp: now + 3600000, s: s}));
+            localStorage.setItem(arguments[0] + 'bad', JSON.stringify(s));
+            """,
+            other_prefix,
+        )
+        self.refresh()
+        editor = self.find_element_avoid_staleness(editor_css)
+        time.sleep(1)
+        self.assertEqual(
+            [other_prefix + "new"], self.local_storage_keys(other_prefix)
+        )
+
+        editor.click()
+        ActionChains(self.drv).send_keys("abc").perform()
+        time.sleep(0.3)
+        self.drv.execute_script("window.dispatchEvent(new Event('blur'));")
+        keys = self.local_storage_keys(prefix)
+        self.assertEqual(1, len(keys))
+        left_ms = self.drv.execute_script(
+            "return JSON.parse(localStorage.getItem(arguments[0])).exp - Date.now();",
+            keys[0],
+        )
+        day_ms = 24 * 3600 * 1000
+        self.assertAlmostEqual(7 * day_ms, left_ms, delta=60 * 1000)
+
+    def test_saved_session_not_stored_again(self):
+        """A saved session is backed up to localStorage again only after new edits."""
+        editor_css = "cs-normal-editor textarea"
+        d, editor = self.open_doc(CS_DOC.format(mode=0), editor_css)
+        prefix = f"csTrack_{self.test_user_1.id}_{d.id}.t_"
+        self.clear_local_storage()
+        self.refresh()
+        editor = self.find_element_avoid_staleness(editor_css)
+        time.sleep(1)
+
+        editor.click()
+        ActionChains(self.drv).send_keys("saved").perform()
+        time.sleep(0.3)
+        self.click_save()
+        self.wait_for_answers(f"{d.id}.t", 1)
+        time.sleep(0.5)
+        # Leaving the page flushes, but the session has no unsaved edits
+        self.drv.execute_script(
+            "window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus'));"
+        )
+        self.assertEqual([], self.local_storage_keys(prefix))
+
+        editor.click()
+        ActionChains(self.drv).send_keys(" more").perform()
+        time.sleep(0.3)
+        self.drv.execute_script("window.dispatchEvent(new Event('blur'));")
+        self.assertEqual(1, len(self.local_storage_keys(prefix)))
+
+    def test_session_without_edits_not_stored(self):
+        editor_css = "cs-normal-editor textarea"
+        d, _ = self.open_doc(CS_DOC.format(mode=0), editor_css)
+        prefix = f"csTrack_{self.test_user_1.id}_{d.id}.t_"
+        self.clear_local_storage()
+        self.drv.execute_script(
+            "window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus'));"
+        )
+        self.assertEqual([], self.local_storage_keys(prefix))
 
     def test_reset_and_load_not_counted_as_typing(self):
         with self.temp_config({"EDIT_TRACK_LOG_FILE": LOG_NAME}):

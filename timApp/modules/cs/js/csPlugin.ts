@@ -65,6 +65,7 @@ import {InputDialogKind} from "tim/ui/input-dialog.kind";
 import {showInputDialog} from "tim/ui/showInputDialog";
 import html2canvas from "html2canvas";
 import {vctrlInstance} from "tim/document/viewctrlinstance";
+import {Users} from "tim/user/userService";
 import type {
     SimcirConnectorDef,
     SimcirDeviceInstance,
@@ -76,7 +77,7 @@ import {getIFrameDataUrl} from "./iframeutils";
 import type {EditorComponent} from "./editor/editor";
 import {CURSOR, EditorFile, Mode} from "./editor/editor";
 import type {EditTrackSummary} from "./editor/edittracker";
-import {EditTracker} from "./editor/edittracker";
+import {EditTracker, STORAGE_MAX_AGE_MS} from "./editor/edittracker";
 import {CountBoardComponent} from "./editor/countboard";
 import {getInt} from "./util/util";
 import type {IFile, IFileSpecification} from "./util/file-select";
@@ -1469,10 +1470,11 @@ export class CsController extends CsBase implements ITimComponent {
             !this.attrsall.preview &&
             this.pluginMeta.getTaskId()
         ) {
-            this.tracker = new EditTracker(
-                this.pluginMeta.getTaskId()!.docTask().toString(),
-                this.editor.content
-            );
+            const taskId = this.pluginMeta.getTaskId()!.docTask().toString();
+            this.tracker = new EditTracker(taskId, this.editor.content, {
+                userId: Users.getCurrent().id,
+                maxAgeMs: STORAGE_MAX_AGE_MS,
+            });
         }
         this.editor.tracker = this.tracker;
     }
@@ -2955,6 +2957,9 @@ ${fhtml}
 
             this.initSaved();
             const data = r.result;
+            if (data.savedNew && params.input.trackSummary) {
+                this.tracker?.answerSaved(params.input.trackSummary);
+            }
             const tsruntime = ((performance.now() - t0run) / 1000).toFixed(3);
             const runtime = (data.web.runtime ?? "").trim();
             this.oneruntime = "" + tsruntime + " " + runtime.split(" ", 1)[0];

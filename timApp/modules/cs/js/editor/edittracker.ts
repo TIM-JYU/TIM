@@ -1,10 +1,14 @@
 /**
  * Edit tracking for csplugin editors (markup option `track`).
  *
- * Records how text is written (typing bursts, pastes, copies, drops, large inserts,
- * undo, leaving the page, runs, resets) and sends the events in small batches to
+ * Records how text is written (typing bursts, pastes, copies, cuts, drops, large inserts,
+ * undo/redo, leaving the page, runs, resets) and sends the events in small batches to
  * the `/saveEditSteps` route, which appends them to a log file. A per-session summary
  * is also kept and sent with each answer (see `summary()`).
+ *
+ * While a session has edits that are not in a saved answer, its summary is also backed
+ * up to localStorage. Such summaries are sent with the next answer of the same user and task, and
+ * removed once saved or when they have not been updated for a while (`STORAGE_MAX_AGE_MS`).
  *
  * Pasted/copied text itself is never stored, only its length and a short hash.
  * Line endings are normalized to "\n" first, as editors do when inserting text.
@@ -27,7 +31,7 @@
  *   ["mode", dt, name]          editor switched ("normal" | "ace")
  */
 
-import {getCookie} from "tim/util/utils";
+import {getCookie, getStorage, setStorage} from "tim/util/utils";
 
 type TrackEventT = (string | number)[];
 
@@ -37,9 +41,10 @@ export type EditTrackSummary = {
     firstEdit?: number; // seconds from page load to first edit
     typed: number;
     deleted: number;
-    paste: number;
+    paste: number; // pastes of text from outside this editor
     pasteChars: number;
     ownPaste: number; // pastes of text copied/cut in this editor during the session
+    ownPasteChars: number; // characters in those pastes (not counted in pasteChars)
     drop: number;
     big: number;
     undo: number; // undo, redo and revert operations
@@ -50,9 +55,11 @@ export type EditTrackSummary = {
 
 const BURST_IDLE_MS = 2000;
 const BIG_INSERT = 20;
-const FLUSH_INTERVAL_MS = 30000; // also flushed immediately on away / pagehide / run
+const FLUSH_INTERVAL_MS = 30000; // also flushed immediately on away / pagehide / run / destroy
 const MAX_QUEUE = 2000;
 const TRACK_URL = "/saveEditSteps";
+const STORAGE_PREFIX = "csTrack_";
+export const STORAGE_MAX_AGE_MS = 7 * 24 * 3600 * 1000;
 
 /** Converts "\r\n" and "\r" line endings to "\n". */
 export function normalizeNewlines(s: string): string {
@@ -74,6 +81,30 @@ export function shortHash(s: string): string {
 function nowTenths() {
     return Math.round(Date.now() / 100);
 }
+
+function isEditTrackSummary(s: unknown): s is EditTrackSummary {
+    if (typeof s !== "object" || s === null) {
+        return false;
+    }
+    const o = s as Record<string, unknown>;
+    return typeof o.t === "number" && typeof o.n === "number";
+}
+
+/** A summary in localStorage; `exp` = time (epoch ms) after which it is removed. */
+type StoredSummary = {exp: number; s: EditTrackSummary};
+
+function isStoredSummary(s: unknown): s is StoredSummary {
+    if (typeof s !== "object" || s === null) {
+        return false;
+    }
+    const o = s as Record<string, unknown>;
+    return typeof o.exp === "number" && isEditTrackSummary(o.s);
+}
+
+export type EditTrackStorageOptions = {
+    userId: number;
+    maxAgeMs: number; // how long an unsaved summary is kept after its last update
+};
 
 export class EditTracker {
     readonly sid = Math.random().toString(36).slice(2, 8);
@@ -101,6 +132,17 @@ export class EditTracker {
 
     private sum: EditTrackSummary;
 
+    // Summaries of earlier sessions that were not saved with an answer, by session id
+    private unsaved: Record<string, EditTrackSummary> = {};
+    private readonly storagePrefix?: string; // localStorage key prefix for this user and task
+
+    // Edits in this session (see noteEdit), and how many of them are in a saved answer.
+    // The session is backed up to localStorage only while it has unsaved edits.
+    private editCount = 0;
+    private savedEditCount = 0;
+    // Edit count at the time each summary() result was made, for answerSaved()
+    private readonly summaryEdits = new WeakMap<object, number>();
+
     private readonly onVisibility = () => {
         if (document.visibilityState === "hidden") {
             this.away();
@@ -112,7 +154,20 @@ export class EditTracker {
     private readonly onFocus = () => this.back();
     private readonly onPageHide = () => this.flush(true);
 
-    constructor(private readonly task: string, initialText: string) {
+    /**
+     * @param task Task id (doc_id.task_name)
+     * @param initialText Editor text when tracking starts
+     * @param storage Options for backing up unsaved summaries to localStorage;
+     *     if not given, they are not backed up.
+     */
+    constructor(
+        private readonly task: string,
+        initialText: string,
+        private readonly storage?: EditTrackStorageOptions
+    ) {
+        if (storage) {
+            this.storagePrefix = `${STORAGE_PREFIX}${storage.userId}_${task}_`;
+        }
         this.sum = {
             t: this.startTenths / 10,
             n: 0,
@@ -121,6 +176,7 @@ export class EditTracker {
             paste: 0,
             pasteChars: 0,
             ownPaste: 0,
+            ownPasteChars: 0,
             drop: 0,
             big: 0,
             undo: 0,
@@ -133,6 +189,7 @@ export class EditTracker {
             initialText.length,
             shortHash(initialText),
         ]);
+        this.loadUnsaved();
         document.addEventListener("visibilitychange", this.onVisibility);
         window.addEventListener("blur", this.onBlur);
         window.addEventListener("focus", this.onFocus);
@@ -154,9 +211,119 @@ export class EditTracker {
         this.flush(true);
     }
 
-    /** Summary of this session, keyed by session id, to be sent with an answer. */
+    /**
+     * Summary of this session and of earlier unsaved sessions, keyed by session id,
+     * to be sent with an answer.
+     */
     summary(): Record<string, EditTrackSummary> {
-        return {[this.sid]: {...this.sum, n: this.eventCount}};
+        const s = {...this.unsaved, [this.sid]: this.currentSummary()};
+        this.summaryEdits.set(s, this.editCount);
+        return s;
+    }
+
+    /**
+     * Called after an answer with the given summary (the object `summary()` returned)
+     * was saved. Its sessions are not sent again, and their localStorage copies are
+     * removed: this session's unless it has been edited since `summary()`, earlier
+     * sessions' unless they have been updated since (e.g. in another tab).
+     */
+    answerSaved(sent: Record<string, EditTrackSummary>) {
+        for (const sid of Object.keys(sent)) {
+            delete this.unsaved[sid];
+        }
+        const edits = this.summaryEdits.get(sent);
+        if (edits !== undefined && this.sid in sent) {
+            this.savedEditCount = Math.max(this.savedEditCount, edits);
+        }
+        if (!this.storagePrefix) {
+            return;
+        }
+        try {
+            for (const [sid, s] of Object.entries(sent)) {
+                const key = this.storagePrefix + sid;
+                const st = getStorage(key);
+                if (!isStoredSummary(st)) {
+                    continue;
+                }
+                const saved =
+                    sid === this.sid
+                        ? this.editCount <= this.savedEditCount
+                        : st.s.n <= s.n;
+                if (saved) {
+                    window.localStorage.removeItem(key);
+                }
+            }
+        } catch (e) {
+            // ignore
+        }
+    }
+
+    private currentSummary(): EditTrackSummary {
+        return {...this.sum, n: this.eventCount};
+    }
+
+    // ---- localStorage backup ---------------------------------------------
+
+    /**
+     * Loads summaries of earlier sessions of this user and task that were not saved.
+     * Expired and invalid summaries of all tasks are removed, so that summaries of
+     * tasks that are not opened again (e.g. exams) don't stay in localStorage.
+     */
+    private loadUnsaved() {
+        const prefix = this.storagePrefix;
+        if (!prefix) {
+            return;
+        }
+        try {
+            const keys: string[] = [];
+            for (let i = 0; i < window.localStorage.length; i++) {
+                const key = window.localStorage.key(i);
+                if (key?.startsWith(STORAGE_PREFIX)) {
+                    keys.push(key);
+                }
+            }
+            const now = Date.now();
+            for (const key of keys) {
+                const st = getStorage(key);
+                if (!isStoredSummary(st) || st.exp < now) {
+                    window.localStorage.removeItem(key);
+                    continue;
+                }
+                if (key.startsWith(prefix)) {
+                    this.unsaved[key.slice(prefix.length)] = st.s;
+                }
+            }
+        } catch (e) {
+            // localStorage unavailable; only this session is tracked.
+        }
+    }
+
+    /**
+     * Backs up this session's summary to localStorage so it survives a reload without
+     * saving. Sessions without edits since the last saved answer are not stored, so
+     * that a saved session is not sent again with the next answer.
+     */
+    private storeSummary() {
+        if (
+            !this.storage ||
+            !this.storagePrefix ||
+            this.editCount <= this.savedEditCount
+        ) {
+            return;
+        }
+        const st: StoredSummary = {
+            exp: Date.now() + this.storage.maxAgeMs,
+            s: this.currentSummary(),
+        };
+        try {
+            setStorage(this.storagePrefix + this.sid, st);
+            console.log(
+                `localStorage: for task ${this.task}`,
+                getStorage(this.storagePrefix + this.sid)
+            );
+        } catch (e) {
+            // Storage unavailable or full; the summary is still sent with the next answer.
+        }
     }
 
     // ---- recording -------------------------------------------------------
@@ -189,8 +356,12 @@ export class EditTracker {
         this.push(nowTenths(), rest);
     }
 
-    /** Book-keeping for summary: first edit and pauses between edits. */
+    /**
+     * Book-keeping for an edit: count of edits (for the localStorage backup), and for
+     * the summary the first edit and pauses between edits.
+     */
     private noteEdit() {
+        this.editCount++;
         const now = Date.now();
         if (this.sum.firstEdit === undefined) {
             this.sum.firstEdit = Math.round(now / 100 - this.startTenths) / 10;
@@ -258,10 +429,12 @@ export class EditTracker {
         text = normalizeNewlines(text);
         const h = shortHash(text);
         this.noteEdit();
-        this.sum.paste++;
-        this.sum.pasteChars += text.length;
         if (this.copiedHashes.has(h)) {
             this.sum.ownPaste++;
+            this.sum.ownPasteChars += text.length;
+        } else {
+            this.sum.paste++;
+            this.sum.pasteChars += text.length;
         }
         this.event("p", text.length, h);
         this.expectedInsert = expectInsert ? text.length : 0;
@@ -349,8 +522,9 @@ export class EditTracker {
     // ---- sending ---------------------------------------------------------
 
     /**
-     * Sends queued events. A burst still in progress is kept unless it has been idle
-     * long enough or the page is going away (`final`).
+     * Backs up the summary to localStorage (if it has unsaved edits) and sends queued
+     * events. A burst still in progress is kept unless it has been idle long enough or
+     * the page is going away (`final`).
      */
     flush(final: boolean) {
         if (
@@ -359,6 +533,7 @@ export class EditTracker {
         ) {
             this.closeBurst();
         }
+        this.storeSummary();
         if (this.queue.length === 0 || (this.sending && !final)) {
             return;
         }
