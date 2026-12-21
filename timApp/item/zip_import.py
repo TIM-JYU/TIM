@@ -523,6 +523,7 @@ def delete_documents_deleted_in_zip(
     in_zip: set[str],
     user: User,
     skipped: list[dict[str, str]],
+    exclude_re: re.Pattern[str] | None = None,
 ) -> list[str]:
     """Move documents that the ZIP side deleted after exporting them to the trash.
 
@@ -530,13 +531,16 @@ def delete_documents_deleted_in_zip(
     is listed but has no file in the ZIP was deleted on the ZIP side. It is
     moved to the trash only if it is the exported document of this TIM, has
     not changed here since the export and the user owns it; otherwise it is
-    kept and reported in skipped.
+    kept and reported in skipped. A document that the exclusion pattern
+    matches was left out of the ZIP on purpose, as by .timignore, and is
+    kept. A document that has paths outside root loses only this path.
 
     :param root: Import destination folder.
     :param metadata: ZIP metadata by relative path.
     :param in_zip: Relative paths of the documents in the ZIP.
     :param user: Importing user.
     :param skipped: List to which kept documents are added.
+    :param exclude_re: The exclusion pattern of the ZIP, if any.
     :return: Relative paths of the deleted documents.
     """
     from timApp.item.manage import delete_document_to_trash
@@ -548,7 +552,10 @@ def delete_documents_deleted_in_zip(
         # Translations are deleted in TIM, not by leaving them out of a ZIP.
         if translation_parts(path) is not None:
             continue
-        doc = DocEntry.find_by_path(join_location(root.path, path))
+        full_path = join_location(root.path, path)
+        if exclude_re is not None and exclude_re.search(full_path):
+            continue
+        doc = DocEntry.find_by_path(full_path)
         if doc is None:
             continue
         exported = _exported_from_here(meta)
@@ -567,7 +574,13 @@ def delete_documents_deleted_in_zip(
         if reason is not None:
             skipped.append({"path": path, "reason": reason, "url": doc.url_relative})
             continue
-        delete_document_to_trash(doc)
+        prefix = root.path + "/"
+        if isinstance(doc, DocEntry) and any(
+            not alias.path.startswith(prefix) for alias in doc.aliases
+        ):
+            db.session.delete(doc)
+        else:
+            delete_document_to_trash(doc)
         db.session.commit()
         deleted.append(path)
     return deleted
@@ -1856,7 +1869,7 @@ def import_zip_result(
         )
     if sync_deletions and not force:
         deleted += delete_documents_deleted_in_zip(
-            root, metadata, {entry.path for entry in docs}, user, skipped
+            root, metadata, {entry.path for entry in docs}, user, skipped, exclude_re
         )
     timer.done(
         f"{len(created_documents)} created, {len(updated_documents)} updated, "

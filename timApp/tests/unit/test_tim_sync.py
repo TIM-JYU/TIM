@@ -48,6 +48,30 @@ class TimSyncTest(unittest.TestCase):
             }
             self.assertEqual({"same": True, "edited": None, "old": None}, marked)
 
+    def test_build_push_zip_drops_ignored_items_from_metadata(self):
+        """TIM must not take the items left out by .timignore as deleted."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".timignore").write_text("/*\n!/a\n", encoding="utf-8")
+            (root / "a").write_bytes(b"A")
+            (root / "b").write_bytes(b"B")
+            items = [
+                {"path": "a", "type": "document"},
+                {"path": "a[en-US]", "type": "document"},
+                {"path": "b", "type": "document"},
+                {"path": "sub", "type": "folder"},
+            ]
+            (root / ".tim-metadata.json").write_text(
+                json.dumps({"version": 1, "items": items}), encoding="utf-8"
+            )
+
+            raw = tim_sync.build_push_zip(root)
+            with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+                sent = json.loads(zf.read(".tim-metadata.json"))
+            self.assertEqual(
+                ["a", "a[en-US]"], [item["path"] for item in sent["items"]]
+            )
+
     def test_issues_are_printed_under_their_reason(self):
         """Structure errors and the files of a document say the reason once."""
         out = io.StringIO()
