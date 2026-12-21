@@ -585,6 +585,23 @@ class FolderCopyTest(TimRouteTest):
         assert stored is not None
         self.assertIn("after", stored.document.export_markdown())
 
+    def test_zip_block_written_differently_is_not_counted_as_changed(self):
+        """A block that TIM saves the same as before is not a change."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-same-block")
+        doc = self.try_create_doc(f"{root_path}/a", initial_par="Koira")
+        # Older TIM saved the id of a heading in its Markdown.
+        doc.document.add_paragraph("# %%docname%%{#docname}", attrs={"mt": "x"})
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        exported = self.json_post(f"/zip/{root.id}", {"exclude": ""})
+        result = self.post(
+            f"/unzip/{root.id}",
+            data={"file": (BytesIO(exported), "t.zip"), "sync_deletions": "true"},
+        )
+        self.assertEqual(["a"], result["unchanged_documents"])
+        self.assertEqual({}, result["summary"])
+
     def test_zip_document_with_structure_errors_is_skipped(self):
         """The errors are listed as plain text with a link to the source."""
         self.login_test1()
