@@ -412,10 +412,7 @@ class CsPluginTrackingTest(TrackingBrowserTestBase):
                     "paste": 1,
                     "pasteChars": len(outside),
                 },
-                {
-                    k: s[k]
-                    for k in ("ownPaste", "ownPasteChars", "paste", "pasteChars")
-                },
+                {k: s[k] for k in ("ownPaste", "ownPasteChars", "paste", "pasteChars")},
             )
 
             events = self.wait_for_log_event("run")
@@ -425,9 +422,7 @@ class CsPluginTrackingTest(TrackingBrowserTestBase):
             self.assertEqual(len(own), copies[0][2])
             # Every paste is still logged; own pastes share the hash of the copy
             pastes = [e for e in events if e[0] == "p"]
-            self.assertEqual(
-                [len(own), len(own), len(outside)], [p[2] for p in pastes]
-            )
+            self.assertEqual([len(own), len(own), len(outside)], [p[2] for p in pastes])
             self.assertEqual([copies[0][3]] * 2, [p[3] for p in pastes[:2]])
             self.assertNotEqual(copies[0][3], pastes[2][3])
             # The copied text itself is never logged
@@ -566,9 +561,7 @@ class CsPluginTrackingTest(TrackingBrowserTestBase):
         self.refresh()
         editor = self.find_element_avoid_staleness(editor_css)
         time.sleep(1)
-        self.assertEqual(
-            [other_prefix + "new"], self.local_storage_keys(other_prefix)
-        )
+        self.assertEqual([other_prefix + "new"], self.local_storage_keys(other_prefix))
 
         editor.click()
         ActionChains(self.drv).send_keys("abc").perform()
