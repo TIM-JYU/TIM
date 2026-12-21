@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -13,6 +14,39 @@ from timApp.item import tim_sync
 
 
 class TimSyncTest(unittest.TestCase):
+    def test_build_push_zip_marks_documents_unchanged_since_pull(self):
+        """A document whose file has the SHA-1 of the pull is marked."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "same").write_bytes(b"Koira")
+            (root / "edited").write_bytes(b"Kissa")
+            (root / "old").write_bytes(b"Kana")
+            items = [
+                {
+                    "path": "same",
+                    "type": "document",
+                    "sha1": hashlib.sha1(b"Koira").hexdigest(),
+                },
+                {
+                    "path": "edited",
+                    "type": "document",
+                    "sha1": hashlib.sha1(b"Hevonen").hexdigest(),
+                    "unchanged_since_base": True,
+                },
+                {"path": "old", "type": "document", "unchanged_since_base": True},
+            ]
+            (root / ".tim-metadata.json").write_text(
+                json.dumps({"version": 1, "items": items}), encoding="utf-8"
+            )
+
+            raw = tim_sync.build_push_zip(root)
+            with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+                sent = json.loads(zf.read(".tim-metadata.json"))
+            marked = {
+                item["path"]: item.get("unchanged_since_base") for item in sent["items"]
+            }
+            self.assertEqual({"same": True, "edited": None, "old": None}, marked)
+
     def test_build_push_zip_excludes_script_and_dotfiles(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

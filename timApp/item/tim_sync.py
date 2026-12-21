@@ -26,7 +26,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 25
+SCRIPT_VERSION = 26
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -1098,27 +1098,41 @@ def build_push_zip(
                 )
                 data = file_path.read_bytes()
                 if rel_file.as_posix() == METADATA_FILE:
-                    data = _with_exclude(data, exclude)
+                    data = _push_metadata(root, data, exclude)
                 zf.writestr(zinfo, data)
     return buf.getvalue()
 
 
-def _with_exclude(data: bytes, exclude: str | None) -> bytes:
-    """Return the metadata with the given exclusion pattern.
+def _push_metadata(root: Path, data: bytes, exclude: str | None) -> bytes:
+    """Return the metadata to send in a push.
 
+    It gets the given exclusion pattern, and each document whose local file
+    has the SHA-1 that TIM gave it in the last pull gets unchanged_since_base,
+    so that TIM does not merge it. The mark is removed from the others.
+
+    :param root: Root directory of the local TIM folder.
     :param data: The local metadata file.
-    :param exclude: The pattern, or None to leave the metadata as it is.
+    :param exclude: The pattern, or None to keep the one in the metadata.
     :return: The metadata to send.
     """
-    if exclude is None:
-        return data
     try:
         metadata = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         return data
-    if not isinstance(metadata, dict) or metadata.get("exclude") == exclude:
+    if not isinstance(metadata, dict):
         return data
-    metadata["exclude"] = exclude
+    if exclude is not None:
+        metadata["exclude"] = exclude
+    items = metadata.get("items")
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict) or item.get("type") != "document":
+            continue
+        item.pop("unchanged_since_base", None)
+        sha1, path = item.get("sha1"), item.get("path")
+        if isinstance(sha1, str) and isinstance(path, str) and path:
+            file = root / path
+            if file.is_file() and hashlib.sha1(file.read_bytes()).hexdigest() == sha1:
+                item["unchanged_since_base"] = True
     return json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8")
 
 

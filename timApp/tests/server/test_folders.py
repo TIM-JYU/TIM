@@ -1,3 +1,4 @@
+import hashlib
 import json
 import struct
 import zipfile
@@ -617,6 +618,9 @@ class FolderCopyTest(TimRouteTest):
             archive, "w"
         ) as zf:
             metadata = json.loads(src.read(ZIP_METADATA_NAME))
+            # tim_sync compares the SHA-1 of the text with its local file.
+            [a_meta] = [i for i in metadata["items"] if i["path"] == "a"]
+            self.assertEqual(hashlib.sha1(src.read("a")).hexdigest(), a_meta["sha1"])
             for item in metadata["items"]:
                 if item["path"] in ("a", "b"):
                     item["unchanged_since_base"] = True
