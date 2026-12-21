@@ -148,10 +148,10 @@ def ignore_rules(root: Path) -> list[tuple[str, bool, bool]]:
 def is_ignored_by_rules(root: Path, rel_path: str, is_dir: bool = False) -> bool:
     """Tell whether .timignore (or DEFAULT_IGNORES) leaves out a path.
 
-    A path is ignored if a rule matches it or one of its folders. An
-    exception (!) keeps a path that a rule matches, but not one inside an
-    ignored folder, because the folder is left out whole. The same rules are
-    sent to TIM by ignore_pattern.
+    A path is ignored if a rule matches it, or one of its folders, and no
+    exception (!) matches that same path or folder. So "/*" and "!/moniste*"
+    keep only the items named moniste* at the top, with all their contents,
+    as in .gitignore. The same rules are sent to TIM by ignore_pattern.
 
     :param root: Root directory of the local TIM folder.
     :param rel_path: Path relative to root, with slashes; a translation
@@ -159,17 +159,34 @@ def is_ignored_by_rules(root: Path, rel_path: str, is_dir: bool = False) -> bool
     :param is_dir: Whether the path is a folder.
     :return: True if the path is ignored.
     """
-    path = TRANSLATION_NAME.sub(r"/\1", rel_path)
-    whole = kept = False
-    for regex, dir_only, negated in ignore_rules(root):
-        if not negated and re.fullmatch(f"{regex}/.+", path, re.IGNORECASE):
-            return True
-        if (is_dir or not dir_only) and re.fullmatch(regex, path, re.IGNORECASE):
-            if negated:
-                kept = True
-            else:
-                whole = True
-    return whole and not kept
+    rules = ignore_rules(root)
+
+    def matches(path: str, folder: bool) -> bool:
+        """Tell whether the rules leave out a path itself.
+
+        :param path: Path relative to root.
+        :param folder: Whether the path is a folder.
+        :return: True if a rule matches it and no exception does.
+        """
+        whole = kept = False
+        for regex, dir_only, negated in rules:
+            if (folder or not dir_only) and re.fullmatch(regex, path, re.IGNORECASE):
+                if negated:
+                    kept = True
+                else:
+                    whole = True
+        return whole and not kept
+
+    parts = TRANSLATION_NAME.sub(r"/\1", rel_path).split("/")
+    return any(
+        matches("/".join(parts[:i]), i < len(parts) or is_dir)
+        for i in range(1, len(parts) + 1)
+    )
+
+
+# How many folder levels below an ignored folder ignore_pattern checks
+# exactly; deeper, an exception for the folder does not keep its contents.
+PATTERN_DEPTH = 20
 
 
 def ignore_pattern(root: Path, folder: str) -> str | None:
@@ -189,8 +206,17 @@ def ignore_pattern(root: Path, folder: str) -> str | None:
     if not ignored:
         return None
     prefix = re.escape(folder.strip("/")) + "/"
-    exception = f"(?!{prefix}(?:{kept})$)" if kept else ""
-    return f"(?i:^{prefix}(?:{ignored})/.+$|^{exception}{prefix}(?:{ignored})$)"
+    if not kept:
+        return f"(?i:^{prefix}(?:{ignored})(?:/.+)?$)"
+    # Inside a folder that a rule matches, unless an exception matches the
+    # same folder: the number of levels below it fixes which folder it is.
+    inside = "|".join(
+        f"(?=(?:{ignored})/{rest}$)(?!(?:{kept})/{rest}$)"
+        for rest in (f"[^/]+(?:/[^/]+){{{levels}}}" for levels in range(PATTERN_DEPTH))
+    )
+    deep = f"(?:{ignored})/(?:[^/]+/){{{PATTERN_DEPTH}}}.+$"
+    itself = f"(?!{prefix}(?:{kept})$){prefix}(?:{ignored})$"
+    return f"(?i:^{prefix}(?:{inside}|{deep})|^{itself})"
 
 
 def push_exclude(root: Path, folder: str) -> str | None:

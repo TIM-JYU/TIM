@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -46,6 +47,25 @@ class TimSyncTest(unittest.TestCase):
                 item["path"]: item.get("unchanged_since_base") for item in sent["items"]
             }
             self.assertEqual({"same": True, "edited": None, "old": None}, marked)
+
+    def test_exception_for_a_folder_keeps_its_contents(self):
+        """ "/*" and "!/moniste*" keep only moniste* at the top, whole."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".timignore").write_text("/*\n!/moniste*\n", encoding="utf-8")
+            pattern = re.compile(tim_sync.ignore_pattern(root, "k") or "")
+            for path, ignored in [
+                ("moniste", False),
+                ("moniste/a", False),
+                ("moniste/sub/b", False),
+                ("moniste-1", False),
+                ("muu", True),
+                ("muu/c", True),
+                ("d", True),
+            ]:
+                with self.subTest(path=path):
+                    self.assertEqual(ignored, tim_sync.is_ignored_by_rules(root, path))
+                    self.assertEqual(ignored, bool(pattern.search(f"k/{path}")))
 
     def test_build_push_zip_excludes_script_and_dotfiles(self):
         with tempfile.TemporaryDirectory() as tmp:
