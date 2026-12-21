@@ -558,6 +558,15 @@ class ZipAttachmentTest(TimRouteTest):
         # Not a file of the folder.
         self.create_folder(self.get_personal_item_path("zip-attach-large3"))
         fetch(ids["big.png"], "zip-attach-large3", expect_status=403)
+        # A document is in every folder where it has a path.
+        doc = DocEntry.find_by_path(
+            f"{self.get_personal_item_path('zip-attach-large')}/a"
+        )
+        assert doc is not None
+        self.json_put(
+            f"/alias/{doc.id}/{self.get_personal_item_path('zip-attach-large3/a')}"
+        )
+        self.assertEqual(PNG + b"x" * 100, fetch(ids["big.png"], "zip-attach-large3"))
         fetch(root["id"], expect_status=404)
         fetch("x", expect_status=400)
 

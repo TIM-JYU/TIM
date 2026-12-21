@@ -766,8 +766,9 @@ def export_file() -> Response:
     """Send one file that a pull left out for its size, streamed from disk.
 
     The form has the id of the upload, from left_out_files of the pulled
-    metadata. The file must belong to a document in the folder that the
-    user can view, and the user must manage the folder, as for a pull.
+    metadata. The file must belong to a document that has a path in the
+    folder and that the user can view, and the user must manage the
+    folder, as for a pull. A translation has the paths of its source.
 
     :return: The file.
     :raises AccessDenied: If authentication fails or the file is not one of
@@ -788,7 +789,7 @@ def export_file() -> Response:
     prefix = folder.path + "/"
     if not any(
         doc is not None
-        and doc.path.startswith(prefix)
+        and any(alias.path.startswith(prefix) for alias in doc.aliases)
         and user.has_view_access(doc) is not None
         for doc in (DocEntry.find_by_id(p.id) for p in upload.block.parents)
     ):

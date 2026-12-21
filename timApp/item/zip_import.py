@@ -1772,7 +1772,13 @@ def import_zip_result(
             updated_documents.append(path)
         else:
             unchanged_documents.append(path)
-        if merge_summary is not None and any(merge_summary.values()):
+        # A block may differ only in how TIM writes it, as an id in the
+        # Markdown of a heading; it is counted only if the document changed.
+        if (
+            merge_summary is not None
+            and any(merge_summary.values())
+            and not result.empty
+        ):
             summary[path] = merge_summary
         if has_merge_issues or any(
             p.get("attrs", {}).get(MISSING_PAR_ATTR) for p in merged_parser.get_blocks()
