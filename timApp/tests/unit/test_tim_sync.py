@@ -48,6 +48,37 @@ class TimSyncTest(unittest.TestCase):
             }
             self.assertEqual({"same": True, "edited": None, "old": None}, marked)
 
+    def test_issues_are_printed_under_their_reason(self):
+        """Structure errors and the files of a document say the reason once."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            tim_sync._print_issues(
+                "Skipped",
+                [
+                    {"path": "r1", "reason": "Broken.", "issues": ["e1", "e2"]},
+                    {"path": "r2", "reason": "Broken.", "issues": ["e3"]},
+                    {"path": "f1", "reason": "Missing.", "document": "d"},
+                    {"path": "f2", "reason": "Missing.", "document": "d"},
+                    {"path": "x", "reason": "Other."},
+                ],
+            )
+        self.assertEqual(
+            [
+                "  Skipped: x: Other.",
+                "  Skipped: Broken.",
+                "    r1",
+                "        - e1",
+                "        - e2",
+                "    r2",
+                "        - e3",
+                "  Skipped: Missing.",
+                "    d:",
+                "      f1",
+                "      f2",
+            ],
+            out.getvalue().splitlines(),
+        )
+
     def test_exception_for_a_folder_keeps_its_contents(self):
         """ "/*" and "!/moniste*" keep only moniste* at the top, whole."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -301,7 +332,8 @@ class TimSyncTest(unittest.TestCase):
         self.assertNotIn("TODO", output)
 
     def test_print_push_result_lists_structure_errors(self):
-        """Each error is on a line of its own, then the source address."""
+        """The reason, then the document and each error on a line of its own,
+        then the source address."""
         output = self._push_output(
             {
                 "skipped": [
@@ -315,10 +347,11 @@ class TimSyncTest(unittest.TestCase):
             }
         )
         self.assertIn(
-            "  Skipped: rikki: The document has errors in its structure.\n"
-            "      - Area without end\n"
-            "      - Duplicate task id 't'\n"
-            "      https://other.tim/view/k/rikki\n",
+            "  Skipped: The document has errors in its structure.\n"
+            "    rikki\n"
+            "        - Area without end\n"
+            "        - Duplicate task id 't'\n"
+            "        https://other.tim/view/k/rikki\n",
             output,
         )
 

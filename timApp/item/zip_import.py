@@ -1117,18 +1117,21 @@ def _unavailable_file_notes(items: list[dict[str, Any]]) -> list[dict[str, str]]
     """Tell which files the source TIM could not read from its disk.
 
     :param items: Entries from _unavailable_files.
-    :return: Skipped entries for the import result.
+    :return: Skipped entries for the import result, with the path of the
+        document that uses the file, if the source told it, so that the
+        files can be listed by document.
     """
-    return [
-        {
-            "path": item["path"],
-            "reason": _(
-                "Left out by the source TIM: the file is missing from its "
-                "disk. Ask its administrator to restore it."
-            ),
-        }
-        for item in items
-    ]
+    reason = _(
+        "Left out by the source TIM: the file is missing from its "
+        "disk. Ask its administrator to restore it."
+    )
+    notes = []
+    for item in items:
+        note = {"path": item["path"], "reason": reason}
+        if isinstance(item.get("document"), str) and item["document"]:
+            note["document"] = item["document"]
+        notes.append(note)
+    return notes
 
 
 def _file_conflicts(value: Any) -> list[dict[str, str]]:

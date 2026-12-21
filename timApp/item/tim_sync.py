@@ -1048,9 +1048,16 @@ def report_left_out_files(data: bytes, found: list[dict] | None = None) -> bytes
     if isinstance(unavailable, list) and unavailable:
         print("Left out of the pull, because TIM did not find them on its disk")
         print("(ask the administrator of TIM to restore them):")
+        by_document: dict[str, list[str]] = {}
         for item in unavailable:
             if isinstance(item, dict):
-                print(f"  {item.get('path')} (id {item.get('id')})")
+                text = f"{item.get('path')} (id {item.get('id')})"
+                by_document.setdefault(str(item.get("document") or ""), []).append(text)
+        for document, texts in sorted(by_document.items()):
+            if document:
+                print(f"  {document}:")
+            for text in texts:
+                print(("    " if document else "  ") + text)
     if "left_out_files" not in metadata:
         if unavailable is not None:
             return json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8")
@@ -1515,6 +1522,41 @@ def _issue_text(item: Any) -> str:
     return text
 
 
+def _print_issues(label: str, items: list[Any]) -> None:
+    """Print the {path, reason} items of a push response.
+
+    The documents with structure errors, and the files of a document, are
+    listed under their reason, which is said once.
+
+    :param label: Name of the list, such as Skipped.
+    :param items: The items.
+    """
+    # Lines by reason, and under it by document ("" for a document itself).
+    groups: dict[str, dict[str, list[str]]] = {}
+    for item in items:
+        if not isinstance(item, dict) or not (
+            isinstance(item.get("issues"), list) or item.get("document")
+        ):
+            print(f"  {label}: {_issue_text(item)}")
+            continue
+        group = groups.setdefault(str(item.get("reason", "")), {})
+        if isinstance(item.get("issues"), list):
+            lines = group.setdefault("", [])
+            lines.append(str(item.get("path", "?")))
+            lines.extend(f"    - {issue}" for issue in item["issues"])
+            if isinstance(item.get("source_url"), str):
+                lines.append(f"    {item['source_url']}")
+        else:
+            group.setdefault(f"{item['document']}:", []).append(f"  {item.get('path')}")
+    for reason, documents in groups.items():
+        print(f"  {label}: {reason}")
+        for document, lines in documents.items():
+            if document:
+                print(f"    {document}")
+            for line in lines:
+                print(f"    {line}")
+
+
 def _summary_text(counts: Any) -> str:
     """Format the nonzero merge counts of one document, e.g. '1 changed, 2 moved'."""
     if not isinstance(counts, dict):
@@ -1602,8 +1644,7 @@ def print_push_result(
         ("Partial", "partial"),
         ("Rights", "rights_issues"),
     ):
-        for item in _result_list(data, key):
-            print(f"  {label}: {_issue_text(item)}")
+        _print_issues(label, _result_list(data, key))
 
     marked = _result_list(data, "marked")
     if not marked:
