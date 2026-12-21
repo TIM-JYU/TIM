@@ -1085,6 +1085,18 @@ def _left_out_file_notes(left_out: list[dict[str, Any]]) -> list[dict[str, str]]
     return notes
 
 
+def _modified_utc(doc: DocInfo) -> datetime:
+    """Return when a document was last modified, as an aware UTC time.
+
+    :param doc: The document.
+    :return: The modification time of its block, or its creation time.
+    """
+    modified = doc.block.modified or doc.block.created
+    return (
+        modified.replace(tzinfo=timezone.utc) if modified.tzinfo is None else modified
+    )
+
+
 def _unavailable_files(value: Any) -> list[dict[str, Any]]:
     """Return the valid entries of the files whose content the source TIM
     did not find on its disk.
@@ -1105,18 +1117,21 @@ def _unavailable_file_notes(items: list[dict[str, Any]]) -> list[dict[str, str]]
     """Tell which files the source TIM could not read from its disk.
 
     :param items: Entries from _unavailable_files.
-    :return: Skipped entries for the import result.
+    :return: Skipped entries for the import result, with the path of the
+        document that uses the file, if the source told it, so that the
+        files can be listed by document.
     """
-    return [
-        {
-            "path": item["path"],
-            "reason": _(
-                "Left out by the source TIM: the file is missing from its "
-                "disk. Ask its administrator to restore it."
-            ),
-        }
-        for item in items
-    ]
+    reason = _(
+        "Left out by the source TIM: the file is missing from its "
+        "disk. Ask its administrator to restore it."
+    )
+    notes = []
+    for item in items:
+        note = {"path": item["path"], "reason": reason}
+        if isinstance(item.get("document"), str) and item["document"]:
+            note["document"] = item["document"]
+        notes.append(note)
+    return notes
 
 
 def _file_conflicts(value: Any) -> list[dict[str, str]]:
@@ -1607,6 +1622,27 @@ def import_zip_result(
             skipped.append({"path": path, "reason": _("A folder exists at this path.")})
             continue
         assert entry.content is not None and entry.modified is not None
+        item_meta = metadata.get(path, {})
+        if (
+            doc is not None
+            and not force
+            and item_meta.get("unchanged_since_base") is True
+        ):
+            # The ZIP side has not changed the text since the last sync, so a
+            # merge would give the text here; it is not read or merged.
+            title = item_meta.get("title")
+            if (
+                title is not None
+                and doc.title != title
+                and entry.modified > _modified_utc(doc)
+            ):
+                doc.title = title
+                db.session.commit()
+                updated_documents.append(path)
+            else:
+                unchanged_documents.append(path)
+            imported.append(path)
+            continue
         try:
             parser = DocumentParser(entry.content)
             blocks = parser.get_blocks()
@@ -1640,9 +1676,7 @@ def import_zip_result(
                     parser = DocumentParser(kept)
                     blocks = parser.get_blocks()
                     parser.add_missing_attributes()  # type: ignore[no-untyped-call]
-            old_modified = doc.block.modified or doc.block.created
-            if old_modified.tzinfo is None:
-                old_modified = old_modified.replace(tzinfo=timezone.utc)
+            old_modified = _modified_utc(doc)
             if is_new or force:
                 base_blocks = None
             elif base_time is not None:

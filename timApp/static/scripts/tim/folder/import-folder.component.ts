@@ -32,6 +32,8 @@ interface ImportResult {
         url?: string;
         issues?: string[];
         source_url?: string;
+        // The document that uses a file left out.
+        document?: string;
     }[];
     marked: string[];
     summary?: Record<string, MergeSummary>;
@@ -43,6 +45,21 @@ interface ImportResult {
     source_owners: {path: string; owners: string[]}[];
     // Set by sync and force transfers between TIM instances.
     sync_state_saved?: boolean;
+}
+
+type SkippedItem = ImportResult["skipped"][number];
+
+// Skipped items of one reason: documents with their structure errors, and
+// the files left out by the document that uses them.
+interface SkipGroup {
+    reason: string;
+    items: SkippedItem[];
+    documents: {document: string; files: string[]}[];
+}
+
+interface SkipGroups {
+    plain: SkippedItem[];
+    grouped: SkipGroup[];
 }
 
 interface SyncResult {
@@ -188,12 +205,31 @@ interface RemoteConnection {
             </div>
             <div *ngIf="result.skipped.length">
                 <p i18n>Skipped items:</p>
-                <ul><li *ngFor="let item of result.skipped">
-                    <a *ngIf="item.url; else plainPath" [href]="item.url"
-                       target="_blank" rel="noopener">{{ item.path }}</a>
-                    <ng-template #plainPath>{{ item.path }}</ng-template>: {{ item.reason }}
-                    <ul *ngIf="item.issues?.length"><li *ngFor="let issue of item.issues">{{ issue }}</li></ul>
-                </li></ul>
+                <ul *ngIf="skipGroups(result.skipped) as groups">
+                    <li *ngFor="let item of groups.plain">
+                        <a *ngIf="item.url; else plainPath" [href]="item.url"
+                           target="_blank" rel="noopener">{{ item.path }}</a>
+                        <ng-template #plainPath>{{ item.path }}</ng-template>: {{ item.reason }}
+                    </li>
+                    <li *ngFor="let group of groups.grouped">{{ group.reason }}
+                        <details *ngFor="let item of group.items">
+                            <summary>
+                                <a *ngIf="item.url; else plainName" [href]="item.url"
+                                   target="_blank" rel="noopener">{{ item.path }}</a>
+                                <ng-template #plainName>{{ item.path }}</ng-template>
+                                ({{ item.issues?.length }})
+                            </summary>
+                            <ul><li *ngFor="let issue of item.issues">{{ issue }}</li></ul>
+                        </details>
+                        <details *ngFor="let doc of group.documents">
+                            <summary>
+                                <a [href]="documentUrl(doc.document)" target="_blank"
+                                   rel="noopener">{{ doc.document }}</a> ({{ doc.files.length }})
+                            </summary>
+                            <ul><li *ngFor="let file of doc.files">{{ file }}</li></ul>
+                        </details>
+                    </li>
+                </ul>
             </div>
             <details *ngIf="result.source_owners.length">
                 <summary i18n>Owners in ZIP metadata</summary>
@@ -347,12 +383,29 @@ interface RemoteConnection {
                 </div>
                 <p *ngIf="t.result.skipped.length || t.result.partial.length || t.result.marked.length || t.result.rights_issues.length" i18n="@@zipTransferIssues">Review these import warnings in the destination folder:</p>
                 <ul>
-                    <li *ngFor="let item of t.result.skipped">
+                    <ng-container *ngIf="skipGroups(t.result.skipped) as groups">
+                    <li *ngFor="let item of groups.plain">
                         <a [href]="transferUrl(t, item.path, item.url)" target="_blank" rel="noopener">{{item.path}}</a>: {{item.reason}}
-                        <a *ngIf="item.source_url" [href]="item.source_url" target="_blank" rel="noopener"
-                           i18n="@@zipTransferOpenSource">Open where it came from</a>
-                        <ul *ngIf="item.issues?.length"><li *ngFor="let issue of item.issues">{{issue}}</li></ul>
                     </li>
+                    <li *ngFor="let group of groups.grouped">{{group.reason}}
+                        <details *ngFor="let item of group.items">
+                            <summary>
+                                <a [href]="transferUrl(t, item.path, item.url)" target="_blank" rel="noopener">{{item.path}}</a>
+                                ({{item.issues?.length}})
+                                <a *ngIf="item.source_url" [href]="item.source_url" target="_blank" rel="noopener"
+                                   i18n="@@zipTransferOpenSource">Open where it came from</a>
+                            </summary>
+                            <ul><li *ngFor="let issue of item.issues">{{issue}}</li></ul>
+                        </details>
+                        <details *ngFor="let doc of group.documents">
+                            <summary>
+                                <a [href]="transferUrl(t, doc.document)" target="_blank" rel="noopener">{{doc.document}}</a>
+                                ({{doc.files.length}})
+                            </summary>
+                            <ul><li *ngFor="let file of doc.files">{{file}}</li></ul>
+                        </details>
+                    </li>
+                    </ng-container>
                     <li *ngFor="let item of t.result.partial">
                         <a [href]="transferUrl(t, item.path, item.url)" target="_blank" rel="noopener">{{item.path}}</a>: {{item.reason}}
                     </li>
@@ -425,6 +478,7 @@ interface RemoteConnection {
     ],
 })
 export class ImportFolderComponent {
+    private skipGroupCache = new WeakMap<SkippedItem[], SkipGroups>();
     file?: File;
     importing = false;
     deleteMissing = false;
@@ -762,6 +816,51 @@ export class ImportFolderComponent {
             !!this.remote.keyPrefix.trim() &&
             !!this.remotePin
         );
+    }
+
+    /**
+     * Group the skipped items for showing: the documents with structure
+     * errors and the files left out by their document, each under its
+     * reason said once. The groups are made once for each result, so that
+     * the open state of their details stays when the view is checked.
+     * @param skipped The skipped items of a result.
+     * @returns The items shown alone, and the groups.
+     */
+    skipGroups(skipped: SkippedItem[]): SkipGroups {
+        const cached = this.skipGroupCache.get(skipped);
+        if (cached) {
+            return cached;
+        }
+        const plain: SkippedItem[] = [];
+        const byReason = new Map<string, SkipGroup>();
+        const groupOf = (reason: string) => {
+            let group = byReason.get(reason);
+            if (!group) {
+                group = {reason, items: [], documents: []};
+                byReason.set(reason, group);
+            }
+            return group;
+        };
+        for (const item of skipped) {
+            if (item.issues?.length) {
+                groupOf(item.reason).items.push(item);
+            } else if (item.document) {
+                const group = groupOf(item.reason);
+                let doc = group.documents.find(
+                    (d) => d.document === item.document
+                );
+                if (!doc) {
+                    doc = {document: item.document, files: []};
+                    group.documents.push(doc);
+                }
+                doc.files.push(item.path);
+            } else {
+                plain.push(item);
+            }
+        }
+        const groups = {plain, grouped: [...byReason.values()]};
+        this.skipGroupCache.set(skipped, groups);
+        return groups;
     }
 
     summaryRows(result: ImportResult) {

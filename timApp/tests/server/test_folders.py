@@ -1,3 +1,4 @@
+import hashlib
 import json
 import struct
 import zipfile
@@ -601,6 +602,52 @@ class FolderCopyTest(TimRouteTest):
         )
         self.assertEqual(["a"], result["unchanged_documents"])
         self.assertEqual({}, result["summary"])
+
+    def test_zip_document_unchanged_since_base_is_not_merged(self):
+        """The text of a document that the ZIP side did not change is not
+        read, but a newer title is taken."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-unchanged-base")
+        self.try_create_doc(f"{root_path}/a", initial_par="Koira")
+        self.try_create_doc(f"{root_path}/b", initial_par="Kana")
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        exported = self.json_post(f"/zip/{root.id}", {"exclude": ""})
+        archive = BytesIO()
+        with zipfile.ZipFile(BytesIO(exported)) as src, zipfile.ZipFile(
+            archive, "w"
+        ) as zf:
+            metadata = json.loads(src.read(ZIP_METADATA_NAME))
+            # tim_sync compares the SHA-1 of the text with its local file.
+            [a_meta] = [i for i in metadata["items"] if i["path"] == "a"]
+            self.assertEqual(hashlib.sha1(src.read("a")).hexdigest(), a_meta["sha1"])
+            for item in metadata["items"]:
+                if item["path"] in ("a", "b"):
+                    item["unchanged_since_base"] = True
+                if item["path"] == "b":
+                    item["title"] = "Uusi otsikko"
+            for name in src.namelist():
+                if name == ZIP_METADATA_NAME:
+                    zf.writestr(name, json.dumps(metadata))
+                else:
+                    # Newer than the documents, so that the title is taken.
+                    text = src.read(name).replace(b"Koira", b"Kissa")
+                    zf.writestr(
+                        zipfile.ZipInfo(name, (2099, 1, 1, 0, 0, 0)),
+                        text.replace(b"Kana", b"Hevonen"),
+                    )
+        result = self.post(
+            f"/unzip/{root.id}",
+            data={"file": (BytesIO(archive.getvalue()), "t.zip")},
+        )
+        self.assertEqual(["a"], result["unchanged_documents"])
+        self.assertEqual(["b"], result["updated_documents"])
+        a = DocEntry.find_by_path(f"{root_path}/a")
+        b = DocEntry.find_by_path(f"{root_path}/b")
+        assert a is not None and b is not None
+        self.assertIn("Koira", a.document.export_markdown())
+        self.assertIn("Kana", b.document.export_markdown())
+        self.assertEqual("Uusi otsikko", b.title)
 
     def test_zip_document_with_structure_errors_is_skipped(self):
         """The errors are listed as plain text with a link to the source."""

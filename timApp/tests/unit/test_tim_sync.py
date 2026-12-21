@@ -1,7 +1,9 @@
 import contextlib
+import hashlib
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -13,6 +15,89 @@ from timApp.item import tim_sync
 
 
 class TimSyncTest(unittest.TestCase):
+    def test_build_push_zip_marks_documents_unchanged_since_pull(self):
+        """A document whose file has the SHA-1 of the pull is marked."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "same").write_bytes(b"Koira")
+            (root / "edited").write_bytes(b"Kissa")
+            (root / "old").write_bytes(b"Kana")
+            items = [
+                {
+                    "path": "same",
+                    "type": "document",
+                    "sha1": hashlib.sha1(b"Koira").hexdigest(),
+                },
+                {
+                    "path": "edited",
+                    "type": "document",
+                    "sha1": hashlib.sha1(b"Hevonen").hexdigest(),
+                    "unchanged_since_base": True,
+                },
+                {"path": "old", "type": "document", "unchanged_since_base": True},
+            ]
+            (root / ".tim-metadata.json").write_text(
+                json.dumps({"version": 1, "items": items}), encoding="utf-8"
+            )
+
+            raw = tim_sync.build_push_zip(root)
+            with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+                sent = json.loads(zf.read(".tim-metadata.json"))
+            marked = {
+                item["path"]: item.get("unchanged_since_base") for item in sent["items"]
+            }
+            self.assertEqual({"same": True, "edited": None, "old": None}, marked)
+
+    def test_issues_are_printed_under_their_reason(self):
+        """Structure errors and the files of a document say the reason once."""
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            tim_sync._print_issues(
+                "Skipped",
+                [
+                    {"path": "r1", "reason": "Broken.", "issues": ["e1", "e2"]},
+                    {"path": "r2", "reason": "Broken.", "issues": ["e3"]},
+                    {"path": "f1", "reason": "Missing.", "document": "d"},
+                    {"path": "f2", "reason": "Missing.", "document": "d"},
+                    {"path": "x", "reason": "Other."},
+                ],
+            )
+        self.assertEqual(
+            [
+                "  Skipped: x: Other.",
+                "  Skipped: Broken.",
+                "    r1",
+                "        - e1",
+                "        - e2",
+                "    r2",
+                "        - e3",
+                "  Skipped: Missing.",
+                "    d:",
+                "      f1",
+                "      f2",
+            ],
+            out.getvalue().splitlines(),
+        )
+
+    def test_exception_for_a_folder_keeps_its_contents(self):
+        """ "/*" and "!/moniste*" keep only moniste* at the top, whole."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".timignore").write_text("/*\n!/moniste*\n", encoding="utf-8")
+            pattern = re.compile(tim_sync.ignore_pattern(root, "k") or "")
+            for path, ignored in [
+                ("moniste", False),
+                ("moniste/a", False),
+                ("moniste/sub/b", False),
+                ("moniste-1", False),
+                ("muu", True),
+                ("muu/c", True),
+                ("d", True),
+            ]:
+                with self.subTest(path=path):
+                    self.assertEqual(ignored, tim_sync.is_ignored_by_rules(root, path))
+                    self.assertEqual(ignored, bool(pattern.search(f"k/{path}")))
+
     def test_build_push_zip_excludes_script_and_dotfiles(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -247,7 +332,8 @@ class TimSyncTest(unittest.TestCase):
         self.assertNotIn("TODO", output)
 
     def test_print_push_result_lists_structure_errors(self):
-        """Each error is on a line of its own, then the source address."""
+        """The reason, then the document and each error on a line of its own,
+        then the source address."""
         output = self._push_output(
             {
                 "skipped": [
@@ -261,10 +347,11 @@ class TimSyncTest(unittest.TestCase):
             }
         )
         self.assertIn(
-            "  Skipped: rikki: The document has errors in its structure.\n"
-            "      - Area without end\n"
-            "      - Duplicate task id 't'\n"
-            "      https://other.tim/view/k/rikki\n",
+            "  Skipped: The document has errors in its structure.\n"
+            "    rikki\n"
+            "        - Area without end\n"
+            "        - Duplicate task id 't'\n"
+            "        https://other.tim/view/k/rikki\n",
             output,
         )
 

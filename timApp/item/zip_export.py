@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 import shutil
@@ -528,11 +529,10 @@ def add_translations_to_zip(
             continue
         tr_path = translation_zip_path(zip_path, tr.lang_id)
         version = tr.document.get_version()
-        zf.writestr(
-            zip_item_info(tr, tr_path),
-            export_with_reference_paths(tr, user).encode("utf-8"),
-        )
+        text = export_with_reference_paths(tr, user).encode("utf-8")
+        zf.writestr(zip_item_info(tr, tr_path), text)
         meta = zip_item_metadata(tr, tr_path, user, base_time, version)
+        meta["sha1"] = hashlib.sha1(text).hexdigest()
         meta["translation_of"] = zip_path
         meta["lang"] = tr.lang_id
         metadata_items.append(meta)
@@ -701,13 +701,13 @@ def add_folder_to_zip(
         if zip_path == ZIP_METADATA_NAME:
             raise RouteException(f"ZIP metadata name conflicts with {doc.path}")
         version = doc.document.get_version()
-        zf.writestr(
-            zip_item_info(doc, zip_path),
-            export_with_reference_paths(doc, user).encode("utf-8"),
-        )
-        metadata_items.append(
-            zip_item_metadata(doc, zip_path, user, base_time, version)
-        )
+        text = export_with_reference_paths(doc, user).encode("utf-8")
+        zf.writestr(zip_item_info(doc, zip_path), text)
+        meta = zip_item_metadata(doc, zip_path, user, base_time, version)
+        # tim_sync compares this with the local file to tell whether it
+        # was changed after the transfer.
+        meta["sha1"] = hashlib.sha1(text).hexdigest()
+        metadata_items.append(meta)
         if exported is not None:
             exported[zip_path] = doc
         add_translations_to_zip(

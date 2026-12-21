@@ -26,7 +26,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 25
+SCRIPT_VERSION = 26
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -148,10 +148,10 @@ def ignore_rules(root: Path) -> list[tuple[str, bool, bool]]:
 def is_ignored_by_rules(root: Path, rel_path: str, is_dir: bool = False) -> bool:
     """Tell whether .timignore (or DEFAULT_IGNORES) leaves out a path.
 
-    A path is ignored if a rule matches it or one of its folders. An
-    exception (!) keeps a path that a rule matches, but not one inside an
-    ignored folder, because the folder is left out whole. The same rules are
-    sent to TIM by ignore_pattern.
+    A path is ignored if a rule matches it, or one of its folders, and no
+    exception (!) matches that same path or folder. So "/*" and "!/moniste*"
+    keep only the items named moniste* at the top, with all their contents,
+    as in .gitignore. The same rules are sent to TIM by ignore_pattern.
 
     :param root: Root directory of the local TIM folder.
     :param rel_path: Path relative to root, with slashes; a translation
@@ -159,17 +159,34 @@ def is_ignored_by_rules(root: Path, rel_path: str, is_dir: bool = False) -> bool
     :param is_dir: Whether the path is a folder.
     :return: True if the path is ignored.
     """
-    path = TRANSLATION_NAME.sub(r"/\1", rel_path)
-    whole = kept = False
-    for regex, dir_only, negated in ignore_rules(root):
-        if not negated and re.fullmatch(f"{regex}/.+", path, re.IGNORECASE):
-            return True
-        if (is_dir or not dir_only) and re.fullmatch(regex, path, re.IGNORECASE):
-            if negated:
-                kept = True
-            else:
-                whole = True
-    return whole and not kept
+    rules = ignore_rules(root)
+
+    def matches(path: str, folder: bool) -> bool:
+        """Tell whether the rules leave out a path itself.
+
+        :param path: Path relative to root.
+        :param folder: Whether the path is a folder.
+        :return: True if a rule matches it and no exception does.
+        """
+        whole = kept = False
+        for regex, dir_only, negated in rules:
+            if (folder or not dir_only) and re.fullmatch(regex, path, re.IGNORECASE):
+                if negated:
+                    kept = True
+                else:
+                    whole = True
+        return whole and not kept
+
+    parts = TRANSLATION_NAME.sub(r"/\1", rel_path).split("/")
+    return any(
+        matches("/".join(parts[:i]), i < len(parts) or is_dir)
+        for i in range(1, len(parts) + 1)
+    )
+
+
+# How many folder levels below an ignored folder ignore_pattern checks
+# exactly; deeper, an exception for the folder does not keep its contents.
+PATTERN_DEPTH = 20
 
 
 def ignore_pattern(root: Path, folder: str) -> str | None:
@@ -189,8 +206,17 @@ def ignore_pattern(root: Path, folder: str) -> str | None:
     if not ignored:
         return None
     prefix = re.escape(folder.strip("/")) + "/"
-    exception = f"(?!{prefix}(?:{kept})$)" if kept else ""
-    return f"(?i:^{prefix}(?:{ignored})/.+$|^{exception}{prefix}(?:{ignored})$)"
+    if not kept:
+        return f"(?i:^{prefix}(?:{ignored})(?:/.+)?$)"
+    # Inside a folder that a rule matches, unless an exception matches the
+    # same folder: the number of levels below it fixes which folder it is.
+    inside = "|".join(
+        f"(?=(?:{ignored})/{rest}$)(?!(?:{kept})/{rest}$)"
+        for rest in (f"[^/]+(?:/[^/]+){{{levels}}}" for levels in range(PATTERN_DEPTH))
+    )
+    deep = f"(?:{ignored})/(?:[^/]+/){{{PATTERN_DEPTH}}}.+$"
+    itself = f"(?!{prefix}(?:{kept})$){prefix}(?:{ignored})$"
+    return f"(?i:^{prefix}(?:{inside}|{deep})|^{itself})"
 
 
 def push_exclude(root: Path, folder: str) -> str | None:
@@ -1022,9 +1048,16 @@ def report_left_out_files(data: bytes, found: list[dict] | None = None) -> bytes
     if isinstance(unavailable, list) and unavailable:
         print("Left out of the pull, because TIM did not find them on its disk")
         print("(ask the administrator of TIM to restore them):")
+        by_document: dict[str, list[str]] = {}
         for item in unavailable:
             if isinstance(item, dict):
-                print(f"  {item.get('path')} (id {item.get('id')})")
+                text = f"{item.get('path')} (id {item.get('id')})"
+                by_document.setdefault(str(item.get("document") or ""), []).append(text)
+        for document, texts in sorted(by_document.items()):
+            if document:
+                print(f"  {document}:")
+            for text in texts:
+                print(("    " if document else "  ") + text)
     if "left_out_files" not in metadata:
         if unavailable is not None:
             return json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8")
@@ -1098,27 +1131,41 @@ def build_push_zip(
                 )
                 data = file_path.read_bytes()
                 if rel_file.as_posix() == METADATA_FILE:
-                    data = _with_exclude(data, exclude)
+                    data = _push_metadata(root, data, exclude)
                 zf.writestr(zinfo, data)
     return buf.getvalue()
 
 
-def _with_exclude(data: bytes, exclude: str | None) -> bytes:
-    """Return the metadata with the given exclusion pattern.
+def _push_metadata(root: Path, data: bytes, exclude: str | None) -> bytes:
+    """Return the metadata to send in a push.
 
+    It gets the given exclusion pattern, and each document whose local file
+    has the SHA-1 that TIM gave it in the last pull gets unchanged_since_base,
+    so that TIM does not merge it. The mark is removed from the others.
+
+    :param root: Root directory of the local TIM folder.
     :param data: The local metadata file.
-    :param exclude: The pattern, or None to leave the metadata as it is.
+    :param exclude: The pattern, or None to keep the one in the metadata.
     :return: The metadata to send.
     """
-    if exclude is None:
-        return data
     try:
         metadata = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         return data
-    if not isinstance(metadata, dict) or metadata.get("exclude") == exclude:
+    if not isinstance(metadata, dict):
         return data
-    metadata["exclude"] = exclude
+    if exclude is not None:
+        metadata["exclude"] = exclude
+    items = metadata.get("items")
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict) or item.get("type") != "document":
+            continue
+        item.pop("unchanged_since_base", None)
+        sha1, path = item.get("sha1"), item.get("path")
+        if isinstance(sha1, str) and isinstance(path, str) and path:
+            file = root / path
+            if file.is_file() and hashlib.sha1(file.read_bytes()).hexdigest() == sha1:
+                item["unchanged_since_base"] = True
     return json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8")
 
 
@@ -1475,6 +1522,41 @@ def _issue_text(item: Any) -> str:
     return text
 
 
+def _print_issues(label: str, items: list[Any]) -> None:
+    """Print the {path, reason} items of a push response.
+
+    The documents with structure errors, and the files of a document, are
+    listed under their reason, which is said once.
+
+    :param label: Name of the list, such as Skipped.
+    :param items: The items.
+    """
+    # Lines by reason, and under it by document ("" for a document itself).
+    groups: dict[str, dict[str, list[str]]] = {}
+    for item in items:
+        if not isinstance(item, dict) or not (
+            isinstance(item.get("issues"), list) or item.get("document")
+        ):
+            print(f"  {label}: {_issue_text(item)}")
+            continue
+        group = groups.setdefault(str(item.get("reason", "")), {})
+        if isinstance(item.get("issues"), list):
+            lines = group.setdefault("", [])
+            lines.append(str(item.get("path", "?")))
+            lines.extend(f"    - {issue}" for issue in item["issues"])
+            if isinstance(item.get("source_url"), str):
+                lines.append(f"    {item['source_url']}")
+        else:
+            group.setdefault(f"{item['document']}:", []).append(f"  {item.get('path')}")
+    for reason, documents in groups.items():
+        print(f"  {label}: {reason}")
+        for document, lines in documents.items():
+            if document:
+                print(f"    {document}")
+            for line in lines:
+                print(f"    {line}")
+
+
 def _summary_text(counts: Any) -> str:
     """Format the nonzero merge counts of one document, e.g. '1 changed, 2 moved'."""
     if not isinstance(counts, dict):
@@ -1562,8 +1644,7 @@ def print_push_result(
         ("Partial", "partial"),
         ("Rights", "rights_issues"),
     ):
-        for item in _result_list(data, key):
-            print(f"  {label}: {_issue_text(item)}")
+        _print_issues(label, _result_list(data, key))
 
     marked = _result_list(data, "marked")
     if not marked:

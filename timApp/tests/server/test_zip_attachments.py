@@ -639,6 +639,8 @@ class ZipAttachmentTest(TimRouteTest):
         notes = [s for s in result["skipped"] if "missing from its disk" in s["reason"]]
         self.assertEqual(["gone.png"], [s["path"] for s in notes])
         self.assertTrue(all(s["kind"] == "file" for s in notes))
+        # So that the files can be listed by the document that uses them.
+        self.assertEqual(["a"], [s["document"] for s in notes])
 
     def test_export_fits_the_given_size(self):
         """Files that do not fit are left out, and no temporary file stays."""
