@@ -195,6 +195,40 @@ class ZipAttachmentTest(TimRouteTest):
             self.assertEqual([], result["deleted"])
         self.assertIsNotNone(DocEntry.find_by_path(f"{root_path}/files"))
 
+    def test_documents_of_a_folder_with_other_preambles(self):
+        """The preambles found for a document are shared only with the
+        documents of the same folder and preamble setting."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-attach-preambles")
+        root = self.create_folder(root_path)
+        archive = {
+            "templates/preambles/preamble": '``` {settings=""}\n'
+            f"macros:\n  kuvat: /images/{root_path}/kuvat/files\n```\n",
+            "templates/preambles/muu": '``` {settings=""}\n'
+            f"macros:\n  kuvat: /images/{root_path}/muut/files\n```\n",
+            "a": "![u](%%kuvat%%/uimahalli.png)\n",
+            "b": '``` {settings=""}\npreamble: muu\n```\n\n![u](%%kuvat%%/allas.png)\n',
+            "c": "![u](%%kuvat%%/uimahalli.png)\n",
+            "kuvat/uimahalli.png": PNG,
+            "muut/allas.png": PNG + b"a",
+        }
+        result = self.post(
+            f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")}
+        )
+        self.assertEqual([], result["skipped"])
+        self.assertEqual(
+            [
+                {"path": "kuvat/uimahalli.png", "document": "kuvat/files"},
+                {"path": "muut/allas.png", "document": "muut/files"},
+            ],
+            sorted(result["attached_files"], key=lambda f: f["path"]),
+        )
+        # With the preamble of a, b would refer to kuvat/allas.png.
+        self.assertEqual(
+            [],
+            [m for m in result["missing_files"] if m["document"] in ("a", "b", "c")],
+        )
+
     def test_macros_name_the_library(self):
         """A macro of the settings or of a preamble gives the library document."""
         self.login_test1()

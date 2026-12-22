@@ -372,7 +372,11 @@ def without_code(markdown: str) -> str:
     return "\n".join(pieces)
 
 
-def expanded_texts(doc: DocInfo, wanted: Callable[[str], bool]) -> list[str]:
+def expanded_texts(
+    doc: DocInfo,
+    wanted: Callable[[str], bool],
+    preambles: dict[tuple[str, str, str | None], list[DocInfo]] | None = None,
+) -> list[str]:
     """Return the expanded markdown of the wanted blocks of a document.
 
     Macros are expanded as in viewing the document, with its preambles
@@ -382,8 +386,17 @@ def expanded_texts(doc: DocInfo, wanted: Callable[[str], bool]) -> list[str]:
     :param doc: The document.
     :param wanted: Tells from the markdown of a block whether to expand it;
         expanding every block of many documents would be slow.
+    :param preambles: Preamble documents by DocInfo.preamble_key, found for
+        the documents before; this document's are added. The documents of
+        a folder share them, so they are found and read once.
     :return: Expanded markdown of each such block.
     """
+    if preambles is not None:
+        key = doc.preamble_key()
+        if key is not None and key in preambles:
+            doc.use_preamble_docs(preambles[key])
+        elif key is not None:
+            preambles[key] = doc.get_preamble_docs()
     # A new Document, so that nothing cached before the import is used.
     document = Document(doc.id)
     document.docinfo = doc
@@ -474,6 +487,7 @@ def zip_references(
         return may_refer_to_file(markdown) or mentions_name(markdown)
 
     result: dict[str, set[tuple[str, str]]] = {}
+    preambles: dict[tuple[str, str, str | None], list[DocInfo]] = {}
     for path in sorted(documents):
         wanted = may_refer if path in changed else mentions_name
         if not names and wanted is mentions_name:
@@ -481,7 +495,7 @@ def zip_references(
         doc = DocEntry.find_by_path(join_location(root_path, path))
         if doc is not None:
             result[path] = document_references(
-                expanded_texts(doc, wanted), root_path, host
+                expanded_texts(doc, wanted, preambles), root_path, host
             )
     return result
 
@@ -763,8 +777,9 @@ def files_to_export(
     index = UploadIndex()
     index.load(doc.block for doc in documents.values())
     result: dict[str, UploadedFile] = {}
+    preambles: dict[tuple[str, str, str | None], list[DocInfo]] = {}
     for path, doc in sorted(documents.items()):
-        texts = expanded_texts(doc, may_refer_to_file)
+        texts = expanded_texts(doc, may_refer_to_file, preambles)
         for target, name in sorted(document_references(texts, root_path, host)):
             target_doc = documents.get(target)
             if target_doc is None:
