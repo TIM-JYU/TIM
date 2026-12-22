@@ -339,7 +339,8 @@ interface RemoteConnection {
             <button type="button" class="timButton" (click)="transferRemote('pull')"
                     [disabled]="!canTransfer() || remoteUrls().length > 1"
                     i18n="@@zipPullButton">Pull from remote TIM</button>
-            <span *ngIf="pushing" i18n="@@zipTransferWorking">Transferring...</span>
+            <span *ngIf="pushing" role="status"><ng-container i18n="@@zipTransferWorking">Transferring...</ng-container>
+                {{ transferProgress }} ({{ transferSeconds }} s)</span>
             </div>
             <p class="help-block" i18n="@@zipSyncHelp">Sync pushes this folder to the remote TIM and then pulls the merged result back, so both folders end up the same.</p>
             <p *ngIf="remoteSaved" role="status" i18n>
@@ -522,6 +523,11 @@ export class ImportFolderComponent {
     remoteForce = false;
     remoteLargeFiles = false;
     pushing = false;
+    // What the server tells that the running transfer is doing, and for
+    // how long it has run.
+    transferProgress = "";
+    transferSeconds = 0;
+    private activeProgress = "";
     transferResults: TransferResult[] = [];
     transferFailures: {url: string; message: string}[] = [];
 
@@ -971,6 +977,24 @@ export class ImportFolderComponent {
     }
 
     /**
+     * Show what the server tells that a transfer is doing.
+     *
+     * @param progress The progress id of the transfer.
+     */
+    private async readProgress(progress: string) {
+        const response = await toPromise(
+            this.http.get<{text?: string}>(`/manage/zip-progress/${progress}`)
+        );
+        if (
+            response.ok &&
+            response.result.text &&
+            progress === this.activeProgress
+        ) {
+            this.transferProgress = response.result.text;
+        }
+    }
+
+    /**
      * Run one transfer and add its result to the shown results.
      *
      * @param direction Transfer direction.
@@ -987,6 +1011,18 @@ export class ImportFolderComponent {
     ) {
         const remoteFolder = this.remote.folder.trim();
         const suffix = direction === "push" ? "" : `/${direction}`;
+        const progress = Array.from(
+            crypto.getRandomValues(new Uint8Array(16)),
+            (b) => b.toString(16).padStart(2, "0")
+        ).join("");
+        const started = Date.now();
+        this.transferProgress = "";
+        this.transferSeconds = 0;
+        this.activeProgress = progress;
+        const poll = window.setInterval(() => {
+            this.transferSeconds = Math.round((Date.now() - started) / 1000);
+            void this.readProgress(progress);
+        }, 2000);
         const response = await toPromise<
             ImportResult | SyncResult,
             AngularError
@@ -1001,9 +1037,13 @@ export class ImportFolderComponent {
                     pin: this.remotePin,
                     force: force,
                     large_files: this.remoteLargeFiles,
+                    progress: progress,
                 }
             )
         );
+        window.clearInterval(poll);
+        this.activeProgress = "";
+        this.transferProgress = "";
         if (!response.ok) {
             const error: unknown = response.result?.error;
             const detail =

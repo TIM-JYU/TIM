@@ -44,6 +44,7 @@ from timApp.folder.createopts import FolderCreationOptions
 from timApp.folder.folder import Folder
 from timApp.item.block import BlockType
 from timApp.item.item import Item
+from timApp.item.zip_progress import report_progress
 from timApp.item.zip_attachments import (
     Attachment,
     FILES_MANIFEST_NAME,
@@ -1643,6 +1644,7 @@ def import_zip_result(
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError) as e:
         raise RouteException(f"Cannot read ZIP archive: {e}") from e
     timer.step(f"read {len(entries)} entries")
+    report_progress(_("Importing folders"))
     again = set(merge_again or ()) | set(zip_source.get("merge_again") or ())
     for path in again:
         metadata.get(path, {}).pop("unchanged_since_base", None)
@@ -1780,7 +1782,12 @@ def import_zip_result(
     timer.step(f"imported {len(dirs)} folders")
     # The ZIP path that each document of this TIM was imported from.
     imported_from: dict[int, str] = {}
-    for entry in docs:
+    for number, entry in enumerate(docs, 1):
+        report_progress(
+            _("Importing documents: %(done)s/%(total)s")
+            % {"done": number, "total": len(docs)},
+            count=True,
+        )
         path = entry.path
         if any(path.startswith(p + "/") for p in blocked):
             skipped.append({"path": path, "reason": _("Parent folder was skipped.")})
@@ -2075,6 +2082,7 @@ def import_zip_result(
     )
     conflicts = zip_source.get("file_conflicts") or []
     file_skips.extend(_file_conflict_notes(conflicts))
+    report_progress(_("Attaching files"))
     files = attach_files(
         root.path,
         attachments,
@@ -2107,6 +2115,7 @@ def import_zip_result(
     }
     in_zip = {entry.path for entry in docs}
     braked = False
+    report_progress(_("Checking what was deleted on the other side"))
     if not force and not allow_deletions and (base_time or sync_deletions):
         # Skips of the trial run would be reported twice.
         planned: set[str] = set()

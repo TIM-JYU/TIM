@@ -72,6 +72,12 @@ from timApp.util.flask.requesthelper import NotExist, RouteException
 from timApp.util.flask.responsehelper import json_response, to_json_str
 from timApp.util.utils import get_current_time
 from timApp.util.logger import StepTimer
+from timApp.item.zip_progress import (
+    read_progress,
+    report_progress,
+    start_progress,
+    valid_progress_id,
+)
 
 try:
     from flask_babel import gettext as _
@@ -294,6 +300,7 @@ def push_to_remote(
         merge_again=state.skipped_paths if state else None,
     ) as archive:
         timer.step("built the ZIP")
+        report_progress(_("Sending the ZIP to the other TIM, which imports it"))
         result = remote.push(
             archive,
             force=force,
@@ -302,6 +309,7 @@ def push_to_remote(
         )
     timer.step("sent the ZIP; the remote TIM imported it")
     if target.separate:
+        report_progress(_("Sending the large files"))
         send_separate_files(remote, target.separate, upload_limit, result)
         timer.step(f"sent {len(target.separate)} files alone")
     if force:
@@ -487,6 +495,7 @@ def pull_from_remote(
             prefix=".transfer-", dir=transfer_storage()
         ) as directory,
     ):
+        report_progress(_("The other TIM builds its ZIP and sends it"))
         remote.pull(
             archive,
             current_app.config["MAX_CONTENT_LENGTH"] or 50 * 1024 * 1024,
@@ -519,6 +528,53 @@ def pull_from_remote(
     return result
 
 
+def start_request_progress() -> None:
+    """Write the progress of this transfer, if the client gave a progress id.
+
+    The id is "progress" of the JSON body or of the form.
+    """
+    data = request.get_json(silent=True)
+    value = data.get("progress") if isinstance(data, dict) else None
+    start_progress(
+        get_current_user_object().id,
+        valid_progress_id(value or request.form.get("progress")),
+    )
+
+
+@zip_push.get("/manage/zip-progress/<progress_id>")
+def transfer_progress(progress_id: str) -> Response:
+    """Tell what a transfer of the current user is doing.
+
+    :param progress_id: The id that the client gave the transfer.
+    :return: JSON with text and at (seconds since the epoch), or {} if the
+        transfer has not told anything yet.
+    :raises RouteException: If the id is invalid.
+    """
+    verify_logged_in()
+    valid = valid_progress_id(progress_id)
+    if valid is None:
+        raise RouteException("Invalid progress id.")
+    return json_response(read_progress(get_current_user_object().id, valid) or {})
+
+
+@zip_push.post("/api/zip-transfer/progress")
+@csrf.exempt
+def api_transfer_progress() -> Response:
+    """Tell what a transfer of the key owner is doing, for tim_sync.
+
+    The form has the credentials and the progress id as progress.
+
+    :return: As transfer_progress.
+    :raises AccessDenied: If authentication fails.
+    :raises RouteException: If the id is invalid.
+    """
+    authenticate_transfer()
+    valid = valid_progress_id(request.form.get("progress"))
+    if valid is None:
+        raise RouteException("Invalid progress id.")
+    return json_response(read_progress(get_current_user_object().id, valid) or {})
+
+
 @zip_push.post("/manage/zip-push/<int:folder_id>")
 def send_folder(folder_id: int) -> Response:
     """Export a managed local folder and push it to a remote TIM.
@@ -532,6 +588,7 @@ def send_folder(folder_id: int) -> Response:
     """
     verify_logged_in()
     req = read_transfer_request("push")
+    start_request_progress()
     source = get_folder_or_abort(folder_id)
     verify_manage_access(source)
     with remote_tim(req) as remote:
@@ -551,6 +608,7 @@ def pull_folder(folder_id: int) -> Response:
     """
     verify_logged_in()
     req = read_transfer_request("pull")
+    start_request_progress()
     destination = get_folder_or_abort(folder_id)
     verify_view_access(destination)
     with remote_tim(req) as remote:
@@ -573,6 +631,7 @@ def sync_folder(folder_id: int) -> Response:
     """
     verify_logged_in()
     req = read_transfer_request("sync")
+    start_request_progress()
     if req.force:
         raise RouteException("Force is not allowed in sync; use push or pull.")
     folder = get_folder_or_abort(folder_id)
@@ -673,6 +732,7 @@ def receive_folder() -> Response:
     """
     authenticate_transfer()
     folder = get_remote_folder()
+    start_request_progress()
     return import_zip(folder.id)
 
 
@@ -737,6 +797,7 @@ def sync_with_local_folder() -> Response:
     folder = get_remote_folder()
     # Checked before the push, so that a sync is not left half done.
     verify_manage_access(folder)
+    start_request_progress()
     file = request.files.get("file")
     if not file or not file.filename:
         raise RouteException("ZIP file missing.")
@@ -970,6 +1031,7 @@ def export_folder() -> Response:
     authenticate_transfer()
     folder = get_remote_folder()
     verify_manage_access(folder)
+    start_request_progress()
     try:
         local = read_files_manifest(json.loads(request.form.get("files") or "[]"))
     except (json.JSONDecodeError, ValueError) as e:

@@ -338,3 +338,27 @@ msgstr ""
 
 msgid "Here this is another path of the document at %(other)s, which was imported already; not imported again."
 msgstr ""
+
+msgid "Importing folders"
+msgstr ""
+
+msgid "Importing documents: %(done)s/%(total)s"
+msgstr ""
+
+msgid "Attaching files"
+msgstr ""
+
+msgid "Checking what was deleted on the other side"
+msgstr ""
+
+msgid "Building the ZIP: %(count)s documents"
+msgstr ""
+
+msgid "Sending the ZIP to the other TIM, which imports it"
+msgstr ""
+
+msgid "Sending the large files"
+msgstr ""
+
+msgid "The other TIM builds its ZIP and sends it"
+msgstr ""

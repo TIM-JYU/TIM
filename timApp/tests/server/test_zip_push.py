@@ -4,6 +4,7 @@ import re
 from typing import Any
 from io import BytesIO
 import threading
+import uuid
 import zipfile
 from unittest.mock import patch
 
@@ -663,6 +664,50 @@ class ZipPushTest(TimRouteTest):
                 self.assertEqual([], result[side]["deleted"], side)
             # The local document keeps its two paths.
             self.assertEqual(2, len(DocEntry.find_all_by_id(doc.id)))
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
+    def test_transfer_tells_its_progress_to_its_user(self):
+        """The last step of a transfer can be asked with its progress id,
+        but only by the user who transfers."""
+        self.login_test1()
+        local = self.get_personal_item_path("progress-local")
+        remote = self.get_personal_item_path("progress-remote")
+        self.try_create_doc(f"{local}/doc", initial_par="ok")
+        self.create_folder(remote)
+        folder_id = self.folder_at(local).id
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "progress",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )
+        server, thread, data = self.start_remote(remote, created["key"])
+        # The cache outlives a test run, so each run has its own id.
+        progress = f"progress-{uuid.uuid4().hex}"
+        try:
+            self.get("/manage/zip-progress/bad", expect_status=400)
+            self.assertEqual({}, self.get(f"/manage/zip-progress/{progress}"))
+            with self.temp_config(
+                {
+                    "ZIP_PUSH_ALLOW_HTTP": True,
+                    "ZIP_PUSH_ALLOWED_NETWORKS": ["127.0.0.1"],
+                }
+            ):
+                self.json_post(
+                    f"/manage/zip-push/{folder_id}/sync",
+                    {**data, "progress": progress},
+                )
+            told = self.get(f"/manage/zip-progress/{progress}")
+            self.assertEqual(
+                "Checking what was deleted on the other side", told["text"]
+            )
+            self.login_test2()
+            self.assertEqual({}, self.get(f"/manage/zip-progress/{progress}"))
         finally:
             server.shutdown()
             thread.join()

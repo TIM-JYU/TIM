@@ -6,9 +6,11 @@ import os
 import re
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from timApp.item import tim_sync
@@ -1769,3 +1771,51 @@ class TimSyncMainTest(unittest.TestCase):
             self.assertEqual("local", (root / "doc.bak").read_text(encoding="utf-8"))
             self.assertFalse((root / "luonnokset").exists())
             self.assertNotIn("exclude", tim_sync.read_metadata(root))
+
+
+class TimSyncProgressTest(unittest.TestCase):
+    def test_progress_line_on_a_terminal_and_in_a_log(self):
+        """A terminal gets each report in place; a log a line per step."""
+        self.assertEqual("", tim_sync.progress_line("", 3, True, ""))
+        self.assertEqual(
+            "\r  Importing 1/5 (3 s)\033[K",
+            tim_sync.progress_line("Importing 1/5", 3, True, ""),
+        )
+        self.assertEqual(
+            "  Importing 1/5\n", tim_sync.progress_line("Importing 1/5", 3, False, "")
+        )
+        self.assertEqual(
+            "", tim_sync.progress_line("Importing 2/5", 4, False, "Importing 1/5")
+        )
+
+    def test_watch_progress_prints_what_tim_tells(self):
+        """The progress id is sent with each question, and an answer of
+        TIM is printed while the request runs."""
+        asked: list[dict[str, str]] = []
+
+        def answer(*args: Any, **_kwargs: Any) -> tuple[int, bytes]:
+            """Answer a progress question.
+
+            :param args: The arguments of post_multipart.
+            :param _kwargs: Its keyword arguments.
+            :return: The status and body of TIM.
+            """
+            asked.append(args[2])
+            return 200, b'{"text": "Importing documents: 1/2"}'
+
+        out = io.StringIO()
+        config = {"url": "https://tim.example", "username": "u"}
+        with (
+            mock.patch.object(tim_sync, "PROGRESS_INTERVAL", 0.01),
+            mock.patch.object(tim_sync, "post_multipart", side_effect=answer),
+            contextlib.redirect_stdout(out),
+        ):
+            with tim_sync.watch_progress(config, "k", "p") as progress:
+                for _ in range(200):
+                    if "Importing" in out.getvalue():
+                        break
+                    time.sleep(0.01)
+        self.assertIn("Importing documents: 1/2", out.getvalue())
+        self.assertTrue(asked)
+        self.assertEqual(progress, asked[0]["progress"])
+        self.assertEqual("k", asked[0]["key"])
