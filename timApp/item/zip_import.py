@@ -1914,6 +1914,7 @@ def import_zip_result(
         owner,
         {(c["path"], c["document"]) for c in conflicts if c.get("document")},
         upload_index,
+        exclude_re,
     )
     db.session.commit()
     timer.step(
