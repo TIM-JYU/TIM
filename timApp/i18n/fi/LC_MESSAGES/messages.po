@@ -397,3 +397,27 @@ msgstr "Tätä polkua ei voitu lisätä dokumentille %(document)s: hakemisto puu
 
 msgid "Here this is another path of the document at %(other)s, which was imported already; not imported again."
 msgstr "Täällä tämä on polussa %(other)s olevan dokumentin toinen polku, ja se tuotiin jo; ei tuotu uudelleen."
+
+msgid "Importing folders"
+msgstr "Tuodaan hakemistoja"
+
+msgid "Importing documents: %(done)s/%(total)s"
+msgstr "Tuodaan dokumentteja: %(done)s/%(total)s"
+
+msgid "Attaching files"
+msgstr "Liitetään tiedostoja"
+
+msgid "Checking what was deleted on the other side"
+msgstr "Tarkistetaan, mitä toisella puolella poistettiin"
+
+msgid "Building the ZIP: %(count)s documents"
+msgstr "Kootaan ZIPiä: %(count)s dokumenttia"
+
+msgid "Sending the ZIP to the other TIM, which imports it"
+msgstr "Lähetetään ZIP toiseen TIMiin, joka tuo sen"
+
+msgid "Sending the large files"
+msgstr "Lähetetään suuria tiedostoja"
+
+msgid "The other TIM builds its ZIP and sends it"
+msgstr "Toinen TIM kokoaa ZIPinsä ja lähettää sen"

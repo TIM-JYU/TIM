@@ -30,12 +30,18 @@ from timApp.item.zip_attachments import (
     files_to_export,
 )
 from timApp.item.zip_import import ZIP_METADATA_NAME, get_tim_origin
+from timApp.item.zip_progress import report_progress
 from timApp.upload.uploadedfile import UploadedFile, get_storage_path
 from timApp.user.user import User
 from timApp.timdb.sqa import run_sql
 from timApp.util.flask.requesthelper import RouteException
 from timApp.util.utils import get_current_time, join_location, local_timezone
 from timApp.util.logger import StepTimer, profiled
+
+try:
+    from flask_babel import gettext as _
+except ImportError:  # pragma: no cover
+    from gettext import gettext as _
 
 
 def get_item_modified_utc(item: Item) -> datetime:
@@ -808,6 +814,11 @@ def add_folder_to_zip(
         )
         if zip_path == ZIP_METADATA_NAME:
             raise RouteException(f"ZIP metadata name conflicts with {doc.path}")
+        report_progress(
+            _("Building the ZIP: %(count)s documents")
+            % {"count": len(exported) if exported is not None else ""},
+            count=True,
+        )
         meta = write_document_to_zip(zf, doc, zip_path, user, base_time)
         if aliases is not None and zip_path in aliases.others:
             meta["aliases"] = aliases.others[zip_path]

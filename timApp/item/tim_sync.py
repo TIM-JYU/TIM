@@ -12,12 +12,15 @@ import os
 import re
 import subprocess
 import sys
+import threading
+import time
 import urllib.parse
 import uuid
 import zipfile
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path, PurePosixPath
-from typing import Any, BinaryIO, Callable, TypeVar
+from typing import Any, BinaryIO, Callable, Iterator, TypeVar
 
 try:
     import keyring  # type: ignore[import-not-found]
@@ -26,7 +29,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 30
+SCRIPT_VERSION = 31
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -1395,6 +1398,7 @@ def post_multipart(
     fields: dict[str, str],
     files: dict[str, tuple[str, bytes]] | None = None,
     sink: BinaryIO | None = None,
+    timeout: float = 600,
 ) -> tuple[int, bytes]:
     """Send a multipart POST request to TIM using the standard library.
 
@@ -1405,6 +1409,7 @@ def post_multipart(
     :param sink: If given, a response with status 200 is written to it in
         parts instead of being read into memory, and the body returned is
         empty.
+    :param timeout: Seconds to wait for an answer.
     :return: Tuple of (HTTP status code, response body bytes).
     """
     """
@@ -1415,7 +1420,7 @@ def post_multipart(
         )
     """
     content_type, body = encode_multipart(fields, files)
-    conn, prefix = open_connection(base_url)
+    conn, prefix = open_connection(base_url, timeout)
     try:
         conn.request(
             "POST",
@@ -1436,10 +1441,14 @@ def post_multipart(
         conn.close()
 
 
-def open_connection(base_url: str) -> tuple[http.client.HTTPConnection, str]:
+def open_connection(
+    base_url: str, timeout: float = 600
+) -> tuple[http.client.HTTPConnection, str]:
     """Open a connection to TIM.
 
     :param base_url: Base URL of the TIM server.
+    :param timeout: Seconds to wait for an answer: the first sync of a big
+        folder may take minutes before TIM answers anything.
     :return: The connection and the path prefix of the URL.
     """
     parsed = urllib.parse.urlsplit(base_url)
@@ -1450,7 +1459,7 @@ def open_connection(base_url: str) -> tuple[http.client.HTTPConnection, str]:
         if parsed.scheme == "https"
         else http.client.HTTPConnection
     )
-    return conn_cls(parsed.netloc, timeout=60, blocksize=1024 * 1024), (
+    return conn_cls(parsed.netloc, timeout=timeout, blocksize=1024 * 1024), (
         parsed.path.rstrip("/")
     )
 
@@ -1994,12 +2003,13 @@ def do_push(
         fields["sync_deletions"] = "true"
     if allow_deletions:
         fields["allow_deletions"] = "true"
-    status, body = post_multipart(
-        config["url"],
-        "/api/zip-transfer/push",
-        fields,
-        {"file": ("transfer.zip", archive)},
-    )
+    with watch_progress(config, key, pin) as progress:
+        status, body = post_multipart(
+            config["url"],
+            "/api/zip-transfer/push",
+            {**fields, "progress": progress},
+            {"file": ("transfer.zip", archive)},
+        )
     if status >= 400:
         raise SystemExit(
             f"Push failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
@@ -2009,6 +2019,84 @@ def do_push(
         upload_large_files(root, config, key, pin, large, upload_limit)
     skipped, partial = not_fully_pushed_paths(body)
     return skipped, partial, deleted_in_tim_paths(body)
+
+
+# Seconds between the questions of what TIM is doing in a long request.
+PROGRESS_INTERVAL = 3.0
+
+
+def progress_line(text: str, seconds: float, interactive: bool, last: str) -> str:
+    """Return the line that tells the progress of a request, or "" for none.
+
+    :param text: What TIM tells that it is doing.
+    :param seconds: How long the request has run.
+    :param interactive: Whether the output is a terminal; then the line is
+        rewritten in place, otherwise a line is printed only when the step
+        changes, not when only its count does.
+    :param last: The text of the line printed before.
+    :return: The line to print.
+    """
+    if not text:
+        return ""
+    if interactive:
+        return f"\r  {text} ({seconds:.0f} s)\033[K"
+    if re.sub(r"\d+", "", text) == re.sub(r"\d+", "", last):
+        return ""
+    return f"  {text}\n"
+
+
+@contextmanager
+def watch_progress(config: dict[str, str], key: str, pin: str) -> Iterator[str]:
+    """Print what TIM is doing during a long request, as it tells it.
+
+    :param config: Sync configuration dictionary.
+    :param key: Personal API key.
+    :param pin: Key PIN.
+    :return: Context manager that gives the progress id to send in the
+        request.
+    """
+    progress = uuid.uuid4().hex
+    stop = threading.Event()
+    interactive = sys.stdout.isatty()
+    started = time.monotonic()
+
+    def watch() -> None:
+        """Ask TIM what it is doing until the request ends."""
+        last = ""
+        while not stop.wait(PROGRESS_INTERVAL):
+            try:
+                status, body = post_multipart(
+                    config["url"],
+                    "/api/zip-transfer/progress",
+                    {
+                        "username": config["username"],
+                        "key": key,
+                        "pin": pin,
+                        "progress": progress,
+                    },
+                    timeout=30,
+                )
+                text = json.loads(body).get("text", "") if status == 200 else ""
+            except (OSError, ValueError, AttributeError):
+                continue
+            if status == 404:
+                return  # An older TIM does not tell.
+            line = progress_line(
+                str(text), time.monotonic() - started, interactive, last
+            )
+            if line and not stop.is_set():
+                print(line, end="", flush=True)
+                last = str(text)
+
+    thread = threading.Thread(target=watch, daemon=True)
+    thread.start()
+    try:
+        yield progress
+    finally:
+        stop.set()
+        thread.join(timeout=1)
+        if interactive:
+            print("\r\033[K", end="", flush=True)
 
 
 def do_pull(
@@ -2036,19 +2124,21 @@ def do_pull(
         local files are moved under LOCAL_BACKUP_DIR if TIM still lacks them.
     :param large_files: Fetch the files left out for their size one at a time.
     """
-    status, body = post_multipart(
-        config["url"],
-        "/api/zip-transfer/pull",
-        {
-            "username": config["username"],
-            "key": key,
-            "pin": pin,
-            "folder": config["folder"],
-            # TIM leaves out the files that the local folder has already.
-            "files": manifest_json(local_files(root)),
-            **exclude_fields(root, config["folder"]),
-        },
-    )
+    with watch_progress(config, key, pin) as progress:
+        status, body = post_multipart(
+            config["url"],
+            "/api/zip-transfer/pull",
+            {
+                "username": config["username"],
+                "key": key,
+                "pin": pin,
+                "folder": config["folder"],
+                # TIM leaves out the files that the local folder has already.
+                "files": manifest_json(local_files(root)),
+                "progress": progress,
+                **exclude_fields(root, config["folder"]),
+            },
+        )
     if status >= 400:
         raise SystemExit(
             f"Pull failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
@@ -2090,27 +2180,23 @@ def do_sync(
     too_large = drop_large_files(files, limit, known, large_files)
     known |= too_large
     large = {path: all_files[path] for path in too_large if large_files}
-    status, body = post_multipart(
-        config["url"],
-        "/api/zip-transfer/sync",
-        {
-            "username": config["username"],
-            "key": key,
-            "pin": pin,
-            "folder": config["folder"],
-            "files": manifest_json(files),
-            **exclude_fields(root, config["folder"]),
-            **({"allow_deletions": "true"} if allow_deletions else {}),
-        },
-        {
-            "file": (
-                "transfer.zip",
-                build_push_zip(
-                    root, known, files, push_exclude(root, config["folder"])
-                ),
-            )
-        },
-    )
+    archive = build_push_zip(root, known, files, push_exclude(root, config["folder"]))
+    with watch_progress(config, key, pin) as progress:
+        status, body = post_multipart(
+            config["url"],
+            "/api/zip-transfer/sync",
+            {
+                "username": config["username"],
+                "key": key,
+                "pin": pin,
+                "folder": config["folder"],
+                "files": manifest_json(files),
+                "progress": progress,
+                **exclude_fields(root, config["folder"]),
+                **({"allow_deletions": "true"} if allow_deletions else {}),
+            },
+            {"file": ("transfer.zip", archive)},
+        )
     if status == 404:
         return False
     if status >= 400:
