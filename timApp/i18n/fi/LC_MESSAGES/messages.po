@@ -388,3 +388,12 @@ msgstr "Tiedosto on haettu eri dokumentista kuin se, joka on nyt tässä polussa
 
 msgid "Deleted on the other side, but it has files that no other document has; not deleted. Delete it in TIM if that is meant."
 msgstr "Poistettu toisella puolella, mutta siinä on tiedostoja, joita millään muulla dokumentilla ei ole; ei poistettu. Poista se TIMissä, jos se on tarkoitus."
+
+msgid "On the other side this is another path of %(document)s, but here another document is at it; not changed."
+msgstr "Toisella puolella tämä on dokumentin %(document)s toinen polku, mutta täällä siinä on toinen dokumentti; ei muutettu."
+
+msgid "Could not add this path to %(document)s: the folder is missing, a folder is at the path, or edit or manage access is missing."
+msgstr "Tätä polkua ei voitu lisätä dokumentille %(document)s: hakemisto puuttuu, polussa on hakemisto tai muokkaus- tai omistusoikeus puuttuu."
+
+msgid "Here this is another path of the document at %(other)s, which was imported already; not imported again."
+msgstr "Täällä tämä on polussa %(other)s olevan dokumentin toinen polku, ja se tuotiin jo; ei tuotu uudelleen."

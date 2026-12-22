@@ -625,6 +625,49 @@ class ZipPushTest(TimRouteTest):
             thread.join()
             server.server_close()
 
+    def test_sync_keeps_a_document_of_two_paths_as_one(self):
+        """A document of two paths stays one document on the other TIM, and
+        a sync with no changes changes nothing."""
+        self.login_test1()
+        local = self.get_personal_item_path("alias-local")
+        remote = self.get_personal_item_path("alias-remote")
+        doc = self.try_create_doc(f"{local}/a/doc", initial_par="kaksi")
+        self.create_folder(f"{local}/b")
+        self.json_put(f"/alias/{doc.id}/{local}/b/doc")
+        self.create_folder(remote)
+        folder_id = self.folder_at(local).id
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "alias",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )
+        server, thread, data = self.start_remote(remote, created["key"])
+        try:
+            with self.temp_config(
+                {
+                    "ZIP_PUSH_ALLOW_HTTP": True,
+                    "ZIP_PUSH_ALLOWED_NETWORKS": ["127.0.0.1"],
+                }
+            ):
+                self.json_post(f"/manage/zip-push/{folder_id}", {**data, "force": True})
+                result = self.json_post(f"/manage/zip-push/{folder_id}/sync", data)
+            first = DocEntry.try_find_by_path(f"{remote}/a/doc")
+            second = DocEntry.try_find_by_path(f"{remote}/b/doc")
+            self.assertEqual(first.id, second.id)
+            for side in ("push", "pull"):
+                self.assertEqual([], result[side]["skipped"], side)
+                self.assertEqual([], result[side]["updated_documents"], side)
+                self.assertEqual([], result[side]["deleted"], side)
+            # The local document keeps its two paths.
+            self.assertEqual(2, len(DocEntry.find_all_by_id(doc.id)))
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
     def test_sync_uses_last_sync_as_base(self):
         """A block deleted locally stays deleted, and a remote change comes back.
 

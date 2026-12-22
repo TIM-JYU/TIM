@@ -12,6 +12,7 @@ from re import Pattern
 from typing import IO, Any, BinaryIO, Callable, cast
 
 from flask import Response, current_app, send_file
+from sqlalchemy import select
 
 from timApp.auth.sessioninfo import get_current_user_object
 from timApp.document.docentry import DocEntry
@@ -31,6 +32,7 @@ from timApp.item.zip_attachments import (
 from timApp.item.zip_import import ZIP_METADATA_NAME, get_tim_origin
 from timApp.upload.uploadedfile import UploadedFile, get_storage_path
 from timApp.user.user import User
+from timApp.timdb.sqa import run_sql
 from timApp.util.flask.requesthelper import RouteException
 from timApp.util.utils import get_current_time, join_location, local_timezone
 from timApp.util.logger import StepTimer, profiled
@@ -300,6 +302,7 @@ def _write_folder_zip(
             metadata_items,
             base_time=base_time,
             exported=exported,
+            aliases=plan_aliases(f, compiled),
         )
         for meta in metadata_items:
             if meta.get("path") in merge_again:
@@ -714,6 +717,54 @@ def zip_item_metadata(
     return meta
 
 
+@dataclass
+class AliasPlan:
+    """The documents of a folder that have several paths in it (aliases).
+
+    Such a document is written once, at its chosen path, and its other paths
+    in the folder are listed in its metadata, so that the importing side
+    makes them paths of one document instead of separate documents.
+    """
+
+    others: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    """The other paths of each chosen path, relative to the folder, with
+    whether each is public."""
+
+    left_out: set[str] = field(default_factory=set)
+    """TIM paths of the documents that are not written."""
+
+
+def plan_aliases(root: Folder, exclude_re: Pattern[str]) -> AliasPlan:
+    """Choose the path at which each document of several paths is written.
+
+    TIM has no main path for a document, so a public one is chosen before
+    others, and of those the first in path order. Paths that the exclusion
+    pattern matches do not count. Paths outside the folder are not listed:
+    the document is written at each of its paths in the folder as before.
+
+    :param root: Exported folder.
+    :param exclude_re: Compiled regex for excluded item paths.
+    :return: The plan.
+    """
+    prefix = root.path + "/"
+    by_id: dict[int, list[DocEntry]] = {}
+    for entry in run_sql(
+        select(DocEntry).filter(DocEntry.name.startswith(prefix, autoescape=True))
+    ).scalars():
+        if not exclude_re.search(entry.path):
+            by_id.setdefault(entry.id, []).append(entry)
+    plan = AliasPlan()
+    for entries in by_id.values():
+        if len(entries) < 2:
+            continue
+        chosen, *rest = sorted(entries, key=lambda e: (not e.public, e.path))
+        plan.others[chosen.path[len(prefix) :]] = [
+            {"path": e.path[len(prefix) :], "public": e.public} for e in rest
+        ]
+        plan.left_out.update(e.path for e in rest)
+    return plan
+
+
 def add_folder_to_zip(
     zf: zipfile.ZipFile,
     folder: Folder,
@@ -723,6 +774,7 @@ def add_folder_to_zip(
     base_path: str = "",
     base_time: datetime | None = None,
     exported: dict[str, DocInfo] | None = None,
+    aliases: AliasPlan | None = None,
 ) -> None:
     """Add folder contents recursively to ZIP while preserving folder structure.
 
@@ -734,6 +786,8 @@ def add_folder_to_zip(
     :param base_path: Parent path inside ZIP for current recursion level.
     :param base_time: Time of the last sync with the importing side, if any.
     :param exported: Exported documents by their ZIP path, filled here.
+    :param aliases: Documents of several paths in the exported folder; each
+        is written at one of them, see plan_aliases.
     :return: None
     """
     import posixpath
@@ -747,12 +801,16 @@ def add_folder_to_zip(
             continue
         if not user.has_copy_access(doc):
             continue
+        if aliases is not None and doc.path in aliases.left_out:
+            continue
         zip_path = (
             posixpath.join(base_path, doc.short_name) if base_path else doc.short_name
         )
         if zip_path == ZIP_METADATA_NAME:
             raise RouteException(f"ZIP metadata name conflicts with {doc.path}")
         meta = write_document_to_zip(zf, doc, zip_path, user, base_time)
+        if aliases is not None and zip_path in aliases.others:
+            meta["aliases"] = aliases.others[zip_path]
         metadata_items.append(meta)
         if exported is not None:
             exported[zip_path] = doc
@@ -781,6 +839,7 @@ def add_folder_to_zip(
             sub_path,
             base_time,
             exported,
+            aliases,
         )
 
 

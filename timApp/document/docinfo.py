@@ -467,7 +467,12 @@ class DocInfo(Item):
                 return True
         return False
 
-    def add_alias(self, new_name, is_public):
+    def add_alias(self, new_name: str, is_public: bool) -> None:
+        """Give the document another path; the caller commits.
+
+        :param new_name: The new path.
+        :param is_public: Whether the path is listed in its folder.
+        """
         from timApp.document.docentry import DocEntry
 
         d = DocEntry(id=self.src_docid, name=new_name, public=is_public)

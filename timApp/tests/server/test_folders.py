@@ -731,6 +731,97 @@ class FolderCopyTest(TimRouteTest):
         # A document of which the ZIP has a path keeps its other paths.
         self.assertIsNotNone(DocEntry.find_by_path(f"{root_path}/pidetty-alias"))
 
+    def test_zip_document_of_two_paths_is_one_document(self):
+        """A document of two paths in the folder is written once, and the
+        import makes the other path a path of the same document."""
+        self.login_test1()
+        source_path = self.get_personal_item_path("zip-alias-src")
+        dest_path = self.get_personal_item_path("zip-alias-dst")
+        doc = self.try_create_doc(f"{source_path}/a/doc", initial_par="Kaksi")
+        self.create_folder(f"{source_path}/b")
+        self.json_put(f"/alias/{doc.id}/{source_path}/b/doc")
+        source = self.folder_at(source_path)
+        archive = self.json_post(f"/zip/{source.id}", {"exclude": ""})
+        names = zipfile.ZipFile(BytesIO(archive)).namelist()
+        self.assertEqual(1, sum(n.endswith("/doc") for n in names), names)
+        dest_id = self.create_folder(dest_path)["id"]
+
+        result = self.post(
+            f"/unzip/{dest_id}", data={"file": (BytesIO(archive), "t.zip")}
+        )
+        again = self.post(
+            f"/unzip/{dest_id}", data={"file": (BytesIO(archive), "t.zip")}
+        )
+
+        self.assertEqual([], result["skipped"])
+        [chosen] = result["created_documents"]
+        [other] = result["added_aliases"]
+        self.assertEqual({"a/doc", "b/doc"}, {chosen, other})
+        first = DocEntry.try_find_by_path(f"{dest_path}/a/doc")
+        second = DocEntry.try_find_by_path(f"{dest_path}/b/doc")
+        self.assertEqual(first.id, second.id)
+        self.assertEqual([], again["skipped"])
+        self.assertEqual([], again["added_aliases"])
+        self.assertEqual([chosen], again["unchanged_documents"])
+
+    def test_zip_paths_of_one_document_here_are_imported_once(self):
+        """Two documents of the ZIP that are one document here: the second
+        is not merged into it again."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-alias-twice")
+        doc = self.try_create_doc(f"{root_path}/x", initial_par="Yksi")
+        self.json_put(f"/alias/{doc.id}/{root_path}/y")
+        root = self.folder_at(root_path)
+        archive = BytesIO()
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr(zipfile.ZipInfo("x", (2099, 1, 1, 0, 0, 0)), "Yksi\n")
+            zf.writestr(zipfile.ZipInfo("y", (2099, 1, 1, 0, 0, 0)), "Toinen\n")
+
+        result = self.post(
+            f"/unzip/{root.id}",
+            data={"file": (BytesIO(archive.getvalue()), "t.zip")},
+        )
+
+        self.assertEqual(["y"], [item["path"] for item in result["skipped"]])
+        doc.document.clear_mem_cache()
+        self.assertNotIn("Toinen", doc.document.export_markdown())
+
+    def test_tim_sync_keeps_a_document_listed_at_its_other_path(self):
+        """An older local metadata lists each path of a document; the path
+        that the ZIP no longer has does not take the document to the trash."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-alias-sync")
+        doc = self.try_create_doc(f"{root_path}/x", initial_par="Yksi")
+        self.json_put(f"/alias/{doc.id}/{root_path}/y")
+        root = self.folder_at(root_path)
+        exported = self.json_post(f"/zip/{root.id}", {"exclude": ""})
+        source = zipfile.ZipFile(BytesIO(exported))
+        metadata = json.loads(source.read(ZIP_METADATA_NAME))
+        [item] = [i for i in metadata["items"] if i.get("aliases")]
+        old = {k: v for k, v in item.items() if k != "aliases"}
+        old["path"] = item["aliases"][0]["path"]
+        item.pop("aliases")
+        metadata["items"].append(old)
+        out = BytesIO()
+        with zipfile.ZipFile(out, "w") as zf:
+            for info in source.infolist():
+                data = source.read(info)
+                if info.filename == ZIP_METADATA_NAME:
+                    data = json.dumps(metadata).encode()
+                zf.writestr(info, data)
+
+        result = self.post(
+            f"/unzip/{root.id}",
+            data={
+                "file": (BytesIO(out.getvalue()), "sync.zip"),
+                "sync_deletions": "true",
+            },
+        )
+
+        self.assertEqual([], result["deleted"])
+        self.assertIsNotNone(DocEntry.find_by_path(f"{root_path}/x"))
+        self.assertIsNotNone(DocEntry.find_by_path(f"{root_path}/y"))
+
     def test_zip_translation_of_a_document_with_an_alias(self):
         """A translation is found by the path of any alias of its document."""
         self.login_test1()

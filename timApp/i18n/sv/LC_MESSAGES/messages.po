@@ -327,3 +327,12 @@ msgstr ""
 
 msgid "Deleted on the other side, but it has files that no other document has; not deleted. Delete it in TIM if that is meant."
 msgstr ""
+
+msgid "On the other side this is another path of %(document)s, but here another document is at it; not changed."
+msgstr ""
+
+msgid "Could not add this path to %(document)s: the folder is missing, a folder is at the path, or edit or manage access is missing."
+msgstr ""
+
+msgid "Here this is another path of the document at %(other)s, which was imported already; not imported again."
+msgstr ""
