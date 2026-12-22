@@ -345,6 +345,36 @@ class ZipAttachmentTest(TimRouteTest):
         # An excluded file missing from the disk is no reason for a note.
         self.assertEqual([], metadata.get("unavailable_files", []))
 
+    def test_file_of_an_excluded_document_stays_there(self):
+        """A file that a document refers to by the path of a document that
+        the ZIP leaves out on purpose, as tim_sync does for the documents
+        not worked on, goes to that document, not to a files document."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-attach-excluded-doc")
+        root = self.create_folder(root_path)
+        archive = {
+            "kuvia": "![k](/images/%%docpath%%/k.png)\n",
+            "a": f"![k](/images/{root_path}/kuvia/k.png)\n",
+            "k.png": PNG,
+        }
+        self.post(f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")})
+        metadata = {
+            "version": 1,
+            "items": [],
+            "exclude": f"^{re.escape(root_path)}/kuvia$",
+        }
+        partial = {
+            "a": archive["a"],
+            "k.png": PNG,
+            ".tim-metadata.json": json.dumps(metadata),
+        }
+        result = self.post(
+            f"/unzip/{root['id']}", data={"file": (make_zip(partial), "t.zip")}
+        )
+        self.assertEqual([], result["attached_files"])
+        self.assertIn({"path": "k.png", "document": "kuvia"}, result["unchanged_files"])
+        self.assertIsNone(DocEntry.find_by_path(f"{root_path}/files"))
+
     def test_export_and_import_again(self):
         """An export has the files the documents refer to; importing it again changes nothing."""
         self.login_test1()

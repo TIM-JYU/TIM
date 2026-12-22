@@ -482,6 +482,7 @@ def attachment_documents(
     attachments: list[Attachment],
     references: Iterable[tuple[str, str]],
     documents: set[str],
+    left_out: Callable[[str], bool] | None = None,
 ) -> dict[str, list[str]]:
     """Tell which documents each attachment goes to.
 
@@ -489,13 +490,20 @@ def attachment_documents(
     :param references: Pairs of document path and file name that the
         documents refer to, relative to the imported folder.
     :param documents: Paths of the ZIP documents; a reference to another
-        document is used only if it is a files document.
+        document is used only if it is a files document or left_out.
+    :param left_out: Tells whether a document that the ZIP lacks was left
+        out on purpose but is in TIM, as tim_sync leaves out the documents
+        not worked on; its files go to it as usual.
     :return: Paths of the target documents by attachment path.
     """
     referred: dict[tuple[str, str], set[str]] = {}
     for doc_path, name in references:
         parsed = PurePosixPath(doc_path)
-        if doc_path not in documents and parsed.name != FILES_DOCUMENT_NAME:
+        if (
+            doc_path not in documents
+            and parsed.name != FILES_DOCUMENT_NAME
+            and not (left_out is not None and left_out(doc_path))
+        ):
             continue
         folder = str(parsed.parent).lstrip(".")
         referred.setdefault((folder, name), set()).add(doc_path)
@@ -657,6 +665,7 @@ def attach_files(
     owner: UserGroup,
     left_out: set[tuple[str, str]] | None = None,
     index: UploadIndex | None = None,
+    exclude_re: re.Pattern[str] | None = None,
 ) -> dict[str, Any]:
     """Attach the files of a ZIP to TIM documents.
 
@@ -676,6 +685,9 @@ def attach_files(
         source left out the document's own file of that path.
     :param index: Uploads read before, as by find_known_upload; without
         it, they are read now.
+    :param exclude_re: The exclusion pattern of the ZIP: a file that a
+        document refers to in a document that the pattern left out goes to
+        that document.
     :return: attached and unchanged as lists of {path, document}, skipped
         as a list of {path, reason}, missing as a list of {document, path}
         of files that changed documents refer to but that are nowhere, and
@@ -697,7 +709,23 @@ def attach_files(
         root_path, documents, {a.name for a in attachments}, changed, index
     )
     references = set().union(*by_document.values())
-    targets = attachment_documents(attachments, references, documents)
+
+    known = index
+
+    def excluded_in_tim(path: str) -> bool:
+        """Tell whether the ZIP left a document of TIM out on purpose.
+
+        :param path: Path of the document relative to the folder.
+        :return: True if the exclusion pattern matches it and it exists.
+        """
+        full_path = join_location(root_path, path)
+        return (
+            exclude_re is not None
+            and exclude_re.search(full_path) is not None
+            and known.document(full_path) is not None
+        )
+
+    targets = attachment_documents(attachments, references, documents, excluded_in_tim)
     for attachment in attachments:
         sha1 = attachment.sha1
         for doc_path in targets[attachment.path]:
