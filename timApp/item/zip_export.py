@@ -194,6 +194,7 @@ def build_folder_zip(
     max_unpacked_size: int | None = None,
     list_known: bool = False,
     target: PushTarget | None = None,
+    merge_again: set[str] | None = None,
 ) -> IO[bytes]:
     """Build a folder ZIP with item metadata and permitted content.
 
@@ -218,6 +219,8 @@ def build_folder_zip(
     :param target: The TIM that the ZIP is pushed to. It is asked for the
         files that it has and for its limits, instead of the parameters
         above, and the files that it has are listed as with list_known.
+    :param merge_again: Paths that the last sync skipped; they do not get
+        unchanged_since_base, so that the importer merges them again.
     :return: The ZIP as a temporary file on disk, positioned at the
         beginning. The caller closes it, which deletes it.
     :raises RouteException: If the exclusion pattern or an archive path is invalid.
@@ -241,6 +244,7 @@ def build_folder_zip(
                 max_unpacked_size,
                 list_known,
                 target,
+                merge_again or set(),
             )
         size = archive.tell()
         archive.seek(0)
@@ -263,6 +267,7 @@ def _write_folder_zip(
     max_unpacked_size: int | None,
     list_known: bool,
     target: PushTarget | None,
+    merge_again: set[str],
 ) -> None:
     """Write the ZIP of build_folder_zip, which tells more of the parameters.
 
@@ -278,6 +283,7 @@ def _write_folder_zip(
     :param list_known: Whether to list the files left out because of
         local_files in the ZIP.
     :param target: The TIM that the ZIP is pushed to, or None.
+    :param merge_again: Paths that do not get unchanged_since_base.
     :raises RouteException: If an archive path is invalid.
     """
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -293,6 +299,9 @@ def _write_folder_zip(
             base_time=base_time,
             exported=exported,
         )
+        for meta in metadata_items:
+            if meta.get("path") in merge_again:
+                meta.pop("unchanged_since_base", None)
         known: dict[str, FileInfo] = {}
         conflicts: list[dict[str, str]] = []
         unavailable: list[dict[str, Any]] = []

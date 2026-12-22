@@ -185,17 +185,20 @@ def _parse_time(value: object) -> datetime | None:
     return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
 
 
-def only_files_skipped(result: dict[str, Any]) -> bool:
-    """Tell whether an import skipped no document or folder.
+def skipped_items(result: dict[str, Any]) -> set[str]:
+    """Return the documents and folders that an import skipped.
 
     :param result: Import result; its skipped files have kind "file".
-    :return: True if every skipped item is a file.
+    :return: Paths of the skipped items that are not files.
     """
     skipped = result.get("skipped")
-    return all(
-        isinstance(item, dict) and item.get("kind") == "file"
+    return {
+        item["path"]
         for item in (skipped if isinstance(skipped, list) else [])
-    )
+        if isinstance(item, dict)
+        and item.get("kind") != "file"
+        and isinstance(item.get("path"), str)
+    }
 
 
 def _record_sync(
@@ -204,29 +207,36 @@ def _record_sync(
     result: dict[str, Any],
     local_time: datetime | None,
     remote_time: datetime | None,
+    more_skipped: set[str] | None = None,
 ) -> None:
     """Save when the folders were the same, if the transfer made them so.
 
-    The state is not saved if a document or folder was skipped, because the
-    folders are then not the same and a later merge would treat the
-    difference as a change. Skipped files do not matter: the merge is of
-    documents only, and files are compared by content each time. The
-    result gets sync_state_saved telling which happened.
+    The documents and folders that were skipped, such as documents with
+    errors in their structure, were not the same; they are saved with the
+    state, and the next sync merges them again instead of taking them as
+    unchanged. So one broken document does not leave the whole folder
+    without a Base. Skipped files do not matter: the merge is of documents
+    only, and files are compared by content each time. The result gets
+    sync_state_saved telling whether the state was saved.
 
     :param folder: Local folder.
     :param req: Validated transfer request.
     :param result: Import result to which sync_state_saved is added.
     :param local_time: The time on the local clock, or None if unknown.
     :param remote_time: The time on the remote clock, or None if unknown.
+    :param more_skipped: Items that an earlier step of the transfer skipped,
+        as the push of a sync.
     """
-    saved = (
-        local_time is not None
-        and remote_time is not None
-        and only_files_skipped(result)
-    )
-    if saved:
-        assert local_time is not None and remote_time is not None
-        save_sync_state(folder.id, req.url, req.folder, local_time, remote_time)
+    saved = local_time is not None and remote_time is not None
+    if local_time is not None and remote_time is not None:
+        save_sync_state(
+            folder.id,
+            req.url,
+            req.folder,
+            local_time,
+            remote_time,
+            skipped_items(result) | (more_skipped or set()),
+        )
     result["sync_state_saved"] = saved
 
 
@@ -275,7 +285,10 @@ def push_to_remote(
     target = PushTarget(ask, req.large_files)
     timer = StepTimer(f"Push from {source.path} to {req.url}")
     with build_folder_zip(
-        source, base_time=state.local_synced_at if state else None, target=target
+        source,
+        base_time=state.local_synced_at if state else None,
+        target=target,
+        merge_again=state.skipped_paths if state else None,
     ) as archive:
         timer.step("built the ZIP")
         result = remote.push(
@@ -431,6 +444,7 @@ def pull_from_remote(
     force: bool,
     record: bool,
     local_base_time: datetime | None = None,
+    more_skipped: set[str] | None = None,
 ) -> dict[str, Any]:
     """Pull the remote folder of the request and import it into a local folder.
 
@@ -447,6 +461,8 @@ def pull_from_remote(
     :param local_base_time: Local Base time to use instead of the last sync.
         In a sync it is the time of the push, because the remote result
         already contains the local content of that time.
+    :param more_skipped: Items that the push of a sync skipped, saved with
+        the state as those that the pull skipped.
     :return: Local import result.
     :raises RouteException: If the transfer or import fails.
     """
@@ -485,6 +501,7 @@ def pull_from_remote(
             base_time=base_time,
             source_name=display_location(req.url, req.folder),
             fetch_left_out=left_out_fetcher(remote, Path(directory), req.large_files),
+            merge_again=state.skipped_paths if state else None,
         )
     if record:
         _record_sync(
@@ -493,6 +510,7 @@ def pull_from_remote(
             result,
             _parse_time(result.get("imported_at")),
             _parse_time(result.get("exported_at")),
+            more_skipped,
         )
     timer.done()
     return result
@@ -558,7 +576,9 @@ def sync_folder(folder_id: int) -> Response:
     verify_manage_access(folder)
     with remote_tim(req) as remote:
         pushed, pushed_at = push_to_remote(folder, req, remote, False)
-        pulled = pull_from_remote(folder, req, remote, False, True, pushed_at)
+        pulled = pull_from_remote(
+            folder, req, remote, False, True, pushed_at, skipped_items(pushed)
+        )
     return json_response({"push": pushed, "pull": pulled})
 
 

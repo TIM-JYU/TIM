@@ -1438,6 +1438,7 @@ def import_zip_result(
     sync_deletions: bool = False,
     fetch_left_out: FetchLeftOut | None = None,
     allow_deletions: bool = False,
+    merge_again: set[str] | None = None,
 ) -> dict[str, Any]:
     """Import a seekable ZIP stream using the current user's permissions.
 
@@ -1469,6 +1470,8 @@ def import_zip_result(
         size, to be attached as if they were in the ZIP.
     :param allow_deletions: Delete also when a sync would delete a large
         part of the folder (see deletion_brake).
+    :param merge_again: Paths that the last sync skipped: unchanged_since_base
+        of the ZIP is not trusted for them, so they are merged again.
     :return: Import results and source owners, the earliest export time in
         the ZIP metadata as exported_at (or None), and the time when the
         import ended as imported_at, both as ISO 8601 text.
@@ -1496,6 +1499,8 @@ def import_zip_result(
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError) as e:
         raise RouteException(f"Cannot read ZIP archive: {e}") from e
     timer.step(f"read {len(entries)} entries")
+    for path in merge_again or ():
+        metadata.get(path, {}).pop("unchanged_since_base", None)
 
     # Checked before anything is imported.
     exclude_re = compile_exclude(zip_source.get("exclude"))

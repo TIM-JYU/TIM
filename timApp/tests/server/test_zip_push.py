@@ -12,7 +12,8 @@ from timApp.auth.api_key import PersonalApiKey
 from timApp.document.conflict_notes import strip_conflict_notes
 from timApp.document.docentry import DocEntry
 from timApp.item.zip_import import MISSING_PAR_ATTR
-from timApp.item.zip_push import only_files_skipped
+from timApp.item.zip_push import skipped_items
+from timApp.item.zip_sync_state import find_sync_state
 from timApp.item.zip_export import transfer_storage
 from timApp.item.zip_push_network import RemoteTim, valid_import_result
 from timApp.tests.server.timroutetest import TimRouteTest
@@ -24,13 +25,14 @@ from timApp.util.utils import get_current_time
 
 
 class ZipPushTest(TimRouteTest):
-    def test_skipped_files_do_not_stop_saving_the_sync_state(self):
-        self.assertTrue(only_files_skipped({}))
-        self.assertTrue(only_files_skipped({"skipped": []}))
+    def test_skipped_items_are_documents_and_folders(self):
+        """Skipped files are not saved with the sync state."""
+        self.assertEqual(set(), skipped_items({}))
+        self.assertEqual(set(), skipped_items({"skipped": []}))
         file = {"path": "kuva.png", "reason": "r", "kind": "file"}
-        self.assertTrue(only_files_skipped({"skipped": [file]}))
+        self.assertEqual(set(), skipped_items({"skipped": [file]}))
         document = {"path": "a", "reason": "r"}
-        self.assertFalse(only_files_skipped({"skipped": [file, document]}))
+        self.assertEqual({"a"}, skipped_items({"skipped": [file, document]}))
 
     def test_sync_script_is_sent_only_to_older_versions(self):
         from timApp.item import tim_sync
@@ -525,6 +527,53 @@ class ZipPushTest(TimRouteTest):
             self.assertEqual(["extra"], result["deleted"])
             self.assertIsNone(DocEntry.find_by_path(f"{dest}/extra"))
             self.assertIsNotNone(DocEntry.find_by_path(f"{dest}/doc"))
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
+    def test_sync_state_is_saved_with_the_skipped_documents(self):
+        """A document that the remote TIM skips does not leave the folder
+        without a Base; it is saved as skipped, to be merged again."""
+        self.login_test1()
+        local = self.get_personal_item_path("skip-local")
+        remote = self.get_personal_item_path("skip-remote")
+        self.try_create_doc(f"{local}/doc", initial_par="ok")
+        broken = self.try_create_doc(f"{local}/broken")
+        broken.document.add_paragraph("alku", attrs={"area": "x"})
+        self.create_folder(remote)
+        folder_id = self.folder_at(local).id
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "skip",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )
+        server, thread, data = self.start_remote(remote, created["key"])
+        try:
+            with self.temp_config(
+                {
+                    "ZIP_PUSH_ALLOW_HTTP": True,
+                    "ZIP_PUSH_ALLOWED_NETWORKS": ["127.0.0.1"],
+                }
+            ):
+                result = self.json_post(
+                    f"/manage/zip-push/{folder_id}", {**data, "force": True}
+                )
+                self.assertEqual(["broken"], [s["path"] for s in result["skipped"]])
+                self.assertTrue(result["sync_state_saved"])
+                state = find_sync_state(folder_id, data["url"], data["folder"])
+                assert state is not None
+                self.assertEqual({"broken"}, state.skipped_paths)
+
+                result = self.json_post(f"/manage/zip-push/{folder_id}/sync", data)
+            self.assertTrue(result["pull"]["sync_state_saved"])
+            state = find_sync_state(folder_id, data["url"], data["folder"])
+            assert state is not None
+            self.assertEqual({"broken"}, state.skipped_paths)
+            self.assertIsNone(DocEntry.find_by_path(f"{remote}/broken"))
         finally:
             server.shutdown()
             thread.join()

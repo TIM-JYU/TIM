@@ -12191,8 +12191,8 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
         </context-group>
       </trans-unit>
       <trans-unit id="zipSyncStateNotSaved" datatype="html">
-        <source>The folders are not the same because some items were skipped, so this sync was not saved as the starting point of the next one. Fix the skipped items and sync again.</source>
-        <target state="translated">Kansiot eivät ole samat, koska osa kohteista ohitettiin, joten tätä synkronointia ei tallennettu seuraavan synkronoinnin lähtökohdaksi. Korjaa ohitetut kohteet ja synkronoi uudelleen.</target>
+        <source>The times of the TIMs could not be read, so this sync was not saved as the starting point of the next one. Sync again.</source>
+        <target state="translated">TIMien kellonaikoja ei saatu luettua, joten tätä synkronointia ei tallennettu seuraavan synkronoinnin lähtökohdaksi. Synkronoi uudelleen.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">274,275</context>
