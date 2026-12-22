@@ -220,7 +220,9 @@ def build_folder_zip(
         files that it has and for its limits, instead of the parameters
         above, and the files that it has are listed as with list_known.
     :param merge_again: Paths that the last sync skipped; they do not get
-        unchanged_since_base, so that the importer merges them again.
+        unchanged_since_base, so that the importer merges them again, and
+        they are listed in the metadata, so that the importer does not
+        delete them if this side does not have them.
     :return: The ZIP as a temporary file on disk, positioned at the
         beginning. The caller closes it, which deletes it.
     :raises RouteException: If the exclusion pattern or an archive path is invalid.
@@ -395,6 +397,10 @@ def _write_folder_zip(
         if exclude:
             # A synced folder leaves the same items out of later pulls.
             metadata["exclude"] = exclude
+        if merge_again:
+            # The importing side keeps these: they were not the same at the
+            # last sync, so missing here does not mean deleted here.
+            metadata["merge_again"] = sorted(merge_again)
         if left_out:
             metadata["left_out_files"] = left_out
         if conflicts:

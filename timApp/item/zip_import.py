@@ -683,7 +683,8 @@ def read_zip(
         manifest of the ZIP, if it has one.
     :param source: Filled with the source of the metadata: the url, folder
         and user of the export, if the ZIP has them, and the exclusion
-        pattern of the export under "exclude".
+        pattern of the export under "exclude", and the paths that the last
+        sync skipped under "merge_again".
     :return: Document and folder entries, and metadata indexed by relative path.
     :raises RouteException: If the archive or its contents are invalid.
     """
@@ -738,6 +739,9 @@ def read_zip(
                     source.update(value["source"])
                 if source is not None and isinstance(value.get("exclude"), str):
                     source["exclude"] = value["exclude"]
+                again = value.get("merge_again")
+                if source is not None and isinstance(again, list):
+                    source["merge_again"] = [p for p in again if isinstance(p, str)]
                 if source is not None:
                     source["left_out_files"] = _left_out_files(
                         value.get("left_out_files")
@@ -1504,7 +1508,9 @@ def import_zip_result(
     :param allow_deletions: Delete also when a sync would delete a large
         part of the folder (see deletion_brake).
     :param merge_again: Paths that the last sync skipped: unchanged_since_base
-        of the ZIP is not trusted for them, so they are merged again.
+        of the ZIP is not trusted for them, so they are merged again, and
+        they are not deleted, as they were not the same at the last sync.
+        The ZIP of a push lists those of the pushing side in its metadata.
     :return: Import results and source owners, the earliest export time in
         the ZIP metadata as exported_at (or None), and the time when the
         import ended as imported_at, both as ISO 8601 text.
@@ -1532,7 +1538,8 @@ def import_zip_result(
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError) as e:
         raise RouteException(f"Cannot read ZIP archive: {e}") from e
     timer.step(f"read {len(entries)} entries")
-    for path in merge_again or ():
+    again = set(merge_again or ()) | set(zip_source.get("merge_again") or ())
+    for path in again:
         metadata.get(path, {}).pop("unchanged_since_base", None)
 
     # Checked before anything is imported.
@@ -1964,6 +1971,8 @@ def import_zip_result(
     skipped.extend({**item, "kind": "file"} for item in file_skips)
     deleted: list[str] = []
     keep = set(dirs) | {entry.path for entry in docs} | files["documents"]
+    # Skipped at the last sync, so maybe never on the other side.
+    keep |= {path.rstrip("/") for path in again}
     in_zip = {entry.path for entry in docs}
     braked = False
     if not force and not allow_deletions and (base_time or sync_deletions):

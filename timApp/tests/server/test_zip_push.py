@@ -579,6 +579,52 @@ class ZipPushTest(TimRouteTest):
             thread.join()
             server.server_close()
 
+    def test_sync_keeps_a_remote_document_that_the_pull_skips(self):
+        """A remote document that this TIM cannot import is not deleted
+        there by the next sync, though this side does not have it."""
+        self.login_test1()
+        local = self.get_personal_item_path("skip-pull-local")
+        remote = self.get_personal_item_path("skip-pull-remote")
+        self.try_create_doc(f"{local}/doc", initial_par="ok")
+        self.create_folder(remote)
+        folder_id = self.folder_at(local).id
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "skip-pull",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )
+        server, thread, data = self.start_remote(remote, created["key"])
+        try:
+            with self.temp_config(
+                {
+                    "ZIP_PUSH_ALLOW_HTTP": True,
+                    "ZIP_PUSH_ALLOWED_NETWORKS": ["127.0.0.1"],
+                }
+            ):
+                self.json_post(f"/manage/zip-push/{folder_id}", {**data, "force": True})
+                broken = self.try_create_doc(f"{remote}/broken")
+                broken.document.add_paragraph("alku", attrs={"area": "x"})
+                first = self.json_post(f"/manage/zip-push/{folder_id}/sync", data)
+                self.assertEqual(
+                    ["broken"], [s["path"] for s in first["pull"]["skipped"]]
+                )
+                second = self.json_post(f"/manage/zip-push/{folder_id}/sync", data)
+                third = self.json_post(f"/manage/zip-push/{folder_id}/sync", data)
+            for result in (second, third):
+                self.assertEqual([], result["push"]["deleted"])
+            self.assertIsNotNone(DocEntry.find_by_path(f"{remote}/broken"))
+            self.assertIsNone(DocEntry.find_by_path(f"{local}/broken"))
+            state = find_sync_state(folder_id, data["url"], data["folder"])
+            assert state is not None
+            self.assertEqual({"broken"}, state.skipped_paths)
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
     def test_sync_uses_last_sync_as_base(self):
         """A block deleted locally stays deleted, and a remote change comes back.
 
