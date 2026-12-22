@@ -7,7 +7,8 @@ import pstats
 import sys
 import time
 from contextlib import contextmanager
-from typing import Iterator
+from functools import wraps
+from typing import Callable, Iterator, ParamSpec, TypeVar
 
 from flask import Flask
 
@@ -132,6 +133,45 @@ def profiled(name: str, enabled: bool) -> Iterator[None]:
         stats = pstats.Stats(profiler, stream=out)
         stats.strip_dirs().sort_stats("cumulative").print_stats(PROFILE_LINES)
         log_info(f"{name}: profile\n{out.getvalue()}")
+
+
+P = ParamSpec("P")
+R = TypeVar("R")
+
+
+def profiled_if_configured(
+    name: str, setting: str
+) -> Callable[[Callable[P, R]], Callable[P, R]]:
+    """Make a function log where its time goes when a setting is on.
+
+    :param name: What is profiled, at the start of the message.
+    :param setting: Name of the app setting that turns the profile on.
+    :return: A decorator.
+    """
+
+    def decorate(function: Callable[P, R]) -> Callable[P, R]:
+        """Wrap a function in profiled.
+
+        :param function: The function.
+        :return: The wrapped function.
+        """
+
+        @wraps(function)
+        def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+            """Call the function, profiled if the setting is on.
+
+            :param args: Positional arguments of the function.
+            :param kwargs: Keyword arguments of the function.
+            :return: What the function returns.
+            """
+            from flask import current_app
+
+            with profiled(name, bool(current_app.config.get(setting, False))):
+                return function(*args, **kwargs)
+
+        return wrapper
+
+    return decorate
 
 
 def log_error(message: str) -> None:

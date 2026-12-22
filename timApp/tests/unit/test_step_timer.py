@@ -64,3 +64,27 @@ class ProfiledTest(unittest.TestCase):
         finally:
             outer.disable()
         self.assertEqual([], log.call_args_list)
+
+
+class ProfiledIfConfiguredTest(unittest.TestCase):
+    def test_setting_turns_the_profile_on(self):
+        """The decorated function is profiled only when the setting is on."""
+        from flask import Flask
+
+        @logger.profiled_if_configured("ZIP import", "PROFILE_IT")
+        def work(n: int) -> int:
+            """Do something to profile.
+
+            :param n: How much.
+            :return: A sum.
+            """
+            return sum(range(n))
+
+        app = Flask(__name__)
+        with mock.patch.object(logger, "log_info") as log:
+            with app.app_context():
+                self.assertEqual(45, work(10))
+                app.config["PROFILE_IT"] = True
+                self.assertEqual(45, work(10))
+        [message] = [c.args[0] for c in log.call_args_list]
+        self.assertTrue(message.startswith("ZIP import: profile\n"))

@@ -81,7 +81,7 @@ from timApp.document.block_merge import (
 )
 from timApp.document.block_merge_warnings import MergeSides, missing_block_message
 from timApp.document.version import Version
-from timApp.util.logger import StepTimer, profiled
+from timApp.util.logger import StepTimer, profiled_if_configured
 from timApp.document.version_blocks import (
     get_base_blocks,
     get_version_blocks,
@@ -1396,8 +1396,6 @@ def import_zip_stream(
 ) -> Response:
     """Import a seekable ZIP stream and return the result as a JSON response.
 
-    With ZIP_TRANSFER_PROFILE, the slowest calls are logged.
-
     :param folder_id: Existing destination folder ID.
     :param stream: Seekable binary ZIP stream.
     :param delete_missing: As in import_zip_result.
@@ -1408,20 +1406,16 @@ def import_zip_stream(
     :param allow_deletions: As in import_zip_result.
     :return: JSON response with import results and source owners.
     """
-    with profiled(
-        f"ZIP import into {folder_id}",
-        current_app.config.get("ZIP_TRANSFER_PROFILE", False),
-    ):
-        result = import_zip_result(
-            folder_id,
-            stream,
-            delete_missing,
-            force,
-            base_time,
-            source_name,
-            sync_deletions,
-            allow_deletions=allow_deletions,
-        )
+    result = import_zip_result(
+        folder_id,
+        stream,
+        delete_missing,
+        force,
+        base_time,
+        source_name,
+        sync_deletions,
+        allow_deletions=allow_deletions,
+    )
     return json_response(result)
 
 
@@ -1433,6 +1427,7 @@ FetchLeftOut = Callable[
 ]
 
 
+@profiled_if_configured("ZIP import", "ZIP_TRANSFER_PROFILE")
 def import_zip_result(
     folder_id: int,
     stream: IO[bytes],
