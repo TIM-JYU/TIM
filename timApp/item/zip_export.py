@@ -32,7 +32,7 @@ from timApp.item.zip_import import ZIP_METADATA_NAME, get_tim_origin
 from timApp.upload.uploadedfile import UploadedFile, get_storage_path
 from timApp.user.user import User
 from timApp.util.flask.requesthelper import RouteException
-from timApp.util.utils import get_current_time, local_timezone
+from timApp.util.utils import get_current_time, join_location, local_timezone
 from timApp.util.logger import StepTimer, profiled
 
 
@@ -299,6 +299,18 @@ def _write_folder_zip(
         files = files_to_export(
             f.path, exported, local_files, conflicts, known, unavailable
         )
+        # Files that the pattern matches stay in TIM, as its documents do;
+        # tim_sync does not list them as local, so they would go every time.
+        files = {
+            path: upload
+            for path, upload in files.items()
+            if not compiled.search(join_location(f.path, path))
+        }
+        unavailable = [
+            note
+            for note in unavailable
+            if not compiled.search(join_location(f.path, note["path"]))
+        ]
         max_file_size = current_app.config.get("ZIP_TRANSFER_MAX_FILE_SIZE")
         manifest: dict[str, FileInfo] = {}
         if target is not None and files:
