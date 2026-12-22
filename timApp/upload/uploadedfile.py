@@ -153,6 +153,15 @@ class UploadedFile(ItemBase):
         return UploadedFile._wrap(b)
 
     @staticmethod
+    def from_block(b: Block | None) -> Optional["UploadedFile"]:
+        """Return the upload of a block.
+
+        :param b: The block, or None.
+        :return: The upload, or None if the block is not one.
+        """
+        return UploadedFile._wrap(b)
+
+    @staticmethod
     def _wrap(b: Block | None) -> Optional["UploadedFile"]:
         if not b:
             return None

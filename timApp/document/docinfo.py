@@ -142,6 +142,32 @@ class DocInfo(Item):
             self._preamble_docs = docs
         return docs
 
+    def preamble_key(self) -> tuple[str, str, str | None] | None:
+        """Tell what the preamble documents of this document depend on.
+
+        Documents with the same key have the same preambles for the same
+        user, so the preambles found for one can be given to the others
+        with use_preamble_docs.
+
+        :return: The folder, the preamble setting and the language, or None
+            if the document has no preamble setting of text.
+        """
+        preamble_setting = self.document.get_own_settings().get(
+            "preamble", DEFAULT_PREAMBLE_DOC
+        )
+        if not isinstance(preamble_setting, str):
+            return None
+        folder = self.path_without_lang.rsplit("/", 1)[0]
+        return folder, preamble_setting, self.lang_id
+
+    def use_preamble_docs(self, docs: list["DocInfo"]) -> None:
+        """Use these preamble documents instead of finding them again.
+
+        :param docs: The preamble documents of a document with the same
+            preamble_key.
+        """
+        self._preamble_docs = docs
+
     def get_preamble_pars_with_class(self, class_names: list[str]):
         """
         Get all preamble pars with any of the given classes.

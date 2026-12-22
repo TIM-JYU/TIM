@@ -31,11 +31,14 @@ from timApp.document.docentry import DocEntry
 from timApp.document.docinfo import DocInfo
 from timApp.document.document import Document
 from timApp.document.documentparser import DocumentParser
+from sqlalchemy import select
+
 from timApp.document.viewcontext import default_view_ctx
 from timApp.folder.folder import Folder
 from timApp.item.block import Block, BlockType
+from timApp.item.blockassociation import BlockAssociation
 from timApp.item.validation import validate_item
-from timApp.timdb.sqa import db
+from timApp.timdb.sqa import db, run_sql
 from timApp.upload.uploadedfile import UploadedFile
 from timApp.user.user import User
 from timApp.user.usergroup import UserGroup
@@ -84,6 +87,131 @@ ID_FILE_NAME = re.compile(r"(\d+)_([\w.-]+)")
 # A list of the files of a push, with their SHA-1, also of those that the
 # push leaves out because TIM has them already.
 FILES_MANIFEST_NAME = ".tim-files.json"
+
+
+class UploadIndex:
+    """The newest upload of each name in documents, the documents of
+    folders, and documents and folders by path, each read from the database
+    once.
+
+    Whoever attaches a file to a document calls forget for it, and whoever
+    creates a document calls add_document.
+    """
+
+    def __init__(self, root_path: str | None = None) -> None:
+        """Make an empty index.
+
+        :param root_path: TIM path of the transferred folder; the documents
+            under it are read in one query when the first is asked for.
+        """
+        self._by_block: dict[int, dict[str, UploadedFile | None]] = {}
+        self._folders: dict[str, list[DocInfo]] = {}
+        self._root_path = root_path
+        self._documents: dict[str, DocEntry] | None = None
+        self._folder_by_path: dict[str, Folder] = {}
+
+    def document(self, path: str) -> DocInfo | None:
+        """Find a document by its TIM path, as DocEntry.find_by_path does.
+
+        :param path: TIM path of the document or of a translation.
+        :return: The document or translation, or None.
+        """
+        documents = self._documents
+        if documents is None:
+            documents = self._documents = {}
+            if self._root_path:
+                for entry in run_sql(
+                    select(DocEntry).filter(
+                        DocEntry.name.startswith(self._root_path + "/", autoescape=True)
+                    )
+                ).scalars():
+                    documents[entry.name] = entry
+        found = documents.get(path)
+        return found if found is not None else DocEntry.find_by_path(path)
+
+    def add_document(self, doc: DocEntry) -> None:
+        """Remember a document created after the index was made.
+
+        :param doc: The document.
+        """
+        if self._documents is not None:
+            self._documents[doc.path] = doc
+
+    def folder(self, path: str) -> Folder | None:
+        """Find a folder by its TIM path.
+
+        A folder found is remembered; a missing one is looked for again,
+        as the import may make it.
+
+        :param path: TIM path of the folder.
+        :return: The folder, or None.
+        """
+        found = self._folder_by_path.get(path)
+        if found is None:
+            found = Folder.find_by_path(path)
+            if found is not None:
+                self._folder_by_path[path] = found
+        return found
+
+    def load(self, blocks: Iterable[Block]) -> None:
+        """Read the uploads of the documents not read yet, in few queries.
+
+        :param blocks: Blocks of the documents.
+        """
+        ids = list(dict.fromkeys(b.id for b in blocks if b.id not in self._by_block))
+        for start in range(0, len(ids), 1000):
+            chunk = ids[start : start + 1000]
+            for block_id in chunk:
+                self._by_block[block_id] = {}
+            rows = run_sql(
+                select(BlockAssociation.parent, Block)
+                .join(BlockAssociation, BlockAssociation.child == Block.id)
+                .filter(BlockAssociation.parent.in_(chunk))
+                .order_by(Block.id.desc())
+            ).all()
+            for parent, child in rows:
+                names = self._by_block[parent]
+                if child.description is not None and child.description not in names:
+                    # As UploadedFile.find_first_child: the newest child of
+                    # the name, which may be no upload.
+                    names[child.description] = UploadedFile.from_block(child)
+
+    def newest(self, block: Block, name: str) -> UploadedFile | None:
+        """Return the newest upload of a name in a document.
+
+        :param block: Block of the document.
+        :param name: Name of the file.
+        :return: The upload, or None.
+        """
+        self.load([block])
+        return self._by_block[block.id].get(name)
+
+    def forget(self, block: Block) -> None:
+        """Read the uploads of a document again when next asked.
+
+        :param block: Block of the document.
+        """
+        self._by_block.pop(block.id, None)
+
+    def documents_in(self, path: str) -> list[DocInfo] | None:
+        """Return the documents of a folder, not of its subfolders, with
+        their uploads read.
+
+        :param path: TIM path of the folder.
+        :return: The documents, or None if there is no such folder.
+        """
+        if path not in self._folders:
+            folder = self.folder(path)
+            docs = (
+                None
+                if folder is None
+                else folder.get_all_documents(include_subdirs=False)
+            )
+            if docs is None:
+                return None
+            self.load(doc.block for doc in docs)
+            self._folders[path] = docs
+        return self._folders[path]
 
 
 class FileInfo(NamedTuple):
@@ -297,7 +425,11 @@ def without_code(markdown: str) -> str:
     return "\n".join(pieces)
 
 
-def expanded_texts(doc: DocInfo, wanted: Callable[[str], bool]) -> list[str]:
+def expanded_texts(
+    doc: DocInfo,
+    wanted: Callable[[str], bool],
+    preambles: dict[tuple[str, str, str | None], list[DocInfo]] | None = None,
+) -> list[str]:
     """Return the expanded markdown of the wanted blocks of a document.
 
     Macros are expanded as in viewing the document, with its preambles
@@ -307,8 +439,17 @@ def expanded_texts(doc: DocInfo, wanted: Callable[[str], bool]) -> list[str]:
     :param doc: The document.
     :param wanted: Tells from the markdown of a block whether to expand it;
         expanding every block of many documents would be slow.
+    :param preambles: Preamble documents by DocInfo.preamble_key, found for
+        the documents before; this document's are added. The documents of
+        a folder share them, so they are found and read once.
     :return: Expanded markdown of each such block.
     """
+    if preambles is not None:
+        key = doc.preamble_key()
+        if key is not None and key in preambles:
+            doc.use_preamble_docs(preambles[key])
+        elif key is not None:
+            preambles[key] = doc.get_preamble_docs()
     # A new Document, so that nothing cached before the import is used.
     document = Document(doc.id)
     document.docinfo = doc
@@ -374,7 +515,11 @@ def attachment_documents(
 
 
 def zip_references(
-    root_path: str, documents: set[str], names: set[str], changed: set[str]
+    root_path: str,
+    documents: set[str],
+    names: set[str],
+    changed: set[str],
+    index: UploadIndex | None = None,
 ) -> dict[str, set[tuple[str, str]]]:
     """Find what the imported documents refer to, as they are in TIM.
 
@@ -387,6 +532,7 @@ def zip_references(
     :param names: Names of the ZIP files.
     :param changed: Paths of the documents that the import created or
         changed; their references to missing files are reported.
+    :param index: Documents read before; without it, they are read now.
     :return: Pairs of document path relative to the folder and file name
         by the path of the document that refers to them.
     """
@@ -398,15 +544,17 @@ def zip_references(
     def may_refer(markdown: str) -> bool:
         return may_refer_to_file(markdown) or mentions_name(markdown)
 
+    index = index or UploadIndex(root_path)
     result: dict[str, set[tuple[str, str]]] = {}
+    preambles: dict[tuple[str, str, str | None], list[DocInfo]] = {}
     for path in sorted(documents):
         wanted = may_refer if path in changed else mentions_name
         if not names and wanted is mentions_name:
             continue
-        doc = DocEntry.find_by_path(join_location(root_path, path))
+        doc = index.document(join_location(root_path, path))
         if doc is not None:
             result[path] = document_references(
-                expanded_texts(doc, wanted), root_path, host
+                expanded_texts(doc, wanted, preambles), root_path, host
             )
     return result
 
@@ -416,6 +564,7 @@ def missing_files(
     references: dict[str, set[tuple[str, str]]],
     changed: set[str],
     attachments: list[Attachment],
+    index: UploadIndex | None = None,
 ) -> list[dict[str, str]]:
     """Find the files that changed documents refer to but that are nowhere.
 
@@ -426,9 +575,11 @@ def missing_files(
     :param references: References by the path of the referring document.
     :param changed: Paths of the documents created or changed by the import.
     :param attachments: Attachments of the ZIP.
+    :param index: Uploads read before; without it, they are read now.
     :return: {document, path} for each missing file, path relative to the
         folder as the file would be in the ZIP.
     """
+    index = index or UploadIndex(root_path)
     in_zip = {attachment.path for attachment in attachments}
     missing: list[dict[str, str]] = []
     for doc_path in sorted(changed & references.keys()):
@@ -437,8 +588,8 @@ def missing_files(
             path = join_location(folder, name) if folder else name
             if path in in_zip:
                 continue
-            doc = DocEntry.find_by_path(join_location(root_path, target))
-            if doc is not None and UploadedFile.find_first_child(doc.block, name):
+            doc = index.document(join_location(root_path, target))
+            if doc is not None and index.newest(doc.block, name):
                 continue
             missing.append({"document": doc_path, "path": path})
     return missing
@@ -505,6 +656,7 @@ def attach_files(
     user: User,
     owner: UserGroup,
     left_out: set[tuple[str, str]] | None = None,
+    index: UploadIndex | None = None,
 ) -> dict[str, Any]:
     """Attach the files of a ZIP to TIM documents.
 
@@ -522,12 +674,15 @@ def attach_files(
     :param owner: Owner of new documents and uploads.
     :param left_out: (file path, document path) pairs not to attach: the
         source left out the document's own file of that path.
+    :param index: Uploads read before, as by find_known_upload; without
+        it, they are read now.
     :return: attached and unchanged as lists of {path, document}, skipped
         as a list of {path, reason}, missing as a list of {document, path}
         of files that changed documents refer to but that are nowhere, and
         documents as the paths of the documents that got files, which an
         import must not delete.
     """
+    index = index or UploadIndex(root_path)
     attached: list[dict[str, str]] = []
     unchanged: list[dict[str, str]] = []
     skipped: list[dict[str, str]] = []
@@ -539,7 +694,7 @@ def attach_files(
         if not _known_id_file(root_path, attachment, unchanged, skipped)
     ]
     by_document = zip_references(
-        root_path, documents, {a.name for a in attachments}, changed
+        root_path, documents, {a.name for a in attachments}, changed, index
     )
     references = set().union(*by_document.values())
     targets = attachment_documents(attachments, references, documents)
@@ -557,7 +712,7 @@ def attach_files(
                 )
                 continue
             target = join_location(root_path, doc_path)
-            doc = DocEntry.find_by_path(target)
+            doc = index.document(target)
             if doc is None:
                 parent = target.rsplit("/", 1)[0]
                 folder = Folder.find_by_path(parent)
@@ -572,6 +727,7 @@ def attach_files(
                 validate_item(target, BlockType.Document)
                 doc = DocEntry.create(target, owner, title=FILES_DOCUMENT_NAME)
                 db.session.flush()
+                index.add_document(doc)
             elif not user.has_edit_access(doc):
                 skipped.append(
                     {
@@ -589,7 +745,7 @@ def attach_files(
                 doc.document.add_paragraph(attachment.list_item)
             result = {"path": attachment.path, "document": doc_path}
             key = (attachment.name, sha1)
-            newest = UploadedFile.find_first_child(doc.block, attachment.name)
+            newest = index.newest(doc.block, attachment.name)
             if newest is not None and newest.sha1_digest == sha1:
                 uploads.setdefault(key, newest.block)
                 unchanged.append(result)
@@ -617,12 +773,13 @@ def attach_files(
                 block = upload.block
                 uploads[key] = block
             doc.block.children.append(block)
+            index.forget(doc.block)
             attached.append(result)
     return {
         "attached": attached,
         "unchanged": unchanged,
         "skipped": skipped,
-        "missing": missing_files(root_path, by_document, changed, attachments),
+        "missing": missing_files(root_path, by_document, changed, attachments, index),
         "documents": used_documents,
     }
 
@@ -658,33 +815,36 @@ def files_to_export(
     """
     missing_ids: set[int] = set()
 
-    def readable(upload: UploadedFile, zip_path: str, document: str) -> bool:
+    def readable(file: UploadedFile, path_in_zip: str, document: str) -> bool:
         """Tell whether the content of a file is on disk, and note it if not.
 
-        :param upload: The file.
-        :param zip_path: Its path in the ZIP.
+        :param file: The file.
+        :param path_in_zip: Its path in the ZIP.
         :param document: Path of the exported document it belongs to.
         :return: True if the file can be read.
         """
-        if upload.filesystem_path.is_file():
+        if file.filesystem_path.is_file():
             return True
-        if unavailable is not None and upload.id not in missing_ids:
-            missing_ids.add(upload.id)
+        if unavailable is not None and file.id not in missing_ids:
+            missing_ids.add(file.id)
             unavailable.append(
-                {"path": zip_path, "id": upload.id, "document": document}
+                {"path": path_in_zip, "id": file.id, "document": document}
             )
         return False
 
     host = this_host()
     by_id = {doc.id: path for path, doc in documents.items()}
+    index = UploadIndex()
+    index.load(doc.block for doc in documents.values())
     result: dict[str, UploadedFile] = {}
+    preambles: dict[tuple[str, str, str | None], list[DocInfo]] = {}
     for path, doc in sorted(documents.items()):
-        texts = expanded_texts(doc, may_refer_to_file)
+        texts = expanded_texts(doc, may_refer_to_file, preambles)
         for target, name in sorted(document_references(texts, root_path, host)):
             target_doc = documents.get(target)
             if target_doc is None:
                 continue
-            upload = UploadedFile.find_first_child(target_doc.block, name)
+            upload = index.newest(target_doc.block, name)
             if upload is None:
                 continue
             folder = str(PurePosixPath(target).parent).lstrip(".")
@@ -772,7 +932,11 @@ def files_manifest_json(files: dict[str, FileInfo]) -> str:
 
 
 def find_known_upload(
-    root_path: str, path: str, info: FileInfo, user: User
+    root_path: str,
+    path: str,
+    info: FileInfo,
+    user: User,
+    index: UploadIndex | None = None,
 ) -> Block | None:
     """Find an upload in TIM that a pushed file need not be sent for.
 
@@ -784,8 +948,10 @@ def find_known_upload(
     :param path: Path of the file relative to the folder.
     :param info: SHA-1 and size of the file.
     :param user: The pushing user.
+    :param index: Uploads read before; without it, they are read now.
     :return: The block of the upload, or None.
     """
+    index = index or UploadIndex()
     parsed = PurePosixPath(path)
     match = ID_FILE_NAME.fullmatch(parsed.name)
     if match is not None:
@@ -801,15 +967,13 @@ def find_known_upload(
         ):
             return upload.block
     folder_path = str(parsed.parent).lstrip(".")
-    folder = Folder.find_by_path(
+    docs = index.documents_in(
         join_location(root_path, folder_path) if folder_path else root_path
     )
-    if folder is None:
-        return None
-    for doc in folder.get_all_documents(include_subdirs=False):
+    for doc in docs or []:
         if not user.has_view_access(doc):
             continue
-        upload = UploadedFile.find_first_child(doc.block, parsed.name)
+        upload = index.newest(doc.block, parsed.name)
         if upload is not None and same_content(upload, info):
             return upload.block
     return None
