@@ -802,6 +802,19 @@ def get_postanswer_plugin_etc(
     return vr, answerinfo, users, allow_save, ask_new, force_answer
 
 
+def is_own_answer_to_task(answer: Answer, tid: TaskId, users: list[User]) -> bool:
+    """Whether the answer is to this task and belongs to one of the answering users.
+
+    For global tasks, all users share the answers, so only the task is checked.
+    """
+    if answer.task_id != tid.doc_task:
+        return False
+    if tid.is_global:
+        return True
+    user_ids = {u.id for u in users}
+    return any(u.id in user_ids for u in answer.users_all)
+
+
 def check_program_error_message(rights, msg):
     if not msg or not isinstance(msg, str):
         return ""
@@ -977,6 +990,17 @@ def post_answer_impl(
     answer_id = answer_browser_data.get("answer_id", None)
     if answer_id is not None and curr_user.logged_in:
         answer = db.session.get(Answer, answer_id)
+        if (
+            answer
+            and plugin.type == "imagex"
+            and plugin.values.get("track") is True
+            and not is_own_answer_to_task(answer, tid, users)
+        ):
+            # The plugin merges the selected answer's drag tracking log into the new
+            # answer, so another user's answer would leak their log to this user.
+            raise PluginException(
+                "The selected answer is not your answer to this task."
+            )
         if answer:
             state = try_load_json(answer.content)
             selected_other_answer = (

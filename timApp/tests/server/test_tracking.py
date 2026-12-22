@@ -8,7 +8,9 @@
 import json
 from pathlib import Path
 
+from timApp.auth.accesstype import AccessType
 from timApp.tests.server.timroutetest import TimRouteTest
+from timApp.timdb.sqa import db
 from timApp.tim_app import app
 
 LOG_NAME = "test_edit_track.log"
@@ -192,6 +194,73 @@ targets:
         r = answer_from(first, [s1, s3], x=11)
         self.assertIsNotNone(r["savedNew"])
         self.assertEqual([s1_longer, s2, s3], self.latest(d)["track"])
+
+    def answer_from_selected(self, d, answer_id: int, x=10, **kwargs):
+        return self.post_answer(
+            "imagex",
+            f"{d.id}.t",
+            user_input={"drags": [{"did": "obj1", "id": "apple", "position": [x, 10]}]},
+            answer_id=answer_id,
+            **kwargs,
+        )
+
+    def test_other_users_answer_rejected(self):
+        """Selecting another user's answer (abData.answer_id) would merge their drag log
+        into this user's new answer, so it is rejected."""
+        d = self.create_doc(initial_par=self.MARKUP.format(track="true"))
+        self.test_user_2.grant_access(d, AccessType.view)
+        db.session.commit()
+        victim = session("victim", 100, 2, init=[["apple", 10, 10]])
+        victim_id = self.answer(d, [victim], x=77)["savedNew"]
+        victim_content = self.test_user_1.get_answers_for_task(f"{d.id}.t").first()
+        victim_content = victim_content.content
+
+        self.login_test2()
+        own = self.create_doc(initial_par=self.MARKUP.format(track="true"))
+        for doc in (d, own):  # the same task, and the user's own task elsewhere
+            self.answer_from_selected(
+                doc,
+                victim_id,
+                expect_status=400,
+                expect_content="The selected answer is not your answer to this task.",
+            )
+            self.assertEqual(
+                0, self.test_user_2.get_answers_for_task(f"{doc.id}.t").count()
+            )
+        self.assertEqual(
+            victim_content,
+            self.test_user_1.get_answers_for_task(f"{d.id}.t").first().content,
+        )
+
+    def test_own_answer_to_other_task_rejected(self):
+        d1 = self.create_doc(initial_par=self.MARKUP.format(track="true"))
+        d2 = self.create_doc(initial_par=self.MARKUP.format(track="true"))
+        a1 = self.answer(d1, [session("s1", 100, 2)], x=11)["savedNew"]
+        self.answer_from_selected(d2, a1, expect_status=400)
+        self.assertEqual(0, self.test_user_1.get_answers_for_task(f"{d2.id}.t").count())
+
+    def test_group_answer_accepted(self):
+        """A group member may continue from an answer saved for the whole group."""
+        d = self.create_doc(initial_par=self.MARKUP.format(track="true"))
+        self.test_user_2.grant_access(d, AccessType.view)
+        db.session.commit()
+        self.login_test2(add=True)  # test1 and test2 answer together
+        s1 = session("s1", 100, 2)
+        group_id = self.answer(d, [s1], x=11)["savedNew"]
+        self.login_test2(force=True)
+        self.answer_from_selected(d, group_id, x=12)
+        latest = self.test_user_2.get_answers_for_task(f"{d.id}.t").first()
+        self.assertEqual([s1], latest.content_as_json["track"])
+
+    def test_other_users_answer_allowed_without_track(self):
+        """Other imagex tasks keep their old behaviour (for now)."""
+        d = self.create_doc(initial_par=self.MARKUP.format(track="false"))
+        other_id = self.answer(d, x=11)["savedNew"]
+        self.test_user_2.grant_access(d, AccessType.view)
+        db.session.commit()
+        self.login_test2()
+        self.answer_from_selected(d, other_id, x=12)
+        self.assertEqual(1, self.test_user_2.get_answers_for_task(f"{d.id}.t").count())
 
     def test_unchanged_board_creates_no_new_answer(self):
         d = self.create_doc(initial_par=self.MARKUP.format(track="true"))
