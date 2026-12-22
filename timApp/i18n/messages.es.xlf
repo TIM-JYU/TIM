@@ -11934,6 +11934,14 @@ Separate multiple addresses with commas or write each address on a new line.</so
         <source>Documents (<x id="INTERPOLATION" equiv-text="{{group.kept.length}}"/>)</source>
         <target state="new">Documents (<x id="INTERPOLATION" equiv-text="{{group.kept.length}}"/>)</target>
       </trans-unit>
+      <trans-unit id="zipTransferAllowDeletions" datatype="html">
+        <source>Allow large deletions</source>
+        <target state="new">Allow large deletions</target>
+      </trans-unit>
+      <trans-unit id="zipTransferAllowDeletionsHelp" datatype="html">
+        <source>Without this, a transfer that would move more than a quarter of the documents of a folder (and more than 10) to the trash deletes nothing and lists them in the result. Check the list, and transfer again with this if the deletions are meant. Force always deletes.</source>
+        <target state="new">Without this, a transfer that would move more than a quarter of the documents of a folder (and more than 10) to the trash deletes nothing and lists them in the result. Check the list, and transfer again with this if the deletions are meant. Force always deletes.</target>
+      </trans-unit>
       <trans-unit id="personalApiKeysRenameHelp" datatype="html">
         <source>Select a key to edit its name and folders. A change applies only on this TIM; copies of the key on other TIMs keep their folders.</source>
         <target state="translated">Selecciona una clave para editar su nombre y carpetas. El cambio solo se aplica en este TIM; las copias de la clave en otros TIM mantienen sus carpetas.</target>

@@ -11926,6 +11926,14 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
         <source>Documents (<x id="INTERPOLATION" equiv-text="{{group.kept.length}}"/>)</source>
         <target state="translated">Dokumentit (<x id="INTERPOLATION" equiv-text="{{group.kept.length}}"/>)</target>
       </trans-unit>
+      <trans-unit id="zipTransferAllowDeletions" datatype="html">
+        <source>Allow large deletions</source>
+        <target state="translated">Salli suuret poistot</target>
+      </trans-unit>
+      <trans-unit id="zipTransferAllowDeletionsHelp" datatype="html">
+        <source>Without this, a transfer that would move more than a quarter of the documents of a folder (and more than 10) to the trash deletes nothing and lists them in the result. Check the list, and transfer again with this if the deletions are meant. Force always deletes.</source>
+        <target state="translated">Ilman tätä siirto, joka siirtäisi roskakoriin yli neljänneksen kansion dokumenteista (ja yli 10), ei poista mitään vaan listaa ne tulokseen. Tarkista lista ja siirrä uudelleen tämä valittuna, jos poistot ovat tarkoituksellisia. Pakotettu siirto poistaa aina.</target>
+      </trans-unit>
       <trans-unit id="personalApiKeysRenameHelp" datatype="html">
         <source>Select a key to edit its name and folders. A change applies only on this TIM; copies of the key on other TIMs keep their folders.</source>
         <target state="translated">Muokkaa avaimen nimeä ja hakemistoja valitsemalla avain. Muutos koskee vain tätä TIMiä; avaimen kopiot muissa TIMeissä pitävät omat hakemistonsa.</target>

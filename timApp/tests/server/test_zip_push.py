@@ -713,6 +713,58 @@ class ZipPushTest(TimRouteTest):
             thread.join()
             server.server_close()
 
+    def test_sync_deletes_many_documents_only_when_allowed(self):
+        """The deletion brake stops a sync between TIMs, and the option of
+        the manage page lets it delete."""
+        self.login_test1()
+        local = self.get_personal_item_path("brake-local")
+        remote = self.get_personal_item_path("brake-remote")
+        names = [f"d{i}" for i in range(12)]
+        for name in names:
+            self.try_create_doc(f"{local}/{name}", initial_par=name)
+        self.create_folder(remote)
+        folder_id = self.folder_at(local).id
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "brake",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )
+        server, thread, data = self.start_remote(remote, created["key"])
+        try:
+            with self.temp_config(
+                {
+                    "ZIP_PUSH_ALLOW_HTTP": True,
+                    "ZIP_PUSH_ALLOWED_NETWORKS": ["127.0.0.1"],
+                }
+            ):
+                self.json_post(f"/manage/zip-push/{folder_id}", {**data, "force": True})
+                for name in names[1:]:
+                    self.json_delete(
+                        f"/documents/{DocEntry.try_find_by_path(f'{remote}/{name}').id}"
+                    )
+                braked = self.json_post(f"/manage/zip-push/{folder_id}/sync", data)
+                self.assertEqual([], braked["pull"]["deleted"])
+                self.assertEqual(11, len(braked["pull"]["skipped"]))
+                self.assertIsNotNone(DocEntry.find_by_path(f"{local}/d5"))
+                # The brake is not a skip of the sync state: the next sync
+                # brakes again, and the option deletes.
+                again = self.json_post(f"/manage/zip-push/{folder_id}/sync", data)
+                self.assertEqual([], again["pull"]["deleted"])
+                allowed = self.json_post(
+                    f"/manage/zip-push/{folder_id}/sync",
+                    {**data, "allow_deletions": True},
+                )
+            self.assertEqual(sorted(names[1:]), sorted(allowed["pull"]["deleted"]))
+            self.assertIsNone(DocEntry.find_by_path(f"{local}/d5"))
+            self.assertIsNotNone(DocEntry.find_by_path(f"{local}/d0"))
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
     def test_sync_uses_last_sync_as_base(self):
         """A block deleted locally stays deleted, and a remote change comes back.
 

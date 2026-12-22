@@ -34,7 +34,8 @@ interface ImportResult {
         source_url?: string;
         // The document that uses a file left out.
         document?: string;
-        // "file" for a file, "kept" for a document kept on purpose.
+        // "file" for a file, "kept" for a document kept on purpose, and
+        // "braked" for one that the deletion brake kept.
         kind?: string;
     }[];
     marked: string[];
@@ -327,6 +328,14 @@ interface RemoteConnection {
                 </label>
                 <span id="remote-tim-large-files-help" class="help-block" i18n="@@zipTransferLargeFilesHelp">Without this, files over the size limit of TIM (20 MB by default) are left out and listed in the result. Large files, such as videos, can take several minutes. A file that the destination already has is not sent again.</span>
             </div>
+            <div class="checkbox">
+                <label>
+                    <input type="checkbox" [(ngModel)]="remoteAllowDeletions" [disabled]="pushing"
+                           aria-describedby="remote-tim-allow-deletions-help">
+                    <ng-container i18n="@@zipTransferAllowDeletions">Allow large deletions</ng-container>
+                </label>
+                <span id="remote-tim-allow-deletions-help" class="help-block" i18n="@@zipTransferAllowDeletionsHelp">Without this, a transfer that would move more than a quarter of the documents of a folder (and more than 10) to the trash deletes nothing and lists them in the result. Check the list, and transfer again with this if the deletions are meant. Force always deletes.</span>
+            </div>
             <p *ngIf="remoteUrls().length > 1" role="status" i18n="@@zipPushSeveralHelp">This connection has {{remoteUrls().length}} addresses, so only a force push to each of them is possible: the files would share a common base with at most one of them. To sync or pull, use one address.</p>
             <div class="transfer-buttons">
             <button type="button" class="timButton" (click)="saveRemote()" i18n>Save connection</button>
@@ -522,6 +531,7 @@ export class ImportFolderComponent {
     remoteStorageError = false;
     remoteForce = false;
     remoteLargeFiles = false;
+    remoteAllowDeletions = false;
     pushing = false;
     // What the server tells that the running transfer is doing, and for
     // how long it has run.
@@ -888,7 +898,7 @@ export class ImportFolderComponent {
             return group;
         };
         for (const item of skipped) {
-            if (item.kind === "kept") {
+            if (item.kind === "kept" || item.kind === "braked") {
                 groupOf(item.reason).kept.push(item);
             } else if (item.issues?.length) {
                 groupOf(item.reason).items.push(item);
@@ -1037,6 +1047,7 @@ export class ImportFolderComponent {
                     pin: this.remotePin,
                     force: force,
                     large_files: this.remoteLargeFiles,
+                    allow_deletions: this.remoteAllowDeletions,
                     progress: progress,
                 }
             )

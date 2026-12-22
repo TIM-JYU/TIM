@@ -134,6 +134,9 @@ class TransferRequest:
     force: bool
     # Whether to transfer also files larger than ZIP_TRANSFER_MAX_FILE_SIZE.
     large_files: bool = False
+    # Whether to delete also when a transfer would move a large part of a
+    # folder to the trash (see deletion_brake).
+    allow_deletions: bool = False
 
 
 def read_transfer_request(name: str) -> TransferRequest:
@@ -152,6 +155,9 @@ def read_transfer_request(name: str) -> TransferRequest:
     large_files = data.get("large_files", False)
     if not isinstance(large_files, bool):
         raise RouteException("Invalid large_files option.")
+    allow_deletions = data.get("allow_deletions", False)
+    if not isinstance(allow_deletions, bool):
+        raise RouteException("Invalid allow_deletions option.")
     return TransferRequest(
         url=required_text(data.get("url"), "address", 2048),
         folder=folder_path(data.get("folder")),
@@ -160,6 +166,7 @@ def read_transfer_request(name: str) -> TransferRequest:
         pin=required_text(data.get("pin"), "PIN", 128),
         force=force,
         large_files=large_files,
+        allow_deletions=allow_deletions,
     )
 
 
@@ -196,7 +203,8 @@ def skipped_items(result: dict[str, Any]) -> set[str]:
     """Return the documents and folders that an import skipped.
 
     :param result: Import result; its skipped files have kind "file", and
-        the documents kept on purpose kind "kept".
+        the documents kept on purpose kind "kept" or, by the deletion brake,
+        "braked".
     :return: Paths of the skipped documents and folders, but not of those
         kept on purpose.
     """
@@ -205,7 +213,7 @@ def skipped_items(result: dict[str, Any]) -> set[str]:
         item["path"]
         for item in (skipped if isinstance(skipped, list) else [])
         if isinstance(item, dict)
-        and item.get("kind") not in ("file", "kept")
+        and item.get("kind") not in ("file", "kept", "braked")
         and isinstance(item.get("path"), str)
     }
 
@@ -304,6 +312,7 @@ def push_to_remote(
         result = remote.push(
             archive,
             force=force,
+            allow_deletions=req.allow_deletions,
             base_time=state.remote_synced_at if state else None,
             source_name=folder_display_name(source.path),
         )
@@ -514,6 +523,7 @@ def pull_from_remote(
             source_name=display_location(req.url, req.folder),
             fetch_left_out=left_out_fetcher(remote, Path(directory), req.large_files),
             merge_again=state.skipped_paths if state else None,
+            allow_deletions=req.allow_deletions,
         )
     if record:
         _record_sync(
