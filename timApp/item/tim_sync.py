@@ -149,6 +149,53 @@ def ignore_rules(root: Path) -> list[tuple[str, bool, bool]]:
     return rules
 
 
+# The documents that this run leaves alone, as if .timignore named them,
+# because documents to work on were named on the command line.
+_outside_work: set[str] = set()
+
+
+def set_work_documents(root: Path, names: list[str]) -> list[str]:
+    """Synchronize only the named documents, with their translations.
+
+    The other documents of the local metadata are left alone in this run,
+    as if .timignore named them: they are not sent or deleted, and TIM
+    leaves them out of the pull. Folders and files go as usual; TIM sends
+    a file only if it is new or changed.
+
+    :param root: Root directory of the local TIM folder.
+    :param names: Paths of the documents, relative to root or absolute.
+    :return: The documents as paths relative to root.
+    :raises SystemExit: If a name is not a document of the folder.
+    """
+    items = read_metadata(root).get("items")
+    known = {
+        item["path"]
+        for item in (items if isinstance(items, list) else [])
+        if isinstance(item, dict)
+        and item.get("type") == "document"
+        and isinstance(item.get("path"), str)
+    }
+    resolved_root = root.resolve()
+    work: list[str] = []
+    for name in names:
+        path = Path(name)
+        if path.is_absolute() or (root / path).exists():
+            try:
+                rel = (root / path).resolve().relative_to(resolved_root).as_posix()
+            except ValueError:
+                raise SystemExit(f"Not in this folder: {name}") from None
+        else:
+            rel = name.replace("\\", "/").removeprefix("./")
+        if rel not in known and not (root / rel).is_file():
+            raise SystemExit(f"Not a document of this folder: {name}")
+        work.append(rel)
+    _outside_work.clear()
+    _outside_work.update(
+        path for path in known if TRANSLATION_NAME.sub("", path) not in work
+    )
+    return work
+
+
 def is_ignored_by_rules(root: Path, rel_path: str, is_dir: bool = False) -> bool:
     """Tell whether .timignore (or DEFAULT_IGNORES) leaves out a path.
 
@@ -161,8 +208,11 @@ def is_ignored_by_rules(root: Path, rel_path: str, is_dir: bool = False) -> bool
     :param rel_path: Path relative to root, with slashes; a translation
         name[lang] is matched as name/lang, as in TIM.
     :param is_dir: Whether the path is a folder.
-    :return: True if the path is ignored.
+    :return: True if the path is ignored, also if it is a document outside
+        the documents of set_work_documents.
     """
+    if not is_dir and rel_path in _outside_work:
+        return True
     rules = ignore_rules(root)
 
     def matches(path: str, folder: bool) -> bool:
@@ -194,7 +244,34 @@ PATTERN_DEPTH = 20
 
 
 def ignore_pattern(root: Path, folder: str) -> str | None:
-    """Return a regular expression that matches the TIM paths of the ignored items.
+    """Return a regular expression that matches the TIM paths of the ignored
+    items: those of .timignore and the documents outside the documents of
+    set_work_documents.
+
+    :param root: Root directory of the local TIM folder.
+    :param folder: The TIM folder that root is synchronized with.
+    :return: The expression, or None if nothing is ignored.
+    """
+    prefix = re.escape(folder.strip("/")) + "/"
+    outside = "|".join(
+        re.escape(TRANSLATION_NAME.sub(r"/\1", path)) for path in sorted(_outside_work)
+    )
+    patterns = [
+        p
+        for p in (
+            rules_pattern(root, folder),
+            f"^{prefix}(?:{outside})$" if outside else None,
+        )
+        if p
+    ]
+    if len(patterns) < 2:
+        return patterns[0] if patterns else None
+    return "|".join(f"(?:{p})" for p in patterns)
+
+
+def rules_pattern(root: Path, folder: str) -> str | None:
+    """Return a regular expression that matches the TIM paths that the
+    .timignore rules leave out.
 
     TIM leaves these items out of a pull and keeps them in a push, also a
     forced one, as with the exclusion pattern of a ZIP. TIM does not know
@@ -1535,9 +1612,12 @@ def extract_pull_zip(
                 continue
             data = zf.read(info)
             if name == METADATA_FILE:
-                data = keep_local_exclude(
+                data = keep_ignored_items(
                     root,
-                    keep_local_urls(root, report_left_out_files(data, left_out)),
+                    keep_local_exclude(
+                        root,
+                        keep_local_urls(root, report_left_out_files(data, left_out)),
+                    ),
                 )
             if name == METADATA_FILE and protected:
                 data = _merge_pulled_metadata(root, data, protected)
@@ -1567,6 +1647,41 @@ def extract_pull_zip(
         if dropped:
             save_hash_cache(root, cache)
     return updated, backed_up
+
+
+def keep_ignored_items(root: Path, pulled: bytes) -> bytes:
+    """Keep the local metadata of the items that TIM left out of a pull.
+
+    TIM leaves out the items that this folder ignores, so the pulled
+    metadata lacks them. Their last synchronized state is kept, so that
+    they still have a Base when they are synchronized again.
+
+    :param root: Root directory of the local TIM folder.
+    :param pulled: The metadata file of the pull.
+    :return: The metadata to save.
+    """
+    try:
+        metadata = json.loads(pulled.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return pulled
+    items = metadata.get("items") if isinstance(metadata, dict) else None
+    old = read_metadata(root).get("items")
+    if not isinstance(items, list) or not isinstance(old, list):
+        return pulled
+    present = {item.get("path") for item in items if isinstance(item, dict)}
+    kept = [
+        item
+        for item in old
+        if isinstance(item, dict)
+        and isinstance(item.get("path"), str)
+        and item["path"]
+        and item["path"] not in present
+        and is_ignored_by_rules(root, item["path"], item.get("type") == "folder")
+    ]
+    if not kept:
+        return pulled
+    metadata["items"] = items + kept
+    return json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8")
 
 
 def _result_list(data: dict[str, Any], key: str) -> list[Any]:
@@ -2303,6 +2418,13 @@ def main() -> None:
         f"TIM, moving local changes to {LOCAL_BACKUP_DIR}/",
     )
     parser.add_argument(
+        "documents",
+        nargs="*",
+        help="Synchronize only these documents (paths relative to the folder), "
+        "with their translations; the other documents are left alone, as if "
+        ".timignore named them",
+    )
+    parser.add_argument(
         "--allow-deletions",
         action="store_true",
         help="Let TIM move documents deleted locally to its trash even when "
@@ -2345,6 +2467,13 @@ def main() -> None:
 
         root = Path.cwd()
         metadata = read_metadata(root)
+        if args.documents:
+            if args.force or args.setup or args.status:
+                raise SystemExit(
+                    "Documents cannot be named with --force, --setup or --status."
+                )
+            work = set_work_documents(root, args.documents)
+            print(f"Only: {', '.join(work)}")
 
         if args.status:
             print_status(root, metadata)

@@ -860,6 +860,85 @@ class TimSyncExcludeTest(unittest.TestCase):
             )
 
 
+class TimSyncWorkDocumentsTest(unittest.TestCase):
+    """Documents named on the command line are the only ones synchronized."""
+
+    def tearDown(self) -> None:
+        """Forget the documents of the test."""
+        tim_sync._outside_work.clear()
+
+    @staticmethod
+    def make_folder(root: Path) -> None:
+        """Make a folder of documents a, b and sub/c, a translation of a,
+        a file and metadata of them.
+
+        :param root: The folder.
+        """
+        (root / "sub").mkdir()
+        for name in ("a", "a[en-US]", "b", "sub/c"):
+            (root / name).write_bytes(name.encode())
+        (root / "kuva.png").write_bytes(b"\x89PNG")
+        items = [
+            {"path": p, "type": "document"} for p in ("a", "a[en-US]", "b", "sub/c")
+        ] + [{"path": "sub", "type": "folder"}]
+        (root / ".tim-metadata.json").write_text(
+            json.dumps({"version": 1, "items": items}), encoding="utf-8"
+        )
+
+    def test_only_the_named_documents_are_pushed(self):
+        """The other documents are not sent, and their items are left out
+        of the metadata, so that TIM does not delete them; files go."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.make_folder(root)
+            self.assertEqual(
+                ["a"], tim_sync.set_work_documents(root, [str(root / "a")])
+            )
+            with zipfile.ZipFile(io.BytesIO(tim_sync.build_push_zip(root))) as zf:
+                names = set(zf.namelist())
+                sent = json.loads(zf.read(".tim-metadata.json"))
+            self.assertLessEqual({"a", "a[en-US]", "kuva.png"}, names)
+            self.assertFalse({"b", "sub/c"} & names)
+            self.assertEqual(
+                ["a", "a[en-US]", "sub"], sorted(i["path"] for i in sent["items"])
+            )
+
+    def test_tim_leaves_the_other_documents_out(self):
+        """The pattern sent to TIM matches exactly the other documents."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.make_folder(root)
+            tim_sync.set_work_documents(root, ["sub\\c"])
+            pattern = re.compile(tim_sync.exclude_fields(root, "k/f")["exclude"])
+            for path in ("k/f/a", "k/f/a/en-US", "k/f/b"):
+                self.assertIsNotNone(pattern.search(path), path)
+            for path in ("k/f/sub/c", "k/f/sub", "k/f/kuva.png", "k/f/bb"):
+                self.assertIsNone(pattern.search(path), path)
+
+    def test_unknown_document_is_an_error(self):
+        """A misspelt name stops the run before anything is sent."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.make_folder(root)
+            with self.assertRaises(SystemExit):
+                tim_sync.set_work_documents(root, ["c"])
+
+    def test_pull_keeps_the_metadata_of_ignored_items(self):
+        """Items that TIM left out keep their last state locally, so that
+        they still have a Base when they are synchronized again."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.make_folder(root)
+            (root / ".timignore").write_text("b\n", encoding="utf-8")
+            pulled = {"version": 1, "items": [{"path": "a", "type": "document"}]}
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr(".tim-metadata.json", json.dumps(pulled))
+            tim_sync.extract_pull_zip(root, buf.getvalue())
+            saved = json.loads((root / ".tim-metadata.json").read_text("utf-8"))
+            self.assertEqual(["a", "b"], sorted(i["path"] for i in saved["items"]))
+
+
 class TimSyncCredentialsTest(unittest.TestCase):
     """Keys are kept by folder, because a key works only in its folder."""
 
