@@ -1504,9 +1504,14 @@ def deletion_brake(
     reason = _(
         "Not deleted: the sync would have moved %(count)s of the %(total)s "
         "documents of the folder to the trash. If that is meant, delete them "
-        "in TIM, or sync with tim_sync --allow-deletions."
+        "in TIM, or transfer again allowing large deletions (tim_sync "
+        "--allow-deletions, or the option of the manage page)."
     ) % {"count": len(documents), "total": total}
-    skipped.extend({"path": path, "reason": reason} for path in sorted(planned))
+    # Kept on purpose, as by kept_with_files: not saved as skipped in the
+    # sync state, which would keep them also from a sync allowed to delete.
+    skipped.extend(
+        {"path": path, "reason": reason, "kind": "braked"} for path in sorted(planned)
+    )
     return True
 
 

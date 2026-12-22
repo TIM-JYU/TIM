@@ -229,7 +229,7 @@ msgstr ""
 msgid "Cannot grant %(access)s to %(group)s."
 msgstr ""
 
-msgid "Not deleted: the sync would have moved %(count)s of the %(total)s documents of the folder to the trash. If that is meant, delete them in TIM, or sync with tim_sync --allow-deletions."
+msgid "Not deleted: the sync would have moved %(count)s of the %(total)s documents of the folder to the trash. If that is meant, delete them in TIM, or transfer again allowing large deletions (tim_sync --allow-deletions, or the option of the manage page)."
 msgstr ""
 
 msgid "Missing owner access; not deleted."

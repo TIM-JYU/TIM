@@ -514,6 +514,7 @@ class RemoteTim:
         force: bool = False,
         base_time: datetime | None = None,
         source_name: str | None = None,
+        allow_deletions: bool = False,
     ) -> dict:
         """Send an archive and validate the remote import result.
 
@@ -525,6 +526,8 @@ class RemoteTim:
             versions the remote TIM uses as the Base of its merge, or None.
         :param source_name: Name of the pushed folder for the remote marker
             texts.
+        :param allow_deletions: Let the remote TIM delete also when the push
+            would move a large part of its folder to the trash.
         :return: Validated import result from the remote TIM.
         :raises RouteException: If the transfer or remote response is invalid.
         """
@@ -533,6 +536,8 @@ class RemoteTim:
             fields["force"] = "true"
         if source_name:
             fields["source_name"] = source_name
+        if allow_deletions:
+            fields["allow_deletions"] = "true"
         if base_time is not None:
             fields["base_time"] = base_time.isoformat()
         answer = BytesIO()
