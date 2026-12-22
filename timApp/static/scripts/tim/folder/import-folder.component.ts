@@ -445,15 +445,23 @@ interface RemoteConnection {
             border-radius: 4px;
             margin-bottom: 20px;
         }
+        /* The marker of HTML5 tells that the section opens and closes;
+           Bootstrap's display: block would hide it. */
         .zip-transfer > summary {
+            display: list-item;
+            list-style: inside disclosure-closed;
             cursor: pointer;
             padding: 10px 15px;
             background-color: #f5f5f5;
             border-radius: 4px;
         }
         .zip-transfer[open] > summary {
+            list-style-type: disclosure-open;
             border-bottom: 1px solid #ddd;
             border-radius: 4px 4px 0 0;
+        }
+        .zip-transfer > summary:hover > span {
+            text-decoration: underline;
         }
         .zip-transfer-body {
             padding: 15px;
