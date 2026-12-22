@@ -1,5 +1,6 @@
 """Tests for the images and other files of a ZIP import."""
 
+import hashlib
 import json
 import zipfile
 from collections.abc import Mapping
@@ -15,7 +16,8 @@ from timApp.item.zip_attachments import (
     referred_file_names,
 )
 from timApp.tests.server.timroutetest import TimRouteTest
-from timApp.upload.uploadedfile import UploadedFile
+from timApp.timdb.dbaccess import get_files_path
+from timApp.upload.uploadedfile import UploadedFile, forget_sha1_digests
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
 
@@ -585,6 +587,31 @@ class ZipAttachmentTest(TimRouteTest):
                 if s["path"].endswith(".png")
             )
         )
+
+    def test_sha1_of_an_upload_is_kept_in_a_cache(self):
+        """The digest is read from the cache while the file is the same."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-attach-sha1")
+        root = self.create_folder(root_path)
+        archive = {"a": "![k](/images/%%docpath%%/k.png)\n", "k.png": PNG}
+        self.post(f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")})
+        [upload] = uploads(f"{root_path}/a")
+        self.assertEqual(hashlib.sha1(PNG).hexdigest(), upload.sha1_digest)
+        cache = get_files_path() / "sha1-cache" / "images" / str(upload.id)
+        size, mtime, _digest = cache.read_text().split()
+        # A digest in the cache is used without reading the file.
+        forget_sha1_digests()
+        cache.write_text(f"{size} {mtime} {'0' * 40}\n")
+        self.assertEqual("0" * 40, upload.sha1_digest)
+        # A changed file is read again.
+        upload.filesystem_path.write_bytes(PNG + b"x")
+        forget_sha1_digests()
+        self.assertEqual(hashlib.sha1(PNG + b"x").hexdigest(), upload.sha1_digest)
+        # Without the cache file, the digest is computed and kept again.
+        cache.unlink()
+        forget_sha1_digests()
+        self.assertEqual(hashlib.sha1(PNG + b"x").hexdigest(), upload.sha1_digest)
+        self.assertTrue(cache.is_file())
 
     def test_files_missing_from_disk_are_left_out(self):
         """A file whose content is not on disk does not fail an export."""
