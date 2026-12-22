@@ -51,6 +51,7 @@ from timApp.item.zip_attachments import (
     attach_files,
     decoded,
     find_known_upload,
+    UploadIndex,
     is_attachment,
     read_files_manifest,
     referred_file_names,
@@ -1464,10 +1465,11 @@ def import_zip_result(
     # Files that the manifest lists but the ZIP leaves out, because TIM has
     # them already.
     in_zip = {entry.path for entry in entries}
+    upload_index = UploadIndex()
     for path, info in sorted(files_manifest.items()):
         if path in in_zip:
             continue
-        known = find_known_upload(root.path, path, info, user)
+        known = find_known_upload(root.path, path, info, user, upload_index)
         if known is None:
             file_skips.append(
                 {
@@ -1847,6 +1849,7 @@ def import_zip_result(
         user,
         owner,
         {(c["path"], c["document"]) for c in conflicts if c.get("document")},
+        upload_index,
     )
     db.session.commit()
     timer.step(
