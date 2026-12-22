@@ -28,3 +28,39 @@ class StepTimerTest(unittest.TestCase):
             ],
             log.call_args_list,
         )
+
+
+class ProfiledTest(unittest.TestCase):
+    def test_profile_is_logged_only_when_enabled(self):
+        """An enabled profile logs the calls of the block, also if it raises."""
+
+        def slow_step() -> int:
+            """Do something to profile.
+
+            :return: A sum.
+            """
+            return sum(range(1000))
+
+        with mock.patch.object(logger, "log_info") as log:
+            with logger.profiled("ZIP import into f", False):
+                slow_step()
+            self.assertEqual([], log.call_args_list)
+            with self.assertRaises(KeyError):
+                with logger.profiled("ZIP import into f", True):
+                    slow_step()
+                    raise KeyError("x")
+        [message] = [c.args[0] for c in log.call_args_list]
+        self.assertTrue(message.startswith("ZIP import into f: profile\n"))
+        self.assertIn("slow_step", message)
+
+    def test_a_running_profiler_is_left_alone(self):
+        """Inside another profile the block runs without a profile of its own."""
+        outer = logger.cProfile.Profile()
+        outer.enable()
+        try:
+            with mock.patch.object(logger, "log_info") as log:
+                with logger.profiled("ZIP export of f", True):
+                    pass
+        finally:
+            outer.disable()
+        self.assertEqual([], log.call_args_list)

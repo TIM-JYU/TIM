@@ -81,7 +81,7 @@ from timApp.document.block_merge import (
 )
 from timApp.document.block_merge_warnings import MergeSides, missing_block_message
 from timApp.document.version import Version
-from timApp.util.logger import StepTimer
+from timApp.util.logger import StepTimer, profiled
 from timApp.document.version_blocks import (
     get_base_blocks,
     get_version_blocks,
@@ -1342,12 +1342,22 @@ def import_zip_stream(
 ) -> Response:
     """Import a seekable ZIP stream and return the result as a JSON response.
 
-    See import_zip_result for the parameters.
+    With ZIP_TRANSFER_PROFILE, the slowest calls are logged.
 
+    :param folder_id: Existing destination folder ID.
+    :param stream: Seekable binary ZIP stream.
+    :param delete_missing: As in import_zip_result.
+    :param force: As in import_zip_result.
+    :param base_time: As in import_zip_result.
+    :param source_name: As in import_zip_result.
+    :param sync_deletions: As in import_zip_result.
     :return: JSON response with import results and source owners.
     """
-    return json_response(
-        import_zip_result(
+    with profiled(
+        f"ZIP import into {folder_id}",
+        current_app.config.get("ZIP_TRANSFER_PROFILE", False),
+    ):
+        result = import_zip_result(
             folder_id,
             stream,
             delete_missing,
@@ -1356,7 +1366,7 @@ def import_zip_stream(
             source_name,
             sync_deletions,
         )
-    )
+    return json_response(result)
 
 
 # Fetches files that the source TIM left out of the ZIP, given their entries in

@@ -33,7 +33,7 @@ from timApp.upload.uploadedfile import UploadedFile, get_storage_path
 from timApp.user.user import User
 from timApp.util.flask.requesthelper import RouteException
 from timApp.util.utils import get_current_time, local_timezone
-from timApp.util.logger import StepTimer
+from timApp.util.logger import StepTimer, profiled
 
 
 def get_item_modified_utc(item: Item) -> datetime:
@@ -226,19 +226,22 @@ def build_folder_zip(
     archive = transfer_temp_file()
     timer = StepTimer(f"ZIP export of {f.path}")
     try:
-        _write_folder_zip(
-            archive,
-            f,
-            exclude,
-            compiled,
-            include_script,
-            base_time,
-            local_files,
-            max_size,
-            max_unpacked_size,
-            list_known,
-            target,
-        )
+        with profiled(
+            timer.name, current_app.config.get("ZIP_TRANSFER_PROFILE", False)
+        ):
+            _write_folder_zip(
+                archive,
+                f,
+                exclude,
+                compiled,
+                include_script,
+                base_time,
+                local_files,
+                max_size,
+                max_unpacked_size,
+                list_known,
+                target,
+            )
         size = archive.tell()
         archive.seek(0)
     except BaseException:
@@ -528,11 +531,7 @@ def add_translations_to_zip(
         if exclude_re.search(tr.path) or not user.has_copy_access(tr):
             continue
         tr_path = translation_zip_path(zip_path, tr.lang_id)
-        version = tr.document.get_version()
-        text = export_with_reference_paths(tr, user).encode("utf-8")
-        zf.writestr(zip_item_info(tr, tr_path), text)
-        meta = zip_item_metadata(tr, tr_path, user, base_time, version)
-        meta["sha1"] = hashlib.sha1(text).hexdigest()
+        meta = write_document_to_zip(zf, tr, tr_path, user, base_time)
         meta["translation_of"] = zip_path
         meta["lang"] = tr.lang_id
         metadata_items.append(meta)
@@ -624,6 +623,32 @@ def zip_item_rights(item: Item, user: User) -> list[dict] | None:
     return rights
 
 
+def write_document_to_zip(
+    zf: zipfile.ZipFile,
+    doc: DocInfo,
+    zip_path: str,
+    user: User,
+    base_time: datetime | None,
+) -> dict:
+    """Write the text of a document or translation to a ZIP.
+
+    :param zf: The ZIP.
+    :param doc: The document or translation.
+    :param zip_path: Its path in the ZIP.
+    :param user: User performing the export.
+    :param base_time: Time of the last sync with the importing side, if any.
+    :return: Metadata of the document, with the SHA-1 of the text written,
+        which tim_sync compares with the local file to tell whether it was
+        changed after the transfer.
+    """
+    version = doc.document.get_version()
+    text = export_with_reference_paths(doc, user).encode("utf-8")
+    zf.writestr(zip_item_info(doc, zip_path), text)
+    meta = zip_item_metadata(doc, zip_path, user, base_time, version)
+    meta["sha1"] = hashlib.sha1(text).hexdigest()
+    return meta
+
+
 def zip_item_metadata(
     item: Item,
     path: str,
@@ -700,13 +725,7 @@ def add_folder_to_zip(
         )
         if zip_path == ZIP_METADATA_NAME:
             raise RouteException(f"ZIP metadata name conflicts with {doc.path}")
-        version = doc.document.get_version()
-        text = export_with_reference_paths(doc, user).encode("utf-8")
-        zf.writestr(zip_item_info(doc, zip_path), text)
-        meta = zip_item_metadata(doc, zip_path, user, base_time, version)
-        # tim_sync compares this with the local file to tell whether it
-        # was changed after the transfer.
-        meta["sha1"] = hashlib.sha1(text).hexdigest()
+        meta = write_document_to_zip(zf, doc, zip_path, user, base_time)
         metadata_items.append(meta)
         if exported is not None:
             exported[zip_path] = doc

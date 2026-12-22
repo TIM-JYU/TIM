@@ -1,8 +1,13 @@
 """Sets up logging for the application."""
+import cProfile
+import io
 import logging
 import os
+import pstats
 import sys
 import time
+from contextlib import contextmanager
+from typing import Iterator
 
 from flask import Flask
 
@@ -93,6 +98,40 @@ class StepTimer:
         :param what: What was done in all.
         """
         log_info(f"{self.name}: {what} in {time.monotonic() - self.started:.1f} s")
+
+
+PROFILE_LINES = 30
+
+
+@contextmanager
+def profiled(name: str, enabled: bool) -> Iterator[None]:
+    """Log where the time of a block goes, if enabled.
+
+    The calls that take most time in all, with what they call, are logged
+    as one message, also if the block raises. If another profiler is
+    already running, nothing is profiled.
+
+    :param name: What is profiled, at the start of the message.
+    :param enabled: Whether to profile; otherwise the block just runs.
+    :return: A context manager for the block.
+    """
+    if not enabled:
+        yield
+        return
+    profiler = cProfile.Profile()
+    try:
+        profiler.enable()
+    except ValueError:
+        yield
+        return
+    try:
+        yield
+    finally:
+        profiler.disable()
+        out = io.StringIO()
+        stats = pstats.Stats(profiler, stream=out)
+        stats.strip_dirs().sort_stats("cumulative").print_stats(PROFILE_LINES)
+        log_info(f"{name}: profile\n{out.getvalue()}")
 
 
 def log_error(message: str) -> None:
