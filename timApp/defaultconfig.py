@@ -85,6 +85,11 @@ ZIP_TRANSFER_MAX_FILE_SIZE: int | None = 20 * 1024 * 1024
 # The most bytes of attachments in one folder export; the files after it
 # are left out in the same way. None: no limit.
 ZIP_EXPORT_MAX_FILES_TOTAL: int | None = 200 * 1024 * 1024
+# A sync stops and deletes nothing if it would move more than this many
+# documents, and more than this share of the documents of the folder, to the
+# trash (tim_sync --allow-deletions lets it). None: no brake.
+ZIP_SYNC_DELETION_BRAKE_MIN: int | None = 10
+ZIP_SYNC_DELETION_BRAKE_SHARE = 0.25
 # Log the slowest calls of each ZIP import and export (cProfile), to find
 # where the time of a slow transfer goes. Slows the transfer down.
 ZIP_TRANSFER_PROFILE = False

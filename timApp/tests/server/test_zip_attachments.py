@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import zipfile
 from collections.abc import Mapping
 from io import BytesIO
@@ -313,6 +314,36 @@ class ZipAttachmentTest(TimRouteTest):
         self.assertEqual(
             [], [m for m in result["missing_files"] if m["document"] == "b"]
         )
+
+    def test_export_leaves_out_excluded_files(self):
+        """A file that the exclusion pattern matches stays in TIM, as the
+        documents it matches do; tim_sync ignores it locally, so it would
+        be sent again in every sync."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-attach-exclude")
+        root = self.create_folder(root_path)
+        archive = {
+            "a": "![k](/images/%%docpath%%/kuva.png) "
+            "[v](/files/%%docpath%%/video.mp4) [m](/files/%%docpath%%/missing.pdf)\n",
+            "kuva.png": PNG,
+            "video.mp4": b"\0mp4",
+            "missing.pdf": b"%PDF",
+        }
+        self.post(f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")})
+        upload = next(
+            f for f in uploads(f"{root_path}/a") if f.filename == "missing.pdf"
+        )
+        upload.filesystem_path.unlink()
+        exclude = f"^{re.escape(root_path)}/(video\\.mp4|missing\\.pdf)$"
+        exported = self.json_post(f"/zip/{root['id']}", {"exclude": exclude})
+        with zipfile.ZipFile(BytesIO(exported)) as zf:
+            names = set(zf.namelist())
+            metadata = json.loads(zf.read(".tim-metadata.json"))
+        self.assertIn("a", names)
+        self.assertIn("kuva.png", names)
+        self.assertNotIn("video.mp4", names)
+        # An excluded file missing from the disk is no reason for a note.
+        self.assertEqual([], metadata.get("unavailable_files", []))
 
     def test_export_and_import_again(self):
         """An export has the files the documents refer to; importing it again changes nothing."""

@@ -81,7 +81,7 @@ from timApp.document.block_merge import (
 )
 from timApp.document.block_merge_warnings import MergeSides, missing_block_message
 from timApp.document.version import Version
-from timApp.util.logger import StepTimer, profiled
+from timApp.util.logger import StepTimer, profiled_if_configured
 from timApp.document.version_blocks import (
     get_base_blocks,
     get_version_blocks,
@@ -525,6 +525,7 @@ def delete_documents_deleted_in_zip(
     user: User,
     skipped: list[dict[str, str]],
     exclude_re: re.Pattern[str] | None = None,
+    dry_run: bool = False,
 ) -> list[str]:
     """Move documents that the ZIP side deleted after exporting them to the trash.
 
@@ -542,6 +543,7 @@ def delete_documents_deleted_in_zip(
     :param user: Importing user.
     :param skipped: List to which kept documents are added.
     :param exclude_re: The exclusion pattern of the ZIP, if any.
+    :param dry_run: Only tell what would be deleted.
     :return: Relative paths of the deleted documents.
     """
     from timApp.item.manage import delete_document_to_trash
@@ -574,6 +576,9 @@ def delete_documents_deleted_in_zip(
             reason = _("Missing owner access; not deleted.")
         if reason is not None:
             skipped.append({"path": path, "reason": reason, "url": doc.url_relative})
+            continue
+        if dry_run:
+            deleted.append(path)
             continue
         prefix = root.path + "/"
         if isinstance(doc, DocEntry) and any(
@@ -975,7 +980,7 @@ def import_zip(folder_id: int) -> Response:
     if source_name is not None and len(source_name) > MAX_SOURCE_NAME_LENGTH:
         raise RouteException("Invalid source_name option.")
     options = {}
-    for name in ("delete_missing", "force", "sync_deletions"):
+    for name in ("delete_missing", "force", "sync_deletions", "allow_deletions"):
         value = request.form.get(name, "false")
         if value not in ("true", "false"):
             raise RouteException(f"Invalid {name} option.")
@@ -988,6 +993,7 @@ def import_zip(folder_id: int) -> Response:
         parse_base_time(request.form.get("base_time")),
         source_name,
         options["sync_deletions"],
+        options["allow_deletions"],
     )
 
 
@@ -1209,6 +1215,7 @@ def _delete_items_missing_from_zip(
     skipped: list[dict[str, str]],
     base_time: datetime | None = None,
     exclude_re: re.Pattern[str] | None = None,
+    dry_run: bool = False,
 ) -> list[str]:
     """Move documents and folders under root that are not in the ZIP to the trash.
 
@@ -1233,6 +1240,7 @@ def _delete_items_missing_from_zip(
         same, or None to make the folder exactly like the ZIP.
     :param exclude_re: Items whose TIM path matches were left out of the
         ZIP on purpose, so they are kept.
+    :param dry_run: Only tell what would be deleted.
     :return: Deleted paths relative to root; folders end with "/".
     """
     # manage imports this module, so import its helpers only when needed.
@@ -1263,6 +1271,10 @@ def _delete_items_missing_from_zip(
             skipped.append(
                 {"path": rel + "/", "reason": _("Missing owner access; not deleted.")}
             )
+            continue
+        if dry_run:
+            deleted_folders.append(rel)
+            deleted.append(rel + "/")
             continue
         try:
             delete_folder_to_trash(folder)
@@ -1301,6 +1313,10 @@ def _delete_items_missing_from_zip(
                 {"path": rel, "reason": _("Missing owner access; not deleted.")}
             )
             continue
+        if dry_run:
+            trashed.add(doc.id)
+            deleted.append(rel)
+            continue
         if isinstance(doc, DocEntry) and any(
             not alias.path.startswith(prefix) for alias in doc.aliases
         ):
@@ -1312,6 +1328,43 @@ def _delete_items_missing_from_zip(
         db.session.commit()
         deleted.append(rel)
     return deleted
+
+
+def deletion_brake(
+    root: Folder,
+    planned: list[str],
+    skipped: list[dict[str, str]],
+) -> bool:
+    """Stop a sync that would move a large part of a folder to the trash.
+
+    A sync deletes what the other side deleted. If the other side lost
+    most of its files by mistake, as with a wrong .timignore, a sync
+    would empty the folder. So when more than ZIP_SYNC_DELETION_BRAKE_MIN
+    documents, and more than the share ZIP_SYNC_DELETION_BRAKE_SHARE of
+    the documents of the folder, would go, nothing is deleted and each of
+    them is reported in skipped.
+
+    :param root: The synced folder.
+    :param planned: Paths relative to root that the sync would delete;
+        folders end with "/".
+    :param skipped: List to which the kept items are added.
+    :return: True if the deletions are stopped.
+    """
+    documents = [path for path in planned if not path.endswith("/")]
+    minimum = current_app.config.get("ZIP_SYNC_DELETION_BRAKE_MIN")
+    share = current_app.config.get("ZIP_SYNC_DELETION_BRAKE_SHARE", 1.0)
+    if minimum is None or len(documents) <= minimum:
+        return False
+    total = len(root.get_all_documents(include_subdirs=True))
+    if len(documents) <= share * total:
+        return False
+    reason = _(
+        "Not deleted: the sync would have moved %(count)s of the %(total)s "
+        "documents of the folder to the trash. If that is meant, delete them "
+        "in TIM, or sync with tim_sync --allow-deletions."
+    ) % {"count": len(documents), "total": total}
+    skipped.extend({"path": path, "reason": reason} for path in sorted(planned))
+    return True
 
 
 def _earliest_export_time(metadata: dict[str, dict[str, Any]]) -> str | None:
@@ -1339,10 +1392,9 @@ def import_zip_stream(
     base_time: datetime | None = None,
     source_name: str | None = None,
     sync_deletions: bool = False,
+    allow_deletions: bool = False,
 ) -> Response:
     """Import a seekable ZIP stream and return the result as a JSON response.
-
-    With ZIP_TRANSFER_PROFILE, the slowest calls are logged.
 
     :param folder_id: Existing destination folder ID.
     :param stream: Seekable binary ZIP stream.
@@ -1351,21 +1403,19 @@ def import_zip_stream(
     :param base_time: As in import_zip_result.
     :param source_name: As in import_zip_result.
     :param sync_deletions: As in import_zip_result.
+    :param allow_deletions: As in import_zip_result.
     :return: JSON response with import results and source owners.
     """
-    with profiled(
-        f"ZIP import into {folder_id}",
-        current_app.config.get("ZIP_TRANSFER_PROFILE", False),
-    ):
-        result = import_zip_result(
-            folder_id,
-            stream,
-            delete_missing,
-            force,
-            base_time,
-            source_name,
-            sync_deletions,
-        )
+    result = import_zip_result(
+        folder_id,
+        stream,
+        delete_missing,
+        force,
+        base_time,
+        source_name,
+        sync_deletions,
+        allow_deletions=allow_deletions,
+    )
     return json_response(result)
 
 
@@ -1377,6 +1427,7 @@ FetchLeftOut = Callable[
 ]
 
 
+@profiled_if_configured("ZIP import", "ZIP_TRANSFER_PROFILE")
 def import_zip_result(
     folder_id: int,
     stream: IO[bytes],
@@ -1386,6 +1437,7 @@ def import_zip_result(
     source_name: str | None = None,
     sync_deletions: bool = False,
     fetch_left_out: FetchLeftOut | None = None,
+    allow_deletions: bool = False,
 ) -> dict[str, Any]:
     """Import a seekable ZIP stream using the current user's permissions.
 
@@ -1415,6 +1467,8 @@ def import_zip_result(
         again if the ZIP has it unchanged (see not_recreated).
     :param fetch_left_out: Fetches files that the ZIP left out for their
         size, to be attached as if they were in the ZIP.
+    :param allow_deletions: Delete also when a sync would delete a large
+        part of the folder (see deletion_brake).
     :return: Import results and source owners, the earliest export time in
         the ZIP metadata as exported_at (or None), and the time when the
         import ended as imported_at, both as ISO 8601 text.
@@ -1870,8 +1924,26 @@ def import_zip_result(
     # Marked, so that a skipped file does not stop saving the sync state.
     skipped.extend({**item, "kind": "file"} for item in file_skips)
     deleted: list[str] = []
-    if force or base_time is not None:
-        keep = set(dirs) | {entry.path for entry in docs} | files["documents"]
+    keep = set(dirs) | {entry.path for entry in docs} | files["documents"]
+    in_zip = {entry.path for entry in docs}
+    braked = False
+    if not force and not allow_deletions and (base_time or sync_deletions):
+        # Skips of the trial run would be reported twice.
+        planned: set[str] = set()
+        if base_time is not None:
+            planned.update(
+                _delete_items_missing_from_zip(
+                    root, keep, user, [], base_time, exclude_re, dry_run=True
+                )
+            )
+        if sync_deletions:
+            planned.update(
+                delete_documents_deleted_in_zip(
+                    root, metadata, in_zip, user, [], exclude_re, dry_run=True
+                )
+            )
+        braked = deletion_brake(root, sorted(planned), skipped)
+    if not braked and (force or base_time is not None):
         deleted = _delete_items_missing_from_zip(
             root,
             keep,
@@ -1880,9 +1952,9 @@ def import_zip_result(
             None if force else base_time,
             exclude_re,
         )
-    if sync_deletions and not force:
+    if not braked and sync_deletions and not force:
         deleted += delete_documents_deleted_in_zip(
-            root, metadata, {entry.path for entry in docs}, user, skipped, exclude_re
+            root, metadata, in_zip, user, skipped, exclude_re
         )
     timer.done(
         f"{len(created_documents)} created, {len(updated_documents)} updated, "
