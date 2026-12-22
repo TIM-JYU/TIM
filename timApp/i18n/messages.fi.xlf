@@ -11919,8 +11919,8 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
         <target state="translated">Kopioi siirtoa varten ja sulje</target>
       </trans-unit>
       <trans-unit id="personalApiKeysCopyTransferHelp" datatype="html">
-        <source>Copies the address of the folder, your username and the key as one text. Paste it as the address in tim_sync --setup or in the TIM to TIM transfer of the manage page; then only the PIN is asked.</source>
-        <target state="translated">Kopioi hakemiston osoitteen, käyttäjänimesi ja avaimen yhtenä tekstinä. Liitä se osoitteeksi tim_sync --setup -kyselyyn tai hallintasivun TIMistä TIMiin -siirtoon; silloin kysytään vain PIN.</target>
+        <source>Copies the address of the folder, your username and the key as one text. Paste it as the address in tim_sync --setup or in the TIM to TIM transfer of the manage page; then the other fields are filled in and only the PIN must be typed.</source>
+        <target state="translated">Kopioi hakemiston osoitteen, käyttäjänimesi ja avaimen yhtenä tekstinä. Liitä se osoitteeksi tim_sync --setup -kyselyyn tai hallintasivun TIMistä TIMiin -siirtoon; silloin muut kentät täyttyvät ja vain PIN pitää kirjoittaa.</target>
       </trans-unit>
       <trans-unit id="personalApiKeysRenameHelp" datatype="html">
         <source>Select a key to edit its name and folders. A change applies only on this TIM; copies of the key on other TIMs keep their folders.</source>

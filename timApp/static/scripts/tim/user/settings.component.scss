@@ -283,3 +283,10 @@ textarea#custom_css {
 .select-option {
   display: flex;
 }
+
+.personal-key-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5em;
+  margin: 0.5em 0;
+}

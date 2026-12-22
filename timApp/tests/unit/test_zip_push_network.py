@@ -5,6 +5,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import BytesIO
 from unittest.mock import patch
 
+from urllib3.exceptions import ReadTimeoutError
+
 from timApp.item.zip_push_network import (
     CHUNK_SIZE,
     RemoteTim,
@@ -138,6 +140,27 @@ class ZipPushNetworkTest(unittest.TestCase):
             self.assertEqual(pool.call_args.kwargs["server_hostname"], "example.com")
             self.assertEqual(pool.call_args.kwargs["assert_hostname"], "example.com")
             self.assertFalse(pool.return_value.urlopen.call_args.kwargs["redirect"])
+
+    def test_slow_answer_tells_that_the_other_tim_may_still_finish(self):
+        """A read timeout is not a connection error: the other TIM may have
+        received the ZIP and still import it."""
+        with (
+            patch(
+                "timApp.item.zip_push_network.resolve_push_target",
+                return_value=("https", "example.com", 443, "8.8.8.8"),
+            ),
+            patch("timApp.item.zip_push_network.urllib3.HTTPSConnectionPool") as pool,
+            RemoteTim(
+                "https://example.com", "u", "k", "p", "folder", False, [], 30
+            ) as remote,
+        ):
+            pool.return_value.urlopen.side_effect = ReadTimeoutError(
+                pool.return_value, "/api/zip-transfer/push", "Read timed out."
+            )
+            with self.assertRaises(RouteException) as caught:
+                remote.push(BytesIO(b"zip"))
+        self.assertIn("30 seconds", str(caught.exception))
+        self.assertEqual(30, pool.call_args.kwargs["timeout"].read_timeout)
 
     def test_pull_limits_response_and_rejects_redirects(self):
         with (

@@ -50,6 +50,10 @@ DEBUG = False
 # must be explicitly listed as IP addresses or CIDR networks.
 ZIP_PUSH_ALLOW_HTTP = False
 ZIP_PUSH_ALLOWED_NETWORKS = []
+# Seconds that a ZIP push or pull waits for the other TIM to answer. The
+# first sync of a big folder merges every document and may take minutes.
+# Keep it well below the gunicorn timeout, which also covers building the ZIP.
+ZIP_PUSH_READ_TIMEOUT = 500
 # Minimum PIN length of new personal API keys. A key copied from another TIM
 # keeps the PIN set there.
 API_KEY_MIN_PIN_LENGTH = 6

@@ -742,8 +742,8 @@ def setup_sync(
     folder and username, but each has its own API key and PIN.
 
     The text that TIM copies when a key is made can be pasted as the URL:
-    it gives the URL, the folder, the username and the key, so only the PIN
-    is asked.
+    it gives the folder, the username and the key as the defaults of their
+    questions, so Enter takes each of them and only the PIN is typed.
 
     :param root: Root directory of the local or extracted TIM folder.
     :param metadata: Parsed .tim-metadata.json content.
@@ -773,17 +773,16 @@ def setup_sync(
     if url != raw_url.strip():
         print(f"Used URL: {url}")
 
-    if pasted is not None and parsed_folder:
-        folder = parsed_folder
-        username = pasted[1]
-        print(f"Folder: {folder}\nUsername: {username}\nAPI key: {mask_key(pasted[2])}")
-    else:
-        suggested_folder = default_folder or parsed_folder
-        raw_folder = prompt_value("Remote folder path", suggested_folder)
-        folder = normalize_remote_folder(raw_folder)
-        if folder != raw_folder.strip():
-            print(f"Used path: {folder}")
-        username = prompt_value("Username", default_user)
+    if pasted is not None:
+        default_user = pasted[1]
+    suggested_folder = (
+        parsed_folder if pasted is not None else default_folder or parsed_folder
+    )
+    raw_folder = prompt_value("Remote folder path", suggested_folder)
+    folder = normalize_remote_folder(raw_folder)
+    if folder != raw_folder.strip():
+        print(f"Used path: {folder}")
+    username = prompt_value("Username", default_user)
 
     creds: dict[str, tuple[str, str]] = {}
     saved = True
@@ -793,12 +792,11 @@ def setup_sync(
             print(f"Credentials for {target}")
         if first and ask_same_key(first):
             creds[target] = creds[first]
-        elif pasted is not None and not first:
-            creds[target] = (pasted[2], prompt_pin())
-            first = target
         else:
             existing_creds = load_credentials(target, username, folder)
             default_key = existing_creds[0] if existing_creds else None
+            if pasted is not None and not first:
+                default_key = pasted[2]
             creds[target] = prompt_credentials(default_key=default_key)
             first = first or target
         saved = save_credentials(target, username, folder, *creds[target]) and saved

@@ -730,17 +730,17 @@ type StyleSelectionType =
                         <p i18n="@@personalApiKeysCopy">Copy this key now. It cannot be shown again. Keep your PIN separately.</p>
                         <input class="form-control" readonly [value]="createdPersonalKey">
                         <p *ngIf="personalKeyCopyError" i18n="@@personalApiKeysCopyError">Could not copy the key. Copy it manually before closing.</p>
-                        <button class="timButton" type="button" [disabled]="personalKeyBusy"
-                                (click)="copyPersonalKey()" i18n="@@personalApiKeysCopyButton">Copy and close</button>
-                        <ng-container *ngIf="createdPersonalKeyTransfer as transfer">
+                        <div class="personal-key-buttons">
                             <button class="timButton" type="button" [disabled]="personalKeyBusy"
-                                    (click)="copyPersonalKey(transfer)"
+                                    (click)="copyPersonalKey()" i18n="@@personalApiKeysCopyButton">Copy and close</button>
+                            <button *ngIf="createdPersonalKeyTransfer as transfer" class="timButton" type="button"
+                                    [disabled]="personalKeyBusy" (click)="copyPersonalKey(transfer)"
                                     i18n="@@personalApiKeysCopyTransferButton">Copy for a transfer and close</button>
-                            <p i18n="@@personalApiKeysCopyTransferHelp">Copies the address of the folder, your username and the key as one text. Paste it as the address in tim_sync --setup or in the TIM to TIM transfer of the manage page; then only the PIN is asked.</p>
-                        </ng-container>
-                        <button *ngIf="personalKeyCopyError" class="timButton" type="button"
-                                (click)="closeCreatedPersonalKey()"
-                                i18n="@@personalApiKeysDone">Done</button>
+                            <button *ngIf="personalKeyCopyError" class="timButton" type="button"
+                                    (click)="closeCreatedPersonalKey()"
+                                    i18n="@@personalApiKeysDone">Done</button>
+                        </div>
+                        <p *ngIf="createdPersonalKeyTransfer" i18n="@@personalApiKeysCopyTransferHelp">Copies the address of the folder, your username and the key as one text. Paste it as the address in tim_sync --setup or in the TIM to TIM transfer of the manage page; then the other fields are filled in and only the PIN must be typed.</p>
                     </div>
                     <div *ngIf="!createdPersonalKey">
                         <div class="form-group" [class.has-error]="personalKeyFormStarted && personalKeyNameMissing">

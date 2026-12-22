@@ -15,7 +15,7 @@ from urllib.parse import urlencode, urlsplit
 
 import urllib3
 from urllib3 import Timeout
-from urllib3.exceptions import HTTPError
+from urllib3.exceptions import HTTPError, ReadTimeoutError
 from urllib3.filepost import choose_boundary, encode_multipart_formdata
 
 from timApp.util.flask.requesthelper import RouteException
@@ -241,6 +241,7 @@ class RemoteTim:
         folder: str,
         allow_http: bool,
         allowed_networks: list[str],
+        read_timeout: float = 500,
     ) -> None:
         """Keep what the requests need; nothing is sent yet.
 
@@ -251,6 +252,8 @@ class RemoteTim:
         :param folder: Existing folder path in the remote TIM.
         :param allow_http: Whether HTTP destinations are allowed.
         :param allowed_networks: Additional allowed destination networks.
+        :param read_timeout: Seconds to wait for an answer; an import of a
+            big folder without a base may take minutes.
         """
         self.url = url
         self.username = username
@@ -259,6 +262,7 @@ class RemoteTim:
         self.folder = folder
         self.allow_http = allow_http
         self.allowed_networks = allowed_networks
+        self.read_timeout = read_timeout
         self._connection: tuple[urllib3.HTTPConnectionPool, str] | None = None
 
     def __enter__(self) -> "RemoteTim":
@@ -298,7 +302,7 @@ class RemoteTim:
         scheme, hostname, port, address = resolve_push_target(
             self.url, self.allow_http, self.allowed_networks
         )
-        timeout = Timeout(connect=10, read=120)
+        timeout = Timeout(connect=10, read=self.read_timeout)
         pool: urllib3.HTTPConnectionPool
         if scheme == "https":
             pool = urllib3.HTTPSConnectionPool(
@@ -369,6 +373,14 @@ class RemoteTim:
                     sink.write(chunk)
             finally:
                 response.close()
+        except ReadTimeoutError as e:
+            raise RouteException(
+                _(
+                    "Remote TIM did not answer in %(seconds)s seconds. It may "
+                    "still finish the transfer; sync again later."
+                )
+                % {"seconds": round(self.read_timeout)}
+            ) from e
         except HTTPError as e:
             raise RouteException(_("Could not connect to remote TIM.")) from e
 
