@@ -732,6 +732,12 @@ type StyleSelectionType =
                         <p *ngIf="personalKeyCopyError" i18n="@@personalApiKeysCopyError">Could not copy the key. Copy it manually before closing.</p>
                         <button class="timButton" type="button" [disabled]="personalKeyBusy"
                                 (click)="copyPersonalKey()" i18n="@@personalApiKeysCopyButton">Copy and close</button>
+                        <ng-container *ngIf="createdPersonalKeyTransfer as transfer">
+                            <button class="timButton" type="button" [disabled]="personalKeyBusy"
+                                    (click)="copyPersonalKey(transfer)"
+                                    i18n="@@personalApiKeysCopyTransferButton">Copy for a transfer and close</button>
+                            <p i18n="@@personalApiKeysCopyTransferHelp">Copies the address of the folder, your username and the key as one text. Paste it as the address in tim_sync --setup or in the TIM to TIM transfer of the manage page; then only the PIN is asked.</p>
+                        </ng-container>
                         <button *ngIf="personalKeyCopyError" class="timButton" type="button"
                                 (click)="closeCreatedPersonalKey()"
                                 i18n="@@personalApiKeysDone">Done</button>
@@ -843,6 +849,9 @@ export class SettingsComponent implements DoCheck, AfterViewInit {
     private personalKeyDraftName = "";
     private personalKeyDraftTarget = "";
     createdPersonalKey?: string;
+    // The address of the key's folder, the username and the key, for the
+    // address question of tim_sync and of the TIM to TIM transfer.
+    createdPersonalKeyTransfer?: string;
     personalKeyCopyError = false;
     exportedPersonalKey?: string;
     exportedPersonalKeyCopied = false;
@@ -1010,15 +1019,18 @@ export class SettingsComponent implements DoCheck, AfterViewInit {
         this.cdr.detectChanges();
     }
 
-    async copyPersonalKey() {
+    async copyPersonalKey(text?: string) {
         if (!this.createdPersonalKey || this.personalKeyBusy) {
             return;
         }
         this.personalKeyBusy = true;
         this.personalKeyCopyError = false;
         try {
-            await navigator.clipboard.writeText(this.createdPersonalKey);
+            await navigator.clipboard.writeText(
+                text ?? this.createdPersonalKey
+            );
             this.createdPersonalKey = undefined;
+            this.createdPersonalKeyTransfer = undefined;
         } catch {
             this.personalKeyCopyError = true;
         } finally {
@@ -1039,6 +1051,7 @@ export class SettingsComponent implements DoCheck, AfterViewInit {
 
     closeCreatedPersonalKey() {
         this.createdPersonalKey = undefined;
+        this.createdPersonalKeyTransfer = undefined;
         this.personalKeyCopyError = false;
         this.cdr.detectChanges();
     }
@@ -1134,6 +1147,11 @@ export class SettingsComponent implements DoCheck, AfterViewInit {
             const {key, ...info} = r.result;
             this.personalKeys.keys.push(info);
             this.createdPersonalKey = key;
+            const folder = info.target.split(",")[0].trim();
+            this.createdPersonalKeyTransfer =
+                info.scope === "zip_push" && folder
+                    ? `tim-transfer ${location.origin}/${folder} ${this.user.name} ${key}`
+                    : undefined;
             this.personalKeyName = "";
             this.personalKeyPin = "";
             this.personalKeyTarget = "";

@@ -11922,6 +11922,14 @@ Separate multiple addresses with commas or write each address on a new line.</so
         <source>Copy and close</source>
         <target state="translated">Copiar y cerrar</target>
       </trans-unit>
+      <trans-unit id="personalApiKeysCopyTransferButton" datatype="html">
+        <source>Copy for a transfer and close</source>
+        <target state="new">Copy for a transfer and close</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysCopyTransferHelp" datatype="html">
+        <source>Copies the address of the folder, your username and the key as one text. Paste it as the address in tim_sync --setup or in the TIM to TIM transfer of the manage page; then only the PIN is asked.</source>
+        <target state="new">Copies the address of the folder, your username and the key as one text. Paste it as the address in tim_sync --setup or in the TIM to TIM transfer of the manage page; then only the PIN is asked.</target>
+      </trans-unit>
       <trans-unit id="personalApiKeysRenameHelp" datatype="html">
         <source>Select a key to edit its name and folders. A change applies only on this TIM; copies of the key on other TIMs keep their folders.</source>
         <target state="translated">Selecciona una clave para editar su nombre y carpetas. El cambio solo se aplica en este TIM; las copias de la clave en otros TIM mantienen sus carpetas.</target>

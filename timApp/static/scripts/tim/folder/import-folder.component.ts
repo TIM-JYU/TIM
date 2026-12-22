@@ -719,6 +719,20 @@ export class ImportFolderComponent {
         if (!pasted) {
             return;
         }
+        // The text that the settings page copies when an API key is made:
+        // the address of the folder, the username and the key.
+        const parts = pasted.trim().split(/\s+/);
+        if (parts.length === 4 && parts[0] === "tim-transfer") {
+            const copied = this.parseRemoteUrl(parts[1]);
+            if (copied.folder !== undefined) {
+                event.preventDefault();
+                this.remote.url = copied.url;
+                this.remote.folder = copied.folder;
+                this.remote.username = parts[2];
+                this.remote.keyPrefix = parts[3];
+                return;
+            }
+        }
         const parsed = this.parseRemoteUrl(pasted);
         if (parsed.folder !== undefined && !pasted.includes(",")) {
             event.preventDefault();
