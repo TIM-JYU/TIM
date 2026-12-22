@@ -171,6 +171,7 @@ def remote_tim(req: TransferRequest) -> RemoteTim:
         req.folder,
         current_app.config["ZIP_PUSH_ALLOW_HTTP"],
         current_app.config["ZIP_PUSH_ALLOWED_NETWORKS"],
+        current_app.config["ZIP_PUSH_READ_TIMEOUT"],
     )
 
 

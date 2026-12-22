@@ -323,3 +323,6 @@ msgstr "Falta el permiso de gestión del documento original de la traducción."
 
 msgid "The file was fetched from another document than the one now at this path in TIM. Pull first, or push with --force."
 msgstr "El archivo se obtuvo de otro documento que el que ahora está en esta ruta en TIM. Haz primero pull, o push con --force."
+
+msgid "Remote TIM did not answer in %(seconds)s seconds. It may still finish the transfer; sync again later."
+msgstr ""

@@ -358,6 +358,9 @@ msgstr "Etä-TIM vastasi HTTP-virheellä %(status)s."
 msgid "Remote TIM response is too large."
 msgstr "Etä-TIMin vastaus on liian suuri."
 
+msgid "Remote TIM did not answer in %(seconds)s seconds. It may still finish the transfer; sync again later."
+msgstr "Etä-TIM ei vastannut %(seconds)s sekunnissa. Se voi silti saada siirron valmiiksi; synkronoi myöhemmin uudelleen."
+
 msgid "Could not connect to remote TIM."
 msgstr "Etä-TIMiin ei saatu yhteyttä."
 

@@ -321,3 +321,6 @@ msgstr "Hanteringsrätt till översättningens originaldokument saknas."
 
 msgid "The file was fetched from another document than the one now at this path in TIM. Pull first, or push with --force."
 msgstr "Filen hämtades från ett annat dokument än det som nu finns på denna sökväg i TIM. Gör först pull, eller push med --force."
+
+msgid "Remote TIM did not answer in %(seconds)s seconds. It may still finish the transfer; sync again later."
+msgstr ""

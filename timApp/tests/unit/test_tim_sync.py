@@ -1371,21 +1371,33 @@ class TimSyncCredentialsTest(unittest.TestCase):
         self.assertEqual("abcd...", tim_sync.mask_key("abcdefgh"))
 
     def test_setup_takes_the_text_copied_with_the_key(self):
-        """One paste gives the URL, the folder, the username and the key;
-        only the PIN is asked, and the key is not shown."""
+        """One paste gives the folder, the username and the key as the
+        defaults of their questions; Enter takes each, and the key is not
+        shown."""
         ring = FakeKeyring()
         key = "2_556E61BD59755664AA492CBA8AA8EC51"
         text = f"tim-transfer https://tim.example/users/me/kurssi me {key}"
+        answers = iter([text, "", ""])
         out = io.StringIO()
+
+        def answer(_label: str, default: str = "") -> str:
+            """Answer the questions of the setup.
+
+            :param _label: The question.
+            :param default: Its default.
+            :return: The pasted text first, then Enter.
+            """
+            return next(answers) or default
+
         with (
             mock.patch.object(tim_sync, "keyring", ring),
-            mock.patch.object(tim_sync, "prompt_value", return_value=text) as ask,
+            mock.patch.object(tim_sync, "prompt_value", side_effect=answer),
             mock.patch.object(tim_sync, "save_metadata"),
+            mock.patch("builtins.input", return_value=""),
             mock.patch.object(tim_sync.getpass, "getpass", return_value="pin"),
             contextlib.redirect_stdout(out),
         ):
             config, creds = tim_sync.setup_sync(Path("."), {})
-        self.assertEqual(1, ask.call_count)
         self.assertEqual(
             {
                 "url": "https://tim.example",
