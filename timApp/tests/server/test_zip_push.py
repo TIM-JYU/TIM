@@ -982,7 +982,52 @@ class ZipPushTest(TimRouteTest):
         self.assertEqual(["alias"], result["deleted"])
         self.assertIsNotNone(DocEntry.find_by_path(f"{path}/ignored"))
         self.assertIsNone(DocEntry.find_by_path(f"{path}/alias"))
-        self.assertEqual(alias.id, DocEntry.find_by_path(f"{outside}/alias").id)
+        kept = DocEntry.find_by_path(f"{outside}/alias")
+        assert kept is not None
+        self.assertEqual(alias.id, kept.id)
+
+    def test_sync_that_would_delete_most_documents_deletes_nothing(self):
+        """The deletion brake keeps the documents of a sync that would trash
+        most of the folder, until the deletions are allowed."""
+        self.login_test1()
+        path = self.get_personal_item_path("sync-delete-brake")
+        names = [f"d{i:02}" for i in range(14)]
+        for name in names:
+            self.try_create_doc(f"{path}/{name}", initial_par=name)
+        folder_id = self.folder_at(path).id
+        archive = zipfile.ZipFile(
+            BytesIO(self.json_post(f"/zip/{folder_id}", {"exclude": ""}))
+        )
+        out = BytesIO()
+        with zipfile.ZipFile(out, "w") as zf:
+            for info in archive.infolist():
+                if info.filename not in names[2:]:
+                    zf.writestr(info, archive.read(info))
+
+        def sync(**fields: str) -> dict:
+            """Sync the ZIP of two documents with the folder.
+
+            :param fields: More form fields.
+            :return: The import result.
+            """
+            return self.post(
+                f"/unzip/{folder_id}",
+                data={
+                    "file": (BytesIO(out.getvalue()), "x.zip"),
+                    "sync_deletions": "true",
+                    **fields,
+                },
+            )
+
+        result = sync()
+        self.assertEqual([], result["deleted"])
+        self.assertEqual(names[2:], sorted(s["path"] for s in result["skipped"]))
+        self.assertIn("12 of the 14", result["skipped"][0]["reason"])
+        for name in names:
+            self.assertIsNotNone(DocEntry.find_by_path(f"{path}/{name}"))
+        result = sync(allow_deletions="true")
+        self.assertEqual(names[2:], sorted(result["deleted"]))
+        self.assertIsNone(DocEntry.find_by_path(f"{path}/{names[2]}"))
 
     def test_tim_sync_does_not_recreate_documents_deleted_in_tim(self):
         self.login_test1()

@@ -721,7 +721,12 @@ def sync_with_local_folder() -> Response:
         local = read_files_manifest(json.loads(request.form.get("files") or "[]"))
     except (json.JSONDecodeError, ValueError) as e:
         raise RouteException(f"Invalid file list: {e}") from e
-    result = import_zip_result(folder.id, file.stream, sync_deletions=True)
+    result = import_zip_result(
+        folder.id,
+        file.stream,
+        sync_deletions=True,
+        allow_deletions=request.form.get("allow_deletions") == "true",
+    )
     archive = build_folder_zip(
         folder, request.form.get("exclude") or None, local_files=local
     )

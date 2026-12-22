@@ -14,6 +14,21 @@ from unittest import mock
 from timApp.item import tim_sync
 
 
+def sent_metadata(root: Path, items: list[dict]) -> dict:
+    """Write local metadata and return the metadata that a push sends.
+
+    :param root: The local folder.
+    :param items: Items of the local metadata.
+    :return: The metadata in the push ZIP.
+    """
+    (root / ".tim-metadata.json").write_text(
+        json.dumps({"version": 1, "items": items}), encoding="utf-8"
+    )
+    raw = tim_sync.build_push_zip(root)
+    with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
+        return json.loads(zf.read(".tim-metadata.json"))
+
+
 class TimSyncTest(unittest.TestCase):
     def test_build_push_zip_marks_documents_unchanged_since_pull(self):
         """A document whose file has the SHA-1 of the pull is marked."""
@@ -36,13 +51,7 @@ class TimSyncTest(unittest.TestCase):
                 },
                 {"path": "old", "type": "document", "unchanged_since_base": True},
             ]
-            (root / ".tim-metadata.json").write_text(
-                json.dumps({"version": 1, "items": items}), encoding="utf-8"
-            )
-
-            raw = tim_sync.build_push_zip(root)
-            with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
-                sent = json.loads(zf.read(".tim-metadata.json"))
+            sent = sent_metadata(root, items)
             marked = {
                 item["path"]: item.get("unchanged_since_base") for item in sent["items"]
             }
@@ -90,13 +99,7 @@ class TimSyncTest(unittest.TestCase):
                 {"path": "b", "type": "document"},
                 {"path": "sub", "type": "folder"},
             ]
-            (root / ".tim-metadata.json").write_text(
-                json.dumps({"version": 1, "items": items}), encoding="utf-8"
-            )
-
-            raw = tim_sync.build_push_zip(root)
-            with zipfile.ZipFile(io.BytesIO(raw), "r") as zf:
-                sent = json.loads(zf.read(".tim-metadata.json"))
+            sent = sent_metadata(root, items)
             self.assertEqual(
                 ["a", "a[en-US]"], [item["path"] for item in sent["items"]]
             )
@@ -497,6 +500,18 @@ class TimSyncTest(unittest.TestCase):
                 self.assertEqual(force, "force" in fields)
                 # Deletions follow the per-document Base only without force.
                 self.assertEqual(not force, fields.get("sync_deletions") == "true")
+
+    def test_do_push_sends_allow_deletions_only_when_given(self):
+        """TIM may delete a large part of the folder only when asked."""
+        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        with tempfile.TemporaryDirectory() as tmp:
+            for allow in (False, True):
+                with mock.patch.object(
+                    tim_sync, "post_multipart", return_value=(200, b"{}")
+                ) as post, contextlib.redirect_stdout(io.StringIO()):
+                    tim_sync.do_push(Path(tmp), config, "k", "p", allow_deletions=allow)
+                fields = post.call_args.args[2]
+                self.assertEqual(allow, "allow_deletions" in fields)
 
     def test_do_push_leaves_out_files_that_tim_has(self):
         config = {"url": "https://a.example", "folder": "f", "username": "u"}

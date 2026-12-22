@@ -26,7 +26,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 28
+SCRIPT_VERSION = 29
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -1785,6 +1785,7 @@ def do_push(
     pin: str,
     force: bool = False,
     large_files: bool = False,
+    allow_deletions: bool = False,
 ) -> tuple[set[str], set[str], set[str]]:
     """Package and push the local folder to TIM.
 
@@ -1800,6 +1801,8 @@ def do_push(
         again if its local file has not changed.
     :param large_files: Send the files that are too large for the push
         alone after it.
+    :param allow_deletions: Let TIM delete also when the push would move
+        a large part of the folder to the trash.
     :return: Tuple of (skipped paths, partially imported paths, paths
         deleted in TIM whose local files are unchanged).
     """
@@ -1828,6 +1831,8 @@ def do_push(
         fields["force"] = "true"
     else:
         fields["sync_deletions"] = "true"
+    if allow_deletions:
+        fields["allow_deletions"] = "true"
     status, body = post_multipart(
         config["url"],
         "/api/zip-transfer/push",
@@ -1897,6 +1902,7 @@ def do_sync(
     key: str,
     pin: str,
     large_files: bool = False,
+    allow_deletions: bool = False,
 ) -> bool:
     """Push the local folder and pull the result in one request to TIM.
 
@@ -1909,6 +1915,8 @@ def do_sync(
     :param pin: Key PIN.
     :param large_files: Send and fetch the files that are too large for the
         transfer one at a time.
+    :param allow_deletions: Let TIM delete also when the sync would move
+        a large part of the folder to the trash.
     :return: False if TIM has no sync request (an older TIM); then nothing
         was done.
     """
@@ -1931,6 +1939,7 @@ def do_sync(
             "folder": config["folder"],
             "files": manifest_json(files),
             **exclude_fields(root, config["folder"]),
+            **({"allow_deletions": "true"} if allow_deletions else {}),
         },
         {
             "file": (
@@ -2294,6 +2303,13 @@ def main() -> None:
         f"TIM, moving local changes to {LOCAL_BACKUP_DIR}/",
     )
     parser.add_argument(
+        "--allow-deletions",
+        action="store_true",
+        help="Let TIM move documents deleted locally to its trash even when "
+        "they are a large part of the folder; without it, TIM then deletes "
+        "nothing",
+    )
+    parser.add_argument(
         "--url",
         help="Use only this one of several configured TIM URLs (or a unique part "
         "of it, such as the host name), with normal merging",
@@ -2400,10 +2416,22 @@ def main() -> None:
             target = dict(config, url=urls[0])
 
             def sync(key: str, pin: str) -> None:
-                if do_sync(root, target, key, pin, args.large_files):
+                """Sync in one request, or push and pull with an older TIM.
+
+                :param key: Personal API key.
+                :param pin: Key PIN.
+                """
+                if do_sync(
+                    root, target, key, pin, args.large_files, args.allow_deletions
+                ):
                     return
                 skipped, partial, deleted_in_tim = do_push(
-                    root, target, key, pin, large_files=args.large_files
+                    root,
+                    target,
+                    key,
+                    pin,
+                    large_files=args.large_files,
+                    allow_deletions=args.allow_deletions,
                 )
                 do_pull(
                     root,
@@ -2430,7 +2458,13 @@ def main() -> None:
                     target,
                     creds,
                     lambda key, pin: do_push(
-                        root, target, key, pin, args.force, args.large_files
+                        root,
+                        target,
+                        key,
+                        pin,
+                        args.force,
+                        args.large_files,
+                        args.allow_deletions,
                     ),
                 )
             except (SystemExit, OSError) as e:

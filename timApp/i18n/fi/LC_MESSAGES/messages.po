@@ -231,6 +231,9 @@ msgstr "Ryhmiä ei löydy: %(groups)s"
 msgid "Cannot grant %(access)s to %(group)s."
 msgstr "Oikeutta %(access)s ei voi antaa ryhmälle %(group)s."
 
+msgid "Not deleted: the sync would have moved %(count)s of the %(total)s documents of the folder to the trash. If that is meant, delete them in TIM, or sync with tim_sync --allow-deletions."
+msgstr "Ei poistettu: synkronointi olisi siirtänyt roskakoriin %(count)s kansion %(total)s dokumentista. Jos se on tarkoitus, poista ne TIMissä tai synkronoi komennolla tim_sync --allow-deletions."
+
 msgid "Missing owner access; not deleted."
 msgstr "Ei omistajan oikeutta; ei poistettu."
 
