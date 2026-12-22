@@ -12097,8 +12097,8 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
         </context-group>
       </trans-unit>
       <trans-unit id="zipSyncStateNotSaved" datatype="html">
-        <source>The folders are not the same because some items were skipped, so this sync was not saved as the starting point of the next one. Fix the skipped items and sync again.</source>
-        <target state="new">The folders are not the same because some items were skipped, so this sync was not saved as the starting point of the next one. Fix the skipped items and sync again.</target>
+        <source>The times of the TIMs could not be read, so this sync was not saved as the starting point of the next one. Sync again.</source>
+        <target state="new">The times of the TIMs could not be read, so this sync was not saved as the starting point of the next one. Sync again.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">274,275</context>

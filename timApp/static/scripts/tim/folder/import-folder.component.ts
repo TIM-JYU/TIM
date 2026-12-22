@@ -372,7 +372,7 @@ interface RemoteConnection {
                         </li>
                     </ul>
                 </div>
-                <p *ngIf="t.result.sync_state_saved === false" role="alert" i18n="@@zipSyncStateNotSaved">The folders are not the same because some items were skipped, so this sync was not saved as the starting point of the next one. Fix the skipped items and sync again.</p>
+                <p *ngIf="t.result.sync_state_saved === false" role="alert" i18n="@@zipSyncStateNotSaved">The times of the TIMs could not be read, so this sync was not saved as the starting point of the next one. Sync again.</p>
                 <div *ngIf="t.result.deleted?.length">
                     <p i18n="@@zipTransferDeleted">Moved to the trash:</p>
                     <ul><li *ngFor="let path of t.result.deleted">{{path}}</li></ul>
