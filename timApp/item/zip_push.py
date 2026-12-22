@@ -189,15 +189,17 @@ def _parse_time(value: object) -> datetime | None:
 def skipped_items(result: dict[str, Any]) -> set[str]:
     """Return the documents and folders that an import skipped.
 
-    :param result: Import result; its skipped files have kind "file".
-    :return: Paths of the skipped items that are not files.
+    :param result: Import result; its skipped files have kind "file", and
+        the documents kept on purpose kind "kept".
+    :return: Paths of the skipped documents and folders, but not of those
+        kept on purpose.
     """
     skipped = result.get("skipped")
     return {
         item["path"]
         for item in (skipped if isinstance(skipped, list) else [])
         if isinstance(item, dict)
-        and item.get("kind") != "file"
+        and item.get("kind") not in ("file", "kept")
         and isinstance(item.get("path"), str)
     }
 

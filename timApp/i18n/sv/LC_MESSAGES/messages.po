@@ -324,3 +324,6 @@ msgstr "Filen hämtades från ett annat dokument än det som nu finns på denna 
 
 msgid "Remote TIM did not answer in %(seconds)s seconds. It may still finish the transfer; sync again later."
 msgstr ""
+
+msgid "Deleted on the other side, but it has files that no other document has; not deleted. Delete it in TIM if that is meant."
+msgstr ""

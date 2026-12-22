@@ -11922,6 +11922,10 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
         <source>Copies the address of the folder, your username and the key as one text. Paste it as the address in tim_sync --setup or in the TIM to TIM transfer of the manage page; then the other fields are filled in and only the PIN must be typed.</source>
         <target state="translated">Kopioi hakemiston osoitteen, käyttäjänimesi ja avaimen yhtenä tekstinä. Liitä se osoitteeksi tim_sync --setup -kyselyyn tai hallintasivun TIMistä TIMiin -siirtoon; silloin muut kentät täyttyvät ja vain PIN pitää kirjoittaa.</target>
       </trans-unit>
+      <trans-unit id="zipSkipKeptDocuments" datatype="html">
+        <source>Documents (<x id="INTERPOLATION" equiv-text="{{group.kept.length}}"/>)</source>
+        <target state="translated">Dokumentit (<x id="INTERPOLATION" equiv-text="{{group.kept.length}}"/>)</target>
+      </trans-unit>
       <trans-unit id="personalApiKeysRenameHelp" datatype="html">
         <source>Select a key to edit its name and folders. A change applies only on this TIM; copies of the key on other TIMs keep their folders.</source>
         <target state="translated">Muokkaa avaimen nimeä ja hakemistoja valitsemalla avain. Muutos koskee vain tätä TIMiä; avaimen kopiot muissa TIMeissä pitävät omat hakemistonsa.</target>

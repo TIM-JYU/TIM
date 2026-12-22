@@ -721,6 +721,82 @@ class ZipPushTest(TimRouteTest):
             thread.join()
             server.server_close()
 
+    def test_sync_keeps_a_deleted_document_with_its_own_files(self):
+        """A document deleted on the other side is kept here if it has files
+        that no other document has, and it is not created there again."""
+        self.login_test1()
+        local = self.get_personal_item_path("own-files-local")
+        remote = self.get_personal_item_path("own-files-remote")
+        for name in ("files", "plain"):
+            self.try_create_doc(f"{local}/{name}", initial_par=name)
+        self.upload_file(
+            DocEntry.try_find_by_path(f"{local}/files"), b"only here", "only.txt"
+        )
+        self.create_folder(remote)
+        folder_id = self.folder_at(local).id
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "own-files",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )
+        server, thread, data = self.start_remote(remote, created["key"])
+        try:
+            with self.temp_config(
+                {
+                    "ZIP_PUSH_ALLOW_HTTP": True,
+                    "ZIP_PUSH_ALLOWED_NETWORKS": ["127.0.0.1"],
+                }
+            ):
+                self.json_post(f"/manage/zip-push/{folder_id}", {**data, "force": True})
+                for name in ("files", "plain"):
+                    self.json_delete(
+                        f"/documents/{DocEntry.try_find_by_path(f'{remote}/{name}').id}"
+                    )
+
+                result = self.json_post(f"/manage/zip-push/{folder_id}/sync", data)
+                again = self.json_post(f"/manage/zip-push/{folder_id}/sync", data)
+            self.assertEqual(["plain"], result["pull"]["deleted"])
+            self.assertEqual(
+                [("files", "kept")],
+                [(i["path"], i.get("kind")) for i in result["pull"]["skipped"]],
+            )
+            self.assertIsNotNone(DocEntry.find_by_path(f"{local}/files"))
+            self.assertIsNone(DocEntry.find_by_path(f"{local}/plain"))
+            state = find_sync_state(folder_id, data["url"], data["folder"])
+            assert state is not None
+            self.assertEqual(set(), state.skipped_paths)
+            self.assertIsNone(DocEntry.find_by_path(f"{remote}/files"))
+            self.assertEqual([], again["push"]["created_documents"])
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
+    def test_tim_sync_keeps_a_deleted_document_with_its_own_files(self):
+        """A document deleted locally is kept in TIM if it has files that no
+        other document has."""
+        self.login_test1()
+        path = self.get_personal_item_path("sync-own-files")
+        for name in ("files", "plain"):
+            self.try_create_doc(f"{path}/{name}", initial_par=name)
+        self.upload_file(
+            DocEntry.try_find_by_path(f"{path}/files"), b"only here", "only.txt"
+        )
+        folder_id = self.folder_at(path).id
+        archive = self.json_post(f"/zip/{folder_id}", {"exclude": ""})
+
+        result = self.tim_sync_upload(folder_id, archive, drop=("files", "plain"))
+
+        self.assertEqual(["plain"], result["deleted"])
+        self.assertEqual(
+            [("files", "kept")],
+            [(i["path"], i.get("kind")) for i in result["skipped"]],
+        )
+        self.assertIsNotNone(DocEntry.find_by_path(f"{path}/files"))
+
     def http_sync_server(self):
         """Start this TIM on a local HTTP port as the remote TIM of a test."""
         server = make_server("127.0.0.1", 0, app, threaded=True)

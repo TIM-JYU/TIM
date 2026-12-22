@@ -51,6 +51,7 @@ from timApp.item.zip_attachments import (
     attach_files,
     decoded,
     find_known_upload,
+    has_own_uploads,
     UploadIndex,
     is_attachment,
     read_files_manifest,
@@ -518,6 +519,28 @@ def deleted_here_unchanged_in_zip(meta: dict[str, Any], content: str) -> bool:
     return bool(base) and same_blocks(base, incoming)
 
 
+def kept_with_files(path: str, doc: DocInfo) -> dict[str, str]:
+    """Return the skip of a document that a sync keeps for its files.
+
+    The kind "kept" tells that the document was kept on purpose, not that
+    it failed: the next sync does not merge it again, which would create it
+    again on the other side.
+
+    :param path: Path of the document relative to the import folder.
+    :param doc: The document.
+    :return: The skipped item.
+    """
+    return {
+        "path": path,
+        "kind": "kept",
+        "reason": _(
+            "Deleted on the other side, but it has files that no other "
+            "document has; not deleted. Delete it in TIM if that is meant."
+        ),
+        "url": doc.url_relative,
+    }
+
+
 def delete_documents_deleted_in_zip(
     root: Folder,
     metadata: dict[str, dict[str, Any]],
@@ -535,7 +558,9 @@ def delete_documents_deleted_in_zip(
     not changed here since the export and the user owns it; otherwise it is
     kept and reported in skipped. A document that the exclusion pattern
     matches was left out of the ZIP on purpose, as by .timignore, and is
-    kept. A document that has paths outside root loses only this path.
+    kept. A document that has paths outside root loses only this path. A
+    document with files that no other document has is kept, see
+    kept_with_files.
 
     :param root: Import destination folder.
     :param metadata: ZIP metadata by relative path.
@@ -574,6 +599,9 @@ def delete_documents_deleted_in_zip(
             )
         elif not user.has_ownership(doc):
             reason = _("Missing owner access; not deleted.")
+        if reason is None and has_own_uploads(doc.id):
+            skipped.append(kept_with_files(path, doc))
+            continue
         if reason is not None:
             skipped.append({"path": path, "reason": reason, "url": doc.url_relative})
             continue
@@ -1225,7 +1253,9 @@ def _delete_items_missing_from_zip(
     base_time are moved. A document changed since then is kept and reported
     as a conflict, one created since then is a new document of this side and
     is kept silently. Folders are not moved, because they have no versions.
-    Items the user does not own are kept and reported in skipped.
+    Items the user does not own are kept and reported in skipped. With
+    base_time, a document with files that no other document has is kept too,
+    see kept_with_files: the other side may never have had them.
 
     A document of several paths (aliases) is kept if the ZIP has any of
     them. If it has none, but the document has a path outside root, only
@@ -1312,6 +1342,9 @@ def _delete_items_missing_from_zip(
             skipped.append(
                 {"path": rel, "reason": _("Missing owner access; not deleted.")}
             )
+            continue
+        if base_time is not None and has_own_uploads(doc.id):
+            skipped.append(kept_with_files(rel, doc))
             continue
         if dry_run:
             trashed.add(doc.id)

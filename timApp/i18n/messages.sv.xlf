@@ -11828,6 +11828,10 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
         <source>Copies the address of the folder, your username and the key as one text. Paste it as the address in tim_sync --setup or in the TIM to TIM transfer of the manage page; then the other fields are filled in and only the PIN must be typed.</source>
         <target state="new">Copies the address of the folder, your username and the key as one text. Paste it as the address in tim_sync --setup or in the TIM to TIM transfer of the manage page; then the other fields are filled in and only the PIN must be typed.</target>
       </trans-unit>
+      <trans-unit id="zipSkipKeptDocuments" datatype="html">
+        <source>Documents (<x id="INTERPOLATION" equiv-text="{{group.kept.length}}"/>)</source>
+        <target state="new">Documents (<x id="INTERPOLATION" equiv-text="{{group.kept.length}}"/>)</target>
+      </trans-unit>
       <trans-unit id="personalApiKeysRenameHelp" datatype="html">
         <source>Select a key to edit its name and folders. A change applies only on this TIM; copies of the key on other TIMs keep their folders.</source>
         <target state="translated">Välj en nyckel för att ändra dess namn och mappar. Ändringen gäller bara denna TIM; kopior av nyckeln i andra TIM behåller sina mappar.</target>

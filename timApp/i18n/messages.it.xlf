@@ -11945,6 +11945,10 @@ Separate multiple addresses with commas or write each address on a new line.</so
         <source>Copies the address of the folder, your username and the key as one text. Paste it as the address in tim_sync --setup or in the TIM to TIM transfer of the manage page; then the other fields are filled in and only the PIN must be typed.</source>
         <target state="new">Copies the address of the folder, your username and the key as one text. Paste it as the address in tim_sync --setup or in the TIM to TIM transfer of the manage page; then the other fields are filled in and only the PIN must be typed.</target>
       </trans-unit>
+      <trans-unit id="zipSkipKeptDocuments" datatype="html">
+        <source>Documents (<x id="INTERPOLATION" equiv-text="{{group.kept.length}}"/>)</source>
+        <target state="new">Documents (<x id="INTERPOLATION" equiv-text="{{group.kept.length}}"/>)</target>
+      </trans-unit>
       <trans-unit id="personalApiKeysRenameHelp" datatype="html">
         <source>Select a key to edit its name and folders. A change applies only on this TIM; copies of the key on other TIMs keep their folders.</source>
         <target state="translated">Seleziona una chiave per modificarne il nome e le cartelle. La modifica vale solo in questo TIM; le copie della chiave in altri TIM mantengono le loro cartelle.</target>

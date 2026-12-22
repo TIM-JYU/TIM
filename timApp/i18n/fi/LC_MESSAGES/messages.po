@@ -385,3 +385,6 @@ msgstr "Käännöksen alkuperäiseen dokumenttiin ei ole manage-oikeutta."
 
 msgid "The file was fetched from another document than the one now at this path in TIM. Pull first, or push with --force."
 msgstr "Tiedosto on haettu eri dokumentista kuin se, joka on nyt tässä polussa TIMissä. Tee ensin pull, tai push valitsimella --force."
+
+msgid "Deleted on the other side, but it has files that no other document has; not deleted. Delete it in TIM if that is meant."
+msgstr "Poistettu toisella puolella, mutta siinä on tiedostoja, joita millään muulla dokumentilla ei ole; ei poistettu. Poista se TIMissä, jos se on tarkoitus."
