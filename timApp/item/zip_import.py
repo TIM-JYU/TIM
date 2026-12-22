@@ -1465,7 +1465,7 @@ def import_zip_result(
     # Files that the manifest lists but the ZIP leaves out, because TIM has
     # them already.
     in_zip = {entry.path for entry in entries}
-    upload_index = UploadIndex()
+    upload_index = UploadIndex(root.path)
     for path, info in sorted(files_manifest.items()):
         if path in in_zip:
             continue
@@ -1573,8 +1573,8 @@ def import_zip_result(
         tr_parts = translation_parts(path)
         # The folder of the document, also for a translation of it.
         item_path = join_location(root.path, tr_parts[0] if tr_parts else path)
-        parent = Folder.find_by_path(item_path.rsplit("/", 1)[0])
-        doc = DocEntry.find_by_path(target)
+        parent = upload_index.folder(item_path.rsplit("/", 1)[0])
+        doc = upload_index.document(target)
         if (
             tr_parts is not None
             and doc is not None
