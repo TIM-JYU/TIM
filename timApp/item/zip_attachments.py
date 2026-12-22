@@ -32,6 +32,7 @@ from timApp.document.docinfo import DocInfo
 from timApp.document.document import Document
 from timApp.document.documentparser import DocumentParser
 from sqlalchemy import select
+from sqlalchemy.orm import aliased
 
 from timApp.document.viewcontext import default_view_ctx
 from timApp.folder.folder import Folder
@@ -87,6 +88,33 @@ ID_FILE_NAME = re.compile(r"(\d+)_([\w.-]+)")
 # A list of the files of a push, with their SHA-1, also of those that the
 # push leaves out because TIM has them already.
 FILES_MANIFEST_NAME = ".tim-files.json"
+
+
+def has_own_uploads(doc_id: int) -> bool:
+    """Tell whether a document has uploaded files that no other document has.
+
+    Moving such a document to the trash would break the links to its files,
+    so a sync keeps it.
+
+    :param doc_id: ID of the document.
+    :return: True if an upload of the document belongs to it alone.
+    """
+    other = aliased(BlockAssociation)
+    return (
+        run_sql(
+            select(BlockAssociation.child)
+            .join(Block, Block.id == BlockAssociation.child)
+            .filter(
+                BlockAssociation.parent == doc_id,
+                Block.type_id.in_((BlockType.Image.value, BlockType.File.value)),
+                ~select(other.child)
+                .filter(other.child == BlockAssociation.child, other.parent != doc_id)
+                .exists(),
+            )
+            .limit(1)
+        ).first()
+        is not None
+    )
 
 
 class UploadIndex:

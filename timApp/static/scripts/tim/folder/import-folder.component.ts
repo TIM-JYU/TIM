@@ -34,6 +34,8 @@ interface ImportResult {
         source_url?: string;
         // The document that uses a file left out.
         document?: string;
+        // "file" for a file, "kept" for a document kept on purpose.
+        kind?: string;
     }[];
     marked: string[];
     summary?: Record<string, MergeSummary>;
@@ -55,6 +57,8 @@ interface SkipGroup {
     reason: string;
     items: SkippedItem[];
     documents: {document: string; files: string[]}[];
+    // Documents that a sync kept on purpose, shown as one list.
+    kept: SkippedItem[];
 }
 
 interface SkipGroups {
@@ -227,6 +231,14 @@ interface RemoteConnection {
                                    rel="noopener">{{ doc.document }}</a> ({{ doc.files.length }})
                             </summary>
                             <ul><li *ngFor="let file of doc.files">{{ file }}</li></ul>
+                        </details>
+                        <details *ngIf="group.kept.length">
+                            <summary i18n="@@zipSkipKeptDocuments">Documents ({{group.kept.length}})</summary>
+                            <ul><li *ngFor="let item of group.kept">
+                                <a *ngIf="item.url; else keptPath" [href]="item.url"
+                                   target="_blank" rel="noopener">{{ item.path }}</a>
+                                <ng-template #keptPath>{{ item.path }}</ng-template>
+                            </li></ul>
                         </details>
                     </li>
                 </ul>
@@ -403,6 +415,12 @@ interface RemoteConnection {
                                 ({{doc.files.length}})
                             </summary>
                             <ul><li *ngFor="let file of doc.files">{{file}}</li></ul>
+                        </details>
+                        <details *ngIf="group.kept.length">
+                            <summary i18n="@@zipSkipKeptDocuments">Documents ({{group.kept.length}})</summary>
+                            <ul><li *ngFor="let item of group.kept">
+                                <a [href]="transferUrl(t, item.path, item.url)" target="_blank" rel="noopener">{{item.path}}</a>
+                            </li></ul>
                         </details>
                     </li>
                     </ng-container>
@@ -850,13 +868,15 @@ export class ImportFolderComponent {
         const groupOf = (reason: string) => {
             let group = byReason.get(reason);
             if (!group) {
-                group = {reason, items: [], documents: []};
+                group = {reason, items: [], documents: [], kept: []};
                 byReason.set(reason, group);
             }
             return group;
         };
         for (const item of skipped) {
-            if (item.issues?.length) {
+            if (item.kind === "kept") {
+                groupOf(item.reason).kept.push(item);
+            } else if (item.issues?.length) {
                 groupOf(item.reason).items.push(item);
             } else if (item.document) {
                 const group = groupOf(item.reason);
