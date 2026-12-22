@@ -560,7 +560,8 @@ def delete_documents_deleted_in_zip(
     matches was left out of the ZIP on purpose, as by .timignore, and is
     kept. A document that has paths outside root loses only this path. A
     document with files that no other document has is kept, see
-    kept_with_files.
+    kept_with_files. A document that the ZIP has at another of its paths is
+    kept, as an older metadata may list each path of it.
 
     :param root: Import destination folder.
     :param metadata: ZIP metadata by relative path.
@@ -585,6 +586,15 @@ def delete_documents_deleted_in_zip(
             continue
         doc = DocEntry.find_by_path(full_path)
         if doc is None:
+            continue
+        if isinstance(doc, DocEntry) and any(
+            alias.path.startswith(root.path + "/")
+            and alias.path[len(root.path) + 1 :] in in_zip
+            for alias in doc.aliases
+            if alias.path != full_path
+        ):
+            # The ZIP has the document at another of its paths, as one
+            # written once for all its paths.
             continue
         exported = _exported_from_here(meta)
         reason = None
@@ -669,6 +679,101 @@ def _valid_item_path(path: str, directory: bool) -> bool:
         or (directory and "." in parts[-1])
         or (not directory and (parts[-1].startswith(".") or parts[-1].endswith(".")))
     )
+
+
+def listed_aliases(meta: dict[str, Any]) -> list[tuple[str, bool]]:
+    """Return the other paths of a document that its ZIP metadata lists.
+
+    :param meta: Metadata item of the document.
+    :return: The valid paths relative to the folder of the ZIP, with
+        whether each is public.
+    """
+    value = meta.get("aliases")
+    return [
+        (item["path"], item.get("public") is not False)
+        for item in (value if isinstance(value, list) else [])
+        if isinstance(item, dict)
+        and isinstance(item.get("path"), str)
+        and translation_parts(item["path"]) is None
+        and _valid_item_path(item["path"], False)
+    ]
+
+
+def add_listed_aliases(
+    root: Folder,
+    docs: list[ZipEntry],
+    metadata: dict[str, dict[str, Any]],
+    imported: list[str],
+    user: User,
+    skipped: list[dict[str, str]],
+) -> list[str]:
+    """Give the imported documents the other paths that the ZIP lists.
+
+    The ZIP side writes a document of several paths in its folder once and
+    lists its other paths. A path that is free here becomes a path of the
+    document, as an alias made on the manage page. A path where another
+    document is here is not touched, and it is reported in skipped.
+
+    :param root: Import destination folder.
+    :param docs: Document entries of the ZIP.
+    :param metadata: ZIP metadata by relative path.
+    :param imported: Paths of the documents imported, also unchanged ones.
+    :param user: Importing user.
+    :param skipped: List to which the paths not added are added.
+    :return: The paths added, relative to root.
+    """
+    added: list[str] = []
+    done = set(imported)
+    for entry in docs:
+        others = listed_aliases(metadata.get(entry.path, {}))
+        if not others or entry.path not in done:
+            continue
+        doc = DocEntry.find_by_path(
+            join_location(root.path, entry.path), try_translation=False
+        )
+        if not isinstance(doc, DocEntry):
+            continue
+        for path, public in others:
+            target = join_location(root.path, path)
+            existing = DocEntry.find_by_path(target, try_translation=False)
+            if existing is not None:
+                if existing.id != doc.id:
+                    skipped.append(
+                        {
+                            "path": path,
+                            "reason": _(
+                                "On the other side this is another path of "
+                                "%(document)s, but here another document is at "
+                                "it; not changed."
+                            )
+                            % {"document": entry.path},
+                            "url": existing.url_relative,
+                        }
+                    )
+                continue
+            parent = Folder.find_by_path(target.rsplit("/", 1)[0])
+            if (
+                parent is None
+                or not user.can_write_to_folder(parent)
+                or not user.has_manage_access(doc)
+                or Folder.find_by_path(target) is not None
+            ):
+                skipped.append(
+                    {
+                        "path": path,
+                        "reason": _(
+                            "Could not add this path to %(document)s: the folder "
+                            "is missing, a folder is at the path, or edit or "
+                            "manage access is missing."
+                        )
+                        % {"document": entry.path},
+                    }
+                )
+                continue
+            doc.add_alias(target, public)
+            db.session.commit()
+            added.append(path)
+    return added
 
 
 def read_zip(
@@ -1673,6 +1778,8 @@ def import_zip_result(
         and zip_source["folder"].strip("/") == root.path
     )
     timer.step(f"imported {len(dirs)} folders")
+    # The ZIP path that each document of this TIM was imported from.
+    imported_from: dict[int, str] = {}
     for entry in docs:
         path = entry.path
         if any(path.startswith(p + "/") for p in blocked):
@@ -1693,6 +1800,22 @@ def import_zip_result(
             # of a translation found is not compared, because it has the
             # path of the first alias of its document, which can be another.
             doc = None
+        if doc is not None and imported_from.setdefault(doc.id, path) != path:
+            # Two paths of the ZIP are paths of one document here, as when
+            # the ZIP side has separate documents at them.
+            skipped.append(
+                {
+                    "path": path,
+                    "reason": _(
+                        "Here this is another path of the document at "
+                        "%(other)s, which was imported already; not imported "
+                        "again."
+                    )
+                    % {"other": imported_from[doc.id]},
+                    "url": doc.url_relative,
+                }
+            )
+            continue
         if doc is None and (parent is None or not user.can_write_to_folder(parent)):
             skipped.append(
                 {"path": path, "reason": _("Missing edit access to parent folder.")}
@@ -1943,7 +2066,10 @@ def import_zip_result(
         ):
             marked.append(path)
     file_skips.extend(_left_out_file_notes(left_out))
-    timer.step(f"imported {len(docs)} documents")
+    added_aliases = add_listed_aliases(root, docs, metadata, imported, user, skipped)
+    timer.step(
+        f"imported {len(docs)} documents, added {len(added_aliases)} other paths"
+    )
     file_skips.extend(
         _unavailable_file_notes(zip_source.get("unavailable_files") or [])
     )
@@ -1973,6 +2099,12 @@ def import_zip_result(
     keep = set(dirs) | {entry.path for entry in docs} | files["documents"]
     # Skipped at the last sync, so maybe never on the other side.
     keep |= {path.rstrip("/") for path in again}
+    # The other paths of the documents are not documents of the ZIP.
+    keep |= {
+        path
+        for entry in docs
+        for path, _public in listed_aliases(metadata.get(entry.path, {}))
+    }
     in_zip = {entry.path for entry in docs}
     braked = False
     if not force and not allow_deletions and (base_time or sync_deletions):
@@ -2024,6 +2156,7 @@ def import_zip_result(
         "updated_documents": updated_documents,
         "unchanged_documents": unchanged_documents,
         "created_folders": created_folders,
+        "added_aliases": added_aliases,
         "attached_files": files["attached"],
         "unchanged_files": files["unchanged"],
         "missing_files": files["missing"],
