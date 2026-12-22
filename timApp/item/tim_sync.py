@@ -26,7 +26,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 29
+SCRIPT_VERSION = 30
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -536,14 +536,21 @@ def prompt_credentials(default_key: str | None = None) -> tuple[str, str]:
         if default_key:
             key = default_key
             break
+    return key, prompt_pin()
+
+
+def prompt_pin() -> str:
+    """Prompt for the PIN of an API key without echoing it.
+
+    :return: The PIN.
+    """
     while True:
         try:
             pin = getpass.getpass("PIN: ").strip()
         except KeyboardInterrupt as exc:
             raise SystemExit("\nCancelled.") from exc
         if pin:
-            break
-    return key, pin
+            return pin
 
 
 def normalize_base_url(raw_url: str) -> str:
@@ -701,6 +708,30 @@ def parse_tim_url_input(raw_url: str) -> tuple[str, str]:
     return base_url, suggested_folder
 
 
+# The start of the text that TIM copies when an API key is made: the URL of
+# the folder, the username and the key, separated by spaces.
+TRANSFER_TEXT_PREFIX = "tim-transfer "
+
+
+def parse_transfer_text(text: str) -> tuple[str, str, str] | None:
+    """Read the text that TIM copies for a transfer when an API key is made.
+
+    :param text: Pasted text, such as
+        "tim-transfer https://tim.example/users/me/f me 2_556E61BD...".
+    :return: The URL of the folder, the username and the key, or None if
+        the text is not such.
+    """
+    if not text.strip().startswith(TRANSFER_TEXT_PREFIX):
+        return None
+    parts = text.split()
+    if len(parts) != 4 or urllib.parse.urlsplit(parts[1]).scheme not in (
+        "http",
+        "https",
+    ):
+        return None
+    return parts[1], parts[2], parts[3]
+
+
 def setup_sync(
     root: Path, metadata: dict[str, Any]
 ) -> tuple[dict[str, str], dict[str, tuple[str, str]]]:
@@ -709,6 +740,10 @@ def setup_sync(
     Several TIM URLs can be given separated by commas, for example for
     pushing the same tasks to several exam servers. They share the remote
     folder and username, but each has its own API key and PIN.
+
+    The text that TIM copies when a key is made can be pasted as the URL:
+    it gives the URL, the folder, the username and the key, so only the PIN
+    is asked.
 
     :param root: Root directory of the local or extracted TIM folder.
     :param metadata: Parsed .tim-metadata.json content.
@@ -723,7 +758,13 @@ def setup_sync(
     default_folder = normalize_remote_folder(str(source.get("folder") or ""))
     default_user = str(source.get("user") or "").strip()
 
-    raw_url = prompt_value("TIM URL (several separated by commas)", default_url)
+    raw_url = prompt_value(
+        "TIM URL (several separated by commas), or the text copied with the " "API key",
+        default_url,
+    )
+    pasted = parse_transfer_text(raw_url)
+    if pasted is not None:
+        raw_url = pasted[0]
     parsed = [parse_tim_url_input(part) for part in raw_url.split(",") if part.strip()]
     url = ",".join(split_urls(",".join(u for u, _ in parsed)))
     if not url:
@@ -732,13 +773,17 @@ def setup_sync(
     if url != raw_url.strip():
         print(f"Used URL: {url}")
 
-    suggested_folder = default_folder or parsed_folder
-    raw_folder = prompt_value("Remote folder path", suggested_folder)
-    folder = normalize_remote_folder(raw_folder)
-    if folder != raw_folder.strip():
-        print(f"Used path: {folder}")
-
-    username = prompt_value("Username", default_user)
+    if pasted is not None and parsed_folder:
+        folder = parsed_folder
+        username = pasted[1]
+        print(f"Folder: {folder}\nUsername: {username}\nAPI key: {mask_key(pasted[2])}")
+    else:
+        suggested_folder = default_folder or parsed_folder
+        raw_folder = prompt_value("Remote folder path", suggested_folder)
+        folder = normalize_remote_folder(raw_folder)
+        if folder != raw_folder.strip():
+            print(f"Used path: {folder}")
+        username = prompt_value("Username", default_user)
 
     creds: dict[str, tuple[str, str]] = {}
     saved = True
@@ -748,6 +793,9 @@ def setup_sync(
             print(f"Credentials for {target}")
         if first and ask_same_key(first):
             creds[target] = creds[first]
+        elif pasted is not None and not first:
+            creds[target] = (pasted[2], prompt_pin())
+            first = target
         else:
             existing_creds = load_credentials(target, username, folder)
             default_key = existing_creds[0] if existing_creds else None

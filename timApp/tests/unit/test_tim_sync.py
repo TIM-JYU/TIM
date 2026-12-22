@@ -1370,6 +1370,43 @@ class TimSyncCredentialsTest(unittest.TestCase):
         self.assertEqual("2_556E6...", tim_sync.mask_key(key))
         self.assertEqual("abcd...", tim_sync.mask_key("abcdefgh"))
 
+    def test_setup_takes_the_text_copied_with_the_key(self):
+        """One paste gives the URL, the folder, the username and the key;
+        only the PIN is asked, and the key is not shown."""
+        ring = FakeKeyring()
+        key = "2_556E61BD59755664AA492CBA8AA8EC51"
+        text = f"tim-transfer https://tim.example/users/me/kurssi me {key}"
+        out = io.StringIO()
+        with (
+            mock.patch.object(tim_sync, "keyring", ring),
+            mock.patch.object(tim_sync, "prompt_value", return_value=text) as ask,
+            mock.patch.object(tim_sync, "save_metadata"),
+            mock.patch.object(tim_sync.getpass, "getpass", return_value="pin"),
+            contextlib.redirect_stdout(out),
+        ):
+            config, creds = tim_sync.setup_sync(Path("."), {})
+        self.assertEqual(1, ask.call_count)
+        self.assertEqual(
+            {
+                "url": "https://tim.example",
+                "folder": "users/me/kurssi",
+                "username": "me",
+            },
+            config,
+        )
+        self.assertEqual({"https://tim.example": (key, "pin")}, creds)
+        self.assertNotIn(key, out.getvalue())
+
+    def test_transfer_text_must_have_all_parts(self):
+        """Other text is taken as a URL, as before."""
+        self.assertIsNone(tim_sync.parse_transfer_text("https://tim.example"))
+        self.assertIsNone(tim_sync.parse_transfer_text("tim-transfer https://t me"))
+        self.assertIsNone(tim_sync.parse_transfer_text("tim-transfer t/f me k"))
+        self.assertEqual(
+            ("https://t/f", "me", "k"),
+            tim_sync.parse_transfer_text(" tim-transfer https://t/f me k\n"),
+        )
+
     def test_setup_offers_the_first_key_for_the_other_urls(self):
         ring = FakeKeyring()
         values = iter(["https://a, https://b, https://c", "f", "u"])
