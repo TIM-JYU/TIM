@@ -26,7 +26,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 27
+SCRIPT_VERSION = 28
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -53,6 +53,10 @@ TRANSLATION_NAME = re.compile(r"\[([\w-]+)]$")
 # TIM versions of documents that a push skipped, and previous local versions
 # of documents that a push imported only partially. Hidden, so
 # build_push_zip never sends them.
+# SHA-1 of the local files by path, with the size and modification time of
+# the file that each was computed from; shared by every TIM that the folder
+# is synchronized with. It can be deleted at any time.
+HASH_CACHE_FILE = ".tim-hashes.json"
 REMOTE_COPY_DIR = ".tim-remote"
 LOCAL_BACKUP_DIR = ".tim-local"
 
@@ -736,6 +740,9 @@ def local_files(root: Path) -> dict[str, tuple[str, int]]:
     whose name has a dot or is <id>_<name>, or that are binary. TIM decides which of them are
     attachments; a document among them is always sent.
 
+    The SHA-1 of a file is computed only if the file changed after the last
+    time, as told by HASH_CACHE_FILE.
+
     :param root: Root directory of the local TIM folder.
     :return: SHA-1 and size by relative path.
     """
@@ -745,6 +752,10 @@ def local_files(root: Path) -> dict[str, tuple[str, int]]:
         if isinstance(item, dict) and item.get("type") == "document"
     }
     result: dict[str, tuple[str, int]] = {}
+    # A file whose size and modification time are as in the cache is not
+    # read again; the cache keeps only the files found now.
+    cache = read_hash_cache(root)
+    seen: dict[str, list[Any]] = {}
     for current, dirs, files in os.walk(root):
         cur_path = Path(current)
         rel_dir = cur_path.relative_to(root)
@@ -762,12 +773,52 @@ def local_files(root: Path) -> dict[str, tuple[str, int]]:
                 or ID_FILE_NAME.fullmatch(name)
                 or is_binary(cur_path / name)
             ):
-                digest = hashlib.sha1()
-                with open(cur_path / name, "rb") as f:
-                    for chunk in iter(lambda: f.read(1 << 20), b""):
-                        digest.update(chunk)
-                result[rel] = (digest.hexdigest(), (cur_path / name).stat().st_size)
+                stat = (cur_path / name).stat()
+                stamp = [stat.st_size, stat.st_mtime_ns]
+                kept = cache.get(rel)
+                if isinstance(kept, list) and kept[:2] == stamp and len(kept) == 3:
+                    sha1 = str(kept[2])
+                else:
+                    digest = hashlib.sha1()
+                    with open(cur_path / name, "rb") as f:
+                        for chunk in iter(lambda: f.read(1 << 20), b""):
+                            digest.update(chunk)
+                    sha1 = digest.hexdigest()
+                seen[rel] = [*stamp, sha1]
+                result[rel] = (sha1, stat.st_size)
+    if seen != cache:
+        save_hash_cache(root, seen)
     return result
+
+
+def read_hash_cache(root: Path) -> dict[str, Any]:
+    """Read the SHA-1 cache of the local files (see HASH_CACHE_FILE).
+
+    :param root: Root directory of the local TIM folder.
+    :return: [size, modification time in nanoseconds, SHA-1] by relative
+        path; empty if the cache is missing or broken.
+    """
+    try:
+        data = json.loads((root / HASH_CACHE_FILE).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_hash_cache(root: Path, cache: dict[str, list[Any]]) -> None:
+    """Write the SHA-1 cache of the local files; a failure is ignored, as
+    the hashes are then computed again next time.
+
+    :param root: Root directory of the local TIM folder.
+    :param cache: [size, modification time in nanoseconds, SHA-1] by path.
+    """
+    path = root / HASH_CACHE_FILE
+    part = path.with_name(path.name + ".part")
+    try:
+        part.write_text(json.dumps(cache, sort_keys=True), encoding="utf-8")
+        os.replace(part, path)
+    except OSError:
+        part.unlink(missing_ok=True)
 
 
 def manifest_json(files: dict[str, tuple[str, int]]) -> str:
@@ -1508,6 +1559,13 @@ def extract_pull_zip(
             os.utime(target, (ts, ts))
             if name != METADATA_FILE and name not in protected:
                 updated.append(name)
+    if updated:
+        # A written file gets the time of the ZIP, which is only to two
+        # seconds, so its cached SHA-1 is not trusted.
+        cache = read_hash_cache(root)
+        dropped = [name for name in updated if cache.pop(name, None) is not None]
+        if dropped:
+            save_hash_cache(root, cache)
     return updated, backed_up
 
 

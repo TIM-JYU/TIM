@@ -48,6 +48,35 @@ class TimSyncTest(unittest.TestCase):
             }
             self.assertEqual({"same": True, "edited": None, "old": None}, marked)
 
+    def test_local_files_read_only_changed_files(self):
+        """A file of the same size and time takes its SHA-1 from the cache."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "k.png").write_bytes(b"PNG")
+            first = tim_sync.local_files(root)
+            self.assertEqual(hashlib.sha1(b"PNG").hexdigest(), first["k.png"][0])
+            cache = json.loads((root / tim_sync.HASH_CACHE_FILE).read_text())
+            cache["k.png"][2] = "0" * 40
+            (root / tim_sync.HASH_CACHE_FILE).write_text(json.dumps(cache))
+            self.assertEqual("0" * 40, tim_sync.local_files(root)["k.png"][0])
+            # Another size or time: read again.
+            (root / "k.png").write_bytes(b"PNG2")
+            self.assertEqual(
+                hashlib.sha1(b"PNG2").hexdigest(),
+                tim_sync.local_files(root)["k.png"][0],
+            )
+            # A pull that writes the file drops it from the cache.
+            archive = io.BytesIO()
+            with zipfile.ZipFile(archive, "w") as zf:
+                zf.writestr("k.png", b"PNG3")
+            tim_sync.extract_pull_zip(root, archive.getvalue())
+            cache = json.loads((root / tim_sync.HASH_CACHE_FILE).read_text())
+            self.assertNotIn("k.png", cache)
+            # A file that is gone leaves the cache.
+            (root / "k.png").unlink()
+            tim_sync.local_files(root)
+            self.assertEqual({}, tim_sync.read_hash_cache(root))
+
     def test_build_push_zip_drops_ignored_items_from_metadata(self):
         """TIM must not take the items left out by .timignore as deleted."""
         with tempfile.TemporaryDirectory() as tmp:
