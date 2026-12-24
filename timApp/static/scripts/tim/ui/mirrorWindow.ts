@@ -275,6 +275,30 @@ class MirrorWindow {
     }
 
     /**
+     * Brings the window to the front, if it is open.
+     */
+    show() {
+        if (this.isOpen()) {
+            this.win!.focus();
+        }
+    }
+
+    /**
+     * Brings the window to the front, if it is open, and then gives the
+     * focus back to this page, as by a function that focuses an element.
+     */
+    raise(refocus: () => void) {
+        if (!this.isOpen()) {
+            return;
+        }
+        this.win!.focus();
+        window.setTimeout(() => {
+            window.focus();
+            refocus();
+        }, 50);
+    }
+
+    /**
      * Runs a build of the content, keeping the place to which the window
      * was scrolled.
      */

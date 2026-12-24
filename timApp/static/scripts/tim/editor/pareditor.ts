@@ -64,6 +64,7 @@ import {EditorType} from "tim/editor/BaseParEditor";
 import type {IPluginInfoResponse} from "tim/editor/parCompiler";
 import {ParCompiler} from "tim/editor/parCompiler";
 import {getMirrorWindow} from "tim/ui/mirrorWindow";
+import {blockIndexAt, splitBlocks} from "tim/editor/blockAtCursor";
 import {RestampDialogClose} from "tim/editor/restamp-dialog.component";
 import {TextAreaParEditor} from "tim/editor/TextAreaParEditor";
 import type {FormulaEvent} from "../../../../modules/cs/js/editor/math-editor/symbol-button-menu.component";
@@ -233,6 +234,9 @@ class DocumentImportHelp {
 
 // The name of the separate window of the preview, as in parEditor.html.
 const PREVIEW_MIRROR_WINDOW = "Current Block";
+// Over this many blocks, the preview shows only the block at the cursor:
+// a preview of a whole long document can freeze the page.
+const LARGE_EDIT_BLOCKS = 30;
 
 export class PareditorController extends DialogController<
     {params: IEditorParams},
@@ -282,6 +286,9 @@ export class PareditorController extends DialogController<
     private tabs: IEditorTab[];
     // The last answer of TIM for the preview, for its separate window.
     private lastPreview?: IPluginInfoResponse;
+    // With a large text, the index of the block at the cursor that the
+    // preview shows; undefined when the preview shows the whole text.
+    private previewedBlock?: number;
     private trdiff?: {old: string; new: string};
     private activeAttachments?: IAttachmentData[]; // Attachments (with stamps) currently in the editor.
     private liiteMacroStringBegin = "%%liite("; // Attachment macro with stamping.
@@ -1213,9 +1220,11 @@ ${backTicks}
         super.$onInit();
         // The separate window of the preview shows a preview of its own,
         // built from the same answer of TIM, so that plugins work there.
-        getMirrorWindow(PREVIEW_MIRROR_WINDOW).buildContent(
-            () => void this.buildPreviewWindow()
-        );
+        const mirror = getMirrorWindow(PREVIEW_MIRROR_WINDOW);
+        mirror.buildContent(() => void this.buildPreviewWindow());
+        // A window of the preview may be behind other windows; it comes to
+        // the front when the editor opens, and the editor keeps the focus.
+        mirror.raise(() => this.editor?.focus());
         this.docSettings = documentglobals().docSettings;
 
         this.createTemplateButtons();
@@ -1585,6 +1594,7 @@ ${backTicks}
         });
         this.editor.setEditorText(text);
         textarea.on("input", () => this.editorChanged());
+        textarea.on("click keyup", () => this.cursorMoved());
         textarea.on("paste", (e) => this.onPaste(e));
         textarea.on("drop", (e) => this.onDrop(e));
         textarea.on("dragover", (e) => this.allowDrop(e));
@@ -1593,13 +1603,16 @@ ${backTicks}
     /**
      * Builds the last preview into the separate window of the preview, if
      * it is open.
+     *
+     * @returns The number of blocks in the window, or undefined if it is
+     *     not open.
      */
-    private async buildPreviewWindow() {
+    private async buildPreviewWindow(): Promise<number | undefined> {
         const data = this.lastPreview;
         const mirror = getMirrorWindow(PREVIEW_MIRROR_WINDOW);
         const target = mirror.contentTarget(".previewcontent");
         if (!data || !target) {
-            return;
+            return undefined;
         }
         await mirror.keepScroll(() =>
             ParCompiler.compileAndAppendTo(
@@ -1609,6 +1622,27 @@ ${backTicks}
                 this.resolve.params.viewCtrl
             )
         );
+        return target.children.length;
+    }
+
+    /**
+     * Tells in the preview of the editor that the preview is in its window,
+     * with a button that brings the window to the front.
+     */
+    private showPreviewInWindowNote(previewDiv: JQuery) {
+        const button = $("<button>", {
+            type: "button",
+            class: "timButton",
+            text: $localize`:@@previewInWindowShow:Show`,
+        }).on("click", () => getMirrorWindow(PREVIEW_MIRROR_WINDOW).show());
+        previewDiv.empty().append(
+            $("<p>")
+                .text(
+                    $localize`:@@previewInWindow:The preview is in a separate window.` +
+                        " "
+                )
+                .append(button)
+        );
     }
 
     isFinnishDoc() {
@@ -1617,6 +1651,39 @@ ${backTicks}
             return true; // Assume Finnish by default.
         }
         return item.lang_id == null || item.lang_id == "fi";
+    }
+
+    /**
+     * Shows the preview of another block when the cursor moves to it, if
+     * the preview shows only the block at the cursor.
+     */
+    private cursorMoved() {
+        const editor = this.editor;
+        if (!editor || this.previewedBlock === undefined) {
+            return;
+        }
+        const blocks = splitBlocks(editor.getEditorText());
+        if (
+            blockIndexAt(blocks, editor.getPosition()[0]) !==
+            this.previewedBlock
+        ) {
+            void this.editorChanged();
+        }
+    }
+
+    /**
+     * Returns the text to preview: all of it, or with a large text only the
+     * block at the cursor, whose index is kept in previewedBlock.
+     */
+    private previewText(text: string): string {
+        const blocks = splitBlocks(text);
+        if (blocks.length <= LARGE_EDIT_BLOCKS || !this.editor) {
+            this.previewedBlock = undefined;
+            return text;
+        }
+        const i = blockIndexAt(blocks, this.editor.getPosition()[0]);
+        this.previewedBlock = i;
+        return text.slice(blocks[i].start, blocks[i].end);
     }
 
     async editorChanged() {
@@ -1633,7 +1700,7 @@ ${backTicks}
         this.outofdate = true;
         const spellCheckInEffect = this.spellcheck && this.isFinnishDoc();
         const data = await this.resolve.params.previewCb(
-            text,
+            this.previewText(text),
             spellCheckInEffect
         );
         if (data.warnings && data.warnings.length > 0) {
@@ -1650,21 +1717,27 @@ ${backTicks}
                     .spellModule.name,
             ]);
         }
-        await ParCompiler.compileAndAppendTo(
-            previewDiv,
-            data,
-            this.scope,
-            this.resolve.params.viewCtrl
-        );
         this.lastPreview = data;
-        await this.buildPreviewWindow();
+        // With an open window of the preview, the preview is built only
+        // there, not twice.
+        const inWindow = await this.buildPreviewWindow();
+        if (inWindow !== undefined) {
+            this.showPreviewInWindowNote(previewDiv);
+        } else {
+            await ParCompiler.compileAndAppendTo(
+                previewDiv,
+                data,
+                this.scope,
+                this.resolve.params.viewCtrl
+            );
+        }
         if (data.trdiff) {
             const module = await import("angular-diff-match-patch");
             $injector.loadNewModules([module.default]);
         }
         this.trdiff = data.trdiff;
         this.outofdate = false;
-        this.parCount = previewDiv.children().length;
+        this.parCount = inWindow ?? previewDiv.children().length;
         if (spellCheckInEffect) {
             previewDiv
                 .find(".parContent[ng-non-bindable] tim-spell-error")
@@ -2606,6 +2679,9 @@ ${backTicks}
             neweditor.getSession().on("change", () => {
                 this.editorChanged();
             });
+            neweditor.getSelection().on("changeCursor", () => {
+                this.cursorMoved();
+            });
             this.editor.addContainerEventListener("paste", (e) =>
                 this.onPaste(e)
             );
@@ -2702,7 +2778,9 @@ ${backTicks}
 
     getPreviewCaption() {
         let str;
-        if (this.parCount === 0) {
+        if (this.previewedBlock !== undefined) {
+            str = "Preview (block at cursor)";
+        } else if (this.parCount === 0) {
             str = "Preview (empty)";
         } else if (this.parCount === 1) {
             str = "Preview (1 paragraph)";
