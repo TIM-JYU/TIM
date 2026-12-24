@@ -11580,10 +11580,26 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
         </context-group>
       </trans-unit>
       <trans-unit id="mirrorWindowCloseAllTitle" datatype="html">
-        <source>Esc closes this window, Shift+Esc all windows.</source>
-        <target state="translated">Esc sulkee tämän ikkunan, Shift+Esc kaikki ikkunat.</target>
+        <source>Close all windows (Shift+Esc). Esc closes this window.</source>
+        <target state="translated">Sulje kaikki ikkunat (Shift+Esc). Esc sulkee tämän ikkunan.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/ui/mirrorWindow.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mirrorWindowOpen" datatype="html">
+        <source>Open a view-only copy in a separate window</source>
+        <target state="translated">Avaa katselukopio erilliseen ikkunaan</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/ui/draggable.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mirrorWindowBlocked" datatype="html">
+        <source>The browser blocked the window. Allow pop-ups for this site and try again.</source>
+        <target state="translated">Selain esti ikkunan. Salli ponnahdusikkunat tälle sivustolle ja yritä uudelleen.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/ui/draggable.ts</context>
           <context context-type="linenumber">1</context>
         </context-group>
       </trans-unit>

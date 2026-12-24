@@ -36,7 +36,7 @@ const draggableTemplate = `
        class="glyphicon glyphicon-arrow-{{ d.canDrag() ? 'left' : 'right' }}"></i>
     <i ng-if="d.mirrorWindow && d.canMirror()"
        ng-click="d.openMirrorWindow()"
-       title="Open a view-only copy in a separate window"
+       title="${$localize`:@@mirrorWindowOpen:Open a view-only copy in a separate window`}"
        class="glyphicon glyphicon-resize-horizontal"></i>
     <i ng-show="(d.click && d.canDrag()) || d.canMinimize"
        title="{{ d.areaMinimized ? 'Maximize' : 'Minimize' }} dialog"
@@ -263,7 +263,7 @@ export class DraggableController implements IController {
                 "tim/ui/showMessageDialog"
             );
             await showMessageDialog(
-                "The browser blocked the window. Allow pop-ups for this site and try again."
+                $localize`:@@mirrorWindowBlocked:The browser blocked the window. Allow pop-ups for this site and try again.`
             );
         }
     }

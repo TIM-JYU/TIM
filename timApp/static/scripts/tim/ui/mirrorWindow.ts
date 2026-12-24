@@ -27,14 +27,35 @@ const SOURCE_KIND = "source";
 const CASCADE = 30;
 const LOAD_TIMEOUT_MS = 10000;
 
+// The close button is in the top right corner, above the text, and
+// scrolls away with it. It has the colours of the text.
+const CLOSE_CSS = `
+body {
+    position: relative;
+    padding-top: 1.8em !important;
+}
+[data-tim-close-all] {
+    position: absolute;
+    top: 0.1em;
+    right: 0.2em;
+    padding: 0 0.2em;
+    border: none;
+    background: none;
+    color: inherit;
+    font-size: 1.5em;
+    line-height: 1;
+    opacity: 0.6;
+    cursor: pointer;
+}
+[data-tim-close-all]:hover,
+[data-tim-close-all]:focus-visible {
+    opacity: 1;
+}
+`;
+
 // In a separate window, the window itself scrolls instead of the content.
 // Elements that make sense only in the original panel can be hidden with the class mirror-window-hide.
-const MIRROR_CSS = `
-[data-tim-close-all] {
-    position: fixed;
-    top: 0.5em;
-    right: 0.5em;
-}
+const MIRROR_CSS = `${CLOSE_CSS}
 body.mirror-window {
     margin: 0;
     padding: 1em;
@@ -45,6 +66,10 @@ body.mirror-window {
 .mirror-window .draghandle,
 .mirror-window .resizehandle {
     display: none;
+}
+/* As wide as in the document, not as the panel (fullsize). */
+.mirror-window .paragraphs.fullsize {
+    max-width: var(--paragraph-preferred-width);
 }
 .mirror-window .draggable-content,
 .mirror-window .draggable-content > *,
@@ -190,8 +215,12 @@ function closeAllButton(doc: Document): HTMLElement {
     const button = doc.createElement("button");
     button.type = "button";
     button.setAttribute(CLOSE_ALL_ATTR, "");
-    button.textContent = $localize`:@@mirrorWindowCloseAll:Close all windows`;
-    button.title = $localize`:@@mirrorWindowCloseAllTitle:Esc closes this window, Shift+Esc all windows.`;
+    button.textContent = "\u00d7";
+    button.setAttribute(
+        "aria-label",
+        $localize`:@@mirrorWindowCloseAll:Close all windows`
+    );
+    button.title = $localize`:@@mirrorWindowCloseAllTitle:Close all windows (Shift+Esc). Esc closes this window.`;
     return button;
 }
 
@@ -439,12 +468,7 @@ export function canUseSeparateWindow(): boolean {
     );
 }
 
-const TEXT_WINDOW_CSS = `
-[data-tim-close-all] {
-    position: fixed;
-    top: 0.5em;
-    right: 0.5em;
-}
+const TEXT_WINDOW_CSS = `${CLOSE_CSS}
 body {
     margin: 0;
     padding: 1em;
