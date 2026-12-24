@@ -4,6 +4,7 @@ import {timApp} from "tim/app";
 import {timLogTime} from "tim/util/timTiming";
 import {TimDefer} from "tim/util/timdefer";
 import type {Pos} from "tim/ui/pos";
+import {getMirrorWindow} from "tim/ui/mirrorWindow";
 import {nullable} from "tim/plugin/attributes";
 import {$compile} from "tim/util/ngimport";
 import type {Binding, IBounds, ISize} from "tim/util/utils";
@@ -33,6 +34,10 @@ const draggableTemplate = `
        ng-click="d.toggleDetach()"
        title="{{ d.canDrag() ? 'Attach' : 'Detach' }}"
        class="glyphicon glyphicon-arrow-{{ d.canDrag() ? 'left' : 'right' }}"></i>
+    <i ng-if="d.mirrorWindow"
+       ng-click="d.openMirrorWindow()"
+       title="Open a view-only copy in a separate window"
+       class="glyphicon glyphicon-resize-horizontal"></i>
     <i ng-show="(d.click && d.canDrag()) || d.canMinimize"
        title="{{ d.areaMinimized ? 'Maximize' : 'Minimize' }} dialog"
        ng-click="d.toggleMinimize()"
@@ -58,6 +63,8 @@ timApp.directive("timDraggableFixed", [
                 caption: "@?",
                 click: "<?",
                 detachable: "<?",
+                // If set, the content can be opened in a separate browser window that has this name.
+                mirrorWindow: "@?",
                 forceMaximized: "<?",
                 resize: "<?",
                 draggable: "<?",
@@ -141,6 +148,7 @@ export class DraggableController implements IController {
     private caption?: Binding<string, "<">;
     private click?: Binding<boolean, "<">;
     private detachable?: Binding<boolean, "<">;
+    private mirrorWindow?: Binding<string, "@">;
     private slidePars?: Binding<boolean, "<">;
     private resize?: Binding<boolean, "<">;
     private save?: Binding<string, "<">;
@@ -212,6 +220,51 @@ export class DraggableController implements IController {
 
         this.element.css("height", "auto");
         this.autoHeight = true;
+    }
+
+    private getMirrorSource(): HTMLElement {
+        return (
+            this.element.children(".draggable-content")[0] ?? this.element[0]
+        );
+    }
+
+    /**
+     * Returns the classes of the panel without the ones that are related to dragging or AngularJS.
+     */
+    private getMirrorClass() {
+        return Array.from(this.element[0].classList)
+            .filter((c) => !/^(draggable|ng)-/.test(c))
+            .join(" ");
+    }
+
+    /**
+     * Opens a view-only copy of the content in a separate browser window that can be moved to another screen.
+     */
+    private async openMirrorWindow() {
+        if (!this.mirrorWindow) {
+            return;
+        }
+        // This must be done before any await; otherwise the browser may block the window.
+        const opened = getMirrorWindow(this.mirrorWindow).open(
+            this.getMirrorSource(),
+            this.getMirrorClass()
+        );
+        if (!opened) {
+            const {showMessageDialog} = await import(
+                "tim/ui/showMessageDialog"
+            );
+            await showMessageDialog(
+                "The browser blocked the window. Allow pop-ups for this site and try again."
+            );
+        }
+    }
+
+    $onDestroy() {
+        if (this.mirrorWindow) {
+            getMirrorWindow(this.mirrorWindow).disconnect(
+                this.getMirrorSource()
+            );
+        }
     }
 
     private toggleDetach() {
@@ -331,6 +384,13 @@ export class DraggableController implements IController {
         this.element.prepend($compile(draggableTemplate)(this.scope));
         this.createResizeHandlers();
         this.handle = this.element.children(".draghandle")[0];
+        if (this.mirrorWindow) {
+            // Continue using the window if it was left open by a previous panel.
+            getMirrorWindow(this.mirrorWindow).connect(
+                this.getMirrorSource(),
+                this.getMirrorClass()
+            );
+        }
 
         const handleResizeBegin = (e: MouseEvent | TouchEvent) => {
             if (!this.canDrag()) {
