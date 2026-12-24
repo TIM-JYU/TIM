@@ -12,6 +12,9 @@
 
 const SYNC_DELAY_MS = 100;
 
+// An empty page of TIM, so that the window shows the address of TIM.
+const MIRROR_PAGE = "/static/html/mirror.html";
+
 // In a separate window, the window itself scrolls instead of the content.
 // Elements that make sense only in the original panel can be hidden with the class mirror-window-hide.
 const MIRROR_CSS = `
@@ -42,6 +45,8 @@ class MirrorWindow {
     private observer?: MutationObserver;
     private syncTimer?: number;
     private copiedStyles = new Set<Element>();
+    // The panel to mirror when the page of the window has loaded.
+    private pending?: {source: HTMLElement; panelClass: string};
 
     constructor(private name: string) {}
 
@@ -52,13 +57,38 @@ class MirrorWindow {
      */
     open(source: HTMLElement, panelClass: string): boolean {
         if (!this.isOpen()) {
-            const w = window.open("", "_blank", "popup,width=900,height=900");
+            const w = window.open(
+                MIRROR_PAGE,
+                "_blank",
+                "popup,width=900,height=900"
+            );
             if (!w) {
                 return false;
             }
-            this.init(w);
+            this.win = w;
+            this.target = undefined;
+            this.pending = {source, panelClass};
+            // The page loads after open returns; until then the window has
+            // an empty document that the page then replaces.
+            w.addEventListener(
+                "load",
+                () => {
+                    this.init(w);
+                    const p = this.pending;
+                    this.pending = undefined;
+                    if (p) {
+                        this.connect(p.source, p.panelClass);
+                    }
+                },
+                {once: true}
+            );
+            // The window cannot be updated after leaving the page.
+            window.addEventListener("pagehide", () => w.close(), {
+                once: true,
+            });
+        } else {
+            this.connect(source, panelClass);
         }
-        this.connect(source, panelClass);
         this.win?.focus();
         return true;
     }
@@ -68,6 +98,11 @@ class MirrorWindow {
      */
     connect(source: HTMLElement, panelClass: string) {
         this.stop();
+        if (this.pending) {
+            // The page of the window is still loading.
+            this.pending = {source, panelClass};
+            return;
+        }
         if (!this.target || !this.isOpen()) {
             return;
         }
@@ -96,6 +131,9 @@ class MirrorWindow {
      * Does nothing if the window already mirrors some other element.
      */
     disconnect(source: HTMLElement) {
+        if (this.pending?.source === source) {
+            this.pending = undefined;
+        }
         if (this.source === source) {
             this.stop();
         }
@@ -131,16 +169,17 @@ class MirrorWindow {
         panel.append(this.target);
         doc.body.append(panel);
 
-        this.win = w;
         this.copiedStyles.clear();
-        // The window cannot be updated after leaving the page.
-        window.addEventListener("pagehide", () => w.close(), {once: true});
     }
 
     private sync() {
         if (!this.win || !this.target || !this.source || !this.isOpen()) {
             this.stop();
             return;
+        }
+        if (this.target.ownerDocument !== this.win.document) {
+            // The user reloaded the window, which emptied it.
+            this.init(this.win);
         }
         this.copyStyles(this.win.document);
         const html = this.source.innerHTML;
