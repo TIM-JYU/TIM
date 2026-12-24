@@ -203,6 +203,7 @@ def build_folder_zip(
     list_known: bool = False,
     target: PushTarget | None = None,
     merge_again: set[str] | None = None,
+    with_files: bool = True,
 ) -> IO[bytes]:
     """Build a folder ZIP with item metadata and permitted content.
 
@@ -231,6 +232,10 @@ def build_folder_zip(
         unchanged_since_base, so that the importer merges them again, and
         they are listed in the metadata, so that the importer does not
         delete them if this side does not have them.
+    :param with_files: Whether to look for the files of the documents and
+        add them. Without, the ZIP has only the documents and folders, and
+        their macros are not expanded, which takes most of the time of a
+        folder with many macros; tim_sync --fast asks for that.
     :return: The ZIP as a temporary file on disk, positioned at the
         beginning. The caller closes it, which deletes it.
     :raises RouteException: If the exclusion pattern or an archive path is invalid.
@@ -255,6 +260,7 @@ def build_folder_zip(
                 list_known,
                 target,
                 merge_again or set(),
+                with_files,
             )
         size = archive.tell()
         archive.seek(0)
@@ -278,6 +284,7 @@ def _write_folder_zip(
     list_known: bool,
     target: PushTarget | None,
     merge_again: set[str],
+    with_files: bool,
 ) -> None:
     """Write the ZIP of build_folder_zip, which tells more of the parameters.
 
@@ -294,6 +301,7 @@ def _write_folder_zip(
         local_files in the ZIP.
     :param target: The TIM that the ZIP is pushed to, or None.
     :param merge_again: Paths that do not get unchanged_since_base.
+    :param with_files: Whether to add the files of the documents.
     :raises RouteException: If an archive path is invalid.
     """
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -316,8 +324,12 @@ def _write_folder_zip(
         known: dict[str, FileInfo] = {}
         conflicts: list[dict[str, str]] = []
         unavailable: list[dict[str, Any]] = []
-        files = files_to_export(
-            f.path, exported, local_files, conflicts, known, unavailable
+        files = (
+            files_to_export(
+                f.path, exported, local_files, conflicts, known, unavailable
+            )
+            if with_files
+            else {}
         )
         # Files that the pattern matches stay in TIM, as its documents do;
         # tim_sync does not list them as local, so they would go every time.
