@@ -914,6 +914,32 @@ class TimSyncSelfUpdateTest(unittest.TestCase):
         command = run.call_args.args[0]
         self.assertEqual(["--pull", "--no-self-update"], command[2:])
 
+    def test_main_updates_before_it_reads_an_option_of_a_newer_script(self):
+        metadata = {"source": {"url": "https://a.example", "folder": "f", "user": "u"}}
+        with (
+            mock.patch("sys.argv", ["tim_sync.py", "--newer-option", "a"]),
+            mock.patch.object(tim_sync, "read_metadata", return_value=metadata),
+            mock.patch.object(tim_sync, "update_script", return_value=True) as update,
+            mock.patch.object(tim_sync.subprocess, "run") as run,
+        ):
+            run.return_value.returncode = 0
+            with self.assertRaises(SystemExit) as raised:
+                tim_sync.main()
+        update.assert_called_once_with("https://a.example")
+        self.assertEqual(0, raised.exception.code)
+        command = run.call_args.args[0]
+        self.assertEqual(["--newer-option", "a", "--no-self-update"], command[2:])
+        # Without an update, the unknown option stops the script.
+        with (
+            mock.patch("sys.argv", ["tim_sync.py", "--newer-option"]),
+            mock.patch.object(tim_sync, "read_metadata", return_value=metadata),
+            mock.patch.object(tim_sync, "update_script", return_value=False),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            with self.assertRaises(SystemExit) as raised:
+                tim_sync.main()
+        self.assertEqual(2, raised.exception.code)
+
 
 class FakeKeyring:
     """A keyring in memory."""

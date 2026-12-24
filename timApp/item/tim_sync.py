@@ -29,7 +29,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 32
+SCRIPT_VERSION = 33
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -2764,6 +2764,24 @@ def main() -> None:
         version=f"%(prog)s {SCRIPT_VERSION}",
     )
     try:
+        root = Path.cwd()
+        metadata = read_metadata(root)
+        found = get_source_config(metadata)
+        # Before anything else, so that the whole run, also a pull of
+        # metadata in a newer form, is done by the newest script. Only the
+        # options of the update are read before it: an option that only a
+        # newer script knows must not stop this one before it is updated,
+        # and help and version are those of the newer one.
+        early, _ = parser.parse_known_args(
+            [arg for arg in sys.argv[1:] if arg not in ("-h", "--help", "--version")]
+        )
+        if found is not None and not early.no_self_update and not early.status:
+            check_url = split_urls(found["url"])[0]
+            if early.url:
+                check_url = select_url(split_urls(found["url"]), early.url)
+            if update_script(check_url):
+                rerun_updated_script()
+
         args = parser.parse_args()
 
         if args.push and args.pull:
@@ -2776,8 +2794,6 @@ def main() -> None:
                 "or --large-files."
             )
 
-        root = Path.cwd()
-        metadata = read_metadata(root)
         if args.documents:
             if args.force or args.setup or args.status:
                 raise SystemExit(
@@ -2790,17 +2806,7 @@ def main() -> None:
             print_status(root, metadata)
             return
 
-        found = get_source_config(metadata)
         creds: dict[str, tuple[str, str]] = {}
-
-        # Before anything else, so that the whole run, also a pull of
-        # metadata in a newer form, is done by the newest script.
-        if found is not None and not args.no_self_update:
-            check_url = split_urls(found["url"])[0]
-            if args.url:
-                check_url = select_url(split_urls(found["url"]), args.url)
-            if update_script(check_url):
-                rerun_updated_script()
 
         if found is None or args.setup:
             config, creds = setup_sync(root, metadata)
