@@ -21,6 +21,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterable, NamedTuple
 from urllib.parse import urlparse
@@ -497,6 +498,52 @@ def may_refer_to_file(markdown: str) -> bool:
     :return: True if it has a file path or a macro.
     """
     return "/images/" in markdown or "/files/" in markdown or "%%" in markdown
+
+
+def files_added_since(
+    root_path: str,
+    since: datetime,
+    exclude_re: re.Pattern[str] | None,
+    user: User,
+) -> list[dict[str, str]]:
+    """List the files attached to the documents of a folder after a time.
+
+    A sync without the files (tim_sync --fast) tells with these what it
+    did not bring. Only the documents that the user can view and that the
+    pattern does not exclude are looked at; the files are not read.
+
+    :param root_path: TIM path of the folder.
+    :param since: When the importing side last got the files.
+    :param exclude_re: The exclusion pattern of the sync, or None.
+    :param user: The user who synchronizes.
+    :return: {path, document}, both relative to the folder: the file as
+        it would be in the folder of its document, and the document.
+    """
+    prefix = root_path + "/"
+    rows = run_sql(
+        select(DocEntry, Block.description)
+        .join(BlockAssociation, BlockAssociation.parent == DocEntry.id)
+        .join(Block, BlockAssociation.child == Block.id)
+        .filter(DocEntry.name.startswith(prefix, autoescape=True))
+        .filter(Block.type_id.in_((BlockType.File.value, BlockType.Image.value)))
+        .filter(Block.created > since)
+        .order_by(DocEntry.name, Block.description)
+    ).all()
+    found: list[dict[str, str]] = []
+    for doc, name in rows:
+        if not name or (exclude_re is not None and exclude_re.search(doc.name)):
+            continue
+        if not user.has_view_access(doc):
+            continue
+        document = doc.name[len(prefix) :]
+        folder = str(PurePosixPath(document).parent).lstrip(".")
+        item = {
+            "path": join_location(folder, name) if folder else name,
+            "document": document,
+        }
+        if item not in found:
+            found.append(item)
+    return found
 
 
 def this_host() -> str:

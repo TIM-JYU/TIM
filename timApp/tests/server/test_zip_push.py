@@ -1594,6 +1594,7 @@ class ZipPushTest(TimRouteTest):
         with zipfile.ZipFile(BytesIO(archive)) as zf:
             names = set(zf.namelist())
             result = json.loads(zf.read(".tim-push-result.json"))
+            since = json.loads(zf.read(".tim-metadata.json"))["files_exported_at"]
         self.assertEqual(["a"], result["created_documents"])
         self.assertEqual(
             [{"path": "kuva.png", "document": "a"}], result["attached_files"]
@@ -1603,8 +1604,28 @@ class ZipPushTest(TimRouteTest):
         # The local folder has the file, so the pull leaves it out.
         self.assertNotIn("kuva.png", names)
 
+        # Another sync attaches a file after the first one got the files.
+        uusi = b"\x89PNG\r\n\x1a\n" + b"\1" * 16
+        buf = BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("a", "![k](/images/%%docpath%%/kuva.png)\n")
+            zf.writestr("b", "![k](/images/%%docpath%%/uusi.png)\n")
+            zf.writestr("uusi.png", uusi)
+        buf.seek(0)
+        self.post(
+            "/api/zip-transfer/sync",
+            data={
+                "username": "testuser1",
+                "key": created["key"],
+                "pin": "test",
+                "folder": dest,
+                "files": json.dumps(local),
+                "file": (buf, "t.zip"),
+            },
+        )
         # A fast sync sends only the document and gets no files, also when
-        # the local side lists none; the file stays attached in TIM.
+        # the local side lists none; the file stays attached in TIM. It
+        # tells the files attached after the first sync.
         buf = BytesIO()
         with zipfile.ZipFile(buf, "w") as zf:
             zf.writestr("a", "![k](/images/%%docpath%%/kuva.png)\n\nlisää\n")
@@ -1617,6 +1638,7 @@ class ZipPushTest(TimRouteTest):
                 "pin": "test",
                 "folder": dest,
                 "fast": "true",
+                "files_since": since,
                 "file": (buf, "t.zip"),
             },
         )
@@ -1631,6 +1653,10 @@ class ZipPushTest(TimRouteTest):
         self.assertNotIn("kuva.png", names)
         self.assertNotIn(".tim-files.json", names)
         self.assertNotIn("left_out_files", metadata)
+        self.assertNotIn("files_exported_at", metadata)
+        self.assertEqual(
+            [{"path": "uusi.png", "document": "b"}], result["new_files_in_tim"]
+        )
         doc = DocEntry.find_by_path(f"{dest}/a")
         if doc is None:
             self.fail("The document is missing.")

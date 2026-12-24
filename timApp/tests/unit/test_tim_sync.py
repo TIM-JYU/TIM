@@ -642,6 +642,7 @@ class TimSyncTest(unittest.TestCase):
                         "version": 1,
                         "items": [{"path": "doc", "type": "document"}],
                         "file_conflicts": conflicts,
+                        "files_exported_at": "2026-12-24T10:00:00+00:00",
                     }
                 ),
                 encoding="utf-8",
@@ -659,7 +660,15 @@ class TimSyncTest(unittest.TestCase):
                 zf.writestr("doc", "merged")
                 zf.writestr(
                     tim_sync.SYNC_RESULT_NAME,
-                    json.dumps({"updated_documents": ["doc"], "skipped": []}),
+                    json.dumps(
+                        {
+                            "updated_documents": ["doc"],
+                            "skipped": [],
+                            "new_files_in_tim": [
+                                {"path": "sub/tim.png", "document": "sub/d"}
+                            ],
+                        }
+                    ),
                 )
             with mock.patch.object(
                 tim_sync, "post_multipart", return_value=(200, buf.getvalue())
@@ -669,6 +678,7 @@ class TimSyncTest(unittest.TestCase):
             self.assertEqual("/api/zip-transfer/sync", post.call_args.args[1])
             fields = post.call_args.args[2]
             self.assertEqual("true", fields["fast"])
+            self.assertEqual("2026-12-24T10:00:00+00:00", fields["files_since"])
             self.assertNotIn("files", fields)
             sent = post.call_args.args[3]["file"][1]
             with zipfile.ZipFile(io.BytesIO(sent)) as zf:
@@ -676,9 +686,13 @@ class TimSyncTest(unittest.TestCase):
                 self.assertNotIn("kuva.png", zf.namelist())
             self.assertEqual("merged", (root / "doc").read_text(encoding="utf-8"))
             self.assertTrue((root / "kuva.png").exists())
-            self.assertEqual(conflicts, tim_sync.read_metadata(root)["file_conflicts"])
+            kept = tim_sync.read_metadata(root)
+            self.assertEqual(conflicts, kept["file_conflicts"])
+            self.assertEqual("2026-12-24T10:00:00+00:00", kept["files_exported_at"])
         self.assertIn("Not sent with --fast", out.getvalue())
         self.assertIn("  kuva.png", out.getvalue())
+        self.assertIn("Not pulled with --fast", out.getvalue())
+        self.assertIn("  sub/tim.png (sub/d)", out.getvalue())
         self.assertIn("Pull completed: 1 file updated.", out.getvalue())
 
     def test_fast_sync_needs_a_newer_tim(self):
