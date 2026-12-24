@@ -804,6 +804,22 @@ auto_number_headings: 0${CURSOR}
         this.toggleParEditor({type: EditType.Edit, pars: sel}, {});
     }
 
+    /**
+     * Opens the editor on the selected blocks, if there is a selection.
+     *
+     * @returns False if there is no selection.
+     */
+    editCurrentSelection(): boolean {
+        const s = this.selection;
+        if (!s) {
+            return false;
+        }
+        const sel = getMinimalUnbrokenSelection(s.sel.start, s.sel.end);
+        sel.forceIds = true;
+        void this.toggleParEditor({type: EditType.Edit, pars: sel}, {});
+        return true;
+    }
+
     editSelection(_e: MouseEvent, sel: UnbrokenSelection) {
         sel.forceIds = true;
         this.toggleParEditor({type: EditType.Edit, pars: sel}, {});

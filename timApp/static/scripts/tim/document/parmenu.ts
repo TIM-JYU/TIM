@@ -15,6 +15,8 @@ import {dist, getPageXY, to2} from "tim/util/utils";
 import type {OnClickArg} from "tim/document/eventhandlers";
 import {onClick} from "tim/document/eventhandlers";
 import {getCitePar} from "tim/document/parhelpers";
+import {watchEditMode} from "tim/document/editing/editmode";
+import {documentglobals} from "tim/util/globals";
 import type {EditMode} from "tim/document/popup-menu-dialog.component";
 import type {ViewCtrl} from "tim/document/viewctrl";
 import type {MenuFunctionList} from "tim/document/viewutils";
@@ -88,6 +90,10 @@ export class ParmenuHandler {
                 ) {
                     return false;
                 }
+                if (this.shiftSelect(par, e.originalEvent)) {
+                    sc.$apply();
+                    return true;
+                }
 
                 if (this.viewctrl.editingHandler.selection != null) {
                     this.viewctrl.editingHandler.updateSelection(
@@ -147,6 +153,9 @@ export class ParmenuHandler {
             if (!par.isActionable()) {
                 return;
             }
+            if (this.shiftSelect(par, e.originalEvent)) {
+                return false;
+            }
             if (this.viewctrl.editingHandler.selection != null) {
                 this.viewctrl.editingHandler.updateSelection(
                     par,
@@ -161,6 +170,42 @@ export class ParmenuHandler {
         }
         return false;
     };
+
+    /**
+     * Selects blocks with Shift+click, as a range is selected elsewhere:
+     * the first click starts a selection at the block, as Start selection
+     * of the menu does, and the next one extends it to the block and opens
+     * the menu with the functions of the selection (Edit selection etc.).
+     *
+     * @returns False if this was not a Shift+click for selecting.
+     */
+    private shiftSelect(par: ParContext, e: MouseEvent): boolean {
+        if (!e.shiftKey || !this.viewctrl.item.rights.editable) {
+            return false;
+        }
+        // Shift+click would extend the selected text of the browser.
+        window.getSelection()?.removeAllRanges();
+        const handler = this.viewctrl.editingHandler;
+        if (handler.selection == null) {
+            this.viewctrl.closePopupIfOpen();
+            this.viewctrl.areaHandler.startSelection(e, par);
+            return true;
+        }
+        handler.updateSelection(
+            par,
+            handler.selection,
+            SelectionUpdateType.AllowShrink
+        );
+        // The functions of a selection are among those of the edit mode,
+        // which the pencil of the menu turns on.
+        if (documentglobals().editMode == null) {
+            watchEditMode("par");
+        }
+        if (!this.viewctrl.actionsDisabled) {
+            this.showOptionsWindow(e, par);
+        }
+        return true;
+    }
 
     private isCloseMenuDefault() {
         return this.viewctrl.defaultAction === "Close menu";

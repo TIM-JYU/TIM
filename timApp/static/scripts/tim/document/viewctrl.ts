@@ -923,6 +923,9 @@ export class ViewCtrl implements IController {
      * @param ev KeyboardEvent
      */
     keyEventHandler = (ev: KeyboardEvent) => {
+        if (this.selectionKey(ev)) {
+            return;
+        }
         if (
             !this.item.rights.editable ||
             !this.isParagraph(document.activeElement as HTMLElement)
@@ -954,6 +957,40 @@ export class ViewCtrl implements IController {
                 return;
         }
     };
+
+    /**
+     * Handles the keys of a selection of blocks, wherever the focus is but
+     * in a field: Ctrl+E edits the selected blocks, and Esc cancels the
+     * selection and closes the menu.
+     *
+     * @returns True if the key was handled.
+     */
+    private selectionKey(ev: KeyboardEvent): boolean {
+        if (!this.editingHandler.selection || !this.item.rights.editable) {
+            return false;
+        }
+        const active = document.activeElement;
+        if (
+            active instanceof HTMLInputElement ||
+            active instanceof HTMLTextAreaElement ||
+            active instanceof HTMLSelectElement ||
+            (active instanceof HTMLElement && active.isContentEditable)
+        ) {
+            return false;
+        }
+        const plain = !ev.shiftKey && !ev.altKey && !ev.metaKey;
+        if (plain && ev.ctrlKey && ev.key.toUpperCase() === "E") {
+            ev.preventDefault(); // Not to the address bar of Chrome.
+            this.closePopupIfOpen();
+            return this.editingHandler.editCurrentSelection();
+        }
+        if (plain && !ev.ctrlKey && ev.key === "Escape") {
+            this.closePopupIfOpen();
+            this.areaHandler.cancelSelection();
+            return true;
+        }
+        return false;
+    }
 
     isParagraph(el: HTMLElement | null): boolean {
         if (el === null || el.id === "pars") {
