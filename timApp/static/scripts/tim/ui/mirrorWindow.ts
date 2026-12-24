@@ -303,7 +303,6 @@ export function showTextWindow():
             return false;
         }
         const doc = win.document;
-        doc.title = `${title} - ${document.title}`;
         const style = doc.createElement("style");
         style.textContent = TEXT_WINDOW_CSS;
         const pre = doc.createElement("pre");
@@ -311,6 +310,8 @@ export function showTextWindow():
         pre.textContent = text;
         doc.head.replaceChildren(style);
         doc.body.replaceChildren(pre);
+        // After the head is replaced, which would drop the title element.
+        doc.title = `${title} - ${document.title}`;
         return true;
     };
     return {show, close: () => win.close()};
