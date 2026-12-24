@@ -12,6 +12,7 @@ from pathlib import PurePosixPath
 from typing import IO, Any, Callable
 
 from flask import Response, current_app, request
+from sqlalchemy import select
 
 from timApp.auth.accesshelper import (
     AccessDenied,
@@ -42,7 +43,7 @@ from timApp.document.translation.synchronize_translations import (
 )
 from timApp.folder.createopts import FolderCreationOptions
 from timApp.folder.folder import Folder
-from timApp.item.block import BlockType
+from timApp.item.block import Block, BlockType
 from timApp.item.item import Item
 from timApp.item.zip_progress import report_progress
 from timApp.item.zip_attachments import (
@@ -60,7 +61,7 @@ from timApp.item.zip_attachments import (
 )
 from timApp.item.validation import has_special_chars, validate_item
 from timApp.timdb.exceptions import TimDbException
-from timApp.timdb.sqa import db
+from timApp.timdb.sqa import db, run_sql
 from timApp.user.user import User
 from timApp.user.usergroup import UserGroup
 from timApp.util.flask.requesthelper import RouteException
@@ -103,6 +104,11 @@ MAX_MERGE_ATTEMPTS = 3
 
 # A translation in a ZIP: <document>[<language>], see translation_zip_path.
 TRANSLATION_PATH = re.compile(r"(?P<doc>.+)\[(?P<lang>[A-Za-z0-9-]+)]")
+
+
+# The kind of a skip that only refused to delete an item: the item is
+# still as it was, so the other side may import it.
+NOT_DELETED = "not_deleted"
 
 
 def translation_parts(path: str) -> tuple[str, str] | None:
@@ -614,7 +620,14 @@ def delete_documents_deleted_in_zip(
             skipped.append(kept_with_files(path, doc))
             continue
         if reason is not None:
-            skipped.append({"path": path, "reason": reason, "url": doc.url_relative})
+            skipped.append(
+                {
+                    "path": path,
+                    "reason": reason,
+                    "url": doc.url_relative,
+                    "kind": NOT_DELETED,
+                }
+            )
             continue
         if dry_run:
             deleted.append(path)
@@ -1409,7 +1422,11 @@ def _delete_items_missing_from_zip(
             continue
         if not user.has_ownership(folder):
             skipped.append(
-                {"path": rel + "/", "reason": _("Missing owner access; not deleted.")}
+                {
+                    "path": rel + "/",
+                    "reason": _("Missing owner access; not deleted."),
+                    "kind": NOT_DELETED,
+                }
             )
             continue
         if dry_run:
@@ -1420,7 +1437,7 @@ def _delete_items_missing_from_zip(
             delete_folder_to_trash(folder)
         except (AccessDenied, RouteException) as e:
             db.session.rollback()
-            skipped.append({"path": rel + "/", "reason": str(e)})
+            skipped.append({"path": rel + "/", "reason": str(e), "kind": NOT_DELETED})
             continue
         db.session.commit()
         deleted_folders.append(rel)
@@ -1445,12 +1462,17 @@ def _delete_items_missing_from_zip(
                             "after the last sync; not deleted."
                         ),
                         "url": doc.url_relative,
+                        "kind": NOT_DELETED,
                     }
                 )
             continue
         if not user.has_ownership(doc):
             skipped.append(
-                {"path": rel, "reason": _("Missing owner access; not deleted.")}
+                {
+                    "path": rel,
+                    "reason": _("Missing owner access; not deleted."),
+                    "kind": NOT_DELETED,
+                }
             )
             continue
         if base_time is not None and has_own_uploads(doc.id):
@@ -1513,6 +1535,42 @@ def deletion_brake(
         {"path": path, "reason": reason, "kind": "braked"} for path in sorted(planned)
     )
     return True
+
+
+def modified_since(root: Folder, since: datetime) -> list[tuple[str, int, datetime]]:
+    """List the documents of a folder, and translations, modified after a time.
+
+    :param root: The folder.
+    :param since: The time.
+    :return: Path relative to the folder (a translation as in a ZIP), id
+        and modification time of each.
+    """
+    from timApp.document.translation.translation import Translation
+
+    prefix = root.path + "/"
+    under_root = DocEntry.name.startswith(prefix, autoescape=True)
+    found = [
+        (name[len(prefix) :], doc_id, modified)
+        for name, doc_id, modified in run_sql(
+            select(DocEntry.name, Block.id, Block.modified)
+            .join(Block, Block.id == DocEntry.id)
+            .filter(under_root, Block.modified > since)
+        ).all()
+    ]
+    found += [
+        (f"{name[len(prefix) :]}[{lang}]", doc_id, modified)
+        for name, lang, doc_id, modified in run_sql(
+            select(DocEntry.name, Translation.lang_id, Block.id, Block.modified)
+            .join(Translation, Translation.src_docid == DocEntry.id)
+            .join(Block, Block.id == Translation.doc_id)
+            .filter(
+                under_root,
+                Translation.doc_id != Translation.src_docid,
+                Block.modified > since,
+            )
+        ).all()
+    ]
+    return found
 
 
 def _earliest_export_time(metadata: dict[str, dict[str, Any]]) -> str | None:
@@ -1587,6 +1645,8 @@ def import_zip_result(
     fetch_left_out: FetchLeftOut | None = None,
     allow_deletions: bool = False,
     merge_again: set[str] | None = None,
+    leave_alone: set[str] | None = None,
+    edits_since: datetime | None = None,
 ) -> dict[str, Any]:
     """Import a seekable ZIP stream using the current user's permissions.
 
@@ -1622,14 +1682,41 @@ def import_zip_result(
         of the ZIP is not trusted for them, so they are merged again, and
         they are not deleted, as they were not the same at the last sync.
         The ZIP of a push lists those of the pushing side in its metadata.
+    :param leave_alone: Paths of documents and folders that are neither
+        imported nor deleted, with what is in the folders: those that the
+        push of a sync skipped, so that the other side does not have them as
+        they are here. Those that the ZIP has are listed in skipped.
+    :param edits_since: The time after which a save of a document here was
+        not in what the other side got; by default the start of the import.
+        In a sync it is the time of the push.
     :return: Import results and source owners, the earliest export time in
         the ZIP metadata as exported_at (or None), and the time when the
-        import ended as imported_at, both as ISO 8601 text.
+        import ended as imported_at, both as ISO 8601 text. edited_meanwhile
+        lists the documents saved here after edits_since by someone else
+        than the import: the time when the import ended does not hold for
+        them, so the next sync must merge them again. The import gives a
+        document that it saves the time of the ZIP, which may be later, so
+        such a time is not taken as a save by someone else.
     :raises RouteException: If the archive is invalid.
     :raises AccessDenied: If the user lacks required access to the root.
     """
     root = get_folder_or_abort(folder_id)
     verify_view_access(root)
+    edits_since = edits_since or get_current_time()
+    # The modification time that the import gave each document it saved,
+    # and the documents that were saved by others before the import.
+    written: dict[int, datetime] = {}
+    saved_before: set[int] = set()
+    alone = {path.rstrip("/") for path in leave_alone or ()}
+
+    def left_alone(path: str) -> bool:
+        """Tell whether the import leaves an item alone (see leave_alone).
+
+        :param path: Path of the item relative to the folder.
+        :return: True if it or a folder that contains it is left alone.
+        """
+        return any(path == p or path.startswith(p + "/") for p in alone)
+
     # Another TIM names its folder as host/path; a ZIP of a person, such as
     # from tim_sync or an upload, has no name.
     sides = (
@@ -1797,6 +1884,17 @@ def import_zip_result(
         if any(path.startswith(p + "/") for p in blocked):
             skipped.append({"path": path, "reason": _("Parent folder was skipped.")})
             continue
+        if left_alone(path):
+            skipped.append(
+                {
+                    "path": path,
+                    "reason": _(
+                        "The push of this sync skipped this, so it was kept as "
+                        "it is here."
+                    ),
+                }
+            )
+            continue
         target = tim_item_path(root.path, path)
         tr_parts = translation_parts(path)
         # The folder of the document, also for a translation of it.
@@ -1889,6 +1987,8 @@ def import_zip_result(
         ):
             # The ZIP side has not changed the text since the last sync, so a
             # merge would give the text here; it is not read or merged.
+            if _modified_utc(doc) > edits_since:
+                saved_before.add(doc.id)
             title = item_meta.get("title")
             if (
                 title is not None
@@ -1936,6 +2036,8 @@ def import_zip_result(
                     blocks = parser.get_blocks()
                     parser.add_missing_attributes()  # type: ignore[no-untyped-call]
             old_modified = _modified_utc(doc)
+            if not is_new and old_modified > edits_since:
+                saved_before.add(doc.id)
             if is_new or force:
                 base_blocks = None
             elif base_time is not None:
@@ -2048,6 +2150,8 @@ def import_zip_result(
                 entry.modified if is_new else max(old_modified, entry.modified)
             )
         db.session.commit()
+        if doc.block.modified is not None:
+            written[doc.id] = doc.block.modified
         imported.append(path)
         if older:
             partial.append(
@@ -2112,6 +2216,13 @@ def import_zip_result(
     keep = set(dirs) | {entry.path for entry in docs} | files["documents"]
     # Skipped at the last sync, so maybe never on the other side.
     keep |= {path.rstrip("/") for path in again}
+    if alone:
+        root_prefix = root.path + "/"
+        local_paths = [
+            local_doc.path[len(root_prefix) :]
+            for local_doc in root.get_all_documents(include_subdirs=True)
+        ]
+        keep |= alone | {path for path in local_paths if left_alone(path)}
     # The other paths of the documents are not documents of the ZIP.
     keep |= {
         path
@@ -2184,4 +2295,11 @@ def import_zip_result(
         "source_owners": owners,
         "exported_at": _earliest_export_time(metadata),
         "imported_at": get_current_time().isoformat(),
+        "edited_meanwhile": sorted(
+            {
+                path
+                for path, doc_id, modified in modified_since(root, edits_since)
+                if doc_id in saved_before or written.get(doc_id) != modified
+            }
+        ),
     }

@@ -243,6 +243,9 @@ msgstr "Poistettu toisella puolella, mutta muutettu täällä viimeisen synkrono
 msgid "Parent folder was skipped."
 msgstr "Yläkansio ohitettiin."
 
+msgid "The push of this sync skipped this, so it was kept as it is here."
+msgstr "Synkronoinnin push ohitti tämän, joten se pidettiin täällä ennallaan."
+
 msgid "Missing view access to folder."
 msgstr "Ei katseluoikeutta kansioon."
 

@@ -54,6 +54,7 @@ from timApp.item.zip_export import (
 from timApp.item.zip_import import (
     MAX_ENTRIES,
     MAX_UNCOMPRESSED_SIZE,
+    NOT_DELETED,
     FetchLeftOut,
     display_location,
     folder_display_name,
@@ -220,6 +221,23 @@ def skipped_items(result: dict[str, Any]) -> set[str]:
     }
 
 
+def not_imported_items(result: dict[str, Any]) -> set[str]:
+    """Return the documents and folders whose content an import skipped.
+
+    These are those of skipped_items, but not those that it only refused
+    to delete, which the other side may still import.
+
+    :param result: Import result.
+    :return: Paths of the items.
+    """
+    refused = {
+        item.get("path")
+        for item in result.get("skipped") or []
+        if isinstance(item, dict) and item.get("kind") == NOT_DELETED
+    }
+    return skipped_items(result) - refused
+
+
 def _record_sync(
     folder: Folder,
     req: TransferRequest,
@@ -245,8 +263,19 @@ def _record_sync(
     :param remote_time: The time on the remote clock, or None if unknown.
     :param more_skipped: Items that an earlier step of the transfer skipped,
         as the push of a sync.
+
+    The documents that the import lists as edited_meanwhile are saved as
+    skipped too: someone saved them during the import, so they may differ
+    from the other side although they were saved before the time.
     """
     saved = local_time is not None and remote_time is not None
+    # Saved by someone else during the import, so not the same then.
+    meanwhile = result.get("edited_meanwhile")
+    edited = {
+        path
+        for path in (meanwhile if isinstance(meanwhile, list) else [])
+        if isinstance(path, str)
+    }
     if local_time is not None and remote_time is not None:
         save_sync_state(
             folder.id,
@@ -254,7 +283,7 @@ def _record_sync(
             req.folder,
             local_time,
             remote_time,
-            skipped_items(result) | (more_skipped or set()),
+            skipped_items(result) | edited | (more_skipped or set()),
         )
     result["sync_state_saved"] = saved
 
@@ -467,6 +496,7 @@ def pull_from_remote(
     record: bool,
     local_base_time: datetime | None = None,
     more_skipped: set[str] | None = None,
+    leave_alone: set[str] | None = None,
 ) -> dict[str, Any]:
     """Pull the remote folder of the request and import it into a local folder.
 
@@ -484,7 +514,12 @@ def pull_from_remote(
         In a sync it is the time of the push, because the remote result
         already contains the local content of that time.
     :param more_skipped: Items that the push of a sync skipped, saved with
-        the state as those that the pull skipped.
+        the state as those that the pull skipped, so that the next sync
+        merges them again.
+    :param leave_alone: Items whose content the push of a sync did not
+        import. The pull leaves them alone, as the remote TIM does not have
+        them as they are here: importing them would revert their local
+        changes, and their absence would delete them.
     :return: Local import result.
     :raises RouteException: If the transfer or import fails.
     """
@@ -526,6 +561,9 @@ def pull_from_remote(
             fetch_left_out=left_out_fetcher(remote, Path(directory), req.large_files),
             merge_again=state.skipped_paths if state else None,
             allow_deletions=req.allow_deletions,
+            leave_alone=leave_alone,
+            # In a sync, saves after the push are not on the remote TIM.
+            edits_since=local_base_time,
         )
     if record:
         _record_sync(
@@ -623,9 +661,14 @@ def pull_folder(folder_id: int) -> Response:
     start_request_progress()
     destination = get_folder_or_abort(folder_id)
     verify_view_access(destination)
+    # The state tells every user of the folder what is the same on both
+    # sides, so only a manager saves it.
+    record = req.force and bool(
+        get_current_user_object().has_manage_access(destination)
+    )
     with remote_tim(req) as remote:
         return json_response(
-            pull_from_remote(destination, req, remote, req.force, req.force)
+            pull_from_remote(destination, req, remote, req.force, record)
         )
 
 
@@ -651,7 +694,14 @@ def sync_folder(folder_id: int) -> Response:
     with remote_tim(req) as remote:
         pushed, pushed_at = push_to_remote(folder, req, remote, False)
         pulled = pull_from_remote(
-            folder, req, remote, False, True, pushed_at, skipped_items(pushed)
+            folder,
+            req,
+            remote,
+            False,
+            True,
+            pushed_at,
+            skipped_items(pushed),
+            not_imported_items(pushed),
         )
     return json_response({"push": pushed, "pull": pulled})
 

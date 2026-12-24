@@ -11,8 +11,9 @@ from unittest.mock import patch
 from werkzeug.serving import make_server
 from timApp.auth.api_key import PersonalApiKey
 from timApp.document.conflict_notes import strip_conflict_notes
+from timApp.auth.accesstype import AccessType
 from timApp.document.docentry import DocEntry
-from timApp.item.zip_import import MISSING_PAR_ATTR
+from timApp.item.zip_import import MISSING_PAR_ATTR, import_zip_result
 from timApp.item.zip_push import skipped_items
 from timApp.item.zip_sync_state import find_sync_state
 from timApp.item.zip_export import transfer_storage
@@ -621,6 +622,158 @@ class ZipPushTest(TimRouteTest):
             state = find_sync_state(folder_id, data["url"], data["folder"])
             assert state is not None
             self.assertEqual({"broken"}, state.skipped_paths)
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
+    def sync_setup(self, name: str) -> tuple[str, str, int, str]:
+        """Make a local and a remote folder and an API key for a sync.
+
+        :param name: Prefix of the folder names.
+        :return: Local and remote path, local folder id and the API key.
+        """
+        self.login_test1()
+        local = self.get_personal_item_path(f"{name}-local")
+        remote = self.get_personal_item_path(f"{name}-remote")
+        self.create_folder(local)
+        self.create_folder(remote)
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": name,
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )
+        return local, remote, self.folder_at(local).id, created["key"]
+
+    def test_sync_pull_leaves_alone_what_the_push_skipped(self):
+        """A local document that the push of a sync skips is neither deleted
+        nor reverted by the pull of the same sync."""
+        local, remote, folder_id, key = self.sync_setup("push-skip")
+        self.try_create_doc(f"{local}/x", initial_par="ok")
+        server, thread, data = self.start_remote(remote, key)
+        try:
+            with self.temp_config(
+                {
+                    "ZIP_PUSH_ALLOW_HTTP": True,
+                    "ZIP_PUSH_ALLOWED_NETWORKS": ["127.0.0.1"],
+                }
+            ):
+                self.json_post(f"/manage/zip-push/{folder_id}", {**data, "force": True})
+                # Local: a new document and an edit, both with an unclosed
+                # area, which the push skips. Remote: another edit of x.
+                new = self.try_create_doc(f"{local}/uusi")
+                new.document.add_paragraph("alku", attrs={"area": "a"})
+                x = DocEntry.find_by_path(f"{local}/x")
+                assert x is not None
+                x.document.add_paragraph("paikallinen", attrs={"area": "b"})
+                remote_x = DocEntry.find_by_path(f"{remote}/x")
+                assert remote_x is not None
+                remote_x.document.add_paragraph("etä")
+                remote_x.update_last_modified()
+                db.session.commit()
+                result = self.json_post(f"/manage/zip-push/{folder_id}/sync", data)
+            self.assertEqual(
+                {"uusi", "x"}, {s["path"] for s in result["push"]["skipped"]}
+            )
+            self.assertEqual([], result["pull"]["deleted"])
+            # The remote TIM does not have the new one, so only x is listed.
+            self.assertEqual(["x"], [s["path"] for s in result["pull"]["skipped"]])
+            self.assertIsNotNone(DocEntry.find_by_path(f"{local}/uusi"))
+            x = DocEntry.find_by_path(f"{local}/x")
+            assert x is not None
+            text = x.document.export_markdown()
+            self.assertIn("paikallinen", text)
+            self.assertNotIn("etä", text)
+            state = find_sync_state(folder_id, data["url"], data["folder"])
+            assert state is not None
+            self.assertEqual({"uusi", "x"}, state.skipped_paths)
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
+    def test_sync_merges_again_what_was_edited_during_it(self):
+        """A local document saved during a sync is merged again by the next
+        sync; one that the import itself saved is not."""
+        local, remote, folder_id, key = self.sync_setup("meanwhile")
+        self.try_create_doc(f"{local}/d", initial_par="d")
+        self.try_create_doc(f"{local}/r", initial_par="r")
+        remote_id = self.folder_at(remote).id
+        server, thread, data = self.start_remote(remote, key)
+        real_import = import_zip_result
+
+        def edit(path: str) -> None:
+            """Save a block to a document as another user would.
+
+            :param path: The document.
+            """
+            doc = DocEntry.find_by_path(path)
+            assert doc is not None
+            doc.document.add_paragraph("muokattu")
+            doc.update_last_modified()
+            db.session.commit()
+
+        def importing(folder: int, *args: Any, **kwargs: Any) -> dict[str, Any]:
+            """Import, with a save to a document of the folder meanwhile.
+
+            :param folder: The folder imported to.
+            :param args: Positional arguments of the import.
+            :param kwargs: Keyword arguments of the import.
+            :return: The import result.
+            """
+            # On the remote TIM after the push started, and here after the
+            # push, before the pull imports.
+            edit(f"{remote}/r" if folder == remote_id else f"{local}/d")
+            return real_import(folder, *args, **kwargs)
+
+        try:
+            with self.temp_config(
+                {
+                    "ZIP_PUSH_ALLOW_HTTP": True,
+                    "ZIP_PUSH_ALLOWED_NETWORKS": ["127.0.0.1"],
+                }
+            ):
+                self.json_post(f"/manage/zip-push/{folder_id}", {**data, "force": True})
+                with (
+                    patch("timApp.item.zip_push.import_zip_result", importing),
+                    patch("timApp.item.zip_import.import_zip_result", importing),
+                ):
+                    result = self.json_post(f"/manage/zip-push/{folder_id}/sync", data)
+            self.assertIn("r", result["pull"]["updated_documents"])
+            self.assertEqual(["d"], result["pull"]["edited_meanwhile"])
+            state = find_sync_state(folder_id, data["url"], data["folder"])
+            assert state is not None
+            self.assertEqual({"d"}, state.skipped_paths)
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
+    def test_only_a_manager_saves_the_sync_state(self):
+        """A force pull by a user who can only view the folder saves no
+        state, which would tell the other users what is the same."""
+        local, remote, folder_id, key = self.sync_setup("view-only")
+        self.try_create_doc(f"{remote}/doc", initial_par="x")
+        local_folder = self.folder_at(local)
+        self.test_user_2.grant_access(local_folder, AccessType.view)
+        db.session.commit()
+        server, thread, data = self.start_remote(remote, key)
+        try:
+            with self.temp_config(
+                {
+                    "ZIP_PUSH_ALLOW_HTTP": True,
+                    "ZIP_PUSH_ALLOWED_NETWORKS": ["127.0.0.1"],
+                }
+            ):
+                self.login_test2()
+                result = self.json_post(
+                    f"/manage/zip-push/{folder_id}/pull", {**data, "force": True}
+                )
+            self.assertFalse(result.get("sync_state_saved", False))
+            self.assertIsNone(find_sync_state(folder_id, data["url"], data["folder"]))
         finally:
             server.shutdown()
             thread.join()
