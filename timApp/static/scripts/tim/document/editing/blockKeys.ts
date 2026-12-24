@@ -7,6 +7,8 @@
  *   shrinks it, as clicks do after Start selection.
  * - Shift+F10 or the context menu key opens the menu of the block.
  * - Ctrl+C, Ctrl+X: copy or cut the selection; Ctrl+V: paste at the block.
+ * - Ctrl+A selects all the blocks of the page while there is a selection;
+ *   without one it selects all text as usual.
  * - Alt+A creates an area of the selection, Ctrl+E edits the selection and
  *   Esc cancels it.
  *
@@ -17,6 +19,8 @@
 import {watchEditMode} from "tim/document/editing/editmode";
 import {getMinimalUnbrokenSelection} from "tim/document/editing/unbrokenSelection";
 import {SelectionUpdateType} from "tim/document/editing/editing";
+import {ParSelection} from "tim/document/editing/parSelection";
+import {UserSelection} from "tim/document/editing/userSelection";
 import {tryCreateParContextOrHelp} from "tim/document/structure/create";
 import {ParContext} from "tim/document/structure/parContext";
 import type {ViewCtrl} from "tim/document/viewctrl";
@@ -211,6 +215,20 @@ export function handleBlockKey(vctrl: ViewCtrl, ev: KeyboardEvent): boolean {
     if (plain && ctrl && ev.code === "KeyV" && block) {
         ev.preventDefault();
         void vctrl.clipboardHandler.showPasteMenu(at(), block);
+        return true;
+    }
+    if (plain && ctrl && ev.code === "KeyA" && selection) {
+        // Only the blocks on the page: a part of a long document may not
+        // be loaded.
+        const all = blocks();
+        const first = blockOf(all[0]);
+        const last = blockOf(all[all.length - 1]);
+        ev.preventDefault();
+        if (first && last) {
+            handler.setSelection(
+                new UserSelection(new ParSelection(first, last), first)
+            );
+        }
         return true;
     }
     if (ev.altKey && !ctrl && !ev.shiftKey && ev.code === "KeyA" && minSel) {
