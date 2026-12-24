@@ -435,6 +435,9 @@ def _write_folder_zip(
         # Without an explicit ZipInfo, writestr would use the server's local
         # time (UTC in containers), which clients read as TIM's local time.
         now = get_current_time()
+        if with_files:
+            # A sync without the files lists the files attached after this.
+            metadata["files_exported_at"] = now.isoformat()
         zf.writestr(
             zip_info_at(ZIP_METADATA_NAME, now),
             json.dumps(metadata, ensure_ascii=False, indent=2),

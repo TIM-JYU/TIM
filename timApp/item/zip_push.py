@@ -35,6 +35,7 @@ from timApp.item.zip_attachments import (
     Attachment,
     _safe_relative_path,
     attach_files,
+    files_added_since,
     files_manifest_json,
     FileInfo,
     find_known_upload,
@@ -57,6 +58,7 @@ from timApp.item.zip_import import (
     display_location,
     folder_display_name,
     import_zip,
+    compile_exclude,
     import_zip_result,
     parse_base_time,
 )
@@ -800,7 +802,9 @@ def sync_with_local_folder() -> Response:
     has the ZIP as file and the local files as files (see known_files).
     With fast=true (tim_sync --fast), the ZIP has only documents and
     folders, and the pulled ZIP gets no files, so that the files are not
-    compared and the macros of unchanged documents are not expanded.
+    compared and the macros of unchanged documents are not expanded. The
+    result then lists as new_files_in_tim the files attached in TIM after
+    files_since, the files_exported_at of the last pull with the files.
 
     :return: The folder ZIP, with the push result as SYNC_RESULT_NAME.
     :raises AccessDenied: If authentication or authorization fails.
@@ -825,12 +829,16 @@ def sync_with_local_folder() -> Response:
         sync_deletions=True,
         allow_deletions=request.form.get("allow_deletions") == "true",
     )
-    archive = build_folder_zip(
-        folder,
-        request.form.get("exclude") or None,
-        local_files=local,
-        with_files=not fast,
-    )
+    exclude = request.form.get("exclude") or None
+    since = parse_base_time(request.form.get("files_since")) if fast else None
+    if since is not None:
+        result["new_files_in_tim"] = files_added_since(
+            folder.path,
+            since,
+            compile_exclude(exclude),
+            get_current_user_object(),
+        )
+    archive = build_folder_zip(folder, exclude, local_files=local, with_files=not fast)
     with zipfile.ZipFile(archive, "a", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(SYNC_RESULT_NAME, to_json_str(result))
     return send_zip(archive, "transfer.zip")

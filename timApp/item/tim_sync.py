@@ -29,7 +29,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 33
+SCRIPT_VERSION = 34
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -1693,8 +1693,8 @@ def extract_pull_zip(
         protected and backup.
     :param left_out: If given, the files that TIM left out for their size
         are added to it, to be fetched alone.
-    :param without_files: Whether TIM left all files out (--fast); the
-        file conflicts of the local metadata are then kept.
+    :param without_files: Whether TIM left all files out (--fast); what
+        the local metadata tells of the files is then kept.
     :return: Paths of updated content files (not the metadata file or remote
         copies) and the paths that were backed up.
     """
@@ -1723,7 +1723,7 @@ def extract_pull_zip(
                 continue
             data = zf.read(info)
             if name == METADATA_FILE and without_files:
-                data = keep_local_file_conflicts(root, data)
+                data = keep_local_file_metadata(root, data)
             if name == METADATA_FILE:
                 data = keep_ignored_items(
                     root,
@@ -1766,19 +1766,25 @@ def extract_pull_zip(
     return updated, backed_up
 
 
-def keep_local_file_conflicts(root: Path, pulled: bytes) -> bytes:
-    """Keep the file conflicts of the local metadata in pulled metadata.
+# What the metadata tells of the files; a pull without them keeps these.
+FILE_METADATA_KEYS = ("file_conflicts", "files_exported_at")
 
-    A pull with --fast has no files, so TIM does not find the conflicts;
-    the next push without --fast must still send them (see
-    report_left_out_files).
+
+def keep_local_file_metadata(root: Path, pulled: bytes) -> bytes:
+    """Keep what the local metadata tells of the files in pulled metadata.
+
+    A pull with --fast has no files, so TIM does not find the file
+    conflicts, which the next push without --fast must still send (see
+    report_left_out_files), and the time when the files were last pulled
+    stays that of the last pull with them.
 
     :param root: Root directory of the local TIM folder.
     :param pulled: The metadata file of the pull.
     :return: The metadata to save.
     """
-    conflicts = read_metadata(root).get("file_conflicts")
-    if not conflicts:
+    local = read_metadata(root)
+    kept = {key: local[key] for key in FILE_METADATA_KEYS if local.get(key)}
+    if not kept:
         return pulled
     try:
         metadata = json.loads(pulled.decode("utf-8"))
@@ -1786,7 +1792,7 @@ def keep_local_file_conflicts(root: Path, pulled: bytes) -> bytes:
         return pulled
     if not isinstance(metadata, dict):
         return pulled
-    metadata["file_conflicts"] = conflicts
+    metadata.update(kept)
     return json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8")
 
 
@@ -2327,6 +2333,9 @@ def do_fast_sync(
 ) -> bool:
     """Synchronize only the documents and folders (do_sync with fast).
 
+    The local files that are new or changed since the last sync without
+    fast are listed, and so are the files that TIM got after it.
+
     :param root: Root directory of the extracted TIM folder.
     :param config: Sync configuration dictionary with a single URL.
     :param key: Personal API key.
@@ -2343,6 +2352,7 @@ def do_fast_sync(
             print(f"  {path}")
     files = {rel for rel, _ in candidate_files(root)}
     archive = build_push_zip(root, files, exclude=push_exclude(root, config["folder"]))
+    since = read_metadata(root).get("files_exported_at")
     with watch_progress(config, key, pin) as progress:
         status, body = post_multipart(
             config["url"],
@@ -2353,6 +2363,7 @@ def do_fast_sync(
                 "pin": pin,
                 "folder": config["folder"],
                 "fast": "true",
+                **({"files_since": since} if isinstance(since, str) else {}),
                 "progress": progress,
                 **exclude_fields(root, config["folder"]),
                 **({"allow_deletions": "true"} if allow_deletions else {}),
@@ -2371,6 +2382,7 @@ def do_fast_sync(
     except (zipfile.BadZipFile, KeyError) as e:
         raise SystemExit(f"Sync failed: invalid response from TIM ({e})") from e
     print_push_result(result, config)
+    print_new_files_in_tim(result)
     skipped, partial = not_fully_pushed_paths(result)
     apply_pull(
         root,
@@ -2381,6 +2393,25 @@ def do_fast_sync(
         without_files=True,
     )
     return True
+
+
+def print_new_files_in_tim(raw: bytes) -> None:
+    """Tell which files TIM got after the last sync without --fast.
+
+    :param raw: The push result of a sync with --fast, as JSON.
+    """
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return
+    items = data.get("new_files_in_tim") if isinstance(data, dict) else None
+    if not isinstance(items, list) or not items:
+        return
+    print("Not pulled with --fast, as TIM got them after the last sync")
+    print("without it (run tim_sync without --fast to get them):")
+    for item in items:
+        if isinstance(item, dict):
+            print(f"  {item.get('path')} ({item.get('document')})")
 
 
 def large_file_fetcher(
