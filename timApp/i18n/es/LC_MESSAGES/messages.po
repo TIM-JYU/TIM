@@ -244,6 +244,9 @@ msgstr ""
 msgid "Parent folder was skipped."
 msgstr ""
 
+msgid "The push of this sync skipped this, so it was kept as it is here."
+msgstr ""
+
 msgid "Missing view access to folder."
 msgstr ""
 

@@ -603,7 +603,13 @@ class ZipMergeTest(TimRouteTest):
 
         self.assertEqual([], result["deleted"])
         self.assertEqual(
-            [{"path": "doc", "reason": "Missing owner access; not deleted."}],
+            [
+                {
+                    "path": "doc",
+                    "reason": "Missing owner access; not deleted.",
+                    "kind": "not_deleted",
+                }
+            ],
             result["skipped"],
         )
         self.assertIsNotNone(DocEntry.find_by_path(f"{root_path}/doc"))
