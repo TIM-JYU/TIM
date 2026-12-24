@@ -68,10 +68,10 @@ function windowKind(name: string): string | undefined {
 }
 
 /**
- * Returns the features of window.open for a new window of a kind: the size
- * and place where a window of the kind was last, moved by the given steps.
+ * Returns the size and place where a window of a kind was last, moved by
+ * the given steps, as far as they are saved.
  */
-function windowFeatures(kind: string, steps: number = 0): string {
+function savedBounds(kind: string, steps: number): Bounds {
     let b: Bounds = {left: NaN, top: NaN, width: 900, height: 900};
     try {
         const saved = window.localStorage.getItem(BOUNDS_PREFIX + kind);
@@ -81,14 +81,86 @@ function windowFeatures(kind: string, steps: number = 0): string {
     } catch {
         // Saved bounds are only a help.
     }
+    return {...b, left: b.left + steps * CASCADE, top: b.top + steps * CASCADE};
+}
+
+/**
+ * Returns the features of window.open for a new window of a kind: the size
+ * and place where a window of the kind was last, moved by the given steps.
+ */
+function windowFeatures(kind: string, steps: number): string {
+    const b = savedBounds(kind, steps);
     const parts = ["popup", `width=${b.width}`, `height=${b.height}`];
     if (Number.isFinite(b.left) && Number.isFinite(b.top)) {
-        parts.push(
-            `left=${b.left + steps * CASCADE}`,
-            `top=${b.top + steps * CASCADE}`
-        );
+        parts.push(`left=${b.left}`, `top=${b.top}`);
     }
     return parts.join(",");
+}
+
+// Whether the user has let this site place windows on all screens. Without
+// it, Chrome opens a window on the screen of this page, wherever it was.
+let screensAllowed = false;
+try {
+    void navigator.permissions
+        .query({name: "window-management" as PermissionName})
+        .then((status) => {
+            screensAllowed = status.state === "granted";
+            status.onchange = () => {
+                screensAllowed = status.state === "granted";
+            };
+        })
+        .catch(() => undefined);
+} catch {
+    // The browser does not know the permission.
+}
+
+/**
+ * Asks once for the permission to place windows on all screens, if there
+ * are several and the permission is not given yet.
+ *
+ * @returns Whether it was given, or undefined if it was not asked.
+ */
+function askScreens(): Promise<boolean> | undefined {
+    const w = window as Window & {getScreenDetails?: () => Promise<unknown>};
+    const extended = (window.screen as Screen & {isExtended?: boolean})
+        .isExtended;
+    if (screensAllowed || extended !== true || !w.getScreenDetails) {
+        return undefined;
+    }
+    return w.getScreenDetails().then(
+        () => {
+            screensAllowed = true;
+            return true;
+        },
+        () => false
+    );
+}
+
+/**
+ * Opens a window of a kind where a window of the kind was last. The first
+ * time it may need the permission to use all screens; the window is then
+ * moved there when the user gives it.
+ *
+ * @returns The window, or null if the browser blocked it.
+ */
+function openWindow(name: string, kind: string, steps: number): Window | null {
+    // Asked before the window is opened, as both need the click.
+    const asking = askScreens();
+    const w = window.open(MIRROR_PAGE, name, windowFeatures(kind, steps));
+    if (w && asking) {
+        void asking.then((allowed) => {
+            const b = savedBounds(kind, steps);
+            if (
+                allowed &&
+                !w.closed &&
+                Number.isFinite(b.left) &&
+                Number.isFinite(b.top)
+            ) {
+                w.moveTo(b.left, b.top);
+            }
+        });
+    }
+    return w;
 }
 
 // Windows being opened, by name, until their page tells it has loaded.
@@ -114,11 +186,7 @@ class MirrorWindow {
     open(source: HTMLElement, panelClass: string): boolean {
         this.wanted = {source, panelClass};
         if (!this.isOpen()) {
-            const w = window.open(
-                MIRROR_PAGE,
-                WINDOW_PREFIX + this.name,
-                windowFeatures(this.name)
-            );
+            const w = openWindow(WINDOW_PREFIX + this.name, this.name, 0);
             if (!w) {
                 return false;
             }
@@ -359,11 +427,7 @@ export function showTextWindow():
             resolve(undefined);
         }, LOAD_TIMEOUT_MS);
     });
-    const win = window.open(
-        MIRROR_PAGE,
-        name,
-        windowFeatures(SOURCE_KIND, sourceWindows)
-    );
+    const win = openWindow(name, SOURCE_KIND, sourceWindows);
     if (!win) {
         loading.delete(name);
         return undefined;
