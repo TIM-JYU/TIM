@@ -803,6 +803,35 @@ class TimSyncTest(unittest.TestCase):
         self.assertIn("  sub/\n  old\n", output)
 
 
+class TimSyncHttpTest(unittest.TestCase):
+    """http is allowed only to this computer and the local network."""
+
+    def test_only_local_hosts_are_local(self):
+        """Loopback and private addresses are local; public ones are not."""
+        for host in (
+            "localhost",
+            "127.0.0.1",
+            "::1",
+            "192.168.1.10",
+            "10.0.0.5",
+            "172.16.0.1",
+            "fd00::1",
+        ):
+            self.assertTrue(tim_sync.is_local_host(host), host)
+        for host in ("8.8.8.8", "1.1.1.1", "2001:4860:4860::8888"):
+            self.assertFalse(tim_sync.is_local_host(host), host)
+
+    def test_http_to_a_public_address_is_refused(self):
+        """No connection is made with http to a public address; https and
+        a local address are allowed. Nothing is sent in either case."""
+        with self.assertRaises(SystemExit):
+            tim_sync.open_connection("http://8.8.8.8")
+        for url in ("http://127.0.0.1:1", "http://[::1]:1", "https://8.8.8.8"):
+            conn, prefix = tim_sync.open_connection(url)
+            conn.close()
+            self.assertEqual("", prefix)
+
+
 class TimSyncForcePullTest(unittest.TestCase):
     """Tests for making the local folder exactly like TIM."""
 
