@@ -53,7 +53,18 @@
     // when the user leaves the window.
     window.addEventListener("resize", saveBounds);
     window.addEventListener("blur", saveBounds);
-    window.addEventListener("pagehide", saveBounds);
+    window.addEventListener("pagehide", function () {
+        saveBounds();
+        // The page checks whether the window was closed or reloaded.
+        try {
+            var opener = window.opener;
+            if (opener && opener.timWindowLeft) {
+                opener.timWindowLeft(window);
+            }
+        } catch (e) {
+            // The opener is no longer a page of TIM.
+        }
+    });
     var channel = window.BroadcastChannel
         ? new BroadcastChannel("tim-mirror")
         : undefined;

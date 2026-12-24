@@ -26,6 +26,8 @@ const SOURCE_KIND = "source";
 // How far a new window of a kind is moved from the one opened before it.
 const CASCADE = 30;
 const LOAD_TIMEOUT_MS = 10000;
+// How long after its page is left a window is seen to be closed.
+const CLOSE_CHECK_MS = 300;
 
 // The close button is in the top right corner, above the text, and
 // scrolls away with it. It has the colours of the text.
@@ -242,6 +244,8 @@ class MirrorWindow {
     // Set when the owner of the panel builds the content of the window
     // itself instead of copying the panel; called when the window is ready.
     private onReady?: () => void;
+    // Called when the window has closed.
+    private onClosed?: () => void;
 
     constructor(private name: string) {}
 
@@ -252,9 +256,25 @@ class MirrorWindow {
      *
      * @param onReady Called when the window is ready for the content: on
      *     opening and reloading it, and on a reload of this page.
+     * @param onClosed Called when the window has closed.
      */
-    buildContent(onReady: () => void) {
+    buildContent(onReady: () => void, onClosed?: () => void) {
         this.onReady = onReady;
+        this.onClosed = onClosed;
+    }
+
+    /**
+     * Called when the page of the window is left: tells the owner if the
+     * window was closed, not reloaded.
+     */
+    pageLeft(w: Window) {
+        window.setTimeout(() => {
+            if (this.win === w && w.closed) {
+                this.stop();
+                this.target = undefined;
+                this.onClosed?.();
+            }
+        }, CLOSE_CHECK_MS);
     }
 
     /**
@@ -517,8 +537,22 @@ function attachWindow(w: Window) {
     }
 }
 
-(window as Window & {timAttachWindow?: (w: Window) => void}).timAttachWindow =
-    attachWindow;
+/**
+ * Called by mirror.js when the page of a window is left, as when it closes.
+ */
+function windowLeft(w: Window) {
+    const kind = windowKind(w.name);
+    if (kind !== undefined) {
+        mirrorWindows.get(kind)?.pageLeft(w);
+    }
+}
+
+const hooks = window as Window & {
+    timAttachWindow?: (w: Window) => void;
+    timWindowLeft?: (w: Window) => void;
+};
+hooks.timAttachWindow = attachWindow;
+hooks.timWindowLeft = windowLeft;
 // Windows left open by an earlier page of this tab answer this.
 try {
     const channel = new BroadcastChannel(CHANNEL_NAME);

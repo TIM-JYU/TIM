@@ -289,6 +289,9 @@ export class PareditorController extends DialogController<
     // With a large text, the index of the block at the cursor that the
     // preview shows; undefined when the preview shows the whole text.
     private previewedBlock?: number;
+    // Counts the updates of the preview, so that only the last one asks
+    // TIM and shows its answer: one change may come as two events.
+    private previewRound = 0;
     private trdiff?: {old: string; new: string};
     private activeAttachments?: IAttachmentData[]; // Attachments (with stamps) currently in the editor.
     private liiteMacroStringBegin = "%%liite("; // Attachment macro with stamping.
@@ -1221,7 +1224,11 @@ ${backTicks}
         // The separate window of the preview shows a preview of its own,
         // built from the same answer of TIM, so that plugins work there.
         const mirror = getMirrorWindow(PREVIEW_MIRROR_WINDOW);
-        mirror.buildContent(() => void this.buildPreviewWindow());
+        mirror.buildContent(
+            () => void this.buildPreviewWindow(),
+            // When the window closes, the preview is shown here again.
+            () => void this.buildPanelPreview()
+        );
         // A window of the preview may be behind other windows; it comes to
         // the front when the editor opens, and the editor keeps the focus.
         mirror.raise(() => this.editor?.focus());
@@ -1626,6 +1633,26 @@ ${backTicks}
     }
 
     /**
+     * Builds the last preview into the preview of the editor, as when its
+     * window has closed.
+     */
+    private async buildPanelPreview() {
+        const data = this.lastPreview;
+        if (!data) {
+            return;
+        }
+        const previewDiv = angular.element(".previewcontent");
+        await ParCompiler.compileAndAppendTo(
+            previewDiv,
+            data,
+            this.scope,
+            this.resolve.params.viewCtrl
+        );
+        this.parCount = previewDiv.children().length;
+        this.scope.$applyAsync();
+    }
+
+    /**
      * Tells in the preview of the editor that the preview is in its window,
      * with a button that brings the window to the front.
      */
@@ -1688,11 +1715,12 @@ ${backTicks}
 
     async editorChanged() {
         const editor = this.editor!;
+        const round = ++this.previewRound;
         this.outofdate = true;
         const text = editor.getEditorText();
         this.scope.$applyAsync();
         await $timeout(500);
-        if (text !== editor.getEditorText()) {
+        if (round !== this.previewRound || text !== editor.getEditorText()) {
             return;
         }
         const previewDiv = angular.element(".previewcontent");
@@ -1703,6 +1731,10 @@ ${backTicks}
             this.previewText(text),
             spellCheckInEffect
         );
+        if (round !== this.previewRound) {
+            // A newer update is on its way; this answer is out of date.
+            return;
+        }
         if (data.warnings && data.warnings.length > 0) {
             const clean = DOMPurify.sanitize(data.warnings);
             this.warnings = $sce.trustAsHtml(
