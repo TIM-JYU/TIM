@@ -76,13 +76,17 @@ class TimSyncTest(unittest.TestCase):
                 hashlib.sha1(b"PNG2").hexdigest(),
                 tim_sync.local_files(root)["k.png"][0],
             )
-            # A pull that writes the file drops it from the cache.
+            # A pull that writes the file caches what it wrote.
             archive = io.BytesIO()
             with zipfile.ZipFile(archive, "w") as zf:
                 zf.writestr("k.png", b"PNG3")
             tim_sync.extract_pull_zip(root, archive.getvalue())
             cache = json.loads((root / tim_sync.HASH_CACHE_FILE).read_text())
-            self.assertNotIn("k.png", cache)
+            self.assertEqual(hashlib.sha1(b"PNG3").hexdigest(), cache["k.png"][2])
+            self.assertEqual(
+                hashlib.sha1(b"PNG3").hexdigest(),
+                tim_sync.local_files(root)["k.png"][0],
+            )
             # A file that is gone leaves the cache.
             (root / "k.png").unlink()
             tim_sync.local_files(root)
@@ -608,6 +612,85 @@ class TimSyncTest(unittest.TestCase):
             self.assertFalse((root / tim_sync.SYNC_RESULT_NAME).exists())
         self.assertIn("Push completed: 1 updated", out.getvalue())
         self.assertIn("Pull completed: 1 file updated.", out.getvalue())
+
+    def test_unsent_files_are_those_changed_since_a_full_sync(self):
+        """--fast lists the files that it does not send, and only those."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "doc").write_text("text", encoding="utf-8")
+            (root / "k.png").write_bytes(b"PNG")
+            (root / "j.png").write_bytes(b"JPG")
+            tim_sync.local_files(root)
+            self.assertEqual([], tim_sync.unsent_files(root))
+            (root / "uusi.png").write_bytes(b"NEW")
+            (root / "k.png").write_bytes(b"PNG2")
+            # Written again with the same content: not changed.
+            (root / "j.png").write_bytes(b"JPG")
+            os.utime(root / "j.png", (1, 1))
+            self.assertEqual(["k.png", "uusi.png"], tim_sync.unsent_files(root))
+            # Listing them does not update the cache.
+            self.assertEqual(["k.png", "uusi.png"], tim_sync.unsent_files(root))
+
+    def test_fast_sync_sends_and_gets_only_documents(self):
+        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            conflicts = [{"path": "k.png", "document": "doc"}]
+            (root / tim_sync.METADATA_FILE).write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "items": [{"path": "doc", "type": "document"}],
+                        "file_conflicts": conflicts,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (root / "doc").write_text("local", encoding="utf-8")
+            (root / "kuva.png").write_bytes(b"png")
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr(
+                    tim_sync.METADATA_FILE,
+                    json.dumps(
+                        {"version": 1, "items": [{"path": "doc", "type": "document"}]}
+                    ),
+                )
+                zf.writestr("doc", "merged")
+                zf.writestr(
+                    tim_sync.SYNC_RESULT_NAME,
+                    json.dumps({"updated_documents": ["doc"], "skipped": []}),
+                )
+            with mock.patch.object(
+                tim_sync, "post_multipart", return_value=(200, buf.getvalue())
+            ) as post, contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertTrue(tim_sync.do_sync(root, config, "k", "p", fast=True))
+            self.assertEqual(1, post.call_count)
+            self.assertEqual("/api/zip-transfer/sync", post.call_args.args[1])
+            fields = post.call_args.args[2]
+            self.assertEqual("true", fields["fast"])
+            self.assertNotIn("files", fields)
+            sent = post.call_args.args[3]["file"][1]
+            with zipfile.ZipFile(io.BytesIO(sent)) as zf:
+                self.assertIn("doc", zf.namelist())
+                self.assertNotIn("kuva.png", zf.namelist())
+            self.assertEqual("merged", (root / "doc").read_text(encoding="utf-8"))
+            self.assertTrue((root / "kuva.png").exists())
+            self.assertEqual(conflicts, tim_sync.read_metadata(root)["file_conflicts"])
+        self.assertIn("Not sent with --fast", out.getvalue())
+        self.assertIn("  kuva.png", out.getvalue())
+        self.assertIn("Pull completed: 1 file updated.", out.getvalue())
+
+    def test_fast_sync_needs_a_newer_tim(self):
+        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "doc").write_text("local", encoding="utf-8")
+            with mock.patch.object(
+                tim_sync, "post_multipart", return_value=(404, b"")
+            ), contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaises(SystemExit):
+                    tim_sync.do_sync(root, config, "k", "p", fast=True)
 
     def test_do_sync_falls_back_with_an_older_tim(self):
         config = {"url": "https://a.example", "folder": "f", "username": "u"}

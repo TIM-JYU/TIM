@@ -798,6 +798,9 @@ def sync_with_local_folder() -> Response:
     The same as a push with sync_deletions followed by a pull, but with one
     authentication, and the pull sees exactly what the push left. The form
     has the ZIP as file and the local files as files (see known_files).
+    With fast=true (tim_sync --fast), the ZIP has only documents and
+    folders, and the pulled ZIP gets no files, so that the files are not
+    compared and the macros of unchanged documents are not expanded.
 
     :return: The folder ZIP, with the push result as SYNC_RESULT_NAME.
     :raises AccessDenied: If authentication or authorization fails.
@@ -811,6 +814,7 @@ def sync_with_local_folder() -> Response:
     file = request.files.get("file")
     if not file or not file.filename:
         raise RouteException("ZIP file missing.")
+    fast = request.form.get("fast") == "true"
     try:
         local = read_files_manifest(json.loads(request.form.get("files") or "[]"))
     except (json.JSONDecodeError, ValueError) as e:
@@ -822,7 +826,10 @@ def sync_with_local_folder() -> Response:
         allow_deletions=request.form.get("allow_deletions") == "true",
     )
     archive = build_folder_zip(
-        folder, request.form.get("exclude") or None, local_files=local
+        folder,
+        request.form.get("exclude") or None,
+        local_files=local,
+        with_files=not fast,
     )
     with zipfile.ZipFile(archive, "a", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(SYNC_RESULT_NAME, to_json_str(result))

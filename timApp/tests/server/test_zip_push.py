@@ -1603,6 +1603,47 @@ class ZipPushTest(TimRouteTest):
         # The local folder has the file, so the pull leaves it out.
         self.assertNotIn("kuva.png", names)
 
+        # A fast sync sends only the document and gets no files, also when
+        # the local side lists none; the file stays attached in TIM.
+        buf = BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("a", "![k](/images/%%docpath%%/kuva.png)\n\nlisää\n")
+        buf.seek(0)
+        archive = self.post(
+            "/api/zip-transfer/sync",
+            data={
+                "username": "testuser1",
+                "key": created["key"],
+                "pin": "test",
+                "folder": dest,
+                "fast": "true",
+                "file": (buf, "t.zip"),
+            },
+        )
+        with zipfile.ZipFile(BytesIO(archive)) as zf:
+            names = set(zf.namelist())
+            result = json.loads(zf.read(".tim-push-result.json"))
+            metadata = json.loads(zf.read(".tim-metadata.json"))
+        self.assertEqual(["a"], result["updated_documents"])
+        self.assertEqual([], result["attached_files"])
+        self.assertEqual([], result["missing_files"])
+        self.assertIn("a", names)
+        self.assertNotIn("kuva.png", names)
+        self.assertNotIn(".tim-files.json", names)
+        self.assertNotIn("left_out_files", metadata)
+        doc = DocEntry.find_by_path(f"{dest}/a")
+        if doc is None:
+            self.fail("The document is missing.")
+        self.assertIn("lisää", doc.document.export_markdown())
+        self.assertEqual(
+            ["kuva.png"],
+            [
+                upload.filename
+                for child in doc.block.children
+                if (upload := UploadedFile.find_by_id(child.id)) is not None
+            ],
+        )
+
 
 class TransferFilesTest(TimRouteTest):
     """Attachments of a transfer between two TIMs from the folder page."""

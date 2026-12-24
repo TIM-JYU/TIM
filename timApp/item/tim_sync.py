@@ -29,7 +29,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 31
+SCRIPT_VERSION = 32
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -859,29 +859,21 @@ def is_binary(path: Path) -> bool:
     return "\0" in text
 
 
-def local_files(root: Path) -> dict[str, tuple[str, int]]:
-    """Find the local files that may be attachments, with their SHA-1.
+def candidate_files(root: Path) -> Iterator[tuple[str, Path]]:
+    """Find the local files that may be attachments.
 
     They are the files that the metadata does not list as documents and
-    whose name has a dot or is <id>_<name>, or that are binary. TIM decides which of them are
-    attachments; a document among them is always sent.
-
-    The SHA-1 of a file is computed only if the file changed after the last
-    time, as told by HASH_CACHE_FILE.
+    whose name has a dot or is <id>_<name>, or that are binary. TIM decides
+    which of them are attachments; a document among them is always sent.
 
     :param root: Root directory of the local TIM folder.
-    :return: SHA-1 and size by relative path.
+    :return: The relative path and the path of each file.
     """
     documents = {
         item.get("path")
         for item in read_metadata(root).get("items", [])
         if isinstance(item, dict) and item.get("type") == "document"
     }
-    result: dict[str, tuple[str, int]] = {}
-    # A file whose size and modification time are as in the cache is not
-    # read again; the cache keeps only the files found now.
-    cache = read_hash_cache(root)
-    seen: dict[str, list[Any]] = {}
     for current, dirs, files in os.walk(root):
         cur_path = Path(current)
         rel_dir = cur_path.relative_to(root)
@@ -899,22 +891,82 @@ def local_files(root: Path) -> dict[str, tuple[str, int]]:
                 or ID_FILE_NAME.fullmatch(name)
                 or is_binary(cur_path / name)
             ):
-                stat = (cur_path / name).stat()
-                stamp = [stat.st_size, stat.st_mtime_ns]
-                kept = cache.get(rel)
-                if isinstance(kept, list) and kept[:2] == stamp and len(kept) == 3:
-                    sha1 = str(kept[2])
-                else:
-                    digest = hashlib.sha1()
-                    with open(cur_path / name, "rb") as f:
-                        for chunk in iter(lambda: f.read(1 << 20), b""):
-                            digest.update(chunk)
-                    sha1 = digest.hexdigest()
-                seen[rel] = [*stamp, sha1]
-                result[rel] = (sha1, stat.st_size)
+                yield rel, cur_path / name
+
+
+def file_sha1(path: Path) -> str:
+    """Compute the SHA-1 of a file, reading it in parts.
+
+    :param path: The file.
+    :return: The digest as hexadecimal text.
+    """
+    digest = hashlib.sha1()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def cached_sha1(cache: dict[str, Any], rel: str, path: Path) -> tuple[str, list[Any]]:
+    """Return the SHA-1 of a file, from the cache if it has not changed.
+
+    :param cache: The SHA-1 cache (see read_hash_cache).
+    :param rel: Relative path of the file.
+    :param path: The file.
+    :return: The SHA-1 and the cache entry of the file now.
+    """
+    stat = path.stat()
+    stamp = [stat.st_size, stat.st_mtime_ns]
+    kept = cache.get(rel)
+    if isinstance(kept, list) and kept[:2] == stamp and len(kept) == 3:
+        return str(kept[2]), kept
+    sha1 = file_sha1(path)
+    return sha1, [*stamp, sha1]
+
+
+def local_files(root: Path) -> dict[str, tuple[str, int]]:
+    """Find the local files that may be attachments, with their SHA-1.
+
+    See candidate_files. The SHA-1 of a file is computed only if the file
+    changed after the last time, as told by HASH_CACHE_FILE, which this
+    updates.
+
+    :param root: Root directory of the local TIM folder.
+    :return: SHA-1 and size by relative path.
+    """
+    result: dict[str, tuple[str, int]] = {}
+    # A file whose size and modification time are as in the cache is not
+    # read again; the cache keeps only the files found now.
+    cache = read_hash_cache(root)
+    seen: dict[str, list[Any]] = {}
+    for rel, path in candidate_files(root):
+        sha1, entry = cached_sha1(cache, rel, path)
+        seen[rel] = entry
+        result[rel] = (sha1, entry[0])
     if seen != cache:
         save_hash_cache(root, seen)
     return result
+
+
+def unsent_files(root: Path) -> list[str]:
+    """Find the local files that are new or changed since the last sync
+    that sent the files, which --fast does not send.
+
+    The cache of HASH_CACHE_FILE tells the files as they were then, as only
+    a sync, push or pull without --fast updates it. A file whose time
+    changed but whose content did not is not listed.
+
+    :param root: Root directory of the local TIM folder.
+    :return: The relative paths, sorted.
+    """
+    cache = read_hash_cache(root)
+    changed: list[str] = []
+    for rel, path in candidate_files(root):
+        kept = cache.get(rel)
+        sha1, _ = cached_sha1(cache, rel, path)
+        if not (isinstance(kept, list) and len(kept) == 3 and kept[2] == sha1):
+            changed.append(rel)
+    return sorted(changed)
 
 
 def read_hash_cache(root: Path) -> dict[str, Any]:
@@ -1623,6 +1675,7 @@ def extract_pull_zip(
     backup: set[str] | None = None,
     force: bool = False,
     left_out: list[dict] | None = None,
+    without_files: bool = False,
 ) -> tuple[list[str], list[str]]:
     """Extract pulled TIM content into the working directory.
 
@@ -1640,6 +1693,8 @@ def extract_pull_zip(
         protected and backup.
     :param left_out: If given, the files that TIM left out for their size
         are added to it, to be fetched alone.
+    :param without_files: Whether TIM left all files out (--fast); the
+        file conflicts of the local metadata are then kept.
     :return: Paths of updated content files (not the metadata file or remote
         copies) and the paths that were backed up.
     """
@@ -1647,6 +1702,7 @@ def extract_pull_zip(
     backup = backup or set()
     backed_up: list[str] = []
     updated: list[str] = []
+    written: dict[str, str] = {}
     resolved_root = root.resolve()
     with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
         for info in zf.infolist():
@@ -1666,6 +1722,8 @@ def extract_pull_zip(
                 target.mkdir(parents=True, exist_ok=True)
                 continue
             data = zf.read(info)
+            if name == METADATA_FILE and without_files:
+                data = keep_local_file_conflicts(root, data)
             if name == METADATA_FILE:
                 data = keep_ignored_items(
                     root,
@@ -1694,14 +1752,42 @@ def extract_pull_zip(
             os.utime(target, (ts, ts))
             if name != METADATA_FILE and name not in protected:
                 updated.append(name)
-    if updated:
+                written[name] = hashlib.sha1(data).hexdigest()
+    if written:
         # A written file gets the time of the ZIP, which is only to two
-        # seconds, so its cached SHA-1 is not trusted.
+        # seconds, so an old entry of the cache may have the same time; the
+        # entry of the content written replaces it. With it, --fast does not
+        # take a pulled file as a new local one.
         cache = read_hash_cache(root)
-        dropped = [name for name in updated if cache.pop(name, None) is not None]
-        if dropped:
-            save_hash_cache(root, cache)
+        for name, sha1 in written.items():
+            stat = (root / name).stat()
+            cache[name] = [stat.st_size, stat.st_mtime_ns, sha1]
+        save_hash_cache(root, cache)
     return updated, backed_up
+
+
+def keep_local_file_conflicts(root: Path, pulled: bytes) -> bytes:
+    """Keep the file conflicts of the local metadata in pulled metadata.
+
+    A pull with --fast has no files, so TIM does not find the conflicts;
+    the next push without --fast must still send them (see
+    report_left_out_files).
+
+    :param root: Root directory of the local TIM folder.
+    :param pulled: The metadata file of the pull.
+    :return: The metadata to save.
+    """
+    conflicts = read_metadata(root).get("file_conflicts")
+    if not conflicts:
+        return pulled
+    try:
+        metadata = json.loads(pulled.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return pulled
+    if not isinstance(metadata, dict):
+        return pulled
+    metadata["file_conflicts"] = conflicts
+    return json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8")
 
 
 def keep_ignored_items(root: Path, pulled: bytes) -> bytes:
@@ -2154,6 +2240,7 @@ def do_sync(
     pin: str,
     large_files: bool = False,
     allow_deletions: bool = False,
+    fast: bool = False,
 ) -> bool:
     """Push the local folder and pull the result in one request to TIM.
 
@@ -2168,9 +2255,17 @@ def do_sync(
         transfer one at a time.
     :param allow_deletions: Let TIM delete also when the sync would move
         a large part of the folder to the trash.
+    :param fast: Send and get only the documents and folders, no files.
+        TIM then does not compare the files nor expand the macros of the
+        unchanged documents to find them. The local files that are new or
+        changed since the last sync without fast are listed, as they are
+        not sent.
     :return: False if TIM has no sync request (an older TIM); then nothing
         was done.
+    :raises SystemExit: If the sync fails, or TIM is too old for fast.
     """
+    if fast:
+        return do_fast_sync(root, config, key, pin, allow_deletions)
     files = local_files(root)
     answer = known_files(config, key, pin, files) if files else (set(), None, None)
     if answer is None:
@@ -2219,6 +2314,71 @@ def do_sync(
         partial,
         deleted_in_tim=deleted_in_tim_paths(result),
         fetch=large_file_fetcher(root, config, key, pin) if large_files else None,
+    )
+    return True
+
+
+def do_fast_sync(
+    root: Path,
+    config: dict[str, str],
+    key: str,
+    pin: str,
+    allow_deletions: bool = False,
+) -> bool:
+    """Synchronize only the documents and folders (do_sync with fast).
+
+    :param root: Root directory of the extracted TIM folder.
+    :param config: Sync configuration dictionary with a single URL.
+    :param key: Personal API key.
+    :param pin: Key PIN.
+    :param allow_deletions: As in do_sync.
+    :return: True.
+    :raises SystemExit: If the sync fails, or TIM is too old for --fast.
+    """
+    unsent = unsent_files(root)
+    if unsent:
+        print("Not sent with --fast, as they are new or changed since the last")
+        print("sync without it (run tim_sync without --fast to send them):")
+        for path in unsent:
+            print(f"  {path}")
+    files = {rel for rel, _ in candidate_files(root)}
+    archive = build_push_zip(root, files, exclude=push_exclude(root, config["folder"]))
+    with watch_progress(config, key, pin) as progress:
+        status, body = post_multipart(
+            config["url"],
+            "/api/zip-transfer/sync",
+            {
+                "username": config["username"],
+                "key": key,
+                "pin": pin,
+                "folder": config["folder"],
+                "fast": "true",
+                "progress": progress,
+                **exclude_fields(root, config["folder"]),
+                **({"allow_deletions": "true"} if allow_deletions else {}),
+            },
+            {"file": ("transfer.zip", archive)},
+        )
+    if status == 404:
+        raise SystemExit("This TIM is too old for --fast; run without it.")
+    if status >= 400:
+        raise SystemExit(
+            f"Sync failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
+        )
+    try:
+        with zipfile.ZipFile(io.BytesIO(body), "r") as zf:
+            result = zf.read(SYNC_RESULT_NAME)
+    except (zipfile.BadZipFile, KeyError) as e:
+        raise SystemExit(f"Sync failed: invalid response from TIM ({e})") from e
+    print_push_result(result, config)
+    skipped, partial = not_fully_pushed_paths(result)
+    apply_pull(
+        root,
+        body,
+        skipped,
+        partial,
+        deleted_in_tim=deleted_in_tim_paths(result),
+        without_files=True,
     )
     return True
 
@@ -2304,18 +2464,25 @@ def apply_pull(
     force: bool = False,
     deleted_in_tim: set[str] | None = None,
     fetch: Callable[[list[dict]], None] | None = None,
+    without_files: bool = False,
 ) -> None:
     """Extract a pulled folder ZIP locally and report what changed.
 
-    See do_pull for the parameters; body is the ZIP. fetch, if given, gets
-    the files that TIM left out for their size.
+    :param root: Root directory of the extracted TIM folder.
+    :param body: The pulled ZIP.
+    :param protected: Paths whose local files are kept (skipped by the push).
+    :param backup: Paths whose local files are backed up before updating.
+    :param force: Make the local folder exactly like TIM.
+    :param deleted_in_tim: Paths that the push reported deleted in TIM.
+    :param fetch: If given, gets the files that TIM left out for their size.
+    :param without_files: Whether TIM left all files out (--fast).
     """
     # TIM kept these, so the local folder shows them again.
     missing = {path for path in protected or set() if not (root / path).exists()}
     protected = (protected or set()) - missing
     left_out: list[dict] | None = [] if fetch is not None else None
     updated, backed_up = extract_pull_zip(
-        root, body, protected, backup, force, left_out
+        root, body, protected, backup, force, left_out, without_files
     )
     if fetch is not None and left_out:
         fetch(left_out)
@@ -2574,6 +2741,13 @@ def main() -> None:
         help="Do not ask before a force push or pull",
     )
     parser.add_argument(
+        "--fast",
+        action="store_true",
+        help="Synchronize only the documents and folders, not the files: much "
+        "faster in a folder with many files or macros; lists the local files "
+        "that it does not send",
+    )
+    parser.add_argument(
         "--large-files",
         action="store_true",
         help="Also send and fetch the files that are too large for a push or "
@@ -2595,6 +2769,11 @@ def main() -> None:
         if args.push and args.pull:
             raise SystemExit(
                 "Cannot combine --push and --pull; omit both to push and then pull."
+            )
+        if args.fast and (args.push or args.pull or args.force or args.large_files):
+            raise SystemExit(
+                "--fast works only in a sync, without --push, --pull, --force "
+                "or --large-files."
             )
 
         root = Path.cwd()
@@ -2642,6 +2821,10 @@ def main() -> None:
                 "--pull works only with one TIM URL; this folder has "
                 f"{len(urls)}: {', '.join(urls)}. Select one with --url."
             )
+        if several and args.fast:
+            raise SystemExit(
+                "--fast works only with one TIM URL; select one with --url."
+            )
         if several and not args.force:
             # Only the TIM the files were pulled from shares a base with
             # them, so a merge would mostly add TODO notes to the others.
@@ -2683,7 +2866,13 @@ def main() -> None:
                 :param pin: Key PIN.
                 """
                 if do_sync(
-                    root, target, key, pin, args.large_files, args.allow_deletions
+                    root,
+                    target,
+                    key,
+                    pin,
+                    args.large_files,
+                    args.allow_deletions,
+                    args.fast,
                 ):
                     return
                 skipped, partial, deleted_in_tim = do_push(
