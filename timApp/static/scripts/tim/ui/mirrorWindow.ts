@@ -208,18 +208,28 @@ class MirrorWindow {
 const mirrorWindows = new Map<string, MirrorWindow>();
 
 /**
- * Tells whether a separate window is of use: it is, if it can be moved to
- * another screen. Chromium browsers tell whether there are several screens.
- * Other browsers do not, so a separate window is offered there only with a
- * mouse, as phones and tablets have one screen and open a window as a tab.
+ * Tells whether a separate window is of use: it is, if it can be put beside
+ * the browser, on another screen or on the same screen when the browser does
+ * not fill it. Chromium browsers tell whether there are several screens;
+ * other browsers do not. Phones and tablets open a window as a tab, so there
+ * it is offered only with several screens.
  */
 export function canUseSeparateWindow(): boolean {
     const extended = (window.screen as Screen & {isExtended?: boolean})
         .isExtended;
-    if (extended !== undefined) {
-        return extended;
+    if (extended === true) {
+        return true;
     }
-    return !window.matchMedia("(pointer: coarse)").matches;
+    if (window.matchMedia("(pointer: coarse)").matches) {
+        return false;
+    }
+    // Room for a window beside the browser, more than the edges of a
+    // maximized browser.
+    const room = 200;
+    return (
+        window.outerWidth < window.screen.availWidth - room ||
+        window.outerHeight < window.screen.availHeight - room
+    );
 }
 
 const TEXT_WINDOW_CSS = `
@@ -232,9 +242,6 @@ pre {
     white-space: pre-wrap;
 }
 `;
-
-// The window of showTextWindow, used again while it is open.
-let textWindow: Window | undefined;
 
 /**
  * Waits until the page of a window that was just opened has loaded.
@@ -264,36 +271,35 @@ async function pageLoaded(w: Window): Promise<boolean> {
 }
 
 /**
- * Opens a separate window for a text, such as the source of a block, or
- * uses the window opened earlier. The text is given later, so that the
- * window can be opened at once on a click; otherwise the browser may block
- * it.
+ * Opens a new separate window for a text, such as the source of a block.
+ * Each call opens a window of its own, so that several texts can be seen
+ * at once. The text is given later, so that the window can be opened at
+ * once on a click; otherwise the browser may block it.
  *
  * @returns A function that shows a title and a text in the window and
- *     tells whether it could; undefined if the browser blocked the window.
+ *     tells whether it could (it closes the window if it could not), and a
+ *     function that closes the window; undefined if the browser blocked it.
  */
 export function showTextWindow():
-    | ((title: string, text: string) => Promise<boolean>)
+    | {
+          show: (title: string, text: string) => Promise<boolean>;
+          close: () => void;
+      }
     | undefined {
-    let w = textWindow;
-    const reused = w !== undefined && !w.closed;
-    if (!reused) {
-        w =
-            window.open(MIRROR_PAGE, "_blank", "popup,width=900,height=900") ??
-            undefined;
-        if (!w) {
-            return undefined;
-        }
-        textWindow = w;
-        const opened = w;
-        window.addEventListener("pagehide", () => opened.close(), {
-            once: true,
-        });
+    const win = window.open(
+        MIRROR_PAGE,
+        "_blank",
+        "popup,width=900,height=900"
+    );
+    if (!win) {
+        return undefined;
     }
-    const win = w!;
+    // The window cannot be used after leaving the page.
+    window.addEventListener("pagehide", () => win.close(), {once: true});
     win.focus();
-    return async (title: string, text: string) => {
-        if (!reused && !(await pageLoaded(win))) {
+    const show = async (title: string, text: string) => {
+        if (!(await pageLoaded(win))) {
+            win.close();
             return false;
         }
         const doc = win.document;
@@ -305,9 +311,9 @@ export function showTextWindow():
         pre.textContent = text;
         doc.head.replaceChildren(style);
         doc.body.replaceChildren(pre);
-        win.scrollTo(0, 0);
         return true;
     };
+    return {show, close: () => win.close()};
 }
 
 /**

@@ -983,13 +983,18 @@ auto_number_headings: 0${CURSOR}
             func: async () => {
                 // With several screens the source opens in a window of its
                 // own, which must be opened before any await.
-                const show = canUseSeparateWindow()
+                const textWindow = canUseSeparateWindow()
                     ? showTextWindow()
                     : undefined;
                 const r = await this.getBlock(new ParSelection(par, par));
                 if (r.ok) {
                     const text = r.result.data.text;
-                    if (show && (await show("Source", text))) {
+                    // The first line tells the windows of blocks apart.
+                    const first = text.trim().split("\n")[0].slice(0, 60);
+                    if (
+                        textWindow &&
+                        (await textWindow.show(`Source: ${first}`, text))
+                    ) {
                         return;
                     }
                     await showDiffDialog({
@@ -999,6 +1004,7 @@ auto_number_headings: 0${CURSOR}
                         showToolbar: false,
                     });
                 } else {
+                    textWindow?.close();
                     await showMessageDialog("Failed to get paragraph markdown");
                 }
             },
