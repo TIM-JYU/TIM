@@ -7,9 +7,11 @@ import getpass
 import hashlib
 import http.client
 import io
+import ipaddress
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import threading
@@ -29,7 +31,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 34
+SCRIPT_VERSION = 35
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -1464,13 +1466,6 @@ def post_multipart(
     :param timeout: Seconds to wait for an answer.
     :return: Tuple of (HTTP status code, response body bytes).
     """
-    """
-    if parsed.scheme == "http":
-        print(
-            "WARNING: Using unencrypted HTTP; API key, PIN and content are sent in clear text.",
-            file=sys.stderr,
-        )
-    """
     content_type, body = encode_multipart(fields, files)
     conn, prefix = open_connection(base_url, timeout)
     try:
@@ -1493,6 +1488,33 @@ def post_multipart(
         conn.close()
 
 
+def is_local_host(host: str) -> bool:
+    """Tell whether a host is this computer or in the local network.
+
+    A name is resolved, and all of its addresses must be local.
+
+    :param host: Host name or IP address, without a port.
+    :return: True for localhost, a loopback, private or link-local address,
+        and a name whose addresses are all such.
+    """
+    if host.lower() == "localhost":
+        return True
+    try:
+        addresses = [ipaddress.ip_address(host)]
+    except ValueError:
+        try:
+            infos = socket.getaddrinfo(host, None)
+        except OSError:
+            return False
+        # The address may have a zone, as fe80::1%eth0.
+        addresses = [
+            ipaddress.ip_address(str(info[4][0]).split("%")[0]) for info in infos
+        ]
+    return bool(addresses) and all(
+        a.is_loopback or a.is_private or a.is_link_local for a in addresses
+    )
+
+
 def open_connection(
     base_url: str, timeout: float = 600
 ) -> tuple[http.client.HTTPConnection, str]:
@@ -1502,10 +1524,18 @@ def open_connection(
     :param timeout: Seconds to wait for an answer: the first sync of a big
         folder may take minutes before TIM answers anything.
     :return: The connection and the path prefix of the URL.
+    :raises SystemExit: If the URL is not of TIM, or is http to another
+        host than this computer or one in the local network: http sends the
+        API key and the PIN as they are.
     """
     parsed = urllib.parse.urlsplit(base_url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise SystemExit(f"Invalid TIM URL: {base_url}")
+    if parsed.scheme == "http" and not is_local_host(parsed.hostname or ""):
+        raise SystemExit(
+            f"Use https in {base_url}: http is allowed only to this computer "
+            "or the local network."
+        )
     conn_cls = (
         http.client.HTTPSConnection
         if parsed.scheme == "https"
