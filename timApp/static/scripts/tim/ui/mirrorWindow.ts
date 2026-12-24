@@ -12,8 +12,20 @@
 
 const SYNC_DELAY_MS = 100;
 
-// An empty page of TIM, so that the window shows the address of TIM.
+// An empty page of TIM, so that the window shows the address of TIM. Its
+// script (mirror.js) tells this page when the window has loaded, and again
+// when this page is loaded anew, as after a reload, so that the window can
+// be used again without asking anything all the time.
 const MIRROR_PAGE = "/static/html/mirror.html";
+const CHANNEL_NAME = "tim-mirror";
+// Window names are tim-window:<kind>[:<number>]. The size and place of a
+// window are saved by its kind, so there is one saved item for each kind.
+const WINDOW_PREFIX = "tim-window:";
+const BOUNDS_PREFIX = "timWindow:";
+const SOURCE_KIND = "source";
+// How far a new window of a kind is moved from the one opened before it.
+const CASCADE = 30;
+const LOAD_TIMEOUT_MS = 10000;
 
 // In a separate window, the window itself scrolls instead of the content.
 // Elements that make sense only in the original panel can be hidden with the class mirror-window-hide.
@@ -38,15 +50,59 @@ body.mirror-window {
 }
 `;
 
+interface Bounds {
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+}
+
+/**
+ * Returns the kind of a window of this module, from its name.
+ */
+function windowKind(name: string): string | undefined {
+    if (!name.startsWith(WINDOW_PREFIX)) {
+        return undefined;
+    }
+    return name.slice(WINDOW_PREFIX.length).split(":")[0];
+}
+
+/**
+ * Returns the features of window.open for a new window of a kind: the size
+ * and place where a window of the kind was last, moved by the given steps.
+ */
+function windowFeatures(kind: string, steps: number = 0): string {
+    let b: Bounds = {left: NaN, top: NaN, width: 900, height: 900};
+    try {
+        const saved = window.localStorage.getItem(BOUNDS_PREFIX + kind);
+        if (saved) {
+            b = {...b, ...(JSON.parse(saved) as Partial<Bounds>)};
+        }
+    } catch {
+        // Saved bounds are only a help.
+    }
+    const parts = ["popup", `width=${b.width}`, `height=${b.height}`];
+    if (Number.isFinite(b.left) && Number.isFinite(b.top)) {
+        parts.push(
+            `left=${b.left + steps * CASCADE}`,
+            `top=${b.top + steps * CASCADE}`
+        );
+    }
+    return parts.join(",");
+}
+
+// Windows being opened, by name, until their page tells it has loaded.
+const loading = new Map<string, (w: Window) => void>();
+
 class MirrorWindow {
     private win?: Window;
     private target?: HTMLElement;
     private source?: HTMLElement;
+    // The panel to mirror; kept while the window is not open or not loaded.
+    private wanted?: {source: HTMLElement; panelClass: string};
     private observer?: MutationObserver;
     private syncTimer?: number;
     private copiedStyles = new Set<Element>();
-    // The panel to mirror when the page of the window has loaded.
-    private pending?: {source: HTMLElement; panelClass: string};
 
     constructor(private name: string) {}
 
@@ -56,36 +112,19 @@ class MirrorWindow {
      * @returns False if the browser blocked the window.
      */
     open(source: HTMLElement, panelClass: string): boolean {
+        this.wanted = {source, panelClass};
         if (!this.isOpen()) {
             const w = window.open(
                 MIRROR_PAGE,
-                "_blank",
-                "popup,width=900,height=900"
+                WINDOW_PREFIX + this.name,
+                windowFeatures(this.name)
             );
             if (!w) {
                 return false;
             }
+            // The page loads after open returns; mirror.js then calls adopt.
             this.win = w;
             this.target = undefined;
-            this.pending = {source, panelClass};
-            // The page loads after open returns; until then the window has
-            // an empty document that the page then replaces.
-            w.addEventListener(
-                "load",
-                () => {
-                    this.init(w);
-                    const p = this.pending;
-                    this.pending = undefined;
-                    if (p) {
-                        this.connect(p.source, p.panelClass);
-                    }
-                },
-                {once: true}
-            );
-            // The window cannot be updated after leaving the page.
-            window.addEventListener("pagehide", () => w.close(), {
-                once: true,
-            });
         } else {
             this.connect(source, panelClass);
         }
@@ -94,15 +133,27 @@ class MirrorWindow {
     }
 
     /**
+     * Uses a window of this name whose page has loaded: one just opened,
+     * one reloaded, or one left open by an earlier page of this tab.
+     */
+    adopt(w: Window) {
+        if (this.win === w && this.target?.ownerDocument === w.document) {
+            return;
+        }
+        this.stop();
+        this.win = w;
+        this.init(w);
+        if (this.wanted) {
+            this.connect(this.wanted.source, this.wanted.panelClass);
+        }
+    }
+
+    /**
      * Starts mirroring the given element, if the window is open.
      */
     connect(source: HTMLElement, panelClass: string) {
         this.stop();
-        if (this.pending) {
-            // The page of the window is still loading.
-            this.pending = {source, panelClass};
-            return;
-        }
+        this.wanted = {source, panelClass};
         if (!this.target || !this.isOpen()) {
             return;
         }
@@ -131,8 +182,8 @@ class MirrorWindow {
      * Does nothing if the window already mirrors some other element.
      */
     disconnect(source: HTMLElement) {
-        if (this.pending?.source === source) {
-            this.pending = undefined;
+        if (this.wanted?.source === source) {
+            this.wanted = undefined;
         }
         if (this.source === source) {
             this.stop();
@@ -157,7 +208,8 @@ class MirrorWindow {
         base.href = document.baseURI;
         const style = doc.createElement("style");
         style.textContent = MIRROR_CSS;
-        doc.head.append(base, style);
+        // An earlier page may have filled the window.
+        doc.head.replaceChildren(base, style);
         doc.title = `${this.name} - ${document.title}`;
         doc.documentElement.className = document.documentElement.className;
         doc.body.className = document.body.className;
@@ -167,7 +219,7 @@ class MirrorWindow {
         this.target = doc.createElement("div");
         this.target.className = "draggable-content";
         panel.append(this.target);
-        doc.body.append(panel);
+        doc.body.replaceChildren(panel);
 
         this.copiedStyles.clear();
     }
@@ -176,10 +228,6 @@ class MirrorWindow {
         if (!this.win || !this.target || !this.source || !this.isOpen()) {
             this.stop();
             return;
-        }
-        if (this.target.ownerDocument !== this.win.document) {
-            // The user reloaded the window, which emptied it.
-            this.init(this.win);
         }
         this.copyStyles(this.win.document);
         const html = this.source.innerHTML;
@@ -206,6 +254,47 @@ class MirrorWindow {
 }
 
 const mirrorWindows = new Map<string, MirrorWindow>();
+
+/**
+ * Returns the mirror window that has the given name. Does not open it.
+ */
+export function getMirrorWindow(name: string): MirrorWindow {
+    let w = mirrorWindows.get(name);
+    if (!w) {
+        w = new MirrorWindow(name);
+        mirrorWindows.set(name, w);
+    }
+    return w;
+}
+
+/**
+ * Called by mirror.js in a window that this tab opened, when the page of
+ * the window has loaded or this page has loaded anew.
+ */
+function attachWindow(w: Window) {
+    const name = w.name;
+    const done = loading.get(name);
+    if (done) {
+        loading.delete(name);
+        done(w);
+        return;
+    }
+    const kind = windowKind(name);
+    if (kind !== undefined && kind !== SOURCE_KIND) {
+        getMirrorWindow(kind).adopt(w);
+    }
+}
+
+(window as Window & {timAttachWindow?: (w: Window) => void}).timAttachWindow =
+    attachWindow;
+// Windows left open by an earlier page of this tab answer this.
+try {
+    const channel = new BroadcastChannel(CHANNEL_NAME);
+    channel.postMessage("page");
+    channel.close();
+} catch {
+    // Without BroadcastChannel such windows are not used again.
+}
 
 /**
  * Tells whether a separate window is of use: it is, if it can be put beside
@@ -243,32 +332,8 @@ pre {
 }
 `;
 
-/**
- * Waits until the page of a window that was just opened has loaded.
- *
- * Until then the window has an empty document that the page replaces.
- *
- * @returns False if the window was closed or did not load in time.
- */
-async function pageLoaded(w: Window): Promise<boolean> {
-    for (let i = 0; i < 100; i++) {
-        if (w.closed) {
-            return false;
-        }
-        try {
-            if (
-                w.location.pathname === MIRROR_PAGE &&
-                w.document.readyState === "complete"
-            ) {
-                return true;
-            }
-        } catch {
-            // The window is between two pages.
-        }
-        await new Promise((resolve) => window.setTimeout(resolve, 50));
-    }
-    return false;
-}
+// Source windows opened by this page, to place each beside the one before.
+let sourceWindows = 0;
 
 /**
  * Opens a new separate window for a text, such as the source of a block.
@@ -286,23 +351,32 @@ export function showTextWindow():
           close: () => void;
       }
     | undefined {
+    const name = `${WINDOW_PREFIX}${SOURCE_KIND}:${Date.now()}`;
+    const loaded = new Promise<Window | undefined>((resolve) => {
+        loading.set(name, resolve);
+        window.setTimeout(() => {
+            loading.delete(name);
+            resolve(undefined);
+        }, LOAD_TIMEOUT_MS);
+    });
     const win = window.open(
         MIRROR_PAGE,
-        "_blank",
-        "popup,width=900,height=900"
+        name,
+        windowFeatures(SOURCE_KIND, sourceWindows)
     );
     if (!win) {
+        loading.delete(name);
         return undefined;
     }
-    // The window cannot be used after leaving the page.
-    window.addEventListener("pagehide", () => win.close(), {once: true});
+    sourceWindows++;
     win.focus();
     const show = async (title: string, text: string) => {
-        if (!(await pageLoaded(win))) {
+        const w = await loaded;
+        if (!w || w.closed) {
             win.close();
             return false;
         }
-        const doc = win.document;
+        const doc = w.document;
         const style = doc.createElement("style");
         style.textContent = TEXT_WINDOW_CSS;
         const pre = doc.createElement("pre");
@@ -315,16 +389,4 @@ export function showTextWindow():
         return true;
     };
     return {show, close: () => win.close()};
-}
-
-/**
- * Returns the mirror window that has the given name. Does not open it.
- */
-export function getMirrorWindow(name: string): MirrorWindow {
-    let w = mirrorWindows.get(name);
-    if (!w) {
-        w = new MirrorWindow(name);
-        mirrorWindows.set(name, w);
-    }
-    return w;
 }
