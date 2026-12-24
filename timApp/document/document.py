@@ -1460,9 +1460,32 @@ class Document:
                 self.ref_doc_cache[str(self.source_doc.doc_id)] = self.source_doc
         return self.source_doc
 
-    def get_last_par(self):
-        pars = [par for par in self]
-        return pars[-1] if pars else None
+    def get_last_par(self) -> DocParagraph | None:
+        """Return the last block of the document.
+
+        Without the blocks in memory, only the ids of the blocks are read
+        from the version file and then the last block itself, not every
+        block, which in a long document took seconds.
+
+        :return: The last block, as iterating over the document gives it, or
+            None if the document has no blocks.
+        """
+        if self.par_cache is not None:
+            return self.par_cache[-1] if self.par_cache else None
+        ids, hashes = self._get_par_ids_impl()
+        if not ids:
+            return None
+        par_id, t = ids[-1], hashes[-1]
+        if not t:
+            # The line has just the id (_get_par_ids_impl gives None as its
+            # hash); iterating uses the latest version then.
+            return DocParagraph.get_latest(self, par_id)
+        cached = self.single_par_cache.get(par_id)
+        if cached:
+            return cached
+        fetched = DocParagraph.get(self, par_id, t)
+        self.single_par_cache[par_id] = fetched
+        return fetched
 
     def get_par_ids(self, no_preamble=False) -> list[str]:
         self.ensure_par_ids_loaded()
