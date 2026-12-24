@@ -239,8 +239,50 @@ class MirrorWindow {
     private observer?: MutationObserver;
     private syncTimer?: number;
     private copiedStyles = new Set<Element>();
+    // Set when the owner of the panel builds the content of the window
+    // itself instead of copying the panel; called when the window is ready.
+    private onReady?: () => void;
 
     constructor(private name: string) {}
+
+    /**
+     * Lets the owner of the panel build the content of the window itself,
+     * as a preview with working plugins, instead of a copy of the panel's
+     * HTML, which lacks the state of plugins (code fields, frames).
+     *
+     * @param onReady Called when the window is ready for the content: on
+     *     opening and reloading it, and on a reload of this page.
+     */
+    buildContent(onReady: () => void) {
+        this.onReady = onReady;
+    }
+
+    /**
+     * Returns the element of the window that matches the selector, to build
+     * content into, or undefined if the window is not open or not ready.
+     * Styles that the page has got meanwhile are copied to the window.
+     */
+    contentTarget(selector: string): HTMLElement | undefined {
+        if (!this.win || !this.target || !this.isOpen() || !this.onReady) {
+            return undefined;
+        }
+        if (this.target.ownerDocument !== this.win.document) {
+            return undefined;
+        }
+        this.copyStyles(this.win.document);
+        this.setTitle();
+        return this.target.querySelector<HTMLElement>(selector) ?? undefined;
+    }
+
+    /**
+     * Runs a build of the content, keeping the place to which the window
+     * was scrolled.
+     */
+    async keepScroll(build: () => Promise<unknown>) {
+        const scrollPos = this.win?.scrollY ?? 0;
+        await build();
+        this.win?.scrollTo(0, scrollPos);
+    }
 
     /**
      * Opens the window, or focuses it if it is already open.
@@ -297,6 +339,19 @@ class MirrorWindow {
         this.source = source;
         // Styles of the content may depend on the class of the panel.
         this.target.parentElement!.className = panelClass;
+        if (this.onReady) {
+            // The owner builds the content into empty copies of the
+            // elements of the panel.
+            this.copyStyles(this.win!.document);
+            this.setTitle();
+            this.target.replaceChildren(
+                ...Array.from(source.children, (c) =>
+                    this.win!.document.importNode(c, false)
+                )
+            );
+            this.onReady();
+            return;
+        }
         // Observing the element also catches content that is rendered later (e.g. math and plugins).
         this.observer = new MutationObserver(() => {
             window.clearTimeout(this.syncTimer);

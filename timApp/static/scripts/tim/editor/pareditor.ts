@@ -63,6 +63,7 @@ import type {SelectionRange} from "tim/editor/BaseParEditor";
 import {EditorType} from "tim/editor/BaseParEditor";
 import type {IPluginInfoResponse} from "tim/editor/parCompiler";
 import {ParCompiler} from "tim/editor/parCompiler";
+import {getMirrorWindow} from "tim/ui/mirrorWindow";
 import {RestampDialogClose} from "tim/editor/restamp-dialog.component";
 import {TextAreaParEditor} from "tim/editor/TextAreaParEditor";
 import type {FormulaEvent} from "../../../../modules/cs/js/editor/math-editor/symbol-button-menu.component";
@@ -230,6 +231,9 @@ class DocumentImportHelp {
     images: string = $localize`Images embedded in the document are automatically uploaded. You will find the appropriate image references at the end of the imported content.`;
 }
 
+// The name of the separate window of the preview, as in parEditor.html.
+const PREVIEW_MIRROR_WINDOW = "Current Block";
+
 export class PareditorController extends DialogController<
     {params: IEditorParams},
     IEditorResult
@@ -276,6 +280,8 @@ export class PareditorController extends DialogController<
     private activeTab?: string;
     private lastTab?: string;
     private tabs: IEditorTab[];
+    // The last answer of TIM for the preview, for its separate window.
+    private lastPreview?: IPluginInfoResponse;
     private trdiff?: {old: string; new: string};
     private activeAttachments?: IAttachmentData[]; // Attachments (with stamps) currently in the editor.
     private liiteMacroStringBegin = "%%liite("; // Attachment macro with stamping.
@@ -1205,6 +1211,11 @@ ${backTicks}
 
     $onInit() {
         super.$onInit();
+        // The separate window of the preview shows a preview of its own,
+        // built from the same answer of TIM, so that plugins work there.
+        getMirrorWindow(PREVIEW_MIRROR_WINDOW).buildContent(
+            () => void this.buildPreviewWindow()
+        );
         this.docSettings = documentglobals().docSettings;
 
         this.createTemplateButtons();
@@ -1579,6 +1590,27 @@ ${backTicks}
         textarea.on("dragover", (e) => this.allowDrop(e));
     }
 
+    /**
+     * Builds the last preview into the separate window of the preview, if
+     * it is open.
+     */
+    private async buildPreviewWindow() {
+        const data = this.lastPreview;
+        const mirror = getMirrorWindow(PREVIEW_MIRROR_WINDOW);
+        const target = mirror.contentTarget(".previewcontent");
+        if (!data || !target) {
+            return;
+        }
+        await mirror.keepScroll(() =>
+            ParCompiler.compileAndAppendTo(
+                $(target),
+                data,
+                this.scope,
+                this.resolve.params.viewCtrl
+            )
+        );
+    }
+
     isFinnishDoc() {
         const item = this.resolve.params.viewCtrl?.item;
         if (!item) {
@@ -1624,6 +1656,8 @@ ${backTicks}
             this.scope,
             this.resolve.params.viewCtrl
         );
+        this.lastPreview = data;
+        await this.buildPreviewWindow();
         if (data.trdiff) {
             const module = await import("angular-diff-match-patch");
             $injector.loadNewModules([module.default]);
