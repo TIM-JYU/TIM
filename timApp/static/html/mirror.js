@@ -1,7 +1,9 @@
 // The script of a separate window of TIM (mirror.html, see mirrorWindow.ts).
 // It tells the page that opened the window when the window has loaded, and
 // again when that page is loaded anew, as after a reload, so that the page
-// can use the window again. It runs only on these events, never on a timer.
+// can use the window again. It also closes the window: Esc closes this one,
+// and Shift+Esc or the button with data-tim-close-all closes all of them.
+// It runs only on these events, never on a timer.
 (function () {
     "use strict";
     var WINDOW_PREFIX = "tim-window:";
@@ -52,12 +54,45 @@
     window.addEventListener("resize", saveBounds);
     window.addEventListener("blur", saveBounds);
     window.addEventListener("pagehide", saveBounds);
-    if (window.BroadcastChannel) {
-        new BroadcastChannel("tim-mirror").onmessage = function (e) {
+    var channel = window.BroadcastChannel
+        ? new BroadcastChannel("tim-mirror")
+        : undefined;
+
+    function closeAll() {
+        // The other windows get the message; a sender does not.
+        if (channel) {
+            channel.postMessage("close-all");
+        }
+        saveBounds();
+        window.close();
+    }
+
+    if (channel) {
+        channel.onmessage = function (e) {
             if (e.data === "page") {
                 attach();
+            } else if (e.data === "close-all") {
+                saveBounds();
+                window.close();
             }
         };
     }
+    document.addEventListener("click", function (e) {
+        var t = e.target;
+        if (t instanceof Element && t.closest("[data-tim-close-all]")) {
+            closeAll();
+        }
+    });
+    document.addEventListener("keydown", function (e) {
+        if (e.key !== "Escape") {
+            return;
+        }
+        if (e.shiftKey) {
+            closeAll();
+        } else {
+            saveBounds();
+            window.close();
+        }
+    });
     attach();
 })();

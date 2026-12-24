@@ -30,6 +30,11 @@ const LOAD_TIMEOUT_MS = 10000;
 // In a separate window, the window itself scrolls instead of the content.
 // Elements that make sense only in the original panel can be hidden with the class mirror-window-hide.
 const MIRROR_CSS = `
+[data-tim-close-all] {
+    position: fixed;
+    top: 0.5em;
+    right: 0.5em;
+}
 body.mirror-window {
     margin: 0;
     padding: 1em;
@@ -166,12 +171,36 @@ function openWindow(name: string, kind: string, steps: number): Window | null {
 // Windows being opened, by name, until their page tells it has loaded.
 const loading = new Map<string, (w: Window) => void>();
 
+// A panel to mirror: its content, its classes and its current caption.
+interface Panel {
+    source: HTMLElement;
+    panelClass: string;
+    caption?: () => string;
+}
+
+// Elements that the separate windows close with (see mirror.js).
+const CLOSE_ALL_ATTR = "data-tim-close-all";
+
+/**
+ * Returns a button that closes all the separate windows of TIM. mirror.js
+ * in each window handles its click, so it works also after this page is
+ * left.
+ */
+function closeAllButton(doc: Document): HTMLElement {
+    const button = doc.createElement("button");
+    button.type = "button";
+    button.setAttribute(CLOSE_ALL_ATTR, "");
+    button.textContent = $localize`:@@mirrorWindowCloseAll:Close all windows`;
+    button.title = $localize`:@@mirrorWindowCloseAllTitle:Esc closes this window, Shift+Esc all windows.`;
+    return button;
+}
+
 class MirrorWindow {
     private win?: Window;
     private target?: HTMLElement;
     private source?: HTMLElement;
     // The panel to mirror; kept while the window is not open or not loaded.
-    private wanted?: {source: HTMLElement; panelClass: string};
+    private wanted?: Panel;
     private observer?: MutationObserver;
     private syncTimer?: number;
     private copiedStyles = new Set<Element>();
@@ -183,8 +212,12 @@ class MirrorWindow {
      *
      * @returns False if the browser blocked the window.
      */
-    open(source: HTMLElement, panelClass: string): boolean {
-        this.wanted = {source, panelClass};
+    open(
+        source: HTMLElement,
+        panelClass: string,
+        caption?: () => string
+    ): boolean {
+        this.wanted = {source, panelClass, caption};
         if (!this.isOpen()) {
             const w = openWindow(WINDOW_PREFIX + this.name, this.name, 0);
             if (!w) {
@@ -194,7 +227,7 @@ class MirrorWindow {
             this.win = w;
             this.target = undefined;
         } else {
-            this.connect(source, panelClass);
+            this.connect(source, panelClass, caption);
         }
         this.win?.focus();
         return true;
@@ -212,16 +245,17 @@ class MirrorWindow {
         this.win = w;
         this.init(w);
         if (this.wanted) {
-            this.connect(this.wanted.source, this.wanted.panelClass);
+            const {source, panelClass, caption} = this.wanted;
+            this.connect(source, panelClass, caption);
         }
     }
 
     /**
      * Starts mirroring the given element, if the window is open.
      */
-    connect(source: HTMLElement, panelClass: string) {
+    connect(source: HTMLElement, panelClass: string, caption?: () => string) {
         this.stop();
-        this.wanted = {source, panelClass};
+        this.wanted = {source, panelClass, caption};
         if (!this.target || !this.isOpen()) {
             return;
         }
@@ -278,7 +312,7 @@ class MirrorWindow {
         style.textContent = MIRROR_CSS;
         // An earlier page may have filled the window.
         doc.head.replaceChildren(base, style);
-        doc.title = `${this.name} - ${document.title}`;
+        this.setTitle();
         doc.documentElement.className = document.documentElement.className;
         doc.body.className = document.body.className;
         doc.body.classList.add("mirror-window");
@@ -287,9 +321,23 @@ class MirrorWindow {
         this.target = doc.createElement("div");
         this.target.className = "draggable-content";
         panel.append(this.target);
-        doc.body.replaceChildren(panel);
+        doc.body.replaceChildren(closeAllButton(doc), panel);
 
         this.copiedStyles.clear();
+    }
+
+    /**
+     * Shows the caption of the panel as the title of the window.
+     */
+    private setTitle() {
+        if (!this.win) {
+            return;
+        }
+        const caption = this.wanted?.caption?.().trim();
+        const title = `${caption ? caption : this.name} - ${document.title}`;
+        if (this.win.document.title !== title) {
+            this.win.document.title = title;
+        }
     }
 
     private sync() {
@@ -298,6 +346,8 @@ class MirrorWindow {
             return;
         }
         this.copyStyles(this.win.document);
+        // The caption may change with the content, such as a count.
+        this.setTitle();
         const html = this.source.innerHTML;
         if (this.target.innerHTML !== html) {
             const scrollPos = this.win.scrollY;
@@ -390,6 +440,11 @@ export function canUseSeparateWindow(): boolean {
 }
 
 const TEXT_WINDOW_CSS = `
+[data-tim-close-all] {
+    position: fixed;
+    top: 0.5em;
+    right: 0.5em;
+}
 body {
     margin: 0;
     padding: 1em;
@@ -447,7 +502,7 @@ export function showTextWindow():
         // As text, so that nothing in it runs.
         pre.textContent = text;
         doc.head.replaceChildren(style);
-        doc.body.replaceChildren(pre);
+        doc.body.replaceChildren(closeAllButton(doc), pre);
         // After the head is replaced, which would drop the title element.
         doc.title = `${title} - ${document.title}`;
         return true;

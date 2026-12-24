@@ -206,7 +206,7 @@
          detachable="true"
          can-minimize="true"
          mirror-window="Current Block"
-         caption="Current Block {{ $ctrl.getPreviewCaption() }}"
+         caption="{{ $ctrl.trdiff ? 'Current Block ' : '' }}{{ $ctrl.getPreviewCaption() }}"
          save="{{$ctrl.getOptions().localSaveTag}}Preview"
          class="previewDiv"
          ng-show="$ctrl.proeditor"

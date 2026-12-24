@@ -255,7 +255,8 @@ export class DraggableController implements IController {
         // This must be done before any await; otherwise the browser may block the window.
         const opened = getMirrorWindow(this.mirrorWindow).open(
             this.getMirrorSource(),
-            this.getMirrorClass()
+            this.getMirrorClass(),
+            () => this.getCaption()
         );
         if (!opened) {
             const {showMessageDialog} = await import(
@@ -396,7 +397,8 @@ export class DraggableController implements IController {
             // Continue using the window if it was left open by a previous panel.
             getMirrorWindow(this.mirrorWindow).connect(
                 this.getMirrorSource(),
-                this.getMirrorClass()
+                this.getMirrorClass(),
+                () => this.getCaption()
             );
         }
 

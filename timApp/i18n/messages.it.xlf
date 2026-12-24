@@ -11594,6 +11594,22 @@ Separate multiple addresses with commas or write each address on a new line.</so
           <context context-type="linenumber">124</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="mirrorWindowCloseAll" datatype="html">
+        <source>Close all windows</source>
+        <target state="new">Close all windows</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/ui/mirrorWindow.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mirrorWindowCloseAllTitle" datatype="html">
+        <source>Esc closes this window, Shift+Esc all windows.</source>
+        <target state="new">Esc closes this window, Shift+Esc all windows.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/ui/mirrorWindow.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
     </body>
   </file>
 </xliff>
