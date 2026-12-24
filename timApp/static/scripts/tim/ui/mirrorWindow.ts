@@ -67,6 +67,12 @@ body.mirror-window {
 .mirror-window .resizehandle {
     display: none;
 }
+/* The frames tell the panels apart from the editor; a window needs none. */
+.mirror-window .previewcontent,
+.mirror-window .previeworiginalcontent,
+.mirror-window .border {
+    border: none;
+}
 /* As wide as in the document, not as the panel (fullsize). */
 .mirror-window .paragraphs.fullsize {
     max-width: var(--paragraph-preferred-width);
