@@ -208,6 +208,109 @@ class MirrorWindow {
 const mirrorWindows = new Map<string, MirrorWindow>();
 
 /**
+ * Tells whether a separate window is of use: it is, if it can be moved to
+ * another screen. Chromium browsers tell whether there are several screens.
+ * Other browsers do not, so a separate window is offered there only with a
+ * mouse, as phones and tablets have one screen and open a window as a tab.
+ */
+export function canUseSeparateWindow(): boolean {
+    const extended = (window.screen as Screen & {isExtended?: boolean})
+        .isExtended;
+    if (extended !== undefined) {
+        return extended;
+    }
+    return !window.matchMedia("(pointer: coarse)").matches;
+}
+
+const TEXT_WINDOW_CSS = `
+body {
+    margin: 0;
+    padding: 1em;
+}
+pre {
+    margin: 0;
+    white-space: pre-wrap;
+}
+`;
+
+// The window of showTextWindow, used again while it is open.
+let textWindow: Window | undefined;
+
+/**
+ * Waits until the page of a window that was just opened has loaded.
+ *
+ * Until then the window has an empty document that the page replaces.
+ *
+ * @returns False if the window was closed or did not load in time.
+ */
+async function pageLoaded(w: Window): Promise<boolean> {
+    for (let i = 0; i < 100; i++) {
+        if (w.closed) {
+            return false;
+        }
+        try {
+            if (
+                w.location.pathname === MIRROR_PAGE &&
+                w.document.readyState === "complete"
+            ) {
+                return true;
+            }
+        } catch {
+            // The window is between two pages.
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, 50));
+    }
+    return false;
+}
+
+/**
+ * Opens a separate window for a text, such as the source of a block, or
+ * uses the window opened earlier. The text is given later, so that the
+ * window can be opened at once on a click; otherwise the browser may block
+ * it.
+ *
+ * @returns A function that shows a title and a text in the window and
+ *     tells whether it could; undefined if the browser blocked the window.
+ */
+export function showTextWindow():
+    | ((title: string, text: string) => Promise<boolean>)
+    | undefined {
+    let w = textWindow;
+    const reused = w !== undefined && !w.closed;
+    if (!reused) {
+        w =
+            window.open(MIRROR_PAGE, "_blank", "popup,width=900,height=900") ??
+            undefined;
+        if (!w) {
+            return undefined;
+        }
+        textWindow = w;
+        const opened = w;
+        window.addEventListener("pagehide", () => opened.close(), {
+            once: true,
+        });
+    }
+    const win = w!;
+    win.focus();
+    return async (title: string, text: string) => {
+        if (!reused && !(await pageLoaded(win))) {
+            return false;
+        }
+        const doc = win.document;
+        doc.title = `${title} - ${document.title}`;
+        const style = doc.createElement("style");
+        style.textContent = TEXT_WINDOW_CSS;
+        const pre = doc.createElement("pre");
+        // As text, so that nothing in it runs.
+        pre.textContent = text;
+        doc.head.replaceChildren(style);
+        doc.body.replaceChildren(pre);
+        win.scrollTo(0, 0);
+        return true;
+    };
+}
+
+/**
  * Returns the mirror window that has the given name. Does not open it.
  */
 export function getMirrorWindow(name: string): MirrorWindow {

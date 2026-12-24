@@ -31,6 +31,7 @@ import {
     showRenameDialog,
 } from "tim/document/editing/showRenameDialog";
 import {showMessageDialog} from "tim/ui/showMessageDialog";
+import {canUseSeparateWindow, showTextWindow} from "tim/ui/mirrorWindow";
 import * as t from "io-ts";
 import {UserSelection} from "tim/document/editing/userSelection";
 import {Paragraph} from "tim/document/structure/paragraph";
@@ -980,9 +981,17 @@ auto_number_headings: 0${CURSOR}
         return {
             desc: "View source",
             func: async () => {
+                // With several screens the source opens in a window of its
+                // own, which must be opened before any await.
+                const show = canUseSeparateWindow()
+                    ? showTextWindow()
+                    : undefined;
                 const r = await this.getBlock(new ParSelection(par, par));
                 if (r.ok) {
                     const text = r.result.data.text;
+                    if (show && (await show("Source", text))) {
+                        return;
+                    }
                     await showDiffDialog({
                         left: text,
                         right: text,

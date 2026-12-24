@@ -4,7 +4,7 @@ import {timApp} from "tim/app";
 import {timLogTime} from "tim/util/timTiming";
 import {TimDefer} from "tim/util/timdefer";
 import type {Pos} from "tim/ui/pos";
-import {getMirrorWindow} from "tim/ui/mirrorWindow";
+import {canUseSeparateWindow, getMirrorWindow} from "tim/ui/mirrorWindow";
 import {nullable} from "tim/plugin/attributes";
 import {$compile} from "tim/util/ngimport";
 import type {Binding, IBounds, ISize} from "tim/util/utils";
@@ -34,7 +34,7 @@ const draggableTemplate = `
        ng-click="d.toggleDetach()"
        title="{{ d.canDrag() ? 'Attach' : 'Detach' }}"
        class="glyphicon glyphicon-arrow-{{ d.canDrag() ? 'left' : 'right' }}"></i>
-    <i ng-if="d.mirrorWindow"
+    <i ng-if="d.mirrorWindow && d.canMirror()"
        ng-click="d.openMirrorWindow()"
        title="Open a view-only copy in a separate window"
        class="glyphicon glyphicon-resize-horizontal"></i>
@@ -220,6 +220,14 @@ export class DraggableController implements IController {
 
         this.element.css("height", "auto");
         this.autoHeight = true;
+    }
+
+    /**
+     * Tells whether the content can be opened in a separate window: only
+     * if that window can be moved to another screen.
+     */
+    private canMirror() {
+        return canUseSeparateWindow();
     }
 
     private getMirrorSource(): HTMLElement {
