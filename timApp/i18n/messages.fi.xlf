@@ -12878,6 +12878,54 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
           <context context-type="linenumber">1</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="spellMenuNotFound" datatype="html">
+        <source>The word was not found in the text.</source>
+        <target state="translated">Sanaa ei löydy tekstistä.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/spell-error.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="spellMenuKeys" datatype="html">
+        <source>Choose also with the number keys.</source>
+        <target state="translated">Valitse myös numeronäppäimellä.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/spell-error.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="spellMenuNoSuggestions" datatype="html">
+        <source>No suggestions.</source>
+        <target state="translated">Ei ehdotuksia.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/spell-error.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="spellMenuIgnore" datatype="html">
+        <source>Ignore word</source>
+        <target state="translated">Ohita sana</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/spell-error.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="spellMenuIgnoreTitle" datatype="html">
+        <source>Do not mark the word from now on</source>
+        <target state="translated">Älä huomioi sanaa jatkossa</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/spell-error.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="spellMenuCancel" datatype="html">
+        <source>Cancel</source>
+        <target state="translated">Peruuta</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/spell-error.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
     </body>
   </file>
 </xliff>
