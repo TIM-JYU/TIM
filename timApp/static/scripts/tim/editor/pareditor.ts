@@ -2378,6 +2378,20 @@ ${backTicks}
         return blocks[this.previewedBlock]?.start ?? 0;
     }
 
+    /**
+     * Returns the part of the editor text that the preview shows, if it
+     * shows only the block at the cursor of a long edit.
+     */
+    previewRange(): {start: number; end: number} | undefined {
+        if (this.previewedBlock === undefined || !this.editor) {
+            return undefined;
+        }
+        const block = splitBlocks(this.editor.getEditorText())[
+            this.previewedBlock
+        ];
+        return block ? {start: block.start, end: block.end} : undefined;
+    }
+
     async handleSelectFormulaFromPreview(event: MouseEvent) {
         if (this.activeTab !== "tex" || !this.editor) {
             return;

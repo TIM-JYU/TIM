@@ -6,7 +6,14 @@ import {AngularDialogComponent} from "tim/ui/angulardialog/angular-dialog-compon
 import {Component, NgModule} from "@angular/core";
 import type {ISpellWordInfo, PareditorController} from "tim/editor/pareditor";
 import {copyToClipboard} from "tim/util/utils";
-import {vctrlInstance} from "tim/document/viewctrlinstance";
+import type {SourceType} from "tim/document/editing/spellword";
+import {
+    ignoreSpellWord,
+    replaceSpellWord,
+    selectSpellWord,
+    spellSourceType,
+    suggestionOfKey,
+} from "tim/document/editing/spellword";
 import {$rootScope} from "tim/util/ngimport";
 import {DialogModule} from "tim/ui/angulardialog/dialog.module";
 import {getCurrentEditor} from "tim/editor/editorScope";
@@ -19,58 +26,6 @@ export interface ISpellErrorParams {
     dialogY: number;
 }
 
-enum SourceType {
-    Comment,
-    Paragraph,
-    Other,
-}
-
-function computeSourcePosition(
-    editorText: string,
-    info: Readonly<ISpellWordInfo>,
-    type: SourceType
-) {
-    // If the word starts or ends with a non-ascii character, word boundary regex does not work.
-    // See https://stackoverflow.com/questions/10590098/javascript-regexp-word-boundaries-unicode-characters
-    const nonAsciiRe = /[åäöÅÄÖ]$|^[åäöÅÄÖ]/g;
-    let word = info.word;
-    const needsAsciiHack = nonAsciiRe.test(word);
-    if (needsAsciiHack) {
-        // We'll replace the non-ascii characters with uncommon ascii characters.
-        const asciiChar = "X";
-        const asciiRe = /[åäöÅÄÖ]/g;
-        editorText = editorText.replace(asciiRe, asciiChar);
-        word = word.replace(asciiRe, asciiChar);
-    }
-
-    let blocks =
-        type == SourceType.Paragraph
-            ? editorText.split(/(?:\n|^)(?:#-|(?:#+|`{3,}) *{.+})/)
-            : [editorText];
-    if (blocks[0].trim() == "") {
-        blocks = blocks.slice(1);
-    }
-    const block = blocks[info.blockIndex];
-    if (block == undefined) {
-        return undefined;
-    }
-    const re = new RegExp(`\\b${word}\\b`, "g");
-    let match;
-    let index;
-    let occurrence = 0;
-    while ((match = re.exec(block)) != null) {
-        occurrence++;
-        if (occurrence == info.occurrence) {
-            index = match.index;
-            break;
-        }
-    }
-    if (index == undefined) {
-        return undefined;
-    }
-    return index + editorText.indexOf(block);
-}
-
 @Component({
     selector: "tim-spell-error-dialog",
     template: `
@@ -80,12 +35,13 @@ function computeSourcePosition(
             </ng-container>
             <ng-container body>
                 <div *ngIf="suggestions.length > 0">
-                    Ehdotukset:
-                    <ul *ngFor="let sug of suggestions">
-                        <li title="Korvaa '{{options.word}}' sanalla '{{sug}}'">
+                    Ehdotukset (valitse myös numeronäppäimellä):
+                    <ol>
+                        <li *ngFor="let sug of suggestions"
+                            title="Korvaa '{{options.word}}' sanalla '{{sug}}'">
                             <a (click)="replaceWord(sug); $event.stopPropagation()">{{sug}}</a>
                         </li>
-                    </ul>
+                    </ol>
                 </div>
                 <div *ngIf="suggestions.length == 0">Ei ehdotuksia.</div>
                 <tim-alert *ngIf="wordFindError">
@@ -124,18 +80,30 @@ export class SpellErrorDialogComponent extends AngularDialogComponent<
             throw Error("No editor was open");
         }
         this.pare = editor;
-        const vctrl = vctrlInstance!;
-        if (vctrl.notesHandler.editor) {
-            this.type = SourceType.Comment;
-        } else if (vctrl.editingHandler.getParEditor()) {
-            this.type = SourceType.Paragraph;
-        } else {
-            this.type = SourceType.Other; // Can be e.g. timTable cell editor.
-        }
+        this.type = spellSourceType();
         this.suggestions = this.data.info.suggestions;
         this.selectWord();
+        // The editor has the focus, so the digit keys are taken before it.
+        window.addEventListener("keydown", this.onKey, true);
         $rootScope.$applyAsync();
     }
+
+    ngOnDestroy() {
+        super.ngOnDestroy();
+        window.removeEventListener("keydown", this.onKey, true);
+    }
+
+    /**
+     * Replaces the word with the suggestion of a digit key.
+     */
+    private onKey = (ev: KeyboardEvent) => {
+        const sug = suggestionOfKey(ev, this.suggestions);
+        if (sug !== undefined) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            this.replaceWord(sug);
+        }
+    };
 
     async ngAfterViewInit() {
         super.ngAfterViewInit();
@@ -151,25 +119,14 @@ export class SpellErrorDialogComponent extends AngularDialogComponent<
     }
 
     ignoreWord() {
-        this.selectWord();
-        this.pare.getEditor()!.surroundClicked("[", "]{.nospell}");
+        ignoreSpellWord(this.pare, this.options, this.type);
         this.close();
     }
 
     selectWord() {
-        this.pare.getEditor()!.focus();
-        const pos = computeSourcePosition(
-            this.pare.getEditor()!.getEditorText(),
-            this.options,
-            this.type
-        );
-        if (pos == undefined) {
+        if (!selectSpellWord(this.pare, this.options, this.type)) {
             this.wordFindError = true;
-            return;
         }
-        this.pare
-            .getEditor()!
-            .setPosition([pos, pos + this.options.word.length]);
     }
 
     replaceWord(s: string) {
@@ -178,8 +135,7 @@ export class SpellErrorDialogComponent extends AngularDialogComponent<
             this.copied = s;
             return;
         }
-        this.selectWord();
-        this.pare.getEditor()!.replaceSelectedText(s);
+        replaceSpellWord(this.pare, this.options, this.type, s);
         this.close();
     }
 }
