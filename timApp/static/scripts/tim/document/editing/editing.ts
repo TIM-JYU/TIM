@@ -1334,7 +1334,10 @@ auto_number_headings: 0${CURSOR}
                     func: (e) =>
                         this.viewctrl.clipboardHandler.copySelection(e, minSel),
                     desc: "Copy selection",
-                    title: withKey("Copy selection", "Ctrl+C"),
+                    title: withKey(
+                        "Copy selection to the TIM clipboard",
+                        "Ctrl+C"
+                    ),
                     show: true,
                 },
                 {
@@ -1347,7 +1350,10 @@ auto_number_headings: 0${CURSOR}
                     func: (e) =>
                         this.viewctrl.clipboardHandler.cutSelection(e, minSel),
                     desc: "Cut selection",
-                    title: withKey("Cut selection", "Ctrl+X"),
+                    title: withKey(
+                        "Cut selection to the TIM clipboard",
+                        "Ctrl+X"
+                    ),
                     show: parEditable,
                     // Apart from Copy, which is near to it.
                     spacingBefore: 8,
@@ -1424,14 +1430,20 @@ auto_number_headings: 0${CURSOR}
                         func: (e) =>
                             this.viewctrl.clipboardHandler.copyPar(e, par),
                         desc: "Copy",
-                        title: withKey("Copy block", "Ctrl+C"),
+                        title: withKey(
+                            "Copy block to the TIM clipboard",
+                            "Ctrl+C"
+                        ),
                         show: documentglobals().editMode !== "area",
                     },
                     {
                         func: (e) =>
                             this.viewctrl.clipboardHandler.cutPar(e, par),
                         desc: "Cut",
-                        title: withKey("Cut block", "Ctrl+X"),
+                        title: withKey(
+                            "Cut block to the TIM clipboard",
+                            "Ctrl+X"
+                        ),
                         // Apart from Copy, which is near to it.
                         spacingBefore: 8,
                         show:
@@ -1449,7 +1461,10 @@ auto_number_headings: 0${CURSOR}
                             );
                         },
                         desc: `Copy area '${areaWithSel.area.areaname}'`,
-                        title: withKey("Copy area", "Ctrl+C"),
+                        title: withKey(
+                            "Copy area to the TIM clipboard",
+                            "Ctrl+C"
+                        ),
                         show: parEditable,
                     },
                     {
@@ -1460,7 +1475,10 @@ auto_number_headings: 0${CURSOR}
                             );
                         },
                         desc: `Cut area '${areaWithSel.area.areaname}'`,
-                        title: withKey("Cut area", "Ctrl+X"),
+                        title: withKey(
+                            "Cut area to the TIM clipboard",
+                            "Ctrl+X"
+                        ),
                         // Apart from Copy, which is near to it.
                         spacingBefore: 8,
                         show: parEditable,
@@ -1476,7 +1494,10 @@ auto_number_headings: 0${CURSOR}
                                 par
                             ),
                         desc: "Paste...",
-                        title: withKey("Paste", "Ctrl+V"),
+                        title: withKey(
+                            "Paste from the TIM clipboard",
+                            "Ctrl+V"
+                        ),
                         show: documentglobals().editMode != null,
                         closeAfter: false,
                     },
@@ -1544,7 +1565,10 @@ auto_number_headings: 0${CURSOR}
         fns.push({
             func: empty,
             desc: "Close menu",
-            title: withKey("Close menu", "Esc"),
+            title: withKey(
+                "Close menu. Shift+right click opens the menu of the browser",
+                "Esc"
+            ),
             show: true,
         });
 

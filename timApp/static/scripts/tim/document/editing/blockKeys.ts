@@ -112,6 +112,52 @@ document.addEventListener(
 );
 
 /**
+ * Opens the menu of a block at a right click, as many look for editing
+ * there. The menu of the browser stays where it is useful: with Shift,
+ * when text is selected, on links, images and media, in fields, editors
+ * and frames, and outside the blocks.
+ *
+ * @returns True if the menu of the block was opened.
+ */
+export function handleBlockContextMenu(
+    vctrl: ViewCtrl,
+    ev: MouseEvent
+): boolean {
+    const target = ev.target;
+    if (
+        ev.shiftKey ||
+        ev.defaultPrevented ||
+        !(target instanceof Element) ||
+        (window.getSelection()?.toString() ?? "") !== "" ||
+        inField(target) ||
+        inDialog(target) ||
+        target.closest(
+            "a, img, video, audio, iframe, canvas, svg, .ace_editor, [contenteditable]"
+        ) != null ||
+        !target.closest("#pars")
+    ) {
+        return false;
+    }
+    const block = blockOf(target);
+    if (!block?.isActionable()) {
+        return false;
+    }
+    ev.preventDefault();
+    const selection = vctrl.editingHandler.selection;
+    if (
+        selection &&
+        vctrl.item.rights.editable &&
+        documentglobals().editMode == null
+    ) {
+        // The functions of a selection are among those of the edit mode.
+        watchEditMode("par");
+    }
+    void vctrl.closePopupIfOpen();
+    vctrl.parmenuHandler.showOptionsWindow(ev, block);
+    return true;
+}
+
+/**
  * Tells whether a block is at least partly in view.
  */
 function inView(el: HTMLElement): boolean {

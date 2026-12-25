@@ -10,7 +10,10 @@ import * as interceptor from "tim/document/interceptor";
 import {NotesHandler} from "tim/document/notes";
 import {getElementByParId, saveCurrentScreenPar} from "tim/document/parhelpers";
 import {ParmenuHandler} from "tim/document/parmenu";
-import {handleBlockKey} from "tim/document/editing/blockKeys";
+import {
+    handleBlockContextMenu,
+    handleBlockKey,
+} from "tim/document/editing/blockKeys";
 import {QuestionHandler} from "tim/document/question/questions";
 import {initReadings} from "tim/document/readings";
 import {setViewCtrl} from "tim/document/viewctrlinstance";
@@ -898,6 +901,9 @@ export class ViewCtrl implements IController {
             });
         }
         window.addEventListener("keydown", this.keyEventHandler, true);
+        document.addEventListener("contextmenu", (ev) =>
+            handleBlockContextMenu(this, ev)
+        );
         this.instantUpdateTasks =
             (this.docSettings.form_mode ?? this.instantUpdateTasks) ||
             getViewName() === "review";

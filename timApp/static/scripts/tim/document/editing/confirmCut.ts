@@ -26,7 +26,7 @@ export async function confirmCut(many: boolean): Promise<boolean> {
             title: many
                 ? $localize`:@@cutConfirmTitleMany:Cut the blocks?`
                 : $localize`:@@cutConfirmTitle:Cut the block?`,
-            text: $localize`:@@cutConfirmText:The cut blocks go to the clipboard: Paste or Ctrl+V brings them back.`,
+            text: $localize`:@@cutConfirmText:The cut blocks go to the TIM clipboard, not to that of the device: Paste or Ctrl+V brings them back.`,
             okText: $localize`:@@cutConfirmOk:Cut`,
             inputType: "checkbox",
             options: [dontAsk],
