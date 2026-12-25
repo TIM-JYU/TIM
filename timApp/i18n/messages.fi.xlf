@@ -12942,6 +12942,46 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
           <context context-type="linenumber">1</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="cutConfirmDontAsk" datatype="html">
+        <source>Do not ask again</source>
+        <target state="translated">Älä kysy enää</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/confirmCut.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="cutConfirmTitleMany" datatype="html">
+        <source>Cut the blocks?</source>
+        <target state="translated">Leikataanko lohkot?</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/confirmCut.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="cutConfirmTitle" datatype="html">
+        <source>Cut the block?</source>
+        <target state="translated">Leikataanko lohko?</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/confirmCut.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="cutConfirmText" datatype="html">
+        <source>The cut blocks go to the clipboard: Paste or Ctrl+V brings them back.</source>
+        <target state="translated">Leikatut lohkot menevät leikepöydälle: Paste tai Ctrl+V palauttaa ne.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/confirmCut.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="cutConfirmOk" datatype="html">
+        <source>Cut</source>
+        <target state="translated">Leikkaa</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/confirmCut.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
     </body>
   </file>
 </xliff>

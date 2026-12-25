@@ -1,6 +1,12 @@
 import $ from "jquery";
 import {AngularDialogComponent} from "tim/ui/angulardialog/angular-dialog-component.directive";
-import {Component, NgModule, NgZone} from "@angular/core";
+import {
+    Component,
+    ElementRef,
+    HostListener,
+    NgModule,
+    NgZone,
+} from "@angular/core";
 import {watchEditMode} from "tim/document/editing/editmode";
 import {DialogModule} from "tim/ui/angulardialog/dialog.module";
 import {TimUtilityModule} from "tim/ui/tim-utility.module";
@@ -76,6 +82,7 @@ enum RefStyle {
                         <input *ngIf="(save && (f.allowAsDefault === undefined || f.allowAsDefault)); else emptyMargin"
                                [checked]="getChecked(f.desc)"
                                (click)="clicked(f)"
+                               tabindex="-1"
                                style="margin: 5px 0 5px 15px;"
                                title="{{ getInputTitle(f) }}"
                                type="radio">
@@ -129,8 +136,54 @@ export class PopupMenuDialogComponent extends AngularDialogComponent<
     };
     private p!: IPopupParams;
 
-    constructor(private http: HttpClient, private zone: NgZone) {
+    constructor(
+        private http: HttpClient,
+        private zone: NgZone,
+        private el: ElementRef<HTMLElement>
+    ) {
         super();
+    }
+
+    /**
+     * Moves the focus between the entries with the arrows, Home and End,
+     * so that the menu works without a mouse. In a group of radio buttons
+     * the arrows choose as usual.
+     */
+    @HostListener("keydown", ["$event"])
+    onMenuKey(ev: KeyboardEvent) {
+        if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey) {
+            return;
+        }
+        const keys = ["ArrowDown", "ArrowUp", "Home", "End"];
+        const target = ev.target;
+        if (
+            !keys.includes(ev.key) ||
+            (target instanceof HTMLInputElement && target.type === "radio")
+        ) {
+            return;
+        }
+        const buttons = Array.from(
+            this.el.nativeElement.querySelectorAll<HTMLButtonElement>(
+                "button.timButton:not([disabled])"
+            )
+        );
+        if (buttons.length === 0) {
+            return;
+        }
+        const i = buttons.findIndex((b) => b === target);
+        const n = buttons.length;
+        let next: number;
+        if (ev.key === "Home") {
+            next = 0;
+        } else if (ev.key === "End") {
+            next = n - 1;
+        } else if (ev.key === "ArrowDown") {
+            next = i < 0 ? 0 : (i + 1) % n;
+        } else {
+            next = i < 0 ? n - 1 : (i - 1 + n) % n;
+        }
+        ev.preventDefault();
+        buttons[next].focus();
     }
 
     updateAttrs(p: Partial<IPopupParams>) {
