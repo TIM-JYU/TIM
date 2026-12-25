@@ -1,5 +1,6 @@
 import "tim/loadJQueryAndMomentGlobals";
 import "reflect-metadata";
+import "tim/util/blockBrowserSave";
 
 import {enableProdMode} from "@angular/core";
 import angular from "angular";

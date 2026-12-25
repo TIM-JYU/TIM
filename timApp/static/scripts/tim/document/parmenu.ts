@@ -14,10 +14,25 @@ import type {Coords} from "tim/util/utils";
 import {dist, getPageXY, to2} from "tim/util/utils";
 import type {OnClickArg} from "tim/document/eventhandlers";
 import {onClick} from "tim/document/eventhandlers";
+import {watchEditMode} from "tim/document/editing/editmode";
+import {documentglobals} from "tim/util/globals";
 import type {EditMode} from "tim/document/popup-menu-dialog.component";
 import type {ViewCtrl} from "tim/document/viewctrl";
 import type {MenuFunctionList} from "tim/document/viewutils";
 import {getEmptyCoords} from "tim/document/viewutils";
+
+// Whether text was selected when the mouse was pressed with Shift: the
+// browser then extends the selection before the click, so it is noted at
+// the press.
+let textSelectedAtShiftPress = false;
+document.addEventListener(
+    "mousedown",
+    (e) => {
+        textSelectedAtShiftPress =
+            e.shiftKey && !(window.getSelection()?.isCollapsed ?? true);
+    },
+    true
+);
 
 function checkIfIgnored(
     ignoredTags: string[],
@@ -87,6 +102,10 @@ export class ParmenuHandler {
                 ) {
                     return false;
                 }
+                if (this.shiftSelect(par, e.originalEvent, true)) {
+                    sc.$apply();
+                    return true;
+                }
 
                 if (this.viewctrl.editingHandler.selection != null) {
                     this.viewctrl.editingHandler.updateSelection(
@@ -142,6 +161,9 @@ export class ParmenuHandler {
             if (!par.isActionable()) {
                 return;
             }
+            if (this.shiftSelect(par, e.originalEvent)) {
+                return false;
+            }
             if (this.viewctrl.editingHandler.selection != null) {
                 this.viewctrl.editingHandler.updateSelection(
                     par,
@@ -156,6 +178,53 @@ export class ParmenuHandler {
         }
         return false;
     };
+
+    /**
+     * Selects blocks with Shift+click, as a range is selected elsewhere:
+     * the first click starts a selection at the block, as Start selection
+     * of the menu does, and the next one extends it to the block and opens
+     * the menu with the functions of the selection (Edit selection etc.).
+     *
+     * In the text of a block, Shift+click extends a selected text as
+     * usual; only without one does it select blocks.
+     *
+     * @param inText Whether the click was in the text of the block.
+     * @returns False if this was not a Shift+click for selecting.
+     */
+    private shiftSelect(
+        par: ParContext,
+        e: MouseEvent,
+        inText = false
+    ): boolean {
+        if (!e.shiftKey || !this.viewctrl.item.rights.editable) {
+            return false;
+        }
+        if (inText && textSelectedAtShiftPress) {
+            return false;
+        }
+        // Shift+click would extend the selected text of the browser.
+        window.getSelection()?.removeAllRanges();
+        const handler = this.viewctrl.editingHandler;
+        if (handler.selection == null) {
+            this.viewctrl.closePopupIfOpen();
+            this.viewctrl.areaHandler.startSelection(e, par);
+            return true;
+        }
+        handler.updateSelection(
+            par,
+            handler.selection,
+            SelectionUpdateType.AllowShrink
+        );
+        // The functions of a selection are among those of the edit mode,
+        // which the pencil of the menu turns on.
+        if (documentglobals().editMode == null) {
+            watchEditMode("par");
+        }
+        if (!this.viewctrl.actionsDisabled) {
+            this.showOptionsWindow(e, par);
+        }
+        return true;
+    }
 
     private isCloseMenuDefault() {
         return this.viewctrl.defaultAction === "Close menu";
