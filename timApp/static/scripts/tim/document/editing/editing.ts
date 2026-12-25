@@ -830,12 +830,56 @@ auto_number_headings: 0${CURSOR}
         if (!par.isActionable() || !this.viewctrl.item.rights.editable) {
             return false;
         }
-        // Translations are always edited by block.
-        const sel = this.viewctrl.isTranslation()
-            ? getExplicitSelection(par)
-            : getMinimalUnbrokenSelection(par, par);
+        const isTranslation = this.viewctrl.isTranslation();
+        const {refAreaInclusion} = getContextualAreaInfo(par);
+        const area = this.areaOfBlock(par);
+        let sel: UnbrokenSelection;
+        if (
+            isTranslation ||
+            par.isDeletableOnItsOwn() ||
+            refAreaInclusion === ParAreaInclusionKind.IsStart ||
+            refAreaInclusion === ParAreaInclusionKind.IsEnd ||
+            !area
+        ) {
+            // Translations are always edited by block.
+            sel = isTranslation
+                ? getExplicitSelection(par)
+                : getMinimalUnbrokenSelection(par, par);
+        } else {
+            sel = area.sel.sel;
+        }
         this.showEditWindow(new MouseEvent("click"), sel);
         return true;
+    }
+
+    /**
+     * Returns the area whose start or end a block is, with a selection of
+     * the area, as its menu shows the area entries for it.
+     */
+    areaOfBlock(
+        par: ParContext
+    ): {sel: UserSelection<UnbrokenSelection>; area: Area} | undefined {
+        const {areasBeforeRef, areasAfterRef} = getContextualAreaInfo(par);
+        let found:
+            | {sel: UserSelection<UnbrokenSelection>; area: Area}
+            | undefined;
+        if (areasAfterRef.length === 0) {
+            for (const ctx of areasBeforeRef) {
+                if (ctx instanceof Area && ctx.isStartOrEnd(par.par)) {
+                    found = {
+                        sel: new UserSelection(
+                            getMinimalUnbrokenSelection(
+                                new ParContext(ctx.startPar.par),
+                                new ParContext(ctx.endPar.par)
+                            ),
+                            par
+                        ),
+                        area: ctx,
+                    };
+                }
+            }
+        }
+        return found;
     }
 
     /**
@@ -1078,27 +1122,8 @@ auto_number_headings: 0${CURSOR}
         fns.push(this.getViewSourceEditorMenuEntry(par, parEditable));
         const showSingleParFns = par.isDeletableOnItsOwn();
         const isTranslation = this.viewctrl.isTranslation();
-        const {areasBeforeRef, areasAfterRef, refAreaInclusion} =
-            getContextualAreaInfo(par);
-        let areaWithSel:
-            | {sel: UserSelection<UnbrokenSelection>; area: Area}
-            | undefined;
-        if (areasAfterRef.length === 0) {
-            for (const ctx of areasBeforeRef) {
-                if (ctx instanceof Area && ctx.isStartOrEnd(par.par)) {
-                    areaWithSel = {
-                        sel: new UserSelection(
-                            getMinimalUnbrokenSelection(
-                                new ParContext(ctx.startPar.par),
-                                new ParContext(ctx.endPar.par)
-                            ),
-                            par
-                        ),
-                        area: ctx,
-                    };
-                }
-            }
-        }
+        const {areasAfterRef, refAreaInclusion} = getContextualAreaInfo(par);
+        const areaWithSel = this.areaOfBlock(par);
 
         if (this.viewctrl.editing) {
             fns.push(
@@ -1216,6 +1241,7 @@ auto_number_headings: 0${CURSOR}
                         this.showEditWindow(e, temp.sel.sel);
                     },
                     desc: `Edit area '${areaWithSel.area.areaname}'`,
+                    title: withKey("Edit area", "Ctrl+E"),
                     show: parEditable,
                 });
             }
@@ -1253,6 +1279,7 @@ auto_number_headings: 0${CURSOR}
                             );
                         },
                         desc: `Copy area '${areaWithSel.area.areaname}'`,
+                        title: withKey("Copy area", "Ctrl+C"),
                         show: parEditable,
                     },
                     {
@@ -1263,6 +1290,9 @@ auto_number_headings: 0${CURSOR}
                             );
                         },
                         desc: `Cut area '${areaWithSel.area.areaname}'`,
+                        title: withKey("Cut area", "Ctrl+X"),
+                        // Apart from Copy, which is near to it.
+                        spacingBefore: 8,
                         show: parEditable,
                     }
                 );
