@@ -241,6 +241,9 @@ class MirrorWindow {
     private observer?: MutationObserver;
     private syncTimer?: number;
     private copiedStyles = new Set<Element>();
+    // Copies the styles that this page gets while the window is open, as
+    // those that a component adds when it is first used.
+    private headObserver?: MutationObserver;
     // Set when the owner of the panel builds the content of the window
     // itself instead of copying the panel; called when the window is ready.
     private onReady?: () => void;
@@ -453,6 +456,16 @@ class MirrorWindow {
         doc.body.replaceChildren(closeAllButton(doc), panel);
 
         this.copiedStyles.clear();
+        this.headObserver?.disconnect();
+        this.headObserver = new MutationObserver(() => {
+            if (this.win && this.isOpen()) {
+                this.copyStyles(this.win.document);
+            } else {
+                this.headObserver?.disconnect();
+                this.headObserver = undefined;
+            }
+        });
+        this.headObserver.observe(document.head, {childList: true});
     }
 
     /**
