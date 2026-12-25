@@ -86,6 +86,24 @@ class DocumentTest(TimDbTest):
             [p.get_hash() for p in pars], [par.get_hash() for par in d]
         )
 
+    def test_get_last_par(self):
+        """The last block is the one that iterating over the document gives
+        last, with the blocks in memory or not, and None without blocks."""
+        d = self.create_doc(initial_par=None).document
+        self.assertIsNone(d.get_last_par())
+        for i in range(5):
+            d.add_paragraph(f"kappale {i}")
+        for in_memory in (False, True):
+            d.clear_mem_cache()
+            if in_memory:
+                d.ensure_pars_loaded()
+            last = d.get_last_par()
+            if last is None:
+                self.fail("No last block")
+            expected = list(d)[-1]
+            self.assertEqual(expected.get_id(), last.get_id(), in_memory)
+            self.assertEqual("kappale 4", last.get_markdown(), in_memory)
+
     def test_delparagraph(self):
         d = self.create_doc().document
         pars = self.add_pars(d, 10)

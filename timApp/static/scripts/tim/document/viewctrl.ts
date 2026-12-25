@@ -10,6 +10,7 @@ import * as interceptor from "tim/document/interceptor";
 import {NotesHandler} from "tim/document/notes";
 import {getElementByParId, saveCurrentScreenPar} from "tim/document/parhelpers";
 import {ParmenuHandler} from "tim/document/parmenu";
+import {handleBlockKey} from "tim/document/editing/blockKeys";
 import {QuestionHandler} from "tim/document/question/questions";
 import {initReadings} from "tim/document/readings";
 import {setViewCtrl} from "tim/document/viewctrlinstance";
@@ -923,6 +924,9 @@ export class ViewCtrl implements IController {
      * @param ev KeyboardEvent
      */
     keyEventHandler = (ev: KeyboardEvent) => {
+        if (handleBlockKey(this, ev)) {
+            return;
+        }
         if (
             !this.item.rights.editable ||
             !this.isParagraph(document.activeElement as HTMLElement)

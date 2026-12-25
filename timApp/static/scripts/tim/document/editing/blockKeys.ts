@@ -1,0 +1,296 @@
+/**
+ * Keys for moving between the blocks of a document and for working with a
+ * selection of blocks, so that the menu of a block is not needed for them:
+ *
+ * - Alt+Down and Alt+Up move to the next and previous block. Shift+Alt
+ *   starts a selection; while there is one, Alt with an arrow extends or
+ *   shrinks it, as clicks do after Start selection.
+ * - Shift+F10 or the context menu key opens the menu of the block.
+ * - Ctrl+C, Ctrl+X: copy or cut the selection; Ctrl+V: paste at the block.
+ * - Ctrl+A selects all the blocks of the page while there is a selection;
+ *   without one it selects all text as usual.
+ * - Alt+A creates an area of the selection, Ctrl+E edits the selection and
+ *   Esc cancels it.
+ *
+ * The keys do nothing while the focus is in a field or the editor is open,
+ * and Ctrl+C and Ctrl+X copy text as usual when text is selected.
+ */
+
+import {watchEditMode} from "tim/document/editing/editmode";
+import {getMinimalUnbrokenSelection} from "tim/document/editing/unbrokenSelection";
+import {SelectionUpdateType} from "tim/document/editing/editing";
+import {ParSelection} from "tim/document/editing/parSelection";
+import {UserSelection} from "tim/document/editing/userSelection";
+import {tryCreateParContextOrHelp} from "tim/document/structure/create";
+import {ParContext} from "tim/document/structure/parContext";
+import type {ViewCtrl} from "tim/document/viewctrl";
+import {documentglobals} from "tim/util/globals";
+
+/**
+ * Tells whether the focus is in an element that takes the keys itself.
+ */
+function inField(el: Element | null): boolean {
+    return (
+        el instanceof HTMLInputElement ||
+        el instanceof HTMLTextAreaElement ||
+        el instanceof HTMLSelectElement ||
+        (el instanceof HTMLElement && el.isContentEditable)
+    );
+}
+
+/**
+ * Returns the visible blocks of the document in their order, leaving out
+ * those that cannot be acted on, as the blocks of a preamble.
+ */
+function blocks(): HTMLElement[] {
+    return Array.from(
+        document.querySelectorAll<HTMLElement>("#pars .par")
+    ).filter((p) => {
+        if (
+            p.id === "HELP_PAR" ||
+            p.querySelector(":scope > .parContent") == null ||
+            p.offsetParent == null
+        ) {
+            return false;
+        }
+        const ctx = tryCreateParContextOrHelp(p);
+        return ctx instanceof ParContext && ctx.isActionable();
+    });
+}
+
+/**
+ * Tells whether the focus is in the menu of a block, whose functions the
+ * keys of a selection also run.
+ */
+function inBlockMenu(el: Element | null): boolean {
+    return el?.closest("tim-popup-menu-dialog") != null;
+}
+
+/**
+ * Tells whether the focus is in a dialog, whose keys are its own; the menu
+ * of a block is not counted.
+ */
+function inDialog(el: Element | null): boolean {
+    return (
+        !inBlockMenu(el) &&
+        el?.closest("[role=dialog], .modal, tim-dialog-frame") != null
+    );
+}
+
+/**
+ * Tells whether the focus is on a block itself or on no element, not on
+ * an element inside a block, as one of a plugin, that may use the keys of
+ * copying and pasting itself.
+ */
+function onBlockOrPage(el: Element | null): boolean {
+    return (
+        el == null ||
+        el === document.body ||
+        inBlockMenu(el) ||
+        el.matches(".par, .parContent, .editline")
+    );
+}
+
+/**
+ * Tells whether a block is at least partly in view.
+ */
+function inView(el: HTMLElement): boolean {
+    const r = el.getBoundingClientRect();
+    return r.bottom > 0 && r.top < window.innerHeight;
+}
+
+/**
+ * Returns the block of an element, if it is in a block of the document.
+ */
+function blockOf(el: Element | null): ParContext | undefined {
+    const par = el?.closest(".par");
+    if (!par) {
+        return undefined;
+    }
+    const ctx = tryCreateParContextOrHelp(par);
+    return ctx instanceof ParContext ? ctx : undefined;
+}
+
+/**
+ * Returns a click at a block, for the functions that place a menu at the
+ * click.
+ */
+function clickAt(el: HTMLElement): MouseEvent {
+    const r = el.getBoundingClientRect();
+    const x = r.left + 20;
+    const y = r.top + 10;
+    const e = new MouseEvent("click", {clientX: x, clientY: y});
+    // A click made here has no page coordinates of its own.
+    Object.defineProperty(e, "pageX", {value: x + window.scrollX});
+    Object.defineProperty(e, "pageY", {value: y + window.scrollY});
+    return e;
+}
+
+/**
+ * Returns the block to move to from the focused one: the next or the
+ * previous one; if the focused one is out of view, as after Page Down, the
+ * first or last one in view, so that moving goes on from what is seen.
+ */
+function nextBlock(down: boolean): HTMLElement | undefined {
+    const all = blocks();
+    const current = document.activeElement?.closest<HTMLElement>(".par");
+    const i = current ? all.indexOf(current) : -1;
+    if (i < 0 || !inView(current!)) {
+        const seen = all.filter(inView);
+        return down ? seen[0] : seen[seen.length - 1];
+    }
+    return all[down ? i + 1 : i - 1];
+}
+
+/**
+ * Moves the focus to a block and shows it.
+ */
+function focusBlock(el: HTMLElement) {
+    const content = el.querySelector<HTMLElement>(":scope > .parContent");
+    content?.focus({preventScroll: true});
+    el.scrollIntoView({block: "nearest"});
+}
+
+/**
+ * Handles the keys of blocks (see above).
+ *
+ * @returns True if the key was handled.
+ */
+export function handleBlockKey(vctrl: ViewCtrl, ev: KeyboardEvent): boolean {
+    const active = document.activeElement;
+    if (
+        inField(active) ||
+        inDialog(active) ||
+        vctrl.editingHandler.getParEditor()
+    ) {
+        return false;
+    }
+    const editable = vctrl.item.rights.editable;
+    const handler = vctrl.editingHandler;
+    const selection = handler.selection;
+    const ctrl = ev.ctrlKey || ev.metaKey;
+
+    if (
+        ev.altKey &&
+        !ctrl &&
+        (ev.key === "ArrowDown" || ev.key === "ArrowUp")
+    ) {
+        const target = nextBlock(ev.key === "ArrowDown");
+        ev.preventDefault();
+        if (!target) {
+            return true;
+        }
+        const targetCtx = blockOf(target);
+        if (editable && targetCtx && (selection || ev.shiftKey)) {
+            if (selection) {
+                handler.updateSelection(
+                    targetCtx,
+                    selection,
+                    SelectionUpdateType.AllowShrink
+                );
+            } else {
+                // Starts at the focused block, or at the one moved to.
+                const start = blockOf(active) ?? targetCtx;
+                vctrl.areaHandler.startSelection(clickAt(target), start);
+                const started = handler.selection;
+                if (started) {
+                    handler.updateSelection(
+                        targetCtx,
+                        started,
+                        SelectionUpdateType.AllowShrink
+                    );
+                }
+            }
+        }
+        focusBlock(target);
+        return true;
+    }
+
+    const block = blockOf(active);
+    const opensMenu =
+        ev.key === "ContextMenu" ||
+        (ev.key === "F10" && ev.shiftKey && !ctrl && !ev.altKey);
+    if (opensMenu && block) {
+        ev.preventDefault();
+        if (selection && editable && documentglobals().editMode == null) {
+            // The functions of a selection are among those of the edit mode.
+            watchEditMode("par");
+        }
+        void vctrl.closePopupIfOpen();
+        vctrl.parmenuHandler.showOptionsWindow(
+            clickAt(block.par.htmlElement),
+            block
+        );
+        return true;
+    }
+
+    // The other keys are those of copying, pasting and selecting, which an
+    // element inside a block may use itself.
+    if (!editable || !onBlockOrPage(active)) {
+        return false;
+    }
+    const plain = !ev.shiftKey && !ev.altKey;
+    const minSel = selection
+        ? getMinimalUnbrokenSelection(selection.sel.start, selection.sel.end)
+        : undefined;
+    const textSelected = (window.getSelection()?.toString() ?? "") !== "";
+    // Where a menu or a message of the key is placed.
+    const at = () => {
+        const el = block?.par.htmlElement ?? minSel?.start.par.htmlElement;
+        return el ? clickAt(el) : new MouseEvent("click");
+    };
+
+    if (plain && ctrl && ev.code === "KeyE" && selection) {
+        ev.preventDefault(); // Not to the address bar of Chrome.
+        void vctrl.closePopupIfOpen();
+        return handler.editCurrentSelection();
+    }
+    if (plain && ctrl && minSel && !textSelected) {
+        if (ev.code === "KeyC") {
+            ev.preventDefault();
+            vctrl.clipboardHandler.copySelection(at(), minSel);
+            return true;
+        }
+        if (ev.code === "KeyX") {
+            ev.preventDefault();
+            vctrl.clipboardHandler.cutSelection(at(), minSel);
+            return true;
+        }
+    }
+    if (plain && ctrl && ev.code === "KeyV" && block) {
+        ev.preventDefault();
+        void vctrl.clipboardHandler.showPasteMenu(at(), block);
+        return true;
+    }
+    if (plain && ctrl && ev.code === "KeyA" && selection) {
+        // Only the blocks on the page: a part of a long document may not
+        // be loaded.
+        const all = blocks();
+        const first = blockOf(all[0]);
+        const last = blockOf(all[all.length - 1]);
+        ev.preventDefault();
+        if (first && last) {
+            handler.setSelection(
+                new UserSelection(new ParSelection(first, last), first)
+            );
+        }
+        return true;
+    }
+    if (ev.altKey && !ctrl && !ev.shiftKey && ev.code === "KeyA" && minSel) {
+        ev.preventDefault();
+        void vctrl.areaHandler.createArea(at(), minSel);
+        return true;
+    }
+    if (
+        ev.key === "Escape" &&
+        !ctrl &&
+        !ev.shiftKey &&
+        !ev.altKey &&
+        selection
+    ) {
+        void vctrl.closePopupIfOpen();
+        vctrl.areaHandler.cancelSelection();
+        return true;
+    }
+    return false;
+}

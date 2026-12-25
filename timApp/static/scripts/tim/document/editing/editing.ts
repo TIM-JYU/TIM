@@ -31,6 +31,7 @@ import {
     showRenameDialog,
 } from "tim/document/editing/showRenameDialog";
 import {showMessageDialog} from "tim/ui/showMessageDialog";
+import {canUseSeparateWindow, showTextWindow} from "tim/ui/mirrorWindow";
 import * as t from "io-ts";
 import {UserSelection} from "tim/document/editing/userSelection";
 import {Paragraph} from "tim/document/structure/paragraph";
@@ -930,6 +931,22 @@ auto_number_headings: 0${CURSOR}
         this.toggleParEditor({type: EditType.Edit, pars: sel}, {});
     }
 
+    /**
+     * Opens the editor on the selected blocks, if there is a selection.
+     *
+     * @returns False if there is no selection.
+     */
+    editCurrentSelection(): boolean {
+        const s = this.selection;
+        if (!s) {
+            return false;
+        }
+        const sel = getMinimalUnbrokenSelection(s.sel.start, s.sel.end);
+        sel.forceIds = true;
+        void this.toggleParEditor({type: EditType.Edit, pars: sel}, {});
+        return true;
+    }
+
     editSelection(_e: MouseEvent, sel: UnbrokenSelection) {
         sel.forceIds = true;
         this.toggleParEditor({type: EditType.Edit, pars: sel}, {});
@@ -1150,9 +1167,22 @@ auto_number_headings: 0${CURSOR}
         return {
             desc: "View source",
             func: async () => {
+                // With several screens the source opens in a window of its
+                // own, which must be opened before any await.
+                const textWindow = canUseSeparateWindow()
+                    ? showTextWindow()
+                    : undefined;
                 const r = await this.getBlock(new ParSelection(par, par));
                 if (r.ok) {
                     const text = r.result.data.text;
+                    // The first line tells the windows of blocks apart.
+                    const first = text.trim().split("\n")[0].slice(0, 60);
+                    if (
+                        textWindow &&
+                        (await textWindow.show(`Source: ${first}`, text))
+                    ) {
+                        return;
+                    }
                     await showDiffDialog({
                         left: text,
                         right: text,
@@ -1160,6 +1190,7 @@ auto_number_headings: 0${CURSOR}
                         showToolbar: false,
                     });
                 } else {
+                    textWindow?.close();
                     await showMessageDialog("Failed to get paragraph markdown");
                 }
             },
