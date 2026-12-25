@@ -60,6 +60,7 @@ enum RefStyle {
                                 focusMe
                                 [enable]="first"
                                 [innerText]="f.desc"
+                                [title]="f.title ?? ''"
                                 (click)="callFunc($event, f)">
                         </button>
 

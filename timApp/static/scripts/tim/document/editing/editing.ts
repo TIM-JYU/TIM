@@ -61,6 +61,7 @@ import type {
     IMenuFunctionEntry,
     MenuFunctionList,
 } from "tim/document/viewutils";
+import {withKey} from "tim/document/viewutils";
 import type {ViewCtrl} from "tim/document/viewctrl";
 import {handleUnread} from "tim/document/readings";
 import {
@@ -820,6 +821,23 @@ auto_number_headings: 0${CURSOR}
         return true;
     }
 
+    /**
+     * Opens the editor on one block, as Edit of its menu does.
+     *
+     * @returns False if the block cannot be edited.
+     */
+    editBlock(par: ParContext): boolean {
+        if (!par.isActionable() || !this.viewctrl.item.rights.editable) {
+            return false;
+        }
+        // Translations are always edited by block.
+        const sel = this.viewctrl.isTranslation()
+            ? getExplicitSelection(par)
+            : getMinimalUnbrokenSelection(par, par);
+        this.showEditWindow(new MouseEvent("click"), sel);
+        return true;
+    }
+
     editSelection(_e: MouseEvent, sel: UnbrokenSelection) {
         sel.forceIds = true;
         this.toggleParEditor({type: EditType.Edit, pars: sel}, {});
@@ -1090,29 +1108,34 @@ auto_number_headings: 0${CURSOR}
                 {
                     func: (e) => this.editSelection(e, minSel),
                     desc: "Edit selection",
+                    title: withKey("Edit selection", "Ctrl+E"),
                     show: true,
                 },
                 {
                     func: (e) =>
                         this.viewctrl.areaHandler.createArea(e, minSel),
                     desc: "Create area",
+                    title: withKey("Create area", "Alt+A"),
                     show: true,
                 },
                 {
                     func: (e) =>
                         this.viewctrl.clipboardHandler.copySelection(e, minSel),
                     desc: "Copy selection",
+                    title: withKey("Copy selection", "Ctrl+C"),
                     show: true,
                 },
                 {
                     func: (e) =>
                         this.viewctrl.clipboardHandler.cutSelection(e, minSel),
                     desc: "Cut selection",
+                    title: withKey("Cut selection", "Ctrl+X"),
                     show: parEditable,
                 },
                 {
                     func: () => this.viewctrl.areaHandler.cancelSelection(),
                     desc: "Cancel selection",
+                    title: withKey("Cancel selection", "Esc"),
                     show: true,
                 }
             );
@@ -1163,6 +1186,7 @@ auto_number_headings: 0${CURSOR}
                                 : getMinimalUnbrokenSelection(par, par)
                         ),
                     desc: "Edit",
+                    title: withKey("Edit block", "Ctrl+E"),
                     show: parEditable,
                 });
             } else if (areaWithSel) {
@@ -1228,6 +1252,7 @@ auto_number_headings: 0${CURSOR}
                                 par
                             ),
                         desc: "Paste...",
+                        title: withKey("Paste", "Ctrl+V"),
                         show: documentglobals().editMode != null,
                         closeAfter: false,
                     },
@@ -1281,6 +1306,10 @@ auto_number_headings: 0${CURSOR}
                     func: (e) =>
                         this.viewctrl.areaHandler.startSelection(e, par),
                     desc: "Start selection",
+                    title: withKey(
+                        "Start selection",
+                        "Shift+click or Shift+Alt+↓"
+                    ),
                     show:
                         documentglobals().editMode === "par" &&
                         this.selection == null,
