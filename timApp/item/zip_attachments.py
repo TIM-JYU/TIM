@@ -40,6 +40,7 @@ from timApp.folder.folder import Folder
 from timApp.item.block import Block, BlockType
 from timApp.item.blockassociation import BlockAssociation
 from timApp.item.validation import validate_item
+from timApp.timdb.newest import newest_first
 from timApp.timdb.sqa import db, run_sql
 from timApp.upload.uploadedfile import UploadedFile
 from timApp.user.user import User
@@ -196,7 +197,7 @@ class UploadIndex:
                 select(BlockAssociation.parent, Block)
                 .join(BlockAssociation, BlockAssociation.child == Block.id)
                 .filter(BlockAssociation.parent.in_(chunk))
-                .order_by(Block.id.desc())
+                .order_by(*newest_first(Block.created, Block.id))
             ).all()
             for parent, child in rows:
                 names = self._by_block[parent]
