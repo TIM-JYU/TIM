@@ -39,16 +39,42 @@ function inField(el: Element | null): boolean {
 }
 
 /**
- * Returns the visible blocks of the document in their order.
+ * Returns the visible blocks of the document in their order, leaving out
+ * those that cannot be acted on, as the blocks of a preamble.
  */
 function blocks(): HTMLElement[] {
     return Array.from(
         document.querySelectorAll<HTMLElement>("#pars .par")
-    ).filter(
-        (p) =>
-            p.id !== "HELP_PAR" &&
-            p.querySelector(":scope > .parContent") != null &&
-            p.offsetParent != null
+    ).filter((p) => {
+        if (
+            p.id === "HELP_PAR" ||
+            p.querySelector(":scope > .parContent") == null ||
+            p.offsetParent == null
+        ) {
+            return false;
+        }
+        const ctx = tryCreateParContextOrHelp(p);
+        return ctx instanceof ParContext && ctx.isActionable();
+    });
+}
+
+/**
+ * Tells whether the focus is in a dialog, whose keys are its own.
+ */
+function inDialog(el: Element | null): boolean {
+    return el?.closest("[role=dialog], .modal, tim-dialog-frame") != null;
+}
+
+/**
+ * Tells whether the focus is on a block itself or on no element, not on
+ * an element inside a block, as one of a plugin, that may use the keys of
+ * copying and pasting itself.
+ */
+function onBlockOrPage(el: Element | null): boolean {
+    return (
+        el == null ||
+        el === document.body ||
+        el.matches(".par, .parContent, .editline")
     );
 }
 
@@ -119,7 +145,11 @@ function focusBlock(el: HTMLElement) {
  */
 export function handleBlockKey(vctrl: ViewCtrl, ev: KeyboardEvent): boolean {
     const active = document.activeElement;
-    if (inField(active) || vctrl.editingHandler.getParEditor()) {
+    if (
+        inField(active) ||
+        inDialog(active) ||
+        vctrl.editingHandler.getParEditor()
+    ) {
         return false;
     }
     const editable = vctrl.item.rights.editable;
@@ -181,7 +211,9 @@ export function handleBlockKey(vctrl: ViewCtrl, ev: KeyboardEvent): boolean {
         return true;
     }
 
-    if (!editable) {
+    // The other keys are those of copying, pasting and selecting, which an
+    // element inside a block may use itself.
+    if (!editable || !onBlockOrPage(active)) {
         return false;
     }
     const plain = !ev.shiftKey && !ev.altKey;
