@@ -59,10 +59,22 @@ function blocks(): HTMLElement[] {
 }
 
 /**
- * Tells whether the focus is in a dialog, whose keys are its own.
+ * Tells whether the focus is in the menu of a block, whose functions the
+ * keys of a selection also run.
+ */
+function inBlockMenu(el: Element | null): boolean {
+    return el?.closest("tim-popup-menu-dialog") != null;
+}
+
+/**
+ * Tells whether the focus is in a dialog, whose keys are its own; the menu
+ * of a block is not counted.
  */
 function inDialog(el: Element | null): boolean {
-    return el?.closest("[role=dialog], .modal, tim-dialog-frame") != null;
+    return (
+        !inBlockMenu(el) &&
+        el?.closest("[role=dialog], .modal, tim-dialog-frame") != null
+    );
 }
 
 /**
@@ -74,6 +86,7 @@ function onBlockOrPage(el: Element | null): boolean {
     return (
         el == null ||
         el === document.body ||
+        inBlockMenu(el) ||
         el.matches(".par, .parContent, .editline")
     );
 }
