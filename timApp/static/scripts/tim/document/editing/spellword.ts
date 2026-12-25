@@ -149,6 +149,14 @@ export function ignoreSpellWord(
 }
 
 /**
+ * Tells whether a key is 0 without modifiers, which moves to the field
+ * where the word can be written right.
+ */
+export function isOwnWordKey(ev: KeyboardEvent): boolean {
+    return !ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key === "0";
+}
+
+/**
  * Returns the suggestion of a digit key 1-9, if there is one.
  */
 export function suggestionOfKey(

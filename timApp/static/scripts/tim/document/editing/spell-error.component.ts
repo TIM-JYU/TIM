@@ -15,6 +15,7 @@ import {getCurrentEditor} from "tim/editor/editorScope";
 import type {ISpellWordInfo} from "tim/editor/pareditor";
 import {
     ignoreSpellWord,
+    isOwnWordKey,
     replaceSpellWord,
     spellSourceType,
     suggestionOfKey,
@@ -128,9 +129,25 @@ function showWindowMenu(word: HTMLElement, info: ISpellWordInfo) {
             notFound();
         }
     };
+    const own = doc.createElement("input");
     const onKey = (ev: KeyboardEvent) => {
+        if (ev.target === own) {
+            if (ev.key === "Enter") {
+                choose(own.value);
+            } else if (ev.key === "Escape") {
+                close();
+            } else {
+                return; // The keys write the word.
+            }
+            ev.preventDefault();
+            ev.stopPropagation();
+            return;
+        }
         const sug = suggestionOfKey(ev, info.suggestions);
-        if (sug !== undefined) {
+        if (isOwnWordKey(ev)) {
+            own.focus();
+            own.select();
+        } else if (sug !== undefined) {
             choose(sug);
         } else if (ev.key === "Escape") {
             close();
@@ -146,6 +163,14 @@ function showWindowMenu(word: HTMLElement, info: ISpellWordInfo) {
             close();
         }
     };
+
+    const ownRow = doc.createElement("label");
+    ownRow.title = $localize`:@@spellMenuOwnWord:Write the right form and press Enter (key 0 moves here)`;
+    own.type = "text";
+    own.value = info.word;
+    own.style.marginLeft = "0.4em";
+    ownRow.append("0", own);
+    menu.append(ownRow);
 
     if (info.suggestions.length > 0) {
         const hint = doc.createElement("div");
