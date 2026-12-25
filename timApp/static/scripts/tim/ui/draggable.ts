@@ -35,9 +35,9 @@ const draggableTemplate = `
        title="{{ d.canDrag() ? 'Attach' : 'Detach' }}"
        class="glyphicon glyphicon-arrow-{{ d.canDrag() ? 'left' : 'right' }}"></i>
     <i ng-if="d.mirrorWindow && d.canMirror()"
-       ng-click="d.openMirrorWindow()"
-       title="${$localize`:@@mirrorWindowOpen:Open a view-only copy in a separate window`}"
-       class="glyphicon glyphicon-resize-horizontal"></i>
+       ng-click="d.toggleMirrorWindow()"
+       title="{{ d.mirrorShown() ? d.mirrorBackTitle : d.mirrorOpenTitle }}"
+       class="glyphicon {{ d.mirrorShown() ? 'glyphicon-log-in' : 'glyphicon-new-window' }}"></i>
     <i ng-show="(d.click && d.canDrag()) || d.canMinimize"
        title="{{ d.areaMinimized ? 'Maximize' : 'Minimize' }} dialog"
        ng-click="d.toggleMinimize()"
@@ -243,6 +243,31 @@ export class DraggableController implements IController {
         return Array.from(this.element[0].classList)
             .filter((c) => !/^(draggable|ng)-/.test(c))
             .join(" ");
+    }
+
+    private mirrorOpenTitle = $localize`:@@mirrorWindowOpen:Open a view-only copy in a separate window`;
+    private mirrorBackTitle = $localize`:@@mirrorWindowBack:Bring back to the editor (closes the window)`;
+
+    /**
+     * Tells whether the separate window of the content is open.
+     */
+    private mirrorShown(): boolean {
+        return (
+            this.mirrorWindow != null &&
+            getMirrorWindow(this.mirrorWindow).isShown()
+        );
+    }
+
+    /**
+     * Opens the separate window of the content, or closes it if it is
+     * open, so that the content is in its panel again.
+     */
+    private async toggleMirrorWindow() {
+        if (this.mirrorWindow && this.mirrorShown()) {
+            getMirrorWindow(this.mirrorWindow).close();
+            return;
+        }
+        await this.openMirrorWindow();
     }
 
     /**
