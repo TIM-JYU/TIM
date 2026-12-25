@@ -11691,6 +11691,46 @@ Separate multiple addresses with commas or write each address on a new line.</so
           <context context-type="linenumber">1</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="cutConfirmDontAsk" datatype="html">
+        <source>Do not ask again</source>
+        <target state="new">Do not ask again</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/confirmCut.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="cutConfirmTitleMany" datatype="html">
+        <source>Cut the blocks?</source>
+        <target state="new">Cut the blocks?</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/confirmCut.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="cutConfirmTitle" datatype="html">
+        <source>Cut the block?</source>
+        <target state="new">Cut the block?</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/confirmCut.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="cutConfirmText" datatype="html">
+        <source>The cut blocks go to the clipboard: Paste or Ctrl+V brings them back.</source>
+        <target state="new">The cut blocks go to the clipboard: Paste or Ctrl+V brings them back.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/confirmCut.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="cutConfirmOk" datatype="html">
+        <source>Cut</source>
+        <target state="new">Cut</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/confirmCut.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
     </body>
   </file>
 </xliff>

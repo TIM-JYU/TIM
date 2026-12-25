@@ -5,7 +5,10 @@
  * - Alt+Down and Alt+Up move to the next and previous block. Shift+Alt
  *   starts a selection; while there is one, Alt with an arrow extends or
  *   shrinks it, as clicks do after Start selection.
- * - Shift+F10 or the context menu key opens the menu of the block.
+ * - Shift+F10 or the context menu key opens the menu of the block; in the
+ *   menu the arrows move between its entries.
+ * - Alt+Enter adds a block above the block, Shift+Alt+Enter below it, and
+ *   Alt+N opens a comment or note of it.
  * - Ctrl+C, Ctrl+X: copy or cut the selection, or without one the block;
  *   Ctrl+V: paste at the block.
  * - Ctrl+A selects all the blocks of the page while there is a selection;
@@ -225,6 +228,24 @@ export function handleBlockKey(vctrl: ViewCtrl, ev: KeyboardEvent): boolean {
         return true;
     }
 
+    // Alt+N comments a block, which needs no right to edit.
+    const altOnly = ev.altKey && !ctrl && !ev.shiftKey;
+    if (
+        altOnly &&
+        ev.code === "KeyN" &&
+        block &&
+        onBlockOrPage(active) &&
+        vctrl.item.rights.can_comment
+    ) {
+        ev.preventDefault();
+        void vctrl.closePopupIfOpen();
+        void vctrl.notesHandler.showNoteWindow(
+            clickAt(block.par.htmlElement),
+            block
+        );
+        return true;
+    }
+
     // The other keys are those of copying, pasting and selecting, which an
     // element inside a block may use itself.
     if (!editable || !onBlockOrPage(active)) {
@@ -290,6 +311,11 @@ export function handleBlockKey(vctrl: ViewCtrl, ev: KeyboardEvent): boolean {
             );
         }
         return true;
+    }
+    if (ev.altKey && !ctrl && ev.key === "Enter" && block && !selection) {
+        ev.preventDefault();
+        void vctrl.closePopupIfOpen();
+        return handler.addBlock(block, ev.shiftKey);
     }
     if (ev.altKey && !ctrl && !ev.shiftKey && ev.code === "KeyA" && minSel) {
         ev.preventDefault();

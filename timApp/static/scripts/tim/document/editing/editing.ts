@@ -838,6 +838,23 @@ auto_number_headings: 0${CURSOR}
         return true;
     }
 
+    /**
+     * Adds a block above or below a block, as Add paragraph above of its
+     * menu does.
+     *
+     * @returns False if the document cannot be edited.
+     */
+    addBlock(par: ParContext, below: boolean): boolean {
+        if (!this.viewctrl.item.rights.editable) {
+            return false;
+        }
+        void this.toggleParEditor(
+            {par, type: below ? EditType.AddBelow : EditType.AddAbove},
+            {}
+        );
+        return true;
+    }
+
     editSelection(_e: MouseEvent, sel: UnbrokenSelection) {
         sel.forceIds = true;
         this.toggleParEditor({type: EditType.Edit, pars: sel}, {});
@@ -1126,17 +1143,19 @@ auto_number_headings: 0${CURSOR}
                     show: true,
                 },
                 {
+                    func: () => this.viewctrl.areaHandler.cancelSelection(),
+                    desc: "Cancel selection",
+                    title: withKey("Cancel selection", "Esc"),
+                    show: true,
+                },
+                {
                     func: (e) =>
                         this.viewctrl.clipboardHandler.cutSelection(e, minSel),
                     desc: "Cut selection",
                     title: withKey("Cut selection", "Ctrl+X"),
                     show: parEditable,
-                },
-                {
-                    func: () => this.viewctrl.areaHandler.cancelSelection(),
-                    desc: "Cancel selection",
-                    title: withKey("Cancel selection", "Esc"),
-                    show: true,
+                    // Apart from Copy, which is near to it.
+                    spacingBefore: 8,
                 }
             );
         } else {
@@ -1149,6 +1168,7 @@ auto_number_headings: 0${CURSOR}
                     func: (e) =>
                         this.viewctrl.notesHandler.showNoteWindow(e, par),
                     desc: "Comment/note",
+                    title: withKey("Comment/note", "Alt+N"),
                     show: this.viewctrl.item.rights.can_comment,
                 },
                 {
@@ -1216,6 +1236,8 @@ auto_number_headings: 0${CURSOR}
                             this.viewctrl.clipboardHandler.cutPar(e, par),
                         desc: "Cut",
                         title: withKey("Cut block", "Ctrl+X"),
+                        // Apart from Copy, which is near to it.
+                        spacingBefore: 8,
                         show:
                             documentglobals().editMode === "par" && parEditable,
                     }
@@ -1361,6 +1383,10 @@ auto_number_headings: 0${CURSOR}
         return {
             func: () => this.toggleParEditor(pos, {}),
             desc: "Add paragraph above",
+            title:
+                pos.type === EditType.AddAbove
+                    ? withKey("Add paragraph above", "Alt+Enter")
+                    : undefined,
             show: this.viewctrl.item.rights.editable,
         };
     }
