@@ -19,7 +19,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import lazyload, selectinload
 from werkzeug.exceptions import NotFound
 
-from timApp.answer.answer import Answer, AnswerData
+from timApp.answer.answer import (
+    Answer,
+    AnswerData,
+    NEWEST_ANSWER_FIRST,
+    newest_answer_id,
+)
 from timApp.answer.answer_models import AnswerUpload
 from timApp.answer.answers import (
     get_existing_answers_info,
@@ -448,7 +453,7 @@ def get_useranswers_for_task(
     :param answer_map: a dict where to add each taskID: Answer
     :return: {taskID: Answer}
     """
-    col = func.max(Answer.id).label("col")
+    col = newest_answer_id().label("col")
     sub = (
         user.answers.filter(valid_taskid_filter(task_ids))
         .add_columns(col)
@@ -473,7 +478,13 @@ def get_useranswers_for_task(
 
 
 def get_globals_for_tasks(task_ids: list[TaskId], answer_map: dict[str, dict]) -> None:
-    col = func.max(Answer.id).label("col")
+    """
+    Adds the newest valid answer (by the answer time) of each global task to answer_map.
+
+    :param task_ids: The tasks to query.
+    :param answer_map: A dict where to add each taskID: answer JSON.
+    """
+    col = newest_answer_id().label("col")
     cnt = func.count(Answer.id).label("cnt")
     sub = (
         valid_answers_query(task_ids)
@@ -1534,6 +1545,18 @@ def handle_points_ref(
     ptype: PluginTypeBase,
     tid: TaskId,
 ) -> dict:
+    """
+    Sets the points of the current user's newest answer (by the answer time) to the task,
+    or saves a new empty answer with the points if there is no answer yet.
+
+    :param answerdata: The answer data that holds the points.
+    :param curr_user: The current user, who must have teacher access.
+    :param d: The document of the task.
+    :param ptype: The plugin type; tells the field of the points in answerdata.
+    :param tid: The task.
+    :return: The response: the id of the new answer in "savedNew", or None if an answer was updated.
+    :raises RouteException: If the points are not a number.
+    """
     verify_teacher_access(d, user=curr_user)
     given_points = answerdata.get(ptype.get_content_field_name())
     if given_points is not None:
@@ -1543,7 +1566,7 @@ def handle_points_ref(
             raise RouteException("Points must be a number.")
     a = (
         curr_user.answers.filter_by(task_id=tid.doc_task)
-        .order_by(Answer.id.desc())
+        .order_by(*NEWEST_ANSWER_FIRST)
         .first()
     )
     if a:
@@ -1711,6 +1734,19 @@ def import_answers(
     doc_map: dict[str, str] = field(default_factory=dict),
     group: str | None = None,
 ) -> Response:
+    """
+    Imports answers exported by /exportAnswers. The answers keep their original times but get new ids,
+    so the newest answer is chosen by the time, not by the id.
+
+    :param exported_answers: The answers to import.
+    :param allow_missing_users: Whether to skip the answers of missing users instead of failing.
+    :param match_email_case: Whether emails are matched case-sensitively.
+    :param doc_map: Maps exported document paths to the paths in this TIM.
+    :param group: If given, the users must belong to this group, and group view access is enough.
+    :return: The numbers of imported and skipped answers and the missing users.
+    :raises NotFound: If the group does not exist.
+    :raises RouteException: If documents, users or emails are missing or ambiguous.
+    """
     ug: UserGroup | None = None
     if not group:
         verify_admin()
@@ -1865,17 +1901,8 @@ def import_answers(
             all_imported.append(imported_answer)
         else:
             dupes += 1
-    db.session.flush()
-
-    # Sanity check: Make sure that the ids are in the same order as the timestamps of the answers - we currently rely on
-    # the fact that the latest answer has the largest id.
-    all_imported.sort(key=lambda a: a.id)
-    for a, b in zip(all_imported, all_imported[1:]):
-        if a.answered_on > b.answered_on:
-            raise Exception(
-                "Import bug: Answer ids were in different order than answer timestamps. Imported nothing."
-            )
-
+    # The imported answers keep their original times. The newest answer is chosen by the time,
+    # so the ids of the imported answers need not be in time order.
     db.session.commit()
     return json_response(
         {
@@ -1888,6 +1915,16 @@ def import_answers(
 
 @answers.get("/getAnswers/<task_id>/<int(signed=True):user_id>")
 def get_answers(task_id: str, user_id: int) -> Response:
+    """
+    Returns the answers of a user to a task, newest first (by the answer time).
+    For a global task, returns all answers of the task.
+
+    :param task_id: The task.
+    :param user_id: The user whose answers are wanted.
+    :return: The answers as JSON.
+    :raises RouteException: If the task id is invalid or the user does not exist.
+    :raises AccessDenied: If the current user may not see the answers.
+    """
     verify_logged_in()
     try:
         tid = TaskId.parse(task_id)
@@ -1903,7 +1940,7 @@ def get_answers(task_id: str, user_id: int) -> Response:
             run_sql(
                 select(Answer)
                 .filter_by(task_id=tid.doc_task)
-                .order_by(Answer.id.desc())
+                .order_by(*NEWEST_ANSWER_FIRST)
                 .options(selectinload(Answer.users_all))
             )
             .scalars()

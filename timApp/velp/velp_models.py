@@ -7,6 +7,7 @@ from sqlalchemy.orm import mapped_column, Mapped, relationship, attribute_keyed_
 from sqlalchemy.orm.collections import attribute_mapped_collection  # type: ignore
 
 from timApp.item.block import Block
+from timApp.timdb.newest import newest_first
 from timApp.timdb.sqa import db
 from timApp.timdb.types import datetime_tz
 
@@ -97,7 +98,7 @@ class Velp(db.Model):
         cascade="all",
     )
     velp_versions: Mapped[List["VelpVersion"]] = relationship(
-        order_by="VelpVersion.id.desc()"
+        order_by=lambda: list(newest_first(VelpVersion.modify_time, VelpVersion.id))
     )
 
     def to_json(self) -> dict:
