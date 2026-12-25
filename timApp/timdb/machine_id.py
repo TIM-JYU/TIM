@@ -15,7 +15,9 @@ if they do not match the setting. ``flask machine-id set`` sets the limits.
 
 from dataclasses import dataclass
 
-from sqlalchemy import Connection, text
+from sqlalchemy import Connection, Sequence, text
+
+from timApp.timdb.sqa import db
 
 NUMBER_BITS = 37
 """Bits of the local number in a global id."""
@@ -55,6 +57,17 @@ TEMP_USER_TABLE = "useraccount"
 
 TEMP_USER_SEQUENCE_NAME = "useraccount_temp_id_seq"
 """The descending sequence of the ids of temporary users."""
+
+temp_user_id_sequence = Sequence(
+    TEMP_USER_SEQUENCE_NAME,
+    start=-1,
+    increment=-1,
+    minvalue=-(NUMBERS_PER_MACHINE - 1),
+    maxvalue=-1,
+    metadata=db.metadata,
+)
+"""Gives the ids of temporary users. Created here in the range of machine 0,
+like the migration does. ``flask machine-id set`` moves it to the machine."""
 
 
 @dataclass(frozen=True)

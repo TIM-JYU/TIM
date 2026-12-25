@@ -15,6 +15,7 @@ from timApp.timdb.machine_id import (
     NO_MACHINE_ID,
     NUMBERS_PER_MACHINE,
     SequenceState,
+    TEMP_USER_SEQUENCE_NAME,
     apply_sequence_changes,
     id_range,
     machine_of_limits,
@@ -25,6 +26,8 @@ from timApp.timdb.machine_id import (
     temp_user_id_range,
 )
 from timApp.timdb.sqa import db
+from timApp.user.user import User, UserInfo
+from timApp.user.users import create_anonymous_user
 
 TABLE = "machine_id_test"
 """A scratch table, so that the tests do not move the real sequences."""
@@ -158,10 +161,13 @@ class MachineSequenceTest(TimDbTest):
         db.session.commit()
 
     def test_states_of_real_tables(self) -> None:
-        """All global tables have a sequence."""
+        """All global tables and the temporary users have a sequence."""
         states = sequence_states(db.session.connection())
         tables = {s.table for s in states}
         self.assertEqual(set(GLOBAL_ID_TABLES), tables)
+        self.assertIn(
+            TEMP_USER_SEQUENCE_NAME, {s.sequence.split(".")[-1] for s in states}
+        )
 
     def test_new_machine_starts_from_its_range(self) -> None:
         """An empty range starts from its first id, also for temporary users."""
@@ -206,6 +212,21 @@ class MachineSequenceTest(TimDbTest):
 
 class OtherMachineRowsTest(TimDbTest):
     """Rows that come from another machine with their own ids."""
+
+    def test_temp_users_stay_in_own_range(self) -> None:
+        """A temporary user of another machine does not move the ids of new ones."""
+        first = create_anonymous_user("machinetest", "Machine test")
+        db.session.commit()
+        User.create_with_group(
+            UserInfo(username="othermachinetemp", full_name="Other"),
+            uid=-(100 * K + 5),
+        )
+        db.session.commit()
+        second = create_anonymous_user("machinetest", "Machine test")
+        db.session.commit()
+        self.assertTrue(-K < second.id < first.id < 0)
+        self.assertEqual(first.id - 1, second.id)
+        self.assertEqual(f"machinetest{-second.id}", second.name)
 
     def test_older_answer_of_other_machine_is_not_newest(self) -> None:
         """A larger id from another machine does not make an older answer the newest."""
