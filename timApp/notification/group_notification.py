@@ -1,6 +1,6 @@
 from sqlalchemy import select
 
-from timApp.answer.answer import Answer
+from timApp.answer.answer import Answer, NEWEST_ANSWER_FIRST
 from timApp.answer.answers import get_all_answer_initial_query
 from timApp.document.docentry import DocEntry
 from timApp.item.block import Block
@@ -64,7 +64,7 @@ def send_group_join_message(u: User, ug: UserGroup) -> None:
         run_sql(
             select(Answer)
             .where(Answer.task_id == f"{doc.id}.{JOIN_MESSAGE_TASKID}")
-            .order_by(Answer.id.desc())
+            .order_by(*NEWEST_ANSWER_FIRST)
             .limit(1)
         )
         .scalars()

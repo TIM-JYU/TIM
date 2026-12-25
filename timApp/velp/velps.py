@@ -12,6 +12,7 @@ from typing import Iterable
 from sqlalchemy import func, delete, select
 from sqlalchemy.orm import selectinload
 
+from timApp.timdb.newest import newest_first, newest_id
 from timApp.timdb.sqa import db, run_sql
 from timApp.velp.velp_models import (
     Velp,
@@ -204,7 +205,7 @@ def get_latest_velp_version(
             .filter_by(language_id=language_id)
             .join(VelpVersion)
             .filter_by(velp_id=velp_id)
-            .order_by(VelpVersion.id.desc())
+            .order_by(*newest_first(VelpVersion.modify_time, VelpVersion.id))
             .with_only_columns(VelpContent)
             .limit(1)
         )
@@ -229,7 +230,10 @@ def get_velp_content_for_document(
     sq = (
         select(VelpVersion)
         .group_by(VelpVersion.velp_id)
-        .with_only_columns(VelpVersion.velp_id, func.max(VelpVersion.id).label("ver"))
+        .with_only_columns(
+            VelpVersion.velp_id,
+            newest_id(VelpVersion.id, VelpVersion.modify_time).label("ver"),
+        )
         .subquery()
     )
     vq = (

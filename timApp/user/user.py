@@ -23,7 +23,7 @@ from sqlalchemy.orm import (
 from sqlalchemy.orm.interfaces import LoaderOption
 from sqlalchemy.sql import Select
 
-from timApp.answer.answer import Answer
+from timApp.answer.answer import Answer, NEWEST_ANSWER_FIRST
 from timApp.answer.answer_models import UserAnswer
 from timApp.auth.access.util import get_locked_access_type, get_locked_active_groups
 from timApp.auth.accesstype import AccessType
@@ -1500,9 +1500,16 @@ class User(db.Model, TimeStampMixin, SCIMEntity):
             )
 
     def get_answers_for_task(self, task_id: str):
+        """
+        Returns a query for this user's answers to a task, newest first by the answer time
+        (the id only breaks ties).
+
+        :param task_id: The task id (doc_id.name).
+        :return: The query.
+        """
         return (
             self.answers.options(selectinload(Answer.users_all))
-            .order_by(Answer.id.desc())
+            .order_by(*NEWEST_ANSWER_FIRST)
             .filter_by(task_id=task_id)
         )
 

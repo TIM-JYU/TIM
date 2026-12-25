@@ -12,7 +12,7 @@ from sqlalchemy.orm import selectinload
 from timApp.admin.datetimetype import DateTimeType
 from timApp.admin.timitemtype import TimDocumentType, TimItemType
 from timApp.admin.util import commit_if_not_dry
-from timApp.answer.answer import Answer, AnswerSaver
+from timApp.answer.answer import Answer, AnswerSaver, newest_answer_id
 from timApp.answer.answer_models import UserAnswer, AnswerUpload
 from timApp.answer.answers import valid_answers_query
 from timApp.document.docinfo import DocInfo
@@ -372,11 +372,18 @@ class DeleteResult:
 
 
 def delete_old_answers(d: DocInfo, tasks: list[str]) -> DeleteResult:
+    """
+    Deletes all valid answers of the tasks except the newest one (by the answer time) of each user.
+
+    :param d: The document of the tasks.
+    :param tasks: The task names.
+    :return: The numbers of all and deleted answers and the deletion details.
+    """
     base_query = valid_answers_query(
         [TaskId(doc_id=d.id, task_name=t) for t in tasks]
     ).join(User, Answer.users)
     latest = base_query.group_by(Answer.task_id, User.id).with_only_columns(
-        func.max(Answer.id)
+        newest_answer_id()
     )
     todelete = base_query.filter(Answer.id.notin_(latest)).with_only_columns(Answer.id)
     tot = db.session.scalar(base_query.with_only_columns(func.count()))

@@ -53,6 +53,7 @@ from timApp.printing.printeddoc import PrintedDoc
 from timApp.printing.printsettings import PrintFormat
 from timApp.tim_app import app
 from timApp.timdb.dbaccess import get_files_path
+from timApp.timdb.newest import newest_first
 from timApp.timdb.sqa import run_sql
 from timApp.user.user import User
 from timApp.util.flask.responsehelper import to_json_str
@@ -945,6 +946,15 @@ class DocumentPrinter:
         url_macros: dict[str, str] | None = None,
         urlparams: DocPrintParams | None = None,
     ) -> str | None:
+        """
+        Returns the path of the newest (by creation time) stored print of this document version and settings.
+
+        :param file_type: The print format.
+        :param plugins_user_print: Whether the print contains the current user's plugin answers.
+        :param url_macros: The URL macros that affect the print.
+        :param urlparams: The print parameters from the URL.
+        :return: The path, or None if there is no print or its file is missing.
+        """
         existing_print: PrintedDoc | None = (
             run_sql(
                 select(PrintedDoc)
@@ -958,7 +968,7 @@ class DocumentPrinter:
                         urlparams=urlparams,
                     ),
                 )
-                .order_by(PrintedDoc.id.desc())
+                .order_by(*newest_first(PrintedDoc.created, PrintedDoc.id))
                 .limit(1)
             )
             .scalars()
