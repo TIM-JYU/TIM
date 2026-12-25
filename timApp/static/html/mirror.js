@@ -38,6 +38,17 @@
         }
     }
 
+    // Gives the focus back to the page that raised this window.
+    window.timReturnFocus = function () {
+        try {
+            if (window.opener) {
+                window.opener.focus();
+            }
+        } catch (e) {
+            // The opener is no longer a page of TIM.
+        }
+    };
+
     function attach() {
         try {
             var opener = window.opener;
