@@ -19,6 +19,25 @@ export interface IMenuFunctionEntry {
     choice?: {group: string; checked: boolean};
 }
 
+const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
+
+/**
+ * Returns the tooltip of a menu entry that has a key: the entry and the
+ * key in parentheses, with the keys of a Mac on a Mac.
+ *
+ * @param desc The text of the entry.
+ * @param key The key, written with Ctrl, Alt and Shift.
+ */
+export function withKey(desc: string, key: string): string {
+    const k = isMac
+        ? key
+              .replace(/Ctrl\+/g, "⌘")
+              .replace(/Alt\+/g, "⌥")
+              .replace(/Shift\+/g, "⇧")
+        : key;
+    return `${desc} (${k})`;
+}
+
 export type MenuFunctionList = IMenuFunctionEntry[];
 
 export function getEmptyCoords() {

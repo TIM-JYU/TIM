@@ -5,12 +5,16 @@
  * - Alt+Down and Alt+Up move to the next and previous block. Shift+Alt
  *   starts a selection; while there is one, Alt with an arrow extends or
  *   shrinks it, as clicks do after Start selection.
- * - Shift+F10 or the context menu key opens the menu of the block.
- * - Ctrl+C, Ctrl+X: copy or cut the selection; Ctrl+V: paste at the block.
+ * - Shift+F10 or the context menu key opens the menu of the block; in the
+ *   menu the arrows move between its entries.
+ * - Alt+Enter adds a block above the block, Shift+Alt+Enter below it, and
+ *   Alt+N opens a comment or note of it.
+ * - Ctrl+C, Ctrl+X: copy or cut the selection, or without one the block;
+ *   Ctrl+V: paste at the block.
  * - Ctrl+A selects all the blocks of the page while there is a selection;
  *   without one it selects all text as usual.
- * - Alt+A creates an area of the selection, Ctrl+E edits the selection and
- *   Esc cancels it.
+ * - Alt+A creates an area of the selection, Ctrl+E edits the selection, or
+ *   without one the block, and Esc cancels the selection.
  *
  * The keys do nothing while the focus is in a field or the editor is open,
  * and Ctrl+C and Ctrl+X copy text as usual when text is selected.
@@ -91,6 +95,163 @@ function onBlockOrPage(el: Element | null): boolean {
     );
 }
 
+// When a key last opened the menu of a block. The browser opens its own
+// menu with a contextmenu event after the key, which keydown cannot stop.
+let keyMenuOpenedAt = 0;
+const KEY_MENU_MS = 1000;
+
+document.addEventListener(
+    "contextmenu",
+    (ev) => {
+        if (Date.now() - keyMenuOpenedAt < KEY_MENU_MS) {
+            keyMenuOpenedAt = 0;
+            ev.preventDefault();
+        }
+    },
+    true
+);
+
+/**
+ * Opens the menu of a block at a right click, as many look for editing
+ * there. The menu of the browser stays where it is useful: with Shift,
+ * when text is selected, on links, images and media, in fields, editors
+ * and frames, and outside the blocks.
+ *
+ * @returns True if the menu of the block was opened.
+ */
+export function handleBlockContextMenu(
+    vctrl: ViewCtrl,
+    ev: MouseEvent
+): boolean {
+    if (ev.shiftKey || ev.defaultPrevented) {
+        return false;
+    }
+    const block = menuBlockAt(ev.target);
+    if (!block) {
+        return false;
+    }
+    ev.preventDefault();
+    openBlockMenu(vctrl, ev, block);
+    return true;
+}
+
+/**
+ * Returns the block whose menu a right click or a tap with two fingers at
+ * an element opens, or undefined if the menu of the browser is better
+ * there.
+ */
+function menuBlockAt(target: EventTarget | null): ParContext | undefined {
+    if (
+        !(target instanceof Element) ||
+        (window.getSelection()?.toString() ?? "") !== "" ||
+        inField(target) ||
+        inDialog(target) ||
+        target.closest(
+            "a, img, video, audio, iframe, canvas, svg, .ace_editor, [contenteditable]"
+        ) != null ||
+        !target.closest("#pars")
+    ) {
+        return undefined;
+    }
+    const block = blockOf(target);
+    return block?.isActionable() ? block : undefined;
+}
+
+/**
+ * Opens the menu of a block at a click, with the functions of the
+ * selection if there is one.
+ */
+function openBlockMenu(vctrl: ViewCtrl, ev: MouseEvent, block: ParContext) {
+    const selection = vctrl.editingHandler.selection;
+    if (
+        selection &&
+        vctrl.item.rights.editable &&
+        documentglobals().editMode == null
+    ) {
+        // The functions of a selection are among those of the edit mode.
+        watchEditMode("par");
+    }
+    void vctrl.closePopupIfOpen();
+    vctrl.parmenuHandler.showOptionsWindow(ev, block);
+}
+
+// A tap with two fingers, which opens the menu of a block on a touch
+// screen as a right click does with a mouse.
+const TAP_MS = 400;
+const TAP_MOVE_PX = 10;
+let tap:
+    | {
+          start: number;
+          target: EventTarget | null;
+          points: Array<{x: number; y: number}>;
+      }
+    | undefined;
+
+/**
+ * Follows the touches of the page and opens the menu of a block at a tap
+ * with two fingers. Fingers that move are a pinch zoom, which stays.
+ */
+export function watchTwoFingerTap(vctrl: ViewCtrl) {
+    const pointsOf = (ev: TouchEvent) =>
+        Array.from(ev.touches).map((t) => ({x: t.clientX, y: t.clientY}));
+    document.addEventListener(
+        "touchstart",
+        (ev) => {
+            if (ev.touches.length === 2) {
+                tap = {
+                    start: Date.now(),
+                    target: ev.touches[0].target,
+                    points: pointsOf(ev),
+                };
+            } else {
+                tap = undefined;
+            }
+        },
+        {passive: true}
+    );
+    document.addEventListener(
+        "touchmove",
+        (ev) => {
+            if (!tap) {
+                return;
+            }
+            const now = pointsOf(ev);
+            const moved = now.some((p, i) => {
+                const s = tap?.points[i];
+                return (
+                    s != null && Math.hypot(p.x - s.x, p.y - s.y) > TAP_MOVE_PX
+                );
+            });
+            if (moved) {
+                tap = undefined;
+            }
+        },
+        {passive: true}
+    );
+    document.addEventListener(
+        "touchend",
+        (ev) => {
+            if (!tap || ev.touches.length > 0) {
+                return;
+            }
+            const t = tap;
+            tap = undefined;
+            if (Date.now() - t.start > TAP_MS) {
+                return;
+            }
+            const block = menuBlockAt(t.target);
+            if (!block) {
+                return;
+            }
+            ev.preventDefault();
+            const x = (t.points[0].x + t.points[1].x) / 2;
+            const y = (t.points[0].y + t.points[1].y) / 2;
+            openBlockMenu(vctrl, clickAtPoint(x, y), block);
+        },
+        {passive: false}
+    );
+}
+
 /**
  * Tells whether a block is at least partly in view.
  */
@@ -117,8 +278,13 @@ function blockOf(el: Element | null): ParContext | undefined {
  */
 function clickAt(el: HTMLElement): MouseEvent {
     const r = el.getBoundingClientRect();
-    const x = r.left + 20;
-    const y = r.top + 10;
+    return clickAtPoint(r.left + 20, r.top + 10);
+}
+
+/**
+ * Returns a click at a point of the view.
+ */
+function clickAtPoint(x: number, y: number): MouseEvent {
     const e = new MouseEvent("click", {clientX: x, clientY: y});
     // A click made here has no page coordinates of its own.
     Object.defineProperty(e, "pageX", {value: x + window.scrollX});
@@ -210,14 +376,42 @@ export function handleBlockKey(vctrl: ViewCtrl, ev: KeyboardEvent): boolean {
     const opensMenu =
         ev.key === "ContextMenu" ||
         (ev.key === "F10" && ev.shiftKey && !ctrl && !ev.altKey);
-    if (opensMenu && block) {
+    // On the page, outside the blocks, the first block in view.
+    const menuBlock =
+        block ??
+        (onBlockOrPage(active)
+            ? blockOf(blocks().find((b) => inView(b)) ?? null)
+            : undefined);
+    if (opensMenu && menuBlock) {
         ev.preventDefault();
+        keyMenuOpenedAt = Date.now();
+        if (!block) {
+            focusBlock(menuBlock.par.htmlElement);
+        }
         if (selection && editable && documentglobals().editMode == null) {
             // The functions of a selection are among those of the edit mode.
             watchEditMode("par");
         }
         void vctrl.closePopupIfOpen();
         vctrl.parmenuHandler.showOptionsWindow(
+            clickAt(menuBlock.par.htmlElement),
+            menuBlock
+        );
+        return true;
+    }
+
+    // Alt+N comments a block, which needs no right to edit.
+    const altOnly = ev.altKey && !ctrl && !ev.shiftKey;
+    if (
+        altOnly &&
+        ev.code === "KeyN" &&
+        block &&
+        onBlockOrPage(active) &&
+        vctrl.item.rights.can_comment
+    ) {
+        ev.preventDefault();
+        void vctrl.closePopupIfOpen();
+        void vctrl.notesHandler.showNoteWindow(
             clickAt(block.par.htmlElement),
             block
         );
@@ -240,20 +434,49 @@ export function handleBlockKey(vctrl: ViewCtrl, ev: KeyboardEvent): boolean {
         return el ? clickAt(el) : new MouseEvent("click");
     };
 
-    if (plain && ctrl && ev.code === "KeyE" && selection) {
+    if (plain && ctrl && ev.code === "KeyE" && (selection ?? block)) {
         ev.preventDefault(); // Not to the address bar of Chrome.
         void vctrl.closePopupIfOpen();
-        return handler.editCurrentSelection();
+        if (selection) {
+            return handler.editCurrentSelection();
+        }
+        return block ? handler.editBlock(block) : false;
     }
-    if (plain && ctrl && minSel && !textSelected) {
-        if (ev.code === "KeyC") {
+    if (plain && ctrl && !textSelected) {
+        if (ev.code === "KeyC" && minSel) {
             ev.preventDefault();
             vctrl.clipboardHandler.copySelection(at(), minSel);
             return true;
         }
-        if (ev.code === "KeyX") {
+        if (ev.code === "KeyX" && minSel) {
             ev.preventDefault();
             vctrl.clipboardHandler.cutSelection(at(), minSel);
+            return true;
+        }
+        // Without a selection, the block that has the focus, or the area
+        // that it starts or ends, as in the menu of the block.
+        const area =
+            block && !block.isDeletableOnItsOwn()
+                ? handler.areaOfBlock(block)?.sel.sel
+                : undefined;
+        if (ev.code === "KeyC" && area) {
+            ev.preventDefault();
+            vctrl.clipboardHandler.copySelection(at(), area);
+            return true;
+        }
+        if (ev.code === "KeyX" && area) {
+            ev.preventDefault();
+            vctrl.clipboardHandler.cutSelection(at(), area);
+            return true;
+        }
+        if (ev.code === "KeyC" && block) {
+            ev.preventDefault();
+            void vctrl.clipboardHandler.copyPar(at(), block);
+            return true;
+        }
+        if (ev.code === "KeyX" && block) {
+            ev.preventDefault();
+            void vctrl.clipboardHandler.cutPar(at(), block);
             return true;
         }
     }
@@ -275,6 +498,11 @@ export function handleBlockKey(vctrl: ViewCtrl, ev: KeyboardEvent): boolean {
             );
         }
         return true;
+    }
+    if (ev.altKey && !ctrl && ev.key === "Enter" && block && !selection) {
+        ev.preventDefault();
+        void vctrl.closePopupIfOpen();
+        return handler.addBlock(block, ev.shiftKey);
     }
     if (ev.altKey && !ctrl && !ev.shiftKey && ev.code === "KeyA" && minSel) {
         ev.preventDefault();

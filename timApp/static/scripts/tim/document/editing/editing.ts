@@ -61,6 +61,7 @@ import type {
     IMenuFunctionEntry,
     MenuFunctionList,
 } from "tim/document/viewutils";
+import {withKey} from "tim/document/viewutils";
 import type {ViewCtrl} from "tim/document/viewctrl";
 import {handleUnread} from "tim/document/readings";
 import {
@@ -947,6 +948,84 @@ auto_number_headings: 0${CURSOR}
         return true;
     }
 
+    /**
+     * Opens the editor on one block, as Edit of its menu does.
+     *
+     * @returns False if the block cannot be edited.
+     */
+    editBlock(par: ParContext): boolean {
+        if (!par.isActionable() || !this.viewctrl.item.rights.editable) {
+            return false;
+        }
+        const isTranslation = this.viewctrl.isTranslation();
+        const {refAreaInclusion} = getContextualAreaInfo(par);
+        const area = this.areaOfBlock(par);
+        let sel: UnbrokenSelection;
+        if (
+            isTranslation ||
+            par.isDeletableOnItsOwn() ||
+            refAreaInclusion === ParAreaInclusionKind.IsStart ||
+            refAreaInclusion === ParAreaInclusionKind.IsEnd ||
+            !area
+        ) {
+            // Translations are always edited by block.
+            sel = isTranslation
+                ? getExplicitSelection(par)
+                : getMinimalUnbrokenSelection(par, par);
+        } else {
+            sel = area.sel.sel;
+        }
+        this.showEditWindow(new MouseEvent("click"), sel);
+        return true;
+    }
+
+    /**
+     * Returns the area whose start or end a block is, with a selection of
+     * the area, as its menu shows the area entries for it.
+     */
+    areaOfBlock(
+        par: ParContext
+    ): {sel: UserSelection<UnbrokenSelection>; area: Area} | undefined {
+        const {areasBeforeRef, areasAfterRef} = getContextualAreaInfo(par);
+        let found:
+            | {sel: UserSelection<UnbrokenSelection>; area: Area}
+            | undefined;
+        if (areasAfterRef.length === 0) {
+            for (const ctx of areasBeforeRef) {
+                if (ctx instanceof Area && ctx.isStartOrEnd(par.par)) {
+                    found = {
+                        sel: new UserSelection(
+                            getMinimalUnbrokenSelection(
+                                new ParContext(ctx.startPar.par),
+                                new ParContext(ctx.endPar.par)
+                            ),
+                            par
+                        ),
+                        area: ctx,
+                    };
+                }
+            }
+        }
+        return found;
+    }
+
+    /**
+     * Adds a block above or below a block, as Add paragraph above of its
+     * menu does.
+     *
+     * @returns False if the document cannot be edited.
+     */
+    addBlock(par: ParContext, below: boolean): boolean {
+        if (!this.viewctrl.item.rights.editable) {
+            return false;
+        }
+        void this.toggleParEditor(
+            {par, type: below ? EditType.AddBelow : EditType.AddAbove},
+            {}
+        );
+        return true;
+    }
+
     editSelection(_e: MouseEvent, sel: UnbrokenSelection) {
         sel.forceIds = true;
         this.toggleParEditor({type: EditType.Edit, pars: sel}, {});
@@ -1213,27 +1292,8 @@ auto_number_headings: 0${CURSOR}
         fns.push(this.getViewSourceEditorMenuEntry(par, parEditable));
         const showSingleParFns = par.isDeletableOnItsOwn();
         const isTranslation = this.viewctrl.isTranslation();
-        const {areasBeforeRef, areasAfterRef, refAreaInclusion} =
-            getContextualAreaInfo(par);
-        let areaWithSel:
-            | {sel: UserSelection<UnbrokenSelection>; area: Area}
-            | undefined;
-        if (areasAfterRef.length === 0) {
-            for (const ctx of areasBeforeRef) {
-                if (ctx instanceof Area && ctx.isStartOrEnd(par.par)) {
-                    areaWithSel = {
-                        sel: new UserSelection(
-                            getMinimalUnbrokenSelection(
-                                new ParContext(ctx.startPar.par),
-                                new ParContext(ctx.endPar.par)
-                            ),
-                            par
-                        ),
-                        area: ctx,
-                    };
-                }
-            }
-        }
+        const {areasAfterRef, refAreaInclusion} = getContextualAreaInfo(par);
+        const areaWithSel = this.areaOfBlock(par);
 
         if (this.viewctrl.editing) {
             fns.push(
@@ -1260,30 +1320,43 @@ auto_number_headings: 0${CURSOR}
                 {
                     func: (e) => this.editSelection(e, minSel),
                     desc: "Edit selection",
+                    title: withKey("Edit selection", "Ctrl+E"),
                     show: true,
                 },
                 {
                     func: (e) =>
                         this.viewctrl.areaHandler.createArea(e, minSel),
                     desc: "Create area",
+                    title: withKey("Create area", "Alt+A"),
                     show: true,
                 },
                 {
                     func: (e) =>
                         this.viewctrl.clipboardHandler.copySelection(e, minSel),
                     desc: "Copy selection",
+                    title: withKey(
+                        "Copy selection to the TIM clipboard",
+                        "Ctrl+C"
+                    ),
+                    show: true,
+                },
+                {
+                    func: () => this.viewctrl.areaHandler.cancelSelection(),
+                    desc: "Cancel selection",
+                    title: withKey("Cancel selection", "Esc"),
                     show: true,
                 },
                 {
                     func: (e) =>
                         this.viewctrl.clipboardHandler.cutSelection(e, minSel),
                     desc: "Cut selection",
+                    title: withKey(
+                        "Cut selection to the TIM clipboard",
+                        "Ctrl+X"
+                    ),
                     show: parEditable,
-                },
-                {
-                    func: () => this.viewctrl.areaHandler.cancelSelection(),
-                    desc: "Cancel selection",
-                    show: true,
+                    // Apart from Copy, which is near to it.
+                    spacingBefore: 8,
                 }
             );
         } else {
@@ -1296,6 +1369,7 @@ auto_number_headings: 0${CURSOR}
                     func: (e) =>
                         this.viewctrl.notesHandler.showNoteWindow(e, par),
                     desc: "Comment/note",
+                    title: withKey("Comment/note", "Alt+N"),
                     show: this.viewctrl.item.rights.can_comment,
                 },
                 {
@@ -1333,6 +1407,7 @@ auto_number_headings: 0${CURSOR}
                                 : getMinimalUnbrokenSelection(par, par)
                         ),
                     desc: "Edit",
+                    title: withKey("Edit block", "Ctrl+E"),
                     show: parEditable,
                 });
             } else if (areaWithSel) {
@@ -1342,6 +1417,7 @@ auto_number_headings: 0${CURSOR}
                         this.showEditWindow(e, temp.sel.sel);
                     },
                     desc: `Edit area '${areaWithSel.area.areaname}'`,
+                    title: withKey("Edit area", "Ctrl+E"),
                     show: parEditable,
                 });
             }
@@ -1354,12 +1430,22 @@ auto_number_headings: 0${CURSOR}
                         func: (e) =>
                             this.viewctrl.clipboardHandler.copyPar(e, par),
                         desc: "Copy",
+                        title: withKey(
+                            "Copy block to the TIM clipboard",
+                            "Ctrl+C"
+                        ),
                         show: documentglobals().editMode !== "area",
                     },
                     {
                         func: (e) =>
                             this.viewctrl.clipboardHandler.cutPar(e, par),
                         desc: "Cut",
+                        title: withKey(
+                            "Cut block to the TIM clipboard",
+                            "Ctrl+X"
+                        ),
+                        // Apart from Copy, which is near to it.
+                        spacingBefore: 8,
                         show:
                             documentglobals().editMode === "par" && parEditable,
                     }
@@ -1375,6 +1461,10 @@ auto_number_headings: 0${CURSOR}
                             );
                         },
                         desc: `Copy area '${areaWithSel.area.areaname}'`,
+                        title: withKey(
+                            "Copy area to the TIM clipboard",
+                            "Ctrl+C"
+                        ),
                         show: parEditable,
                     },
                     {
@@ -1385,6 +1475,12 @@ auto_number_headings: 0${CURSOR}
                             );
                         },
                         desc: `Cut area '${areaWithSel.area.areaname}'`,
+                        title: withKey(
+                            "Cut area to the TIM clipboard",
+                            "Ctrl+X"
+                        ),
+                        // Apart from Copy, which is near to it.
+                        spacingBefore: 8,
                         show: parEditable,
                     }
                 );
@@ -1398,6 +1494,10 @@ auto_number_headings: 0${CURSOR}
                                 par
                             ),
                         desc: "Paste...",
+                        title: withKey(
+                            "Paste from the TIM clipboard",
+                            "Ctrl+V"
+                        ),
                         show: documentglobals().editMode != null,
                         closeAfter: false,
                     },
@@ -1451,6 +1551,10 @@ auto_number_headings: 0${CURSOR}
                     func: (e) =>
                         this.viewctrl.areaHandler.startSelection(e, par),
                     desc: "Start selection",
+                    title: withKey(
+                        "Start selection",
+                        "Shift+click or Shift+Alt+↓"
+                    ),
                     show:
                         documentglobals().editMode === "par" &&
                         this.selection == null,
@@ -1458,7 +1562,15 @@ auto_number_headings: 0${CURSOR}
             );
         }
 
-        fns.push({func: empty, desc: "Close menu", show: true});
+        fns.push({
+            func: empty,
+            desc: "Close menu",
+            title: withKey(
+                "Close menu. Shift+right click opens the menu of the browser",
+                "Esc"
+            ),
+            show: true,
+        });
 
         fns.push({
             func: (_e) => {
@@ -1495,6 +1607,10 @@ auto_number_headings: 0${CURSOR}
         return {
             func: () => this.toggleParEditor(pos, {}),
             desc: "Add paragraph above",
+            title:
+                pos.type === EditType.AddAbove
+                    ? withKey("Add paragraph above", "Alt+Enter")
+                    : undefined,
             show: this.viewctrl.item.rights.editable,
         };
     }
