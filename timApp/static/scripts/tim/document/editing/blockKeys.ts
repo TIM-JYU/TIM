@@ -281,7 +281,22 @@ export function handleBlockKey(vctrl: ViewCtrl, ev: KeyboardEvent): boolean {
             vctrl.clipboardHandler.cutSelection(at(), minSel);
             return true;
         }
-        // Without a selection, the block that has the focus.
+        // Without a selection, the block that has the focus, or the area
+        // that it starts or ends, as in the menu of the block.
+        const area =
+            block && !block.isDeletableOnItsOwn()
+                ? handler.areaOfBlock(block)?.sel.sel
+                : undefined;
+        if (ev.code === "KeyC" && area) {
+            ev.preventDefault();
+            vctrl.clipboardHandler.copySelection(at(), area);
+            return true;
+        }
+        if (ev.code === "KeyX" && area) {
+            ev.preventDefault();
+            vctrl.clipboardHandler.cutSelection(at(), area);
+            return true;
+        }
         if (ev.code === "KeyC" && block) {
             ev.preventDefault();
             void vctrl.clipboardHandler.copyPar(at(), block);
