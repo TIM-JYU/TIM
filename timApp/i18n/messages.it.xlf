@@ -11642,6 +11642,54 @@ Separate multiple addresses with commas or write each address on a new line.</so
           <context context-type="linenumber">1</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="spellMenuNotFound" datatype="html">
+        <source>The word was not found in the text.</source>
+        <target state="new">The word was not found in the text.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/spell-error.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="spellMenuKeys" datatype="html">
+        <source>Choose also with the number keys.</source>
+        <target state="new">Choose also with the number keys.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/spell-error.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="spellMenuNoSuggestions" datatype="html">
+        <source>No suggestions.</source>
+        <target state="new">No suggestions.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/spell-error.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="spellMenuIgnore" datatype="html">
+        <source>Ignore word</source>
+        <target state="new">Ignore word</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/spell-error.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="spellMenuIgnoreTitle" datatype="html">
+        <source>Do not mark the word from now on</source>
+        <target state="new">Do not mark the word from now on</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/spell-error.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="spellMenuCancel" datatype="html">
+        <source>Cancel</source>
+        <target state="new">Cancel</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/spell-error.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
     </body>
   </file>
 </xliff>
