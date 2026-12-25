@@ -314,29 +314,6 @@ class MirrorWindow {
     }
 
     /**
-     * Brings the window to the front, if it is open, and then gives the
-     * focus back to this page, as by a function that focuses an element.
-     */
-    raise(refocus: () => void) {
-        if (!this.isOpen()) {
-            return;
-        }
-        this.win!.focus();
-        const w = this.win as Window & {timReturnFocus?: () => void};
-        window.setTimeout(() => {
-            // A page may not take the focus back itself, so the window
-            // also gives it back from its side.
-            try {
-                w.timReturnFocus?.();
-            } catch {
-                // The window is no longer a page of TIM.
-            }
-            window.focus();
-            refocus();
-        }, 50);
-    }
-
-    /**
      * Runs a build of the content, keeping the place to which the window
      * was scrolled.
      */

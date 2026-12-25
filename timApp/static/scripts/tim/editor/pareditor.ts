@@ -1231,9 +1231,6 @@ ${backTicks}
             // When the window closes, the preview is shown here again.
             () => void this.buildPanelPreview()
         );
-        // A window of the preview may be behind other windows; it comes to
-        // the front when the editor opens, and the editor keeps the focus.
-        mirror.raise(() => this.editor?.focus());
         this.docSettings = documentglobals().docSettings;
 
         this.createTemplateButtons();
