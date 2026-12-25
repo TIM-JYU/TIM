@@ -209,7 +209,7 @@
                     ng-class="{pinned: $ctrl.isPinned('advanced')}" ng-click="$ctrl.togglePin('advanced')"
                     title="Always visible" aria-label="Always visible"
                     aria-pressed="{{ $ctrl.isPinned('advanced') }}"><span class="glyphicon glyphicon-pushpin"></span></button>
-            <label class="font-weight-normal" title="Show more options to editor"><input type="checkbox"
+            <label class="font-weight-normal" title="Show more options to editor (Ctrl+F10)"><input type="checkbox"
                                                                          ng-model="$ctrl.proeditor"
                                                                          ng-change="$ctrl.fitDialog()"/> Advanced view</label>
             </span>

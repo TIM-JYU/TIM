@@ -95,6 +95,22 @@ function onBlockOrPage(el: Element | null): boolean {
     );
 }
 
+// When a key last opened the menu of a block. The browser opens its own
+// menu with a contextmenu event after the key, which keydown cannot stop.
+let keyMenuOpenedAt = 0;
+const KEY_MENU_MS = 1000;
+
+document.addEventListener(
+    "contextmenu",
+    (ev) => {
+        if (Date.now() - keyMenuOpenedAt < KEY_MENU_MS) {
+            keyMenuOpenedAt = 0;
+            ev.preventDefault();
+        }
+    },
+    true
+);
+
 /**
  * Tells whether a block is at least partly in view.
  */
@@ -214,16 +230,26 @@ export function handleBlockKey(vctrl: ViewCtrl, ev: KeyboardEvent): boolean {
     const opensMenu =
         ev.key === "ContextMenu" ||
         (ev.key === "F10" && ev.shiftKey && !ctrl && !ev.altKey);
-    if (opensMenu && block) {
+    // On the page, outside the blocks, the first block in view.
+    const menuBlock =
+        block ??
+        (onBlockOrPage(active)
+            ? blockOf(blocks().find((b) => inView(b)) ?? null)
+            : undefined);
+    if (opensMenu && menuBlock) {
         ev.preventDefault();
+        keyMenuOpenedAt = Date.now();
+        if (!block) {
+            focusBlock(menuBlock.par.htmlElement);
+        }
         if (selection && editable && documentglobals().editMode == null) {
             // The functions of a selection are among those of the edit mode.
             watchEditMode("par");
         }
         void vctrl.closePopupIfOpen();
         vctrl.parmenuHandler.showOptionsWindow(
-            clickAt(block.par.htmlElement),
-            block
+            clickAt(menuBlock.par.htmlElement),
+            menuBlock
         );
         return true;
     }
