@@ -230,37 +230,62 @@ export class PopupMenuDialogComponent extends AngularDialogComponent<
         this.p = this.data;
     }
 
-    // Keeps the menu in view while it gets its size after opening.
+    // Places the menu in view once its size has settled: until then it is
+    // not shown, so that it does not move under a finger that aims at it.
     private fitObserver?: ResizeObserver;
-    private static readonly FIT_MS = 1500;
+    private fitTimer?: number;
+    private static readonly SETTLE_MS = 150;
+    private static readonly MAX_HIDDEN_MS = 1000;
     private static readonly FIT_MARGIN = 4;
 
     ngAfterViewInit() {
         super.ngAfterViewInit();
         const el = this.frame.dragelem.nativeElement;
-        this.fitObserver = new ResizeObserver(() => this.fitInView(el));
+        // Not hidden by visibility: the first entry gets the focus.
+        el.style.opacity = "0";
+        const show = () => {
+            this.fitObserver?.disconnect();
+            this.fitObserver = undefined;
+            window.clearTimeout(this.fitTimer);
+            window.clearTimeout(maxTimer);
+            this.fitInView(el);
+            el.style.opacity = "";
+        };
+        this.fitObserver = new ResizeObserver(() => {
+            window.clearTimeout(this.fitTimer);
+            this.fitTimer = window.setTimeout(
+                show,
+                PopupMenuDialogComponent.SETTLE_MS
+            );
+        });
         this.fitObserver.observe(el);
-        // Later the user may move the menu; it is not moved back then.
-        window.setTimeout(
-            () => this.fitObserver?.disconnect(),
-            PopupMenuDialogComponent.FIT_MS
+        const maxTimer = window.setTimeout(
+            show,
+            PopupMenuDialogComponent.MAX_HIDDEN_MS
         );
     }
 
     ngOnDestroy() {
         this.fitObserver?.disconnect();
+        window.clearTimeout(this.fitTimer);
         super.ngOnDestroy();
     }
 
     /**
      * Moves the menu up or left if a part of it would be outside the view,
-     * as the menu of a block near the bottom of the view.
+     * as the menu of a block near the bottom of the view. On a phone the
+     * visible part of a zoomed page is that of the visual viewport.
      */
     private fitInView(el: HTMLElement) {
         const m = PopupMenuDialogComponent.FIT_MARGIN;
         const r = el.getBoundingClientRect();
-        const dy = Math.min(r.bottom - (window.innerHeight - m), r.top - m);
-        const dx = Math.min(r.right - (window.innerWidth - m), r.left - m);
+        const vv = window.visualViewport;
+        const top = vv?.offsetTop ?? 0;
+        const left = vv?.offsetLeft ?? 0;
+        const bottom = top + (vv?.height ?? window.innerHeight);
+        const right = left + (vv?.width ?? window.innerWidth);
+        const dy = Math.min(r.bottom - (bottom - m), r.top - (top + m));
+        const dx = Math.min(r.right - (right - m), r.left - (left + m));
         if (dy <= 0 && dx <= 0) {
             return;
         }
