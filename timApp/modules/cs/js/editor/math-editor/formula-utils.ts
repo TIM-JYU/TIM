@@ -60,9 +60,10 @@ function getLatexFromPreview(
 function movePastFormulasBeforeClicked(
     clicked: PreviewFormula,
     editor: IEditor,
-    previewRoot: Element
+    previewRoot: Element,
+    startIndex: number
 ): number {
-    let index = 0;
+    let index = startIndex;
     // Inline formulas in editor can have line breaks, but in html they are replaced by spaces.
     // Fixed string matching issues by replacing all line breaks with spaces.
     const content = editor.content.replace(/\n/g, " ");
@@ -94,12 +95,15 @@ function movePastFormulasBeforeClicked(
  * @param event mouse click event
  * @param editor editor containing latex that was rendered to preview
  * @param previewRoot preview root element
+ * @param startIndex index of the editor text where the previewed text
+ *     starts, when the preview shows only a part of the text
  * @return whether the formula was found and cursor was moved to it
  */
 export function selectFormulaFromPreview(
     event: MouseEvent,
     editor: IEditor,
-    previewRoot: Element
+    previewRoot: Element,
+    startIndex = 0
 ) {
     const clickedPreviewFormula = getLatexFromPreview(event, previewRoot);
     if (!clickedPreviewFormula) {
@@ -108,7 +112,8 @@ export function selectFormulaFromPreview(
     const startI = movePastFormulasBeforeClicked(
         clickedPreviewFormula,
         editor,
-        previewRoot
+        previewRoot,
+        startIndex
     );
     if (startI === -1) {
         return false;

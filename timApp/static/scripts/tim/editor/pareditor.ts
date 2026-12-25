@@ -292,6 +292,8 @@ export class PareditorController extends DialogController<
     // Counts the updates of the preview, so that only the last one asks
     // TIM and shows its answer: one change may come as two events.
     private previewRound = 0;
+    // Whether the spell check was on for the last preview.
+    private previewSpellCheck = false;
     private trdiff?: {old: string; new: string};
     private activeAttachments?: IAttachmentData[]; // Attachments (with stamps) currently in the editor.
     private liiteMacroStringBegin = "%%liite("; // Attachment macro with stamping.
@@ -1225,7 +1227,7 @@ ${backTicks}
         // built from the same answer of TIM, so that plugins work there.
         const mirror = getMirrorWindow(PREVIEW_MIRROR_WINDOW);
         mirror.buildContent(
-            () => void this.buildPreviewWindow(),
+            () => void this.previewWindowReady(),
             // When the window closes, the preview is shown here again.
             () => void this.buildPanelPreview()
         );
@@ -1629,7 +1631,38 @@ ${backTicks}
                 this.resolve.params.viewCtrl
             )
         );
+        this.compileSpellErrors($(target));
+        // The compile may have added the styles of new plugins to the page.
+        mirror.copyNewStyles();
         return target.children.length;
+    }
+
+    /**
+     * Builds the preview into its window when the window is ready, and
+     * tells in the editor that the preview is there.
+     */
+    private async previewWindowReady() {
+        const inWindow = await this.buildPreviewWindow();
+        if (inWindow !== undefined) {
+            this.showPreviewInWindowNote(angular.element(".previewcontent"));
+            this.parCount = inWindow;
+            this.scope.$applyAsync();
+        }
+    }
+
+    /**
+     * Makes the marks of the spell check in a built preview work, if the
+     * spell check was on for the preview.
+     */
+    private compileSpellErrors(root: JQuery) {
+        if (!this.previewSpellCheck) {
+            return;
+        }
+        root.find(".parContent[ng-non-bindable] tim-spell-error").each(
+            (i, e) => {
+                $compile(e)(this.scope);
+            }
+        );
     }
 
     /**
@@ -1648,6 +1681,7 @@ ${backTicks}
             this.scope,
             this.resolve.params.viewCtrl
         );
+        this.compileSpellErrors(previewDiv);
         this.parCount = previewDiv.children().length;
         this.scope.$applyAsync();
     }
@@ -1750,6 +1784,7 @@ ${backTicks}
             ]);
         }
         this.lastPreview = data;
+        this.previewSpellCheck = spellCheckInEffect;
         // With an open window of the preview, the preview is built only
         // there, not twice.
         const inWindow = await this.buildPreviewWindow();
@@ -1770,12 +1805,8 @@ ${backTicks}
         this.trdiff = data.trdiff;
         this.outofdate = false;
         this.parCount = inWindow ?? previewDiv.children().length;
-        if (spellCheckInEffect) {
-            previewDiv
-                .find(".parContent[ng-non-bindable] tim-spell-error")
-                .each((i, e) => {
-                    $compile(e)(this.scope);
-                });
+        if (inWindow === undefined) {
+            this.compileSpellErrors(previewDiv);
         }
         if (this.trdiff != undefined) {
             await this.compileOriginalPreview();
@@ -2042,6 +2073,18 @@ ${backTicks}
      * and opens formula editor. Closes editor if it was open.
      * @param event mouse click event
      */
+    /**
+     * Returns the index of the editor text where the previewed text starts:
+     * 0, or the start of the block at the cursor in a long edit.
+     */
+    private previewStart(): number {
+        if (this.previewedBlock === undefined || !this.editor) {
+            return 0;
+        }
+        const blocks = splitBlocks(this.editor.getEditorText());
+        return blocks[this.previewedBlock]?.start ?? 0;
+    }
+
     async handleSelectFormulaFromPreview(event: MouseEvent) {
         if (this.activeTab !== "tex" || !this.editor) {
             return;
@@ -2070,7 +2113,8 @@ ${backTicks}
             const success = selectFormulaFromPreview(
                 event,
                 this.editor,
-                previewRoot
+                previewRoot,
+                this.previewStart()
             );
             // open formula editor again
             if (success) {
@@ -2081,7 +2125,8 @@ ${backTicks}
             const success = selectFormulaFromPreview(
                 event,
                 this.editor,
-                previewRoot
+                previewRoot,
+                this.previewStart()
             );
             if (success) {
                 this.toggleFormulaEditor(false);

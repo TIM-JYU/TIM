@@ -295,6 +295,16 @@ class MirrorWindow {
     }
 
     /**
+     * Copies to the window the styles that the page has got since the last
+     * copy, as those of a plugin that a build has just loaded.
+     */
+    copyNewStyles() {
+        if (this.win && this.isOpen()) {
+            this.copyStyles(this.win.document);
+        }
+    }
+
+    /**
      * Brings the window to the front, if it is open.
      */
     show() {
