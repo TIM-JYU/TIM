@@ -20,12 +20,14 @@ from timApp.timdb.machine_id import (
 from timApp.timdb.machine_id_convert import (
     ConversionError,
     Converter,
+    KeepGroup,
     KeepUser,
     shift_id,
 )
 from timApp.timdb.sqa import db
 from timApp.upload.uploadedfile import UploadedFile
 from timApp.user.user import User
+from timApp.user.usergroup import UserGroup
 from timApp.user.users import create_anonymous_user
 
 MACHINE = 100
@@ -177,11 +179,13 @@ class ConvertKeepUserTest(TimDbTest):
             get_files_path(),
             None,
             keep_users=[KeepUser.parse(f"testuser1={given_user}:{given_group}")],
+            keep_groups=[KeepGroup.parse("Administrators=803")],
         )
         report = converter.run(dry_run=False)
         db.session.commit()
         db.session.expire_all()
-        self.assertEqual(1, len(report.kept_users))
+        self.assertEqual(2, len(report.kept_users))
+        self.assertEqual(803, UserGroup.get_admin_group().id)
         self.assertIsNone(db.session.get(User, user_id + OFFSET))
         user = db.session.get(User, given_user)
         assert user is not None
@@ -201,6 +205,8 @@ class ConvertKeepUserTest(TimDbTest):
         """A wrong form or an unknown user stops the conversion."""
         with self.assertRaises(ConversionError):
             KeepUser.parse("testuser1=1")
+        with self.assertRaises(ConversionError):
+            KeepGroup.parse("Administrators")
         converter = Converter(
             db.session.connection(),
             MACHINE,

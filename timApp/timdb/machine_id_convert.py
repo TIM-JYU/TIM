@@ -155,6 +155,31 @@ class KeepUser:
         return KeepUser(m.group(1), int(m.group(2)), int(m.group(3)))
 
 
+@dataclass(frozen=True)
+class KeepGroup:
+    """A group that gets a given id instead of an id of the new machine,
+    such as a group that the installation created, with its id in production."""
+
+    name: str
+    """The group name on this machine."""
+
+    group_id: int
+    """The id that the group gets."""
+
+    @staticmethod
+    def parse(value: str) -> "KeepGroup":
+        """Reads a group from the form name=group_id.
+
+        :param value: The text, such as "Administrators=803".
+        :return: The group.
+        :raises ConversionError: If the text is not in that form.
+        """
+        m = re.fullmatch(r"([^=]+)=(\d+)", value.strip())
+        if not m:
+            raise ConversionError(f"Give the group as name=group_id, not {value!r}.")
+        return KeepGroup(m.group(1), int(m.group(2)))
+
+
 @dataclass
 class OldIds:
     """The ids that existed before the conversion, by table."""
@@ -247,6 +272,7 @@ class Converter:
         cache_path: Path | None,
         clear_redis: Callable[[], None] | None = None,
         keep_users: list[KeepUser] | None = None,
+        keep_groups: list[KeepGroup] | None = None,
     ) -> None:
         """Prepares a conversion.
 
@@ -257,6 +283,8 @@ class Converter:
         :param clear_redis: Empties the Redis cache, or None to leave it alone.
         :param keep_users: Users who get given ids, such as the developer's own
             account with its ids in production.
+        :param keep_groups: Groups that get given ids, such as the groups that the
+            installation created, with their ids in production.
         :raises ConversionError: If the machine id is 0 or not valid.
         """
         try:
@@ -274,6 +302,7 @@ class Converter:
         self.old = OldIds()
         self.report = ConversionReport(machine)
         self.keep_users = keep_users or []
+        self.keep_groups = keep_groups or []
         self.user_map: dict[int, int] = {}
         """Old user id -> given id, for the kept users."""
         self.group_map: dict[int, int] = {}
@@ -353,9 +382,10 @@ class Converter:
         self.old.events = ids("SELECT event_id FROM event")
 
     def resolve_kept_users(self) -> None:
-        """Finds the kept users and their personal groups, and checks the given ids.
+        """Finds the kept users, their personal groups and the kept groups,
+        and checks the given ids.
 
-        :raises ConversionError: If a user or its personal group is not found,
+        :raises ConversionError: If a user, its personal group or a group is not found,
             or a given id is 0, given twice or would collide with a converted id.
         """
         shifted_users = {shift_id(i, self.offset) for i in self.old.users}
@@ -389,6 +419,25 @@ class Converter:
                 f"{k.name}: user {row.user_id} -> {k.user_id}, "
                 f"group {row.group_id} -> {k.group_id}"
             )
+        for g in self.keep_groups:
+            old_id = self.conn.execute(
+                text("SELECT id FROM usergroup WHERE name = :name"), {"name": g.name}
+            ).scalar()
+            if old_id is None:
+                raise ConversionError(f"Group {g.name} was not found.")
+            if (
+                g.group_id == 0
+                or old_id == 0
+                or old_id in self.group_map
+                or g.group_id in shifted_groups
+                or g.group_id in self.group_map.values()
+            ):
+                raise ConversionError(
+                    f"The group {g.name} is reserved or kept twice, or its id "
+                    f"{g.group_id} is 0, used twice or the same as a converted id."
+                )
+            self.group_map[old_id] = g.group_id
+            self.report.kept_users.append(f"group {g.name}: {old_id} -> {g.group_id}")
 
     def new_user_id(self, old: int) -> int:
         """Gives the new id of a user.

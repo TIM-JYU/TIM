@@ -22,6 +22,7 @@ from timApp.timdb.machine_id import (
 from timApp.timdb.machine_id_convert import (
     ConversionError,
     Converter,
+    KeepGroup,
     KeepUser,
     describe,
 )
@@ -128,12 +129,21 @@ def set_(yes: bool) -> None:
     help="Give this user and its personal group these ids, such as your own ids "
     "in production, so that documents keep the same owner. Can be repeated.",
 )
+@click.option(
+    "--group",
+    "groups",
+    multiple=True,
+    metavar="NAME=GROUP_ID",
+    help="Give this group this id, such as the id in production of a group that "
+    "the installation created (Administrators). Can be repeated.",
+)
 def convert(
     machine: int,
     dry_run: bool,
     yes: bool,
     allow_connections: bool,
     users: tuple[str, ...],
+    groups: tuple[str, ...],
 ) -> None:
     """Moves all ids of this TIM from the range of machine 0 to MACHINE.
 
@@ -146,6 +156,7 @@ def convert(
     :param yes: Whether to skip the confirmation.
     :param allow_connections: Whether to convert even if others use the database.
     :param users: Users who get given ids, as name=user_id:group_id.
+    :param groups: Groups that get given ids, as name=group_id.
     :raises click.ClickException: If the conversion cannot be done.
     """
     if app.config["TIM_MACHINE_ID"] != NO_MACHINE_ID:
@@ -164,6 +175,7 @@ def convert(
     conn = db.session.connection()
     try:
         keep_users = [KeepUser.parse(u) for u in users]
+        keep_groups = [KeepGroup.parse(g) for g in groups]
         converter = Converter(
             conn,
             machine,
@@ -171,6 +183,7 @@ def convert(
             None if dry_run else cache_folder_path,
             None if dry_run else rclient.flushdb,
             keep_users,
+            keep_groups,
         )
         converter.check_preconditions(allow_connections)
         report = converter.run(dry_run)
