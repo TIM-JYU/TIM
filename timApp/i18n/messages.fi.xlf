@@ -12934,6 +12934,14 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
           <context context-type="linenumber">1</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="mirrorWindowBack" datatype="html">
+        <source>Bring back to the editor (closes the window)</source>
+        <target state="translated">Tuo takaisin editoriin (sulkee ikkunan)</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/ui/draggable.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
     </body>
   </file>
 </xliff>
