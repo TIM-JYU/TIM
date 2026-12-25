@@ -191,6 +191,47 @@ export class PopupMenuDialogComponent extends AngularDialogComponent<
         this.p = this.data;
     }
 
+    // Keeps the menu in view while it gets its size after opening.
+    private fitObserver?: ResizeObserver;
+    private static readonly FIT_MS = 1500;
+    private static readonly FIT_MARGIN = 4;
+
+    ngAfterViewInit() {
+        super.ngAfterViewInit();
+        const el = this.frame.dragelem.nativeElement;
+        this.fitObserver = new ResizeObserver(() => this.fitInView(el));
+        this.fitObserver.observe(el);
+        // Later the user may move the menu; it is not moved back then.
+        window.setTimeout(
+            () => this.fitObserver?.disconnect(),
+            PopupMenuDialogComponent.FIT_MS
+        );
+    }
+
+    ngOnDestroy() {
+        this.fitObserver?.disconnect();
+        super.ngOnDestroy();
+    }
+
+    /**
+     * Moves the menu up or left if a part of it would be outside the view,
+     * as the menu of a block near the bottom of the view.
+     */
+    private fitInView(el: HTMLElement) {
+        const m = PopupMenuDialogComponent.FIT_MARGIN;
+        const r = el.getBoundingClientRect();
+        const dy = Math.min(r.bottom - (window.innerHeight - m), r.top - m);
+        const dx = Math.min(r.right - (window.innerWidth - m), r.left - m);
+        if (dy <= 0 && dx <= 0) {
+            return;
+        }
+        const pos = this.frame.getPos();
+        this.frame.setPos({
+            x: pos.x - Math.max(dx, 0),
+            y: pos.y - Math.max(dy, 0),
+        });
+    }
+
     ngDoCheck() {
         if (this.p.contenturl != this.olds.contenturl && this.p.contenturl) {
             this.olds.contenturl = this.p.contenturl;

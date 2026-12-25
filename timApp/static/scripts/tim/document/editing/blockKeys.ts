@@ -123,10 +123,25 @@ export function handleBlockContextMenu(
     vctrl: ViewCtrl,
     ev: MouseEvent
 ): boolean {
-    const target = ev.target;
+    if (ev.shiftKey || ev.defaultPrevented) {
+        return false;
+    }
+    const block = menuBlockAt(ev.target);
+    if (!block) {
+        return false;
+    }
+    ev.preventDefault();
+    openBlockMenu(vctrl, ev, block);
+    return true;
+}
+
+/**
+ * Returns the block whose menu a right click or a tap with two fingers at
+ * an element opens, or undefined if the menu of the browser is better
+ * there.
+ */
+function menuBlockAt(target: EventTarget | null): ParContext | undefined {
     if (
-        ev.shiftKey ||
-        ev.defaultPrevented ||
         !(target instanceof Element) ||
         (window.getSelection()?.toString() ?? "") !== "" ||
         inField(target) ||
@@ -136,13 +151,17 @@ export function handleBlockContextMenu(
         ) != null ||
         !target.closest("#pars")
     ) {
-        return false;
+        return undefined;
     }
     const block = blockOf(target);
-    if (!block?.isActionable()) {
-        return false;
-    }
-    ev.preventDefault();
+    return block?.isActionable() ? block : undefined;
+}
+
+/**
+ * Opens the menu of a block at a click, with the functions of the
+ * selection if there is one.
+ */
+function openBlockMenu(vctrl: ViewCtrl, ev: MouseEvent, block: ParContext) {
     const selection = vctrl.editingHandler.selection;
     if (
         selection &&
@@ -154,7 +173,83 @@ export function handleBlockContextMenu(
     }
     void vctrl.closePopupIfOpen();
     vctrl.parmenuHandler.showOptionsWindow(ev, block);
-    return true;
+}
+
+// A tap with two fingers, which opens the menu of a block on a touch
+// screen as a right click does with a mouse.
+const TAP_MS = 400;
+const TAP_MOVE_PX = 10;
+let tap:
+    | {
+          start: number;
+          target: EventTarget | null;
+          points: Array<{x: number; y: number}>;
+      }
+    | undefined;
+
+/**
+ * Follows the touches of the page and opens the menu of a block at a tap
+ * with two fingers. Fingers that move are a pinch zoom, which stays.
+ */
+export function watchTwoFingerTap(vctrl: ViewCtrl) {
+    const pointsOf = (ev: TouchEvent) =>
+        Array.from(ev.touches).map((t) => ({x: t.clientX, y: t.clientY}));
+    document.addEventListener(
+        "touchstart",
+        (ev) => {
+            if (ev.touches.length === 2) {
+                tap = {
+                    start: Date.now(),
+                    target: ev.touches[0].target,
+                    points: pointsOf(ev),
+                };
+            } else {
+                tap = undefined;
+            }
+        },
+        {passive: true}
+    );
+    document.addEventListener(
+        "touchmove",
+        (ev) => {
+            if (!tap) {
+                return;
+            }
+            const now = pointsOf(ev);
+            const moved = now.some((p, i) => {
+                const s = tap?.points[i];
+                return (
+                    s != null && Math.hypot(p.x - s.x, p.y - s.y) > TAP_MOVE_PX
+                );
+            });
+            if (moved) {
+                tap = undefined;
+            }
+        },
+        {passive: true}
+    );
+    document.addEventListener(
+        "touchend",
+        (ev) => {
+            if (!tap || ev.touches.length > 0) {
+                return;
+            }
+            const t = tap;
+            tap = undefined;
+            if (Date.now() - t.start > TAP_MS) {
+                return;
+            }
+            const block = menuBlockAt(t.target);
+            if (!block) {
+                return;
+            }
+            ev.preventDefault();
+            const x = (t.points[0].x + t.points[1].x) / 2;
+            const y = (t.points[0].y + t.points[1].y) / 2;
+            openBlockMenu(vctrl, clickAtPoint(x, y), block);
+        },
+        {passive: false}
+    );
 }
 
 /**
@@ -183,8 +278,13 @@ function blockOf(el: Element | null): ParContext | undefined {
  */
 function clickAt(el: HTMLElement): MouseEvent {
     const r = el.getBoundingClientRect();
-    const x = r.left + 20;
-    const y = r.top + 10;
+    return clickAtPoint(r.left + 20, r.top + 10);
+}
+
+/**
+ * Returns a click at a point of the view.
+ */
+function clickAtPoint(x: number, y: number): MouseEvent {
     const e = new MouseEvent("click", {clientX: x, clientY: y});
     // A click made here has no page coordinates of its own.
     Object.defineProperty(e, "pageX", {value: x + window.scrollX});
