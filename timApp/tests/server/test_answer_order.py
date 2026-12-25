@@ -62,12 +62,12 @@ class AnswerOrderTest(TimRouteTest):
     def test_latest_answer_by_time(self):
         """The latest-answer queries choose the newer answer, not the larger id."""
         self.login_test1()
-        d = self.create_doc()
+        d = self.try_create_doc()
         newer, older = self.add_newer_then_older(d)
         tid = TaskId(doc_id=d.id, task_name="t")
 
         info = get_existing_answers_info([self.test_user_1], tid, only_valid=False)
-        self.assertEqual(newer.id, info.latest_answer.id)
+        self.assertEqual(newer, info.latest_answer)
         self.assertEqual(2, info.count)
 
         latest = (
@@ -83,7 +83,7 @@ class AnswerOrderTest(TimRouteTest):
     def test_answer_number_by_time(self):
         """The ordinal number of an answer counts the answers by time."""
         self.login_test1()
-        d = self.create_doc()
+        d = self.try_create_doc()
         newer, older = self.add_newer_then_older(d)
         self.assertEqual(1, older.get_answer_number())
         self.assertEqual(2, newer.get_answer_number())
@@ -91,7 +91,7 @@ class AnswerOrderTest(TimRouteTest):
     def test_points_by_time(self):
         """The points of the newer answer count in the point tally."""
         self.login_test1()
-        d = self.create_doc()
+        d = self.try_create_doc()
         self.add_newer_then_older(d)
         tid = TaskId(doc_id=d.id, task_name="t")
         entries = get_users_for_tasks([tid], [self.test_user_1.id])
@@ -101,7 +101,7 @@ class AnswerOrderTest(TimRouteTest):
     def test_fields_by_time(self):
         """Field queries (for example in tableForm and jsrunner) give the newer answer."""
         self.login_test1()
-        d = self.create_doc()
+        d = self.try_create_doc()
         self.add_newer_then_older(d)
         rows, _, _, _ = get_fields_and_users(
             ["t"],
@@ -116,7 +116,7 @@ class AnswerOrderTest(TimRouteTest):
     def test_all_answers_age_by_time(self):
         """The oldest and newest answers in the answer export are chosen by time."""
         self.login_test1()
-        d = self.create_doc()
+        d = self.try_create_doc()
         self.add_newer_then_older(d)
         tid = TaskId(doc_id=d.id, task_name="t")
         for age, expected in ((AgeOptions.MIN, "older"), (AgeOptions.MAX, "newer")):
@@ -135,7 +135,7 @@ class AnswerOrderTest(TimRouteTest):
     def test_delete_old_answers_keeps_newest_by_time(self):
         """The command that deletes old answers keeps the newer answer."""
         self.login_test1()
-        d = self.create_doc()
+        d = self.try_create_doc()
         newer, _ = self.add_newer_then_older(d)
         result = delete_old_answers(d, ["t"])
         self.assertEqual(1, result.deleted)
@@ -145,13 +145,13 @@ class AnswerOrderTest(TimRouteTest):
     def test_import_older_answer(self):
         """An imported older answer does not become the newest, and the import accepts ids out of time order."""
         self.login_test1()
-        d = self.create_doc()
+        d = self.try_create_doc()
         newer = self.add_answer(
             d, "t", "newer", points=2, user=self.test_user_1, answered_on=NEW_TIME
         )
         db.session.commit()
         newer_id = newer.id
-        self.make_admin(self.current_user)
+        self.make_admin(self.test_user_1)
         exported = [
             {
                 "content": json.dumps({"c": c}),
@@ -179,7 +179,9 @@ class AnswerOrderTest(TimRouteTest):
         )
         tid = TaskId(doc_id=d.id, task_name="t")
         info = get_existing_answers_info([self.test_user_1], tid, only_valid=False)
-        self.assertEqual(newer_id, info.latest_answer.id)
+        latest = info.latest_answer
+        assert latest is not None
+        self.assertEqual(newer_id, latest.id)
         numbers = {
             json.loads(a.content)["c"]: a.get_answer_number()
             for a in self.test_user_1.get_answers_for_task(tid.doc_task)
@@ -202,7 +204,9 @@ class VelpVersionOrderTest(TimRouteTest):
         self.assertGreater(older.id, newer.id)
         velp_id = velp.id
 
-        self.assertEqual("newer", get_latest_velp_version(velp_id).content)
+        content = get_latest_velp_version(velp_id)
+        assert content is not None
+        self.assertEqual("newer", content.content)
         db.session.expire_all()
         v: Velp = db.session.get(Velp, velp_id)
         versions: list[VelpVersion] = v.velp_versions

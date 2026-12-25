@@ -1044,7 +1044,7 @@ def get_users_for_tasks_sql(
         .with_only_columns(
             Answer.task_id,
             UserAnswer.user_id.label("uid"),
-            newest_answer_id(Answer.valid == True).label("aid_valid"),
+            newest_answer_id(Answer.valid.is_(True)).label("aid_valid"),
             newest_answer_id().label("aid_any"),
             *time_labels,
         )
