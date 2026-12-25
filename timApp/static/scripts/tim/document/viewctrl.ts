@@ -13,6 +13,7 @@ import {ParmenuHandler} from "tim/document/parmenu";
 import {
     handleBlockContextMenu,
     handleBlockKey,
+    watchTwoFingerTap,
 } from "tim/document/editing/blockKeys";
 import {QuestionHandler} from "tim/document/question/questions";
 import {initReadings} from "tim/document/readings";
@@ -904,6 +905,7 @@ export class ViewCtrl implements IController {
         document.addEventListener("contextmenu", (ev) =>
             handleBlockContextMenu(this, ev)
         );
+        watchTwoFingerTap(this);
         this.instantUpdateTasks =
             (this.docSettings.form_mode ?? this.instantUpdateTasks) ||
             getViewName() === "review";
