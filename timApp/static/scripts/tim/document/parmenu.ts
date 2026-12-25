@@ -22,6 +22,19 @@ import type {ViewCtrl} from "tim/document/viewctrl";
 import type {MenuFunctionList} from "tim/document/viewutils";
 import {getEmptyCoords} from "tim/document/viewutils";
 
+// Whether text was selected when the mouse was pressed with Shift: the
+// browser then extends the selection before the click, so it is noted at
+// the press.
+let textSelectedAtShiftPress = false;
+document.addEventListener(
+    "mousedown",
+    (e) => {
+        textSelectedAtShiftPress =
+            e.shiftKey && !(window.getSelection()?.isCollapsed ?? true);
+    },
+    true
+);
+
 function checkIfIgnored(
     ignoredTags: string[],
     ignoredClasses: string[],
@@ -90,7 +103,7 @@ export class ParmenuHandler {
                 ) {
                     return false;
                 }
-                if (this.shiftSelect(par, e.originalEvent)) {
+                if (this.shiftSelect(par, e.originalEvent, true)) {
                     sc.$apply();
                     return true;
                 }
@@ -177,10 +190,21 @@ export class ParmenuHandler {
      * of the menu does, and the next one extends it to the block and opens
      * the menu with the functions of the selection (Edit selection etc.).
      *
+     * In the text of a block, Shift+click extends a selected text as
+     * usual; only without one does it select blocks.
+     *
+     * @param inText Whether the click was in the text of the block.
      * @returns False if this was not a Shift+click for selecting.
      */
-    private shiftSelect(par: ParContext, e: MouseEvent): boolean {
+    private shiftSelect(
+        par: ParContext,
+        e: MouseEvent,
+        inText = false
+    ): boolean {
         if (!e.shiftKey || !this.viewctrl.item.rights.editable) {
+            return false;
+        }
+        if (inText && textSelectedAtShiftPress) {
             return false;
         }
         // Shift+click would extend the selected text of the browser.
