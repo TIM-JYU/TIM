@@ -318,6 +318,9 @@ class Converter:
         self.report = ConversionReport(machine)
         self.keep_users = keep_users or []
         self.keep_groups = keep_groups or []
+        self.paragraph_texts: list[tuple[str, str, str, str]] = []
+        """The paragraph files read by read_paragraph_tasks: document folder,
+        paragraph folder, file name and content."""
         self.user_map: dict[int, int] = {}
         """Old user id -> given id, for the kept users."""
         self.group_map: dict[int, int] = {}
@@ -411,7 +414,9 @@ class Converter:
         self.read_paragraph_tasks()
 
     def read_paragraph_tasks(self) -> None:
-        """Adds the taskId attributes of all paragraph files to the known tasks."""
+        """Reads all paragraph files once, keeps their text for convert_files
+        and adds their taskId attributes to the known tasks."""
+        self.paragraph_texts = []
         for doc_dir in self.doc_dirs("pars"):
             for par_dir in doc_dir.iterdir():
                 if not par_dir.is_dir():
@@ -420,8 +425,15 @@ class Converter:
                     if not f.is_file() or f.is_symlink():
                         continue
                     try:
-                        par = json.loads(f.read_text(encoding="utf-8"))
-                    except (ValueError, OSError):
+                        content = f.read_text(encoding="utf-8")
+                    except (UnicodeDecodeError, OSError):
+                        continue
+                    self.paragraph_texts.append(
+                        (doc_dir.name, par_dir.name, f.name, content)
+                    )
+                    try:
+                        par = json.loads(content)
+                    except ValueError:
                         continue
                     attrs = par.get("attrs") if isinstance(par, dict) else None
                     task = attrs.get("taskId") if isinstance(attrs, dict) else None
@@ -893,14 +905,20 @@ class Converter:
             log = doc_dir / "changelog"
             if log.is_file():
                 self.rewrite(log, self.changelog, dry_run)
-        for doc_dir in self.doc_dirs("pars"):
-            for par_dir in doc_dir.iterdir():
-                if not par_dir.is_dir():
-                    continue
-                for f in par_dir.iterdir():
-                    if f.is_file() and not f.is_symlink():
-                        where = f"{doc_dir.name}/{par_dir.name}"
-                        self.rewrite(f, partial(self.paragraph, where=where), dry_run)
+        pars = self.files_path / "pars"
+        for doc_name, par_name, file_name, content in self.paragraph_texts:
+            doc_id = int(doc_name)
+            current = (
+                doc_name
+                if dry_run or doc_id not in self.old.blocks
+                else str(shift_id(doc_id, self.offset))
+            )
+            self.rewrite(
+                pars / current / par_name / file_name,
+                partial(self.paragraph, where=f"{doc_name}/{par_name}"),
+                dry_run,
+                content,
+            )
 
     def doc_dirs(self, kind: str) -> list[Path]:
         """Lists the document folders of docs or pars.
@@ -913,17 +931,26 @@ class Converter:
             return []
         return [d for d in parent.iterdir() if d.is_dir() and d.name.isdigit()]
 
-    def rewrite(self, path: Path, convert: Callable[[str], str], dry_run: bool) -> None:
+    def rewrite(
+        self,
+        path: Path,
+        convert: Callable[[str], str],
+        dry_run: bool,
+        content: str | None = None,
+    ) -> None:
         """Rewrites one file if its content changes.
 
         :param path: The file.
         :param convert: Gives the new content from the old one.
         :param dry_run: Whether to only count the change.
+        :param content: The content read already; None to read the file.
         """
-        try:
-            old = path.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
-            return
+        old = content
+        if old is None:
+            try:
+                old = path.read_text(encoding="utf-8")
+            except (UnicodeDecodeError, OSError):
+                return
         new = convert(old)
         if new == old:
             return
