@@ -101,13 +101,14 @@ ZIP_TRANSFER_PROFILE = False
 # (tim_sync --large-files). None: no limit.
 ZIP_TRANSFER_MAX_UPLOAD_SIZE: int | None = 2 * 1024 * 1024 * 1024
 # The machine id of this TIM in global ids: id = machine * 2^37 + number
-# (timApp/timdb/machine_id.py). Production is 0. TIM refuses to start if the
-# id sequences are not in the range of the machine; move them with
-# ./tim run tim flask machine-id set.
+# (timApp/timdb/machine_id.py). Production is 0. Set it in tim.conf
+# ([tim] machine_id), which is not in Git, so that each machine has its own.
+# TIM refuses to start if the id sequences are not in the range of the
+# machine; move them with ./tim run tim flask machine-id set.
 # -1: the ids are not global yet. From 0 on, ZIP export keeps references by id
 # instead of giving them the path of the document, which assumes that
 # ZIP import keeps the ids of documents.
-TIM_MACHINE_ID = -1
+TIM_MACHINE_ID = int(os.environ.get("TIM_MACHINE_ID", "-1"))
 PROFILE = False
 SECRET_KEY = "85db8764yhfZz7-U.-y968buyn89b54y8y45tg"
 PERMANENT_SESSION_LIFETIME = timedelta(days=14)

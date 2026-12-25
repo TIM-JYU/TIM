@@ -36,6 +36,7 @@ services:
    PG_MAX_CONNECTIONS: ${postgresql.max_connections}
    TIM_SETTINGS: ${compose.profile}config.py
    TIM_HOST: ${tim.host}
+   TIM_MACHINE_ID: ${tim.machine_id}
    RUN_MAILMAN_DEV: ${ "1" if mailman.is_dev else "0" }
    AUTHLIB_INSECURE_TRANSPORT: ${ "1" if tim.is_dev else "0" }
    GUNICORN_MAX_REQUESTS: ${ tim.worker_max_requests }
@@ -141,6 +142,7 @@ services:
    CSPLUGIN_IMAGE: "${compose.images_repository}/cs3:${csplugin.target}-${csplugin.image_tag}"
    TIM_ROOT: ${default.dir}
    TIM_HOST: ${tim.host}
+   TIM_MACHINE_ID: ${tim.machine_id}
    CASSANDRA_ENABLED: ${ "1" if csplugin.is_cassandra_enabled else "0" }
    MONGODB_ENABLED: ${ "1" if csplugin.is_mongodb_enabled else "0" }
    XDG_RUNTIME_DIR: /run/csplugin
@@ -301,6 +303,7 @@ ${ partial("docker", "csplugin_mongodb.tmpl.yml") if csplugin.is_mongodb_enabled
    COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:?}
    TIM_SETTINGS: ${compose.profile}config.py
    TIM_HOST: ${tim.host}
+   TIM_MACHINE_ID: ${tim.machine_id}
    PG_MAX_CONNECTIONS: ${postgresql.max_connections}
   restart: unless-stopped
   networks:
@@ -336,6 +339,7 @@ ${ partial("docker", "csplugin_mongodb.tmpl.yml") if csplugin.is_mongodb_enabled
    COMPOSE_PROJECT_NAME: ${COMPOSE_PROJECT_NAME:?}
    TIM_SETTINGS: ${compose.profile}config.py
    TIM_HOST: ${tim.host}
+   TIM_MACHINE_ID: ${tim.machine_id}
   restart: unless-stopped
   networks:
    - db
