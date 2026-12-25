@@ -11708,8 +11708,8 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
         </context-group>
       </trans-unit>
       <trans-unit id="cutConfirmText" datatype="html">
-        <source>The cut blocks go to the clipboard: Paste or Ctrl+V brings them back.</source>
-        <target state="translated">Leikatut lohkot menevät leikepöydälle: Paste tai Ctrl+V palauttaa ne.</target>
+        <source>The cut blocks go to the TIM clipboard, not to that of the device: Paste or Ctrl+V brings them back.</source>
+        <target state="translated">Leikatut lohkot menevät TIMin leikepöydälle, eivät laitteen: Paste tai Ctrl+V palauttaa ne.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/document/editing/confirmCut.ts</context>
           <context context-type="linenumber">1</context>

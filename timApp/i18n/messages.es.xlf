@@ -11716,8 +11716,8 @@ Separate multiple addresses with commas or write each address on a new line.</so
         </context-group>
       </trans-unit>
       <trans-unit id="cutConfirmText" datatype="html">
-        <source>The cut blocks go to the clipboard: Paste or Ctrl+V brings them back.</source>
-        <target state="new">The cut blocks go to the clipboard: Paste or Ctrl+V brings them back.</target>
+        <source>The cut blocks go to the TIM clipboard, not to that of the device: Paste or Ctrl+V brings them back.</source>
+        <target state="new">The cut blocks go to the TIM clipboard, not to that of the device: Paste or Ctrl+V brings them back.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/document/editing/confirmCut.ts</context>
           <context context-type="linenumber">1</context>
