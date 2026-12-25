@@ -1378,12 +1378,14 @@ auto_number_headings: 0${CURSOR}
                         func: (e) =>
                             this.viewctrl.clipboardHandler.copyPar(e, par),
                         desc: "Copy",
+                        title: withKey("Copy block", "Ctrl+C"),
                         show: documentglobals().editMode !== "area",
                     },
                     {
                         func: (e) =>
                             this.viewctrl.clipboardHandler.cutPar(e, par),
                         desc: "Cut",
+                        title: withKey("Cut block", "Ctrl+X"),
                         show:
                             documentglobals().editMode === "par" && parEditable,
                     }
@@ -1487,7 +1489,12 @@ auto_number_headings: 0${CURSOR}
             );
         }
 
-        fns.push({func: empty, desc: "Close menu", show: true});
+        fns.push({
+            func: empty,
+            desc: "Close menu",
+            title: withKey("Close menu", "Esc"),
+            show: true,
+        });
 
         fns.push({
             func: (_e) => {

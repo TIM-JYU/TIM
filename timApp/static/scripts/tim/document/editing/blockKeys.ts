@@ -6,7 +6,8 @@
  *   starts a selection; while there is one, Alt with an arrow extends or
  *   shrinks it, as clicks do after Start selection.
  * - Shift+F10 or the context menu key opens the menu of the block.
- * - Ctrl+C, Ctrl+X: copy or cut the selection; Ctrl+V: paste at the block.
+ * - Ctrl+C, Ctrl+X: copy or cut the selection, or without one the block;
+ *   Ctrl+V: paste at the block.
  * - Ctrl+A selects all the blocks of the page while there is a selection;
  *   without one it selects all text as usual.
  * - Alt+A creates an area of the selection, Ctrl+E edits the selection, or
@@ -248,15 +249,26 @@ export function handleBlockKey(vctrl: ViewCtrl, ev: KeyboardEvent): boolean {
         }
         return block ? handler.editBlock(block) : false;
     }
-    if (plain && ctrl && minSel && !textSelected) {
-        if (ev.code === "KeyC") {
+    if (plain && ctrl && !textSelected) {
+        if (ev.code === "KeyC" && minSel) {
             ev.preventDefault();
             vctrl.clipboardHandler.copySelection(at(), minSel);
             return true;
         }
-        if (ev.code === "KeyX") {
+        if (ev.code === "KeyX" && minSel) {
             ev.preventDefault();
             vctrl.clipboardHandler.cutSelection(at(), minSel);
+            return true;
+        }
+        // Without a selection, the block that has the focus.
+        if (ev.code === "KeyC" && block) {
+            ev.preventDefault();
+            void vctrl.clipboardHandler.copyPar(at(), block);
+            return true;
+        }
+        if (ev.code === "KeyX" && block) {
+            ev.preventDefault();
+            void vctrl.clipboardHandler.cutPar(at(), block);
             return true;
         }
     }
