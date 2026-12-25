@@ -3,12 +3,13 @@
  */
 
 import {AngularDialogComponent} from "tim/ui/angulardialog/angular-dialog-component.directive";
-import {Component, NgModule} from "@angular/core";
+import {Component, ElementRef, NgModule, ViewChild} from "@angular/core";
 import type {ISpellWordInfo, PareditorController} from "tim/editor/pareditor";
 import {copyToClipboard} from "tim/util/utils";
 import type {SourceType} from "tim/document/editing/spellword";
 import {
     ignoreSpellWord,
+    isOwnWordKey,
     replaceSpellWord,
     selectSpellWord,
     spellSourceType,
@@ -34,6 +35,12 @@ export interface ISpellErrorParams {
                 Sanan {{options.word}} oikeinkirjoitus
             </ng-container>
             <ng-container body>
+                <label class="spell-own-word"
+                       title="Kirjoita oikea muoto ja paina Enter (näppäin 0 vie tähän)">
+                    0
+                    <input #ownWord type="text" [value]="options.word"
+                           (keydown.enter)="replaceWord(ownWord.value); $event.preventDefault()">
+                </label>
                 <div *ngIf="suggestions.length > 0">
                     Ehdotukset (valitse myös numeronäppäimellä):
                     <ol>
@@ -72,6 +79,8 @@ export class SpellErrorDialogComponent extends AngularDialogComponent<
     private pare!: PareditorController;
     private type!: SourceType;
     wordFindError = false;
+    // The field where the word can be written right.
+    @ViewChild("ownWord") private ownWord?: ElementRef<HTMLInputElement>;
     copied?: string;
 
     ngOnInit() {
@@ -97,6 +106,17 @@ export class SpellErrorDialogComponent extends AngularDialogComponent<
      * Replaces the word with the suggestion of a digit key.
      */
     private onKey = (ev: KeyboardEvent) => {
+        const own = this.ownWord?.nativeElement;
+        if (own && ev.target === own) {
+            return; // The keys write the word.
+        }
+        if (own && isOwnWordKey(ev)) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            own.focus();
+            own.select();
+            return;
+        }
         const sug = suggestionOfKey(ev, this.suggestions);
         if (sug !== undefined) {
             ev.preventDefault();
