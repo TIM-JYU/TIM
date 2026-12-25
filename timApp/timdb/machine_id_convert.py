@@ -121,8 +121,16 @@ TASK_ID_START = re.compile(r"^(\d+)(?=\.)")
 UPLOAD_PATH_START = re.compile(r"^(\d+)(?=/)")
 """The document id at the start of an upload path 123/task/user/1/file."""
 
-TASK_ID_IN_TEXT = re.compile(r"(?<![\w./-])(\d+)\.([A-Za-z_][\w-]*)")
-"""Something that looks like a task id in text. Only listed, never changed."""
+FIELD_LINE = re.compile(r"(?m)^(\s*-\s*(?:tally:)?)(\d+)(?=\.[A-Za-z_])")
+"""A line of a fields list of a plugin, such as "- 14.hetu=HETU" or
+"- tally:641.total_points=t11": the number is always a document id."""
+
+TALLY_FIELD = re.compile(r"(\btally:)(\d+)(?=\.[A-Za-z_])")
+"""A tally field of another document, such as tally:641.total_points."""
+
+TASK_ID_IN_TEXT = re.compile(r"(?<![\w./$@%-])(\d+)\.([A-Za-z_][\w-]*)")
+"""Something that looks like a task id 123.name in text, such as in the fields of
+jsrunner. Changed only if the document has a task of that name; otherwise listed."""
 
 
 @dataclass(frozen=True)
@@ -198,6 +206,13 @@ class OldIds:
 
     events: set[int] = field(default_factory=set)
     """Ids of calendar events."""
+
+    documents: set[int] = field(default_factory=set)
+    """Ids of documents and translations."""
+
+    tasks: set[str] = field(default_factory=set)
+    """Known task ids docid.name: from answers, task blocks and the taskId
+    attributes of paragraphs."""
 
 
 @dataclass
@@ -380,6 +395,38 @@ class Converter:
         self.old.groups = ids("SELECT id FROM usergroup")
         self.old.lectures = ids("SELECT lecture_id FROM lecture")
         self.old.events = ids("SELECT event_id FROM event")
+        self.old.documents = ids("SELECT id FROM docentry") | ids(
+            "SELECT doc_id FROM translation"
+        )
+        for table in ("answer", "taskblock"):
+            self.old.tasks |= set(
+                self.conn.execute(
+                    text(
+                        f"SELECT DISTINCT split_part(task_id, '.', 1) || '.' || "
+                        f"split_part(task_id, '.', 2) FROM {table} "
+                        f"WHERE task_id ~ '^[0-9]+[.]'"
+                    )
+                ).scalars()
+            )
+        self.read_paragraph_tasks()
+
+    def read_paragraph_tasks(self) -> None:
+        """Adds the taskId attributes of all paragraph files to the known tasks."""
+        for doc_dir in self.doc_dirs("pars"):
+            for par_dir in doc_dir.iterdir():
+                if not par_dir.is_dir():
+                    continue
+                for f in par_dir.iterdir():
+                    if not f.is_file() or f.is_symlink():
+                        continue
+                    try:
+                        par = json.loads(f.read_text(encoding="utf-8"))
+                    except (ValueError, OSError):
+                        continue
+                    attrs = par.get("attrs") if isinstance(par, dict) else None
+                    task = attrs.get("taskId") if isinstance(attrs, dict) else None
+                    if isinstance(task, str) and task:
+                        self.old.tasks.add(f"{doc_dir.name}.{task}")
 
     def resolve_kept_users(self) -> None:
         """Finds the kept users, their personal groups and the kept groups,
@@ -636,7 +683,8 @@ class Converter:
     def links(self, value: str, where: str | None = None) -> str:
         """Moves the ids in links and rd attributes of free text.
 
-        Text that only looks like a task id is listed in the report.
+        Task ids 123.name are moved if the document has a task of that name.
+        Others that start with a document id are listed in the report.
 
         :param value: The text.
         :param where: Where the text is, for the report; None to not report.
@@ -666,11 +714,25 @@ class Converter:
         new = LECTURE_URL.sub(by(self.old.lectures), new)
         new = EVENT_URL.sub(by(self.old.events), new)
         new = RD_ATTRIBUTE.sub(by(self.old.blocks), new)
-        if where is not None:
-            for m in TASK_ID_IN_TEXT.finditer(new):
-                if int(m.group(1)) in self.old.blocks:
-                    self.report.to_check.append(f"{where}: {m.group(0)}")
-        return new
+        new = FIELD_LINE.sub(by(self.old.documents), new)
+        new = TALLY_FIELD.sub(by(self.old.documents), new)
+
+        def task(m: re.Match[str]) -> str:
+            """Moves one task id if it is a known task of a document.
+
+            :param m: The match: the document id and the task name.
+            :return: The task id with the new document id, or the text as it was.
+            """
+            doc_id = int(m.group(1))
+            if doc_id not in self.old.documents:
+                return m.group(0)
+            if m.group(0) in self.old.tasks:
+                return f"{shift_id(doc_id, self.offset)}.{m.group(2)}"
+            if where is not None:
+                self.report.to_check.append(f"{where}: {m.group(0)}")
+            return m.group(0)
+
+        return TASK_ID_IN_TEXT.sub(task, new)
 
     def prefs(self, value: str) -> str:
         """Moves the document ids in the preferences of a user.

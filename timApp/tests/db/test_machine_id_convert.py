@@ -71,10 +71,13 @@ class ConvertTest(TimDbTest):
         )
         t, s = target.id, source.id
         source.document.add_paragraph(
-            f"See [target](/view/{t}) and task {t}.t1",
+            f"See [target](/view/{t}), task {t}.t1, {t}.unknown and $1.count",
         )
         source.document.add_paragraph(
             "", attrs={"rd": str(t), "rp": target.document.get_paragraphs()[0].get_id()}
+        )
+        source.document.add_paragraph(
+            f"fields:\n - {t}.f1=a\n - tally:{t}.total_points=b\nstem: 2.D text",
         )
         image = UploadedFile.save_new("a.png", BlockType.Image, file_data=b"png")
         image.block.set_owner(self.test_user_1.get_personal_group())
@@ -113,9 +116,14 @@ class ConvertTest(TimDbTest):
         self.assertEqual(new_s, DocEntry.find_by_path("convert/source").id)
         pars = Document(new_s).get_paragraphs()
         self.assertIn(f"/view/{new_t}", pars[0].get_markdown())
-        self.assertIn(f"{t}.t1", pars[0].get_markdown())
+        self.assertIn(f"task {new_t}.t1,", pars[0].get_markdown())
+        self.assertIn(f" {t}.unknown and $1.count", pars[0].get_markdown())
         self.assertEqual(str(new_t), pars[1].get_attr("rd"))
-        self.assertTrue(any(f"{t}.t1" in p for p in report.to_check))
+        self.assertEqual(
+            f"fields:\n - {new_t}.f1=a\n - tally:{new_t}.total_points=b\nstem: 2.D text",
+            pars[2].get_markdown(),
+        )
+        self.assertEqual([f"{t}.unknown"], [p.split(": ")[1] for p in report.to_check])
         self.assertTrue(
             (get_files_path() / "blocks" / "images" / str(image_id + OFFSET)).is_dir()
         )
