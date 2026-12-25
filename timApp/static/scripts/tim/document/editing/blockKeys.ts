@@ -9,8 +9,8 @@
  * - Ctrl+C, Ctrl+X: copy or cut the selection; Ctrl+V: paste at the block.
  * - Ctrl+A selects all the blocks of the page while there is a selection;
  *   without one it selects all text as usual.
- * - Alt+A creates an area of the selection, Ctrl+E edits the selection and
- *   Esc cancels it.
+ * - Alt+A creates an area of the selection, Ctrl+E edits the selection, or
+ *   without one the block, and Esc cancels the selection.
  *
  * The keys do nothing while the focus is in a field or the editor is open,
  * and Ctrl+C and Ctrl+X copy text as usual when text is selected.
@@ -240,10 +240,13 @@ export function handleBlockKey(vctrl: ViewCtrl, ev: KeyboardEvent): boolean {
         return el ? clickAt(el) : new MouseEvent("click");
     };
 
-    if (plain && ctrl && ev.code === "KeyE" && selection) {
+    if (plain && ctrl && ev.code === "KeyE" && (selection ?? block)) {
         ev.preventDefault(); // Not to the address bar of Chrome.
         void vctrl.closePopupIfOpen();
-        return handler.editCurrentSelection();
+        if (selection) {
+            return handler.editCurrentSelection();
+        }
+        return block ? handler.editBlock(block) : false;
     }
     if (plain && ctrl && minSel && !textSelected) {
         if (ev.code === "KeyC") {
