@@ -1422,9 +1422,29 @@ ${backTicks}
 
     $postLink() {
         this.initCustomTabs();
+        this.element[0].addEventListener("keydown", this.onModeKey, true);
     }
 
+    /**
+     * Ctrl+F10 switches between the basic and the advanced view. F10 keys
+     * are those of menus: F10 the menu bar and Shift+F10 the context menu.
+     */
+    private onModeKey = (ev: KeyboardEvent) => {
+        if (
+            ev.key === "F10" &&
+            (ev.ctrlKey || ev.metaKey) &&
+            !ev.altKey &&
+            !ev.shiftKey
+        ) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            this.proeditor = !this.proeditor;
+            this.scope.$applyAsync();
+        }
+    };
+
     $onDestroy() {
+        this.element[0].removeEventListener("keydown", this.onModeKey, true);
         setCurrentEditor(undefined);
     }
 
