@@ -1692,7 +1692,16 @@ ${backTicks}
             type: "button",
             class: "timButton",
             text: $localize`:@@previewInWindowShow:Show`,
-        }).on("click", () => getMirrorWindow(PREVIEW_MIRROR_WINDOW).show());
+        }).on("click", () => {
+            getMirrorWindow(PREVIEW_MIRROR_WINDOW).show();
+            // The click lets this page take the focus back, so the keys go
+            // on to the editor; a window on the same screen may then be
+            // behind this one again.
+            window.setTimeout(() => {
+                window.focus();
+                this.editor?.focus();
+            }, 50);
+        });
         previewDiv.empty().append(
             $("<p>")
                 .text(
