@@ -1,4 +1,4 @@
-"""Commands for the machine id of this TIM: ``flask machine-id show`` and ``flask machine-id set``.
+"""Commands for the machine id of this TIM: ``flask machine-id show``, ``set`` and ``convert``.
 
 Run them with ``./tim run tim flask machine-id ...``.
 """
@@ -6,7 +6,9 @@ Run them with ``./tim run tim flask machine-id ...``.
 import click
 from flask.cli import AppGroup
 
+from timApp.document.caching import rclient
 from timApp.tim_app import app
+from timApp.timdb.dbaccess import get_files_path
 from timApp.timdb.machine_id import (
     NO_MACHINE_ID,
     SequenceChange,
@@ -17,7 +19,14 @@ from timApp.timdb.machine_id import (
     sequence_problems,
     sequence_states,
 )
+from timApp.timdb.machine_id_convert import (
+    ConversionError,
+    Converter,
+    KeepUser,
+    describe,
+)
 from timApp.timdb.sqa import db
+from timApp.util.utils import cache_folder_path
 
 machine_id_cli = AppGroup("machine-id")
 
@@ -100,3 +109,90 @@ def set_(yes: bool) -> None:
     apply_sequence_changes(conn, to_change)
     db.session.commit()
     click.echo("Done.")
+
+
+@machine_id_cli.command()
+@click.argument("machine", type=int)
+@click.option("--dry-run", is_flag=True, help="Only show what would change.")
+@click.option("--yes", is_flag=True, help="Do not ask for confirmation.")
+@click.option(
+    "--allow-connections",
+    is_flag=True,
+    help="Convert even if other programs are connected to the database.",
+)
+@click.option(
+    "--user",
+    "users",
+    multiple=True,
+    metavar="NAME=USER_ID:GROUP_ID",
+    help="Give this user and its personal group these ids, such as your own ids "
+    "in production, so that documents keep the same owner. Can be repeated.",
+)
+def convert(
+    machine: int,
+    dry_run: bool,
+    yes: bool,
+    allow_connections: bool,
+    users: tuple[str, ...],
+) -> None:
+    """Moves all ids of this TIM from the range of machine 0 to MACHINE.
+
+    For a TIM that was created on its own, such as a developer's machine.
+    Stop TIM first, and take a backup of the database and the files.
+    Afterwards set [tim] machine_id = MACHINE in tim.conf and start TIM.
+
+    :param machine: The machine to convert to.
+    :param dry_run: Whether to only show what would change.
+    :param yes: Whether to skip the confirmation.
+    :param allow_connections: Whether to convert even if others use the database.
+    :param users: Users who get given ids, as name=user_id:group_id.
+    :raises click.ClickException: If the conversion cannot be done.
+    """
+    if app.config["TIM_MACHINE_ID"] != NO_MACHINE_ID:
+        raise click.ClickException(
+            f"TIM_MACHINE_ID is already {app.config['TIM_MACHINE_ID']}; "
+            "only a TIM without a machine id can be converted."
+        )
+    if not dry_run and not yes:
+        click.echo(
+            "This changes the ids of the whole database and the files of this TIM.\n"
+            "Take a backup first: ./tim pg backup <folder>, and copy the files folder."
+        )
+        if not click.confirm(f"Convert this TIM to machine {machine}?"):
+            click.echo("Nothing was changed.")
+            return
+    conn = db.session.connection()
+    try:
+        keep_users = [KeepUser.parse(u) for u in users]
+        converter = Converter(
+            conn,
+            machine,
+            get_files_path(),
+            None if dry_run else cache_folder_path,
+            None if dry_run else rclient.flushdb,
+            keep_users,
+        )
+        converter.check_preconditions(allow_connections)
+        report = converter.run(dry_run)
+    except ConversionError as e:
+        db.session.rollback()
+        raise click.ClickException(str(e))
+    except Exception:
+        db.session.rollback()
+        if not dry_run:
+            click.echo(
+                "The conversion failed; the database was not changed, "
+                "but the files may be partly converted. Restore them from the backup."
+            )
+        raise
+    for line in describe(report, dry_run):
+        click.echo(line)
+    if dry_run:
+        db.session.rollback()
+        click.echo("Dry run: nothing was changed.")
+        return
+    db.session.commit()
+    click.echo(
+        f"Done. Now set machine_id = {machine} in the [tim] section of tim.conf "
+        "and start TIM (./tim up)."
+    )
