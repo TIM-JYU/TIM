@@ -1,6 +1,6 @@
 """Commands for the machine id of this TIM: ``flask machine-id show``, ``set`` and ``convert``.
 
-Run them with ``./tim run tim flask machine-id ...``.
+Run them with ``./tim run flask machine-id ...``.
 """
 
 import click

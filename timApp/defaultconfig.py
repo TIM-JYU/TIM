@@ -104,7 +104,7 @@ ZIP_TRANSFER_MAX_UPLOAD_SIZE: int | None = 2 * 1024 * 1024 * 1024
 # (timApp/timdb/machine_id.py). Production is 0. Set it in tim.conf
 # ([tim] machine_id), which is not in Git, so that each machine has its own.
 # TIM refuses to start if the id sequences are not in the range of the
-# machine; move them with ./tim run tim flask machine-id set.
+# machine; move them with ./tim run flask machine-id set.
 # -1: the ids are not global yet. From 0 on, ZIP export keeps references by id
 # instead of giving them the path of the document, which assumes that
 # ZIP import keeps the ids of documents.

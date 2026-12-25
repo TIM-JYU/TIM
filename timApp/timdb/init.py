@@ -307,7 +307,7 @@ def exit_if_sequences_not_of_machine() -> None:
     else:
         log_error(
             f"The id sequences are not in the range of machine {machine}. "
-            "Check TIM_MACHINE_ID, then run: ./tim run tim flask machine-id set"
+            "Check TIM_MACHINE_ID, then run: ./tim run flask machine-id set"
         )
     sys.exit(-1)
 
