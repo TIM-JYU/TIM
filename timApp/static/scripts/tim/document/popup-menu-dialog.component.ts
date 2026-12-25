@@ -230,44 +230,30 @@ export class PopupMenuDialogComponent extends AngularDialogComponent<
         this.p = this.data;
     }
 
-    // Places the menu in view once its size has settled: until then it is
-    // not shown, so that it does not move under a finger that aims at it.
+    // Keeps the menu in view while it gets its size after opening. The
+    // position is set in the zone of Angular: a ResizeObserver runs
+    // outside it, and the change would show only at the next touch.
     private fitObserver?: ResizeObserver;
-    private fitTimer?: number;
-    private static readonly SETTLE_MS = 150;
-    private static readonly MAX_HIDDEN_MS = 1000;
+    private static readonly FIT_MS = 1500;
     private static readonly FIT_MARGIN = 4;
 
     ngAfterViewInit() {
         super.ngAfterViewInit();
         const el = this.frame.dragelem.nativeElement;
-        // Not hidden by visibility: the first entry gets the focus.
-        el.style.opacity = "0";
-        const show = () => {
-            this.fitObserver?.disconnect();
-            this.fitObserver = undefined;
-            window.clearTimeout(this.fitTimer);
-            window.clearTimeout(maxTimer);
-            this.fitInView(el);
-            el.style.opacity = "";
-        };
-        this.fitObserver = new ResizeObserver(() => {
-            window.clearTimeout(this.fitTimer);
-            this.fitTimer = window.setTimeout(
-                show,
-                PopupMenuDialogComponent.SETTLE_MS
-            );
-        });
+        const fit = () => this.zone.run(() => this.fitInView(el));
+        // Before the menu is painted the first time.
+        window.requestAnimationFrame(fit);
+        this.fitObserver = new ResizeObserver(fit);
         this.fitObserver.observe(el);
-        const maxTimer = window.setTimeout(
-            show,
-            PopupMenuDialogComponent.MAX_HIDDEN_MS
+        // Later the user may move the menu; it is not moved back then.
+        window.setTimeout(
+            () => this.fitObserver?.disconnect(),
+            PopupMenuDialogComponent.FIT_MS
         );
     }
 
     ngOnDestroy() {
         this.fitObserver?.disconnect();
-        window.clearTimeout(this.fitTimer);
         super.ngOnDestroy();
     }
 
