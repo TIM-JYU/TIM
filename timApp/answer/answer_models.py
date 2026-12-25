@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import BigInteger, UniqueConstraint, ForeignKey
+from sqlalchemy import BigInteger, UniqueConstraint, ForeignKey, Index
 from sqlalchemy.orm import mapped_column, Mapped, relationship
 
 from timApp.timdb.sqa import db
@@ -44,4 +44,8 @@ class UserAnswer(db.Model):
     answer_id: Mapped[int] = mapped_column(ForeignKey("answer.id"))
     user_id: Mapped[int] = mapped_column(ForeignKey("useraccount.id"))
 
-    __table_args__ = (UniqueConstraint("answer_id", "user_id"),)
+    __table_args__ = (
+        UniqueConstraint("answer_id", "user_id"),
+        # Finds a user's answers without scanning all answers to the task.
+        Index("ix_useranswer_user_id_answer_id", "user_id", "answer_id"),
+    )
