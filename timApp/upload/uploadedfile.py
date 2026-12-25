@@ -15,6 +15,7 @@ from timApp.item.blockassociation import BlockAssociation
 from timApp.item.item import ItemBase
 from timApp.timdb.dbaccess import get_files_path
 from timApp.timdb.exceptions import TimDbException
+from timApp.timdb.newest import newest_first
 from timApp.timdb.sqa import db, run_sql
 from timApp.user.user import User
 from timApp.util.file_utils import compute_file_sha1
@@ -122,11 +123,17 @@ class UploadedFile(ItemBase):
 
     @staticmethod
     def get_all_children_query(block: Block) -> Select[Block]:
+        """
+        Returns a query for the child blocks (for example attachments) of a block, newest first by creation time.
+
+        :param block: The parent block.
+        :return: The query.
+        """
         return (
             select(Block)
             .join(BlockAssociation, BlockAssociation.child == Block.id)
             .filter((BlockAssociation.parent == block.id))
-            .order_by(Block.id.desc())
+            .order_by(*newest_first(Block.created, Block.id))
         )
 
     @staticmethod

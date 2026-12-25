@@ -37,7 +37,7 @@ from sqlalchemy.orm.base import Mapped
 from sqlalchemy.sql import Select, Subquery
 from sqlalchemy.sql.elements import OperatorExpression, UnaryExpression
 
-from timApp.answer.answer import Answer
+from timApp.answer.answer import Answer, NEWEST_ANSWER_FIRST, newest_answer_id
 from timApp.answer.answer_models import AnswerTag, UserAnswer
 from timApp.answer.pointsumrule import PointSumRule, PointType, Group
 from timApp.document.viewcontext import OriginInfo
@@ -65,6 +65,15 @@ class ExistingAnswersInfo:
 
 
 def get_answers_query(task_id: TaskId, users: list[User], only_valid: bool) -> Select:
+    """
+    Returns a query for the answers of a task that belong to exactly the given users, newest first
+    (by the answer time; the id only breaks ties). For a global task, all answers of the task.
+
+    :param task_id: The task.
+    :param users: The users whose common answers are wanted.
+    :param only_valid: Whether to include only valid answers.
+    :return: The query, ordered newest first.
+    """
     stmt = select(Answer).filter_by(task_id=task_id.doc_task)
     if only_valid:
         stmt = stmt.filter_by(valid=True)
@@ -80,13 +89,21 @@ def get_answers_query(task_id: TaskId, users: list[User], only_valid: bool) -> S
             .with_only_columns(Answer.id)
         )
         stmt = select(Answer).filter(Answer.id.in_(stmt))
-    stmt = stmt.order_by(Answer.id.desc())
+    stmt = stmt.order_by(*NEWEST_ANSWER_FIRST)
     return stmt
 
 
 def get_latest_answers_query(
     task_id: TaskId, users: list[User], only_valid: bool
 ) -> Select:
+    """
+    Returns a query for the newest answer of each given user to a task, chosen by the answer time.
+
+    :param task_id: The task.
+    :param users: The users whose newest answers are wanted.
+    :param only_valid: Whether to consider only valid answers.
+    :return: The query for the answers.
+    """
     stmt = select(Answer).filter_by(task_id=task_id.doc_task)
     if only_valid:
         stmt = stmt.filter_by(valid=True)
@@ -94,7 +111,7 @@ def get_latest_answers_query(
         stmt.join(User, Answer.users)
         .filter(User.id.in_([u.id for u in users]))
         .group_by(User.id)
-        .with_only_columns(func.max(Answer.id).label("aid"), User.id.label("uid"))
+        .with_only_columns(newest_answer_id().label("aid"), User.id.label("uid"))
         .subquery()
     )
     return select(Answer).join(stmt_sub, Answer.id == stmt_sub.c.aid)
@@ -165,7 +182,8 @@ def save_answer(
     :param origin: If known, the document from which the answer was sent.
     :param answered_on: If specified, overrides the date when the answer was saved. If None, uses the current date.
     :param overwrite_existing: If specified, overwrites the existing answer with the new content if it exists.
-
+    :return: The new answer, or None if no new answer was saved (redundant or overwritten answer).
+    :raises TooLargeAnswerException: If the content is longer than max_content_len.
     """
     # Never save points with round-off errors (could be caused by any computation)
     points = round_float_error(points)
@@ -189,6 +207,8 @@ def save_answer(
             a.last_points_modifier = points_given_by
         return None
     if overwrite_existing and answerinfo.latest_answer:
+        # The overwritten answer gets the current time, so answered_on is the time of the last change,
+        # and the answer stays the newest one also when answers are ordered by time.
         a = answerinfo.latest_answer
         a.content = content_str
         a.points = points
@@ -304,6 +324,8 @@ def get_all_answers(
 
     :param task_ids: The ids of the tasks to get answers for.
     :param options: The options for getting and printing the answers.
+    :return: The answers as text lines or as dicts, depending on options.format.
+    :raises ValueError: If the answer period or the age option is invalid.
     """
     print_header = options.print in (AnswerPrintOptions.ALL, AnswerPrintOptions.HEADER)
     print_answers = options.print in (
@@ -333,10 +355,10 @@ def get_all_answers(
     counts: Label[bool] | Label[int]
     match options.age:
         case AgeOptions.MIN:
-            minmax = func.min(Answer.id).label("minmax")
+            minmax = newest_answer_id(oldest=True).label("minmax")
             counts = func.count(Answer.answered_on).label("count")
         case AgeOptions.MAX:
-            minmax = func.max(Answer.id).label("minmax")
+            minmax = newest_answer_id().label("minmax")
             counts = func.count(Answer.answered_on).label("count")
         case AgeOptions.ALL:
             minmax = Answer.id.label("minmax")
@@ -678,8 +700,22 @@ class UserAnswerInfo:
 
 @dataclass(slots=True)
 class SingleAnswerInfo:
+    """The newest answer found so far for a user and a task."""
+
     answer_id: int
     points: float | None
+    answered_on: datetime
+
+    def is_older_than(self, answered_on: datetime, answer_id: int) -> bool:
+        """
+        Tells whether this answer is older than the given one. The answer time decides,
+        and the id only breaks ties, because ids are not in time order (for example after /importAnswers).
+
+        :param answered_on: The time of the other answer.
+        :param answer_id: The id of the other answer.
+        :return: True if this answer is older than the other one.
+        """
+        return (self.answered_on, self.answer_id) < (answered_on, answer_id)
 
 
 def get_users_for_tasks_py(
@@ -691,6 +727,19 @@ def get_users_for_tasks_py(
     with_answer_time: bool = False,
     count_rule: AnswerCountRule = AnswerCountRule.OnlyValid,
 ) -> list[UserTaskEntry]:
+    """
+    Counts the points of the users in the given tasks with separate queries, and aggregates them in Python.
+    The counted answer of each user and task is the newest one by the answer time; the id only breaks ties.
+
+    :param task_ids: The tasks whose points are counted.
+    :param user_ids: The users to include, or None for all users who have answered.
+    :param group_by_user: Whether to give one entry per user (if group_by_doc is False).
+    :param group_by_doc: Whether to give one entry per user and document.
+    :param answer_filter: An optional extra condition for the answers.
+    :param with_answer_time: Whether to include the times of the first and last answer.
+    :param count_rule: Which answer of each user and task is counted.
+    :return: The entries with the points and task counts.
+    """
     if not task_ids:
         return []
 
@@ -739,21 +788,14 @@ def get_users_for_tasks_py(
         answer_to_task_id[answer_id] = task_id
         latest_answer, latest_valid_answer = latest_answers_per_user[(user_id, task_id)]
 
-        if latest_answer is None or answer_id > latest_answer.answer_id:
-            if latest_answer is None:
-                latest_answer = SingleAnswerInfo(answer_id, points)
-            else:
-                latest_answer.answer_id = answer_id
-                latest_answer.points = points
+        if latest_answer is None or latest_answer.is_older_than(answered_on, answer_id):
+            latest_answer = SingleAnswerInfo(answer_id, points, answered_on)
 
         if valid and (
-            latest_valid_answer is None or answer_id > latest_valid_answer.answer_id
+            latest_valid_answer is None
+            or latest_valid_answer.is_older_than(answered_on, answer_id)
         ):
-            if latest_valid_answer is None:
-                latest_valid_answer = SingleAnswerInfo(answer_id, points)
-            else:
-                latest_valid_answer.answer_id = answer_id
-                latest_valid_answer.points = points
+            latest_valid_answer = SingleAnswerInfo(answer_id, points, answered_on)
 
         latest_answers_per_user[(user_id, task_id)] = (
             latest_answer,
@@ -954,6 +996,19 @@ def get_users_for_tasks_sql(
     with_answer_time: bool = False,
     count_rule: AnswerCountRule = AnswerCountRule.OnlyValid,
 ) -> list[UserTaskEntry]:
+    """
+    Counts the points of the users in the given tasks with a single query (slow; see the PERF comment above).
+    The counted answer of each user and task is the newest one by the answer time; the id only breaks ties.
+
+    :param task_ids: The tasks whose points are counted.
+    :param user_ids: The users to include, or None for all users who have answered.
+    :param group_by_user: Whether to give one entry per user (if group_by_doc is False).
+    :param group_by_doc: Whether to give one entry per user and document.
+    :param answer_filter: An optional extra condition for the answers.
+    :param with_answer_time: Whether to include the times of the first and last answer.
+    :param count_rule: Which answer of each user and task is counted.
+    :return: The entries with the points and task counts.
+    """
     if not task_ids:
         return []
     subquery_annotantions = (
@@ -989,8 +1044,8 @@ def get_users_for_tasks_sql(
         .with_only_columns(
             Answer.task_id,
             UserAnswer.user_id.label("uid"),
-            func.max(Answer.id).filter(Answer.valid == True).label("aid_valid"),  # type: ignore[no-untyped-call]
-            func.max(Answer.id).label("aid_any"),
+            newest_answer_id(Answer.valid == True).label("aid_valid"),
+            newest_answer_id().label("aid_any"),
             *time_labels,
         )
         .subquery()
@@ -1542,6 +1597,12 @@ def add_missing_users_from_groups(result: list, usergroups: list[UserGroup]) -> 
 
 
 def get_global_answers(parsed_task_ids: dict[str, TaskId]) -> Sequence[Answer]:
+    """
+    Returns the newest answer (by the answer time) of each global task.
+
+    :param parsed_task_ids: The tasks; only the global ones are used.
+    :return: The newest answers.
+    """
     sq2 = (
         select(Answer)
         .filter(
@@ -1550,7 +1611,7 @@ def get_global_answers(parsed_task_ids: dict[str, TaskId]) -> Sequence[Answer]:
             )
         )
         .group_by(Answer.task_id)
-        .with_only_columns(func.max(Answer.id).label("aid"))
+        .with_only_columns(newest_answer_id().label("aid"))
         .subquery()
     )
     global_datas = select(Answer).join(sq2, Answer.id == sq2.c.aid)

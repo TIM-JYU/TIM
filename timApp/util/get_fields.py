@@ -15,7 +15,7 @@ from marshmallow import missing
 from sqlalchemy import func, true, select
 from sqlalchemy.orm import lazyload, selectinload
 
-from timApp.answer.answer import Answer
+from timApp.answer.answer import Answer, newest_answer_id
 from timApp.answer.answers import (
     get_points_by_rule,
     basic_tally_fields,
@@ -388,7 +388,7 @@ def get_fields_and_users(
             q = q.filter(user_filter)
         sub += run_sql(
             q.group_by(Answer.task_id, User.id).with_only_columns(
-                func.max(Answer.id), User.id
+                newest_answer_id(), User.id
             )
         ).all()
     aid_uid_map = defaultdict(list)
@@ -423,7 +423,7 @@ def get_fields_and_users(
         run_sql(
             valid_answers_query(global_taskids)
             .group_by(Answer.task_id)
-            .with_only_columns(func.max(Answer.id))
+            .with_only_columns(newest_answer_id())
         )
         .scalars()
         .all()
