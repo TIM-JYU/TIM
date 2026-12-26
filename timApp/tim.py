@@ -105,7 +105,7 @@ from timApp.util.flask.requesthelper import (
 from timApp.util.flask.responsehelper import json_response, ok_response
 from timApp.util.flask.search import search_routes
 from timApp.util.locale import get_locale
-from timApp.util.logger import log_info, log_debug
+from timApp.util.logger import log_info, log_debug, log_warning
 from timApp.util.testing import register_testing_routes
 from timApp.util.utils import get_current_time
 from timApp.velp.annotation import annotations
@@ -368,10 +368,17 @@ def preprocess_request():
                 session["last_referrers"] = last_referrers[-3:]
 
 
-def should_log_request():
+def should_log_request() -> bool:
+    """
+    Check whether the current request is written to the log.
+
+    :return: True if the request should be logged.
+    """
     p = request.path
     if p.startswith("/static/"):
-        raise Exception("static files should be served by Caddy, not Flask")
+        # Not an exception: anyone can cause this, for example with
+        # /static/../../etc/passwd, which Caddy does not take as a static path.
+        log_warning(f"Static files should be served by Caddy, not Flask: {p!r}")
     if p == "/favicon.ico":
         return False
     return True

@@ -1589,13 +1589,14 @@ class TimRouteTestBase(TimDbTest):
                 app.config[k] = v
 
     @staticmethod
-    def wait_for_url(url: str, wait_time: float = 1.0, timeout: float = 30.0) -> None:
+    def wait_for_url(url: str, wait_time: float = 1.0, timeout: float = 120.0) -> None:
         """
         Waits for a URL to become available. Useful for waiting for a container to start.
 
         :param url: URL to wait for
         :param wait_time: Time to wait between requests
-        :param timeout: Timeout in seconds. If None, uses default timeout.
+        :param timeout: Timeout in seconds. The default is long, because at its first start,
+                        as always in CI, csplugin downloads its libraries for up to a minute.
         """
         start_time = time.time()
         while True:

@@ -85,6 +85,13 @@
 
 (tim_server) {
 	import common
+	# Close the connection without an answer if the path has a ".." segment.
+	# Browsers never send such a path, only scanners looking for files to steal.
+	# The abort is in a handle, because Caddy runs a plain abort after all handles.
+	@traversal expression `{http.request.uri.path}.matches("(^|/)[.][.](/|$)")`
+	handle @traversal {
+		abort
+	}
 	@nobuffering {
 		query caddy_nobuffering=1
 	}
