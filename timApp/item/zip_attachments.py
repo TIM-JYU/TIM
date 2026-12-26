@@ -1049,16 +1049,22 @@ def _kept_file_block(
             }
         )
         return None
+    # An export names a file that documents refer to by its id <id>_<name>;
+    # with that id here, the references find it by its own name.
+    name = attachment.name
+    match = ID_FILE_NAME.fullmatch(name)
+    if match is not None and int(match.group(1)) == file.id:
+        name = match.group(2)
     if attachment.source is not None and attachment.source.is_file():
         upload = UploadedFile.save_new(
-            attachment.name,
+            name,
             attachment.block_type,
             original_file=attachment.source,
             block_id=file.id,
         )
     else:
         upload = UploadedFile.save_new(
-            attachment.name,
+            name,
             attachment.block_type,
             file_data=attachment.content(),
             block_id=file.id,

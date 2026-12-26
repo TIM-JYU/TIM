@@ -1,6 +1,7 @@
 """ZIP transfer with global ids: the ids that the export gives, and items
 created with a given id."""
 
+import hashlib
 import json
 import zipfile
 from datetime import datetime
@@ -9,6 +10,7 @@ from io import BytesIO
 from timApp.document.docentry import DocEntry
 from timApp.folder.folder import Folder
 from timApp.item.block import Block, BlockType, insert_block
+from timApp.item.zip_attachments import FILES_MANIFEST_NAME
 from timApp.item.zip_export import ZIP_METADATA_NAME
 from timApp.item.zip_import import import_zip_result
 from timApp.tests.server.test_zip_attachments import PNG, make_zip, uploads
@@ -525,3 +527,70 @@ class ZipCopyTest(TimRouteTest):
             )
         self.assertEqual([], result["remapped_documents"])
         self.assertIn(f"/view/{b.id})", self.text_of(f"{path}/a"))
+
+
+class FileHereUnderOldNameTest(TimRouteTest):
+    """A file that a transfer before machine ids saved as <id>_<name>."""
+
+    def test_left_out_file_gets_the_id_of_the_zip(self):
+        """The ZIP leaves the file out, because the same content is here
+        under the old name; the import saves it with the id of the ZIP from
+        that copy, and the old upload stays."""
+        self.login_test1()
+        path = self.get_personal_item_path("zip-old-name")
+        root = self.create_folder(path)
+        file_id = OTHER_MACHINE_ID + 90
+        old_name = f"{file_id}_kuva.png"
+        files_doc = self.create_doc(f"{path}/files")
+        old = UploadedFile.save_new(old_name, BlockType.Image, file_data=PNG)
+        old.block.set_owner(self.test_user_1.get_personal_group())
+        files_doc.block.children.append(old.block)
+        db.session.commit()
+        old_id = old.id
+        metadata = {
+            "version": 1,
+            "source": {
+                "url": "https://other.example",
+                "folder": "elsewhere",
+                "user": "someone",
+                "machine_id": 7,
+            },
+            "items": [
+                {"path": "", "type": "folder", "title": "root"},
+                {
+                    "path": "a",
+                    "type": "document",
+                    "title": "a",
+                    "doc_id": OTHER_MACHINE_ID + 91,
+                },
+            ],
+            "attachments": [{"path": old_name, "id": file_id, "documents": ["a"]}],
+        }
+        manifest = [
+            {"path": old_name, "sha1": hashlib.sha1(PNG).hexdigest(), "size": len(PNG)}
+        ]
+        with self.temp_config({"TIM_MACHINE_ID": 100}):
+            self.post(
+                f"/unzip/{root['id']}",
+                data={
+                    "file": (
+                        make_zip(
+                            {
+                                "a": f"![k](/images/{file_id}/kuva.png)\n",
+                                FILES_MANIFEST_NAME: json.dumps(manifest),
+                                ZIP_METADATA_NAME: json.dumps(metadata),
+                            }
+                        ),
+                        "t.zip",
+                    )
+                },
+            )
+        image = UploadedFile.find_by_id(file_id)
+        assert image is not None
+        self.assertEqual(PNG, image.data)
+        self.assertEqual([OTHER_MACHINE_ID + 91], [p.id for p in image.block.parents])
+        self.assertIsNotNone(UploadedFile.find_by_id(old_id))
+        # The reference finds it by its own name; the small test image goes
+        # to the file route, which sends it.
+        self.assertEqual("kuva.png", image.filename)
+        self.get(f"/files/{file_id}/kuva.png")
