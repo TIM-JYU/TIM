@@ -57,16 +57,15 @@ def as_other_machine(exported: bytes, ids: dict[int, int]) -> dict[str, bytes]:
 class SharedUploadTest(TimRouteTest):
     """A file that several documents share keeps its id in another TIM."""
 
-    def test_shared_upload_to_another_tim(self):
-        """The file belongs to all documents that share it, and the references
-        by id work, without files documents."""
-        self.login_test1()
-        source = self.get_personal_item_path("zip-shared-source")
-        target = self.get_personal_item_path("zip-shared-target")
-        root = self.create_folder(source)
-        dest = self.create_folder(target)
+    def make_shared(self, root_id: int, source: str) -> tuple[int, dict[str, int]]:
+        """Make three documents that share one image and refer to it by id.
+
+        :param root_id: Id of the folder.
+        :param source: TIM path of the folder.
+        :return: The id of the image and the id of each document by path.
+        """
         self.post(
-            f"/unzip/{root['id']}",
+            f"/unzip/{root_id}",
             data={
                 "file": (
                     make_zip(
@@ -92,9 +91,8 @@ class SharedUploadTest(TimRouteTest):
                 doc.block.children.append(image.block)
         db.session.commit()
         image_id = image.id
-        image_created = image.block.created
         self.post(
-            f"/unzip/{root['id']}",
+            f"/unzip/{root_id}",
             data={
                 "file": (
                     make_zip(
@@ -112,6 +110,18 @@ class SharedUploadTest(TimRouteTest):
                 )
             },
         )
+        return image_id, doc_ids
+
+    def test_shared_upload_to_another_tim(self):
+        """The file belongs to all documents that share it, and the references
+        by id work, without files documents."""
+        self.login_test1()
+        source = self.get_personal_item_path("zip-shared-source")
+        target = self.get_personal_item_path("zip-shared-target")
+        root = self.create_folder(source)
+        dest = self.create_folder(target)
+        image_id, doc_ids = self.make_shared(root["id"], source)
+        image_created = uploads(f"{source}/x/orig")[0].block.created
         with self.temp_config({"TIM_MACHINE_ID": 7}):
             exported = self.json_post(f"/zip/{root['id']}", {"exclude": ""})
         other_image = OTHER_BASE + 1
@@ -155,3 +165,33 @@ class SharedUploadTest(TimRouteTest):
             )
         self.assertEqual([], result["attached_files"])
         self.assertEqual(1, len(uploads(f"{target}/z/kolmas")))
+
+    def test_copy_shares_the_copy_of_the_file(self):
+        """A copy in the same TIM has one new file that all its documents
+        share, and their references are to it."""
+        self.login_test1()
+        source = self.get_personal_item_path("zip-shared-copy-source")
+        target = self.get_personal_item_path("zip-shared-copy-target")
+        root = self.create_folder(source)
+        dest = self.create_folder(target)
+        image_id, _doc_ids = self.make_shared(root["id"], source)
+        with self.temp_config({"TIM_MACHINE_ID": 100}):
+            exported = self.json_post(f"/zip/{root['id']}", {"exclude": ""})
+            self.post(
+                f"/unzip/{dest['id']}", data={"file": (BytesIO(exported), "t.zip")}
+            )
+        copy_ids = {
+            path: [u.id for u in uploads(f"{target}/{path}")]
+            for path in ("x/orig", "y/kopio", "z/kolmas")
+        }
+        new_image = copy_ids["x/orig"][0]
+        self.assertNotEqual(image_id, new_image)
+        self.assertEqual(
+            {p: [new_image] for p in copy_ids},
+            {p: [i for i in ids if i != image_id] for p, ids in copy_ids.items()},
+        )
+        kolmas = DocEntry.find_by_path(f"{target}/z/kolmas")
+        assert kolmas is not None
+        self.assertIn(
+            f"/images/{new_image}/kuva.png", kolmas.document.export_markdown()
+        )

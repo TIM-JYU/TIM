@@ -1698,6 +1698,59 @@ FetchLeftOut = Callable[
 ]
 
 
+def _link_shared_files(
+    root_path: str,
+    zip_source: dict[str, Any],
+    imported: set[str],
+    file_ids: dict[str, int],
+    user: User,
+) -> list[dict[str, str]]:
+    """Attach the files of an import with new ids to all the documents that
+    they belong to in the ZIP, as a copy of documents that share a file
+    shares its copy. An import that keeps the ids does this when it saves
+    the files.
+
+    The caller commits.
+
+    :param root_path: TIM path of the imported folder.
+    :param zip_source: The source of the ZIP metadata, with its attachments.
+    :param imported: Paths of the imported documents.
+    :param file_ids: The id here of each file of the ZIP by path.
+    :param user: The importing user.
+    :return: {path, document} of each file attached.
+    """
+    listed = zip_source.get("attachments")
+    if not isinstance(listed, list):
+        return []
+    attached: list[dict[str, str]] = []
+    for item in listed:
+        if not isinstance(item, dict):
+            continue
+        path = item.get("path")
+        documents = item.get("documents")
+        if not isinstance(path, str) or not isinstance(documents, list):
+            continue
+        file_id = file_ids.get(path)
+        if file_id is None:
+            continue
+        block: Block | None = db.session.get(Block, file_id)
+        if block is None:
+            continue
+        for doc_path in documents:
+            if not isinstance(doc_path, str) or doc_path not in imported:
+                continue
+            doc = DocEntry.find_by_path(tim_item_path(root_path, doc_path))
+            if (
+                doc is None
+                or block in doc.block.children
+                or not user.has_edit_access(doc)
+            ):
+                continue
+            doc.block.children.append(block)
+            attached.append({"path": path, "document": doc_path})
+    return attached
+
+
 def _ids_in(
     metadata: dict[str, dict[str, Any]], paths: Iterable[str], key: str
 ) -> dict[str, int]:
@@ -2406,6 +2459,11 @@ def import_zip_result(
         ),
     )
     db.session.commit()
+    if not keeps_ids(zip_source, as_copy):
+        files["attached"].extend(
+            _link_shared_files(root.path, zip_source, set(imported), files["ids"], user)
+        )
+        db.session.commit()
     remapped_documents = _refer_to_new_ids(
         root.path, docs, dirs, metadata, zip_source, set(imported), files["ids"]
     )
