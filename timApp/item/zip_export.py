@@ -343,6 +343,7 @@ def _write_folder_zip(
             for note in unavailable
             if not compiled.search(join_location(f.path, note["path"]))
         ]
+        attachments = attachment_metadata(files, exported)
         max_file_size = current_app.config.get("ZIP_TRANSFER_MAX_FILE_SIZE")
         manifest: dict[str, FileInfo] = {}
         if target is not None and files:
@@ -415,6 +416,12 @@ def _write_folder_zip(
             },
             "items": metadata_items,
         }
+        machine_id = current_app.config.get("TIM_MACHINE_ID", -1)
+        if machine_id >= 0:
+            # The ids of the items are global: the importing side may keep them.
+            metadata["source"]["machine_id"] = machine_id
+        if attachments:
+            metadata["attachments"] = attachments
         if exclude:
             # A synced folder leaves the same items out of later pulls.
             metadata["exclude"] = exclude
@@ -452,6 +459,42 @@ def _write_folder_zip(
                 zip_info_at("tim_sync.py", now),
                 script_path.read_text(encoding="utf-8"),
             )
+
+
+def attachment_metadata(
+    files: dict[str, UploadedFile], exported: dict[str, DocInfo]
+) -> list[dict[str, Any]]:
+    """List the id, creation time and documents of each exported file.
+
+    A file can belong to several documents, such as copies of a document,
+    which refer to it by its id. With global ids, the importing side gives
+    the file the same id and makes it belong to the same documents.
+
+    :param files: The exported files by path relative to the exported folder.
+    :param exported: The exported documents by path relative to the folder.
+    :return: One {path, id, created, documents} for each file, by path;
+        documents lists the paths of the exported documents it belongs to.
+    """
+    paths_of: dict[int, list[str]] = {}
+    for doc_path, doc in exported.items():
+        paths_of.setdefault(doc.id, []).append(doc_path)
+    items = []
+    for path, upload in sorted(files.items()):
+        block = upload.block
+        documents = sorted(
+            doc_path
+            for parent in block.parents
+            for doc_path in paths_of.get(parent.id, [])
+        )
+        items.append(
+            {
+                "path": path,
+                "id": upload.id,
+                "created": block.created.isoformat() if block.created else None,
+                "documents": documents,
+            }
+        )
+    return items
 
 
 def zip_item_info(item: Item, path: str) -> zipfile.ZipInfo:
@@ -723,7 +766,13 @@ def zip_item_metadata(
         "title": item.title,
         "rights": zip_item_rights(item, user),
     }
-    if not isinstance(item, Folder):
+    block = item.block
+    if block is not None and block.created is not None:
+        # With global ids, the importing side keeps the creation time too.
+        meta["created"] = block.created.isoformat()
+    if isinstance(item, Folder):
+        meta["folder_id"] = item.id
+    else:
         meta["last_modified"] = get_item_modified_utc(item).isoformat()
         # Identify the exported document version for a later 3-way merge:
         # version of document doc_id on origin is Base. Without version, as
