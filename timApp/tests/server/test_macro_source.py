@@ -425,7 +425,10 @@ urlmacros:
                     )
         self.assertEqual(blocks, self.expand(text))
         self.assertEqual(blocks[:2], self.expand(one + two, "", three))
-        self.assertEqual(blocks[:2], self.expand("a%%\n" + two[:9], one[:13], "x"))
+        self.assertEqual(
+            blocks[:2],
+            self.expand(text[13 : len(one) + 9], text[:13], text[len(one) + 9 :]),
+        )
         self.assertEqual([], self.expand(""))
 
     def test_expanded_code_block(self):
