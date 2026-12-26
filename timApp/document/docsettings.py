@@ -24,6 +24,7 @@ from timApp.answer.pointsumrule import PointSumRule
 from timApp.document.docparagraph import DocParagraph
 from timApp.document.macroinfo import MacroInfo
 from timApp.document.randutils import hashfunc
+from timApp.document.settingsources import BlockRef, SettingSource, SettingSources
 from timApp.document.specialnames import DEFAULT_PREAMBLE_DOC
 from timApp.document.usercontext import UserContext
 from timApp.document.viewcontext import ViewContext, default_view_ctx
@@ -249,7 +250,7 @@ class DocSettings:
         if rec:
             settings.do_recursive_settings([[rec]])
 
-    def do_recursive_settings(self, rec_settings: list[list[dict[str, str]]]):
+    def do_recursive_settings(self, rec_settings: list[list[dict[str, Any]]]):
         delim = self.get_macro_delimiter()
         env = TimRecursiveSettingsEnvironment(macro_delimiter=delim)
         doc_macros = MacroInfo.get_doc_related_macros(self.doc)
@@ -257,6 +258,7 @@ class DocSettings:
         base_settings = self.__yaml_block
         current_settings = base_settings
         known_charmacros: dict[str, str] = dict(base_settings.get("charmacros") or {})
+        charmacro_sources: dict[str, SettingSources] = {}
         changes = True
         loops = 0
         all_errors: list[str] = []
@@ -308,6 +310,14 @@ class DocSettings:
                             known_charmacros.update(charmacros)
                             new_settings["charmacros"] = charmacros
 
+                        source = rec_set.get("source")
+                        if source:
+                            new_settings.set_source(source)
+                            for k, v in (charmacros or {}).items():
+                                charmacro_sources[k] = SettingSources.of_value(
+                                    v, source
+                                )
+
                         iter_settings = iter_settings.merge_with(new_settings)
                     except Exception as e:
                         err = str(e)
@@ -316,6 +326,11 @@ class DocSettings:
 
             if known_charmacros:
                 iter_settings["charmacros"] = dict(known_charmacros)
+                # A char macro of an earlier round may be missing from this one.
+                if iter_settings.sources is not None:
+                    known_sources = iter_settings.sources.child("charmacros").children
+                    for k, char_source in charmacro_sources.items():
+                        known_sources.setdefault(k, char_source)
             current_settings = iter_settings
             self.__yaml_block = current_settings
 
@@ -990,13 +1005,40 @@ class DocSettings:
         return self.get_setting_or_default("edit_buttons", [])
 
 
-def resolve_settings_for_pars(pars: Iterable[DocParagraph]) -> YamlBlock:
-    result, _ = __resolve_final_settings_impl(pars)
+def resolve_settings_for_pars(
+    pars: Iterable[DocParagraph], with_sources: bool = False
+) -> YamlBlock:
+    """
+    Merges the settings of the settings blocks.
+
+    :param pars: The settings blocks.
+    :param with_sources: Whether to keep track of which block each value comes from.
+    :return: The merged settings.
+    """
+    result, _ = __resolve_final_settings_impl(pars, with_sources)
     return result
+
+
+def _set_block_source(
+    settings: YamlBlock, par: DocParagraph, via: BlockRef | None
+) -> None:
+    """
+    Marks the settings to come from the settings block.
+
+    :param settings: The settings of the block.
+    :param par: The settings block.
+    :param via: The block that refers to the settings block, if any.
+    """
+    # The document of a dereferenced block may be the one that has the reference.
+    origin = par.ref_chain or par
+    block = BlockRef(origin.get_doc_id(), origin.get_id())
+    settings.set_source(SettingSource(block, via))
 
 
 def __resolve_final_settings_impl(
     pars: Iterable[DocParagraph],
+    with_sources: bool = False,
+    via: BlockRef | None = None,
 ) -> tuple[YamlBlock, bool]:
     """
     If settings par, gets the setting dict.  If recursive settimgs par,
@@ -1007,6 +1049,8 @@ def __resolve_final_settings_impl(
     from the par itself and then resolves reference and
     gets settings from there.  Returns the merged settings from all pars and whether any settings were found.
     :param pars: paragraphs to resolve settings for
+    :param with_sources: whether to keep track of which block each value comes from
+    :param via: the block whose reference gave the paragraphs, if any
     :return: settings dict and true if had settings in any of pars.
     """
     result = YamlBlock()
@@ -1033,6 +1077,8 @@ def __resolve_final_settings_impl(
                 settings = DocSettings.from_paragraph(curr)
             except TimDbException:
                 break
+            if with_sources:
+                _set_block_source(settings.get_yaml_block(), curr, via)
             add_to_result_and_rec(settings)
         else:
             curr_own_settings = None
@@ -1044,6 +1090,8 @@ def __resolve_final_settings_impl(
                     curr_own_settings = curr_settings.get_yaml_block()
                 except TimDbException:
                     curr_own_settings = YamlBlock()
+                if with_sources:
+                    _set_block_source(curr_own_settings, curr, via)
 
             try:
                 from timApp.document.document import Document
@@ -1058,7 +1106,9 @@ def __resolve_final_settings_impl(
                 curr.set_attr("r", tr_attr)
             except InvalidReferenceException:
                 break
-            ref_settings, ref_had_settings = __resolve_final_settings_impl(refs)
+            ref_settings, ref_had_settings = __resolve_final_settings_impl(
+                refs, with_sources, via or BlockRef(curr.get_doc_id(), curr.get_id())
+            )
             if ref_had_settings:
                 recursive = ref_settings.pop_recursive_settings()
                 if recursive:

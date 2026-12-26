@@ -333,13 +333,52 @@ class Document:
         cached = self.settings_cache
         if cached:
             return cached
-        settings_block = self.get_own_settings()
+        settings, complete = self._merge_settings(self.get_own_settings(), show_errors)
+        if complete:
+            self.settings_cache = settings
+        return settings
+
+    def get_settings_with_sources(self) -> DocSettings:
+        """
+        Gets the settings so that they also tell which block each value comes from.
+
+        The blocks are read again, because the cached settings do not have the
+        sources, and the recursive settings are gone from them after the first
+        use. The result is not cached, so the normal settings stay as they are.
+
+        :return: The settings, whose YAML block has the sources. If recursive
+            settings have errors, those that could be calculated.
+        """
+        self.ensure_par_ids_loaded()
+        own_settings = resolve_settings_for_pars(
+            self.get_settings_pars(), with_sources=True
+        )
+        settings, _ = self._merge_settings(own_settings, with_sources=True)
+        return settings
+
+    def _merge_settings(
+        self,
+        settings_block: YamlBlock,
+        show_errors: bool = False,
+        with_sources: bool = False,
+    ) -> tuple[DocSettings, bool]:
+        """
+        Merges the settings of the preambles and the own settings of the document.
+
+        :param settings_block: The own settings of the document.
+        :param show_errors: Whether to raise the errors of recursive settings.
+        :param with_sources: Whether to keep track of the blocks of the values.
+        :return: The settings, and whether they were calculated without errors.
+        :raises TimDbException: If show_errors is set and recursive settings have errors.
+        """
         own_rec_settings = settings_block.pop_recursive_settings()
         rec_settings = []
         final_settings = YamlBlock()
         preambles = self.get_docinfo().get_preamble_docs()
         for p in preambles:
-            pre_settings = resolve_settings_for_pars(p.document.get_settings_pars())
+            pre_settings = resolve_settings_for_pars(
+                p.document.get_settings_pars(), with_sources
+            )
             rec = pre_settings.pop_recursive_settings()
             if rec:
                 rec_settings.append(rec)
@@ -354,10 +393,9 @@ class Document:
             except TimDbException as e:
                 if show_errors:
                     raise TimDbException(e)
-                return settings
+                return settings, False
 
-        self.settings_cache = settings
-        return settings
+        return settings, True
 
     def create(self, ignore_exists: bool = False):
         path = self.get_doc_dir()

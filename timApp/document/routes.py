@@ -14,6 +14,7 @@ from timApp.auth.sessioninfo import get_current_user_object
 from timApp.document.docparagraph import DocParagraph
 from timApp.document.document import Document
 from timApp.document.documentversion import DocumentVersion
+from timApp.document.macrosource import find_macro_sources, is_builtin_macro
 from timApp.timdb.exceptions import TimDbException
 from timApp.util.flask.requesthelper import NotExist
 from timApp.util.flask.responsehelper import json_response, ok_response
@@ -89,6 +90,28 @@ def get_block(
 @doc_bp.get("/getBlock", model=GetBlockModel)
 def get_block_schema(args: GetBlockModel):
     return get_block_2(args)
+
+
+@doc_bp.get("/macroSource/<int:doc_id>")
+def get_macro_source(doc_id: int, name: str) -> Response:
+    """
+    Tells which settings blocks define a macro that a document can use.
+
+    :param doc_id: The document that uses the macro.
+    :param name: The name of the macro; a value inside it as macro.key.
+    :return: The definitions, those in effect first, and whether TIM itself
+        defines the macro.
+    """
+    d = get_doc_or_abort(doc_id)
+    # The names of macros are not shown to those who can only view.
+    verify_edit_access(d)
+    return json_response(
+        {
+            "name": name,
+            "builtin": is_builtin_macro(name),
+            "sources": find_macro_sources(d, name, get_current_user_object()),
+        }
+    )
 
 
 def get_block_2(args: GetBlockModel):
