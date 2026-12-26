@@ -65,7 +65,13 @@ from timApp.timdb.sqa import db, run_sql
 from timApp.user.user import User
 from timApp.user.usergroup import UserGroup
 from timApp.util.flask.requesthelper import RouteException
-from timApp.item.zip_ids import KeptIds, apply_moves, keeps_ids, plan_kept_ids
+from timApp.item.zip_ids import (
+    KeptIds,
+    apply_moves,
+    keeps_ids,
+    kept_files,
+    plan_kept_ids,
+)
 from timApp.util.flask.responsehelper import json_response
 from timApp.util.utils import get_current_time, join_location, local_timezone
 
@@ -804,7 +810,8 @@ def read_zip(
     :param source: Filled with the source of the metadata: the url, folder
         and user of the export, if the ZIP has them, and the exclusion
         pattern of the export under "exclude", and the paths that the last
-        sync skipped under "merge_again".
+        sync skipped under "merge_again", and the files of the export
+        with their ids under "attachments".
     :return: Document and folder entries, and metadata indexed by relative path.
     :raises RouteException: If the archive or its contents are invalid.
     """
@@ -872,6 +879,9 @@ def read_zip(
                     source["unavailable_files"] = _unavailable_files(
                         value.get("unavailable_files")
                     )
+                    # The files with their ids and documents, for an import
+                    # that keeps the ids; read by kept_files.
+                    source["attachments"] = value.get("attachments")
                 for item in value["items"]:
                     if not isinstance(item, dict) or not isinstance(
                         item.get("path"), str
@@ -2233,6 +2243,7 @@ def import_zip_result(
         {(c["path"], c["document"]) for c in conflicts if c.get("document")},
         upload_index,
         exclude_re,
+        kept_files(zip_source.get("attachments")) if keeps_ids(zip_source) else None,
     )
     db.session.commit()
     timer.step(

@@ -9,7 +9,8 @@ or one whose id is elsewhere here, is a collision, and the import stops
 before it changes anything. The same id at another path inside the imported
 folder is a move. A folder is identified by its path, as TIM finds folders
 by path: an existing folder is used whatever its id, and a new one gets the
-id of the ZIP if it is free.
+id of the ZIP if it is free. A file keeps its id too and belongs to the same
+documents as in the other TIM, so that references to it by id work.
 """
 
 from dataclasses import dataclass, field
@@ -189,3 +190,36 @@ def apply_moves(kept: KeptIds, item_path: Callable[[str], str]) -> list[str]:
         entry.name = item_path(path)
     db.session.flush()
     return sorted(kept.moves)
+
+
+@dataclass(frozen=True)
+class KeptFile:
+    """A file of the ZIP that keeps its id."""
+
+    id: int
+    """The id of the file in the other TIM, and here."""
+
+    documents: tuple[str, ...]
+    """Paths in the ZIP of the documents that the file belongs to."""
+
+
+def kept_files(value: Any) -> dict[str, KeptFile]:
+    """Read the files of the ZIP metadata that keep their ids.
+
+    :param value: The attachments of the ZIP metadata.
+    :return: The files that belong to documents, by path in the ZIP.
+    """
+    if not isinstance(value, list):
+        return {}
+    files: dict[str, KeptFile] = {}
+    for item in value:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+            continue
+        file_id = _given_id(item, "id")
+        documents = item.get("documents")
+        if file_id is None or not isinstance(documents, list):
+            continue
+        paths = tuple(d for d in documents if isinstance(d, str))
+        if paths:
+            files[item["path"]] = KeptFile(file_id, paths)
+    return files

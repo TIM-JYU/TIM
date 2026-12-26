@@ -40,6 +40,7 @@ from timApp.folder.folder import Folder
 from timApp.item.block import Block, BlockType
 from timApp.item.blockassociation import BlockAssociation
 from timApp.item.validation import validate_item
+from timApp.item.zip_ids import KeptFile
 from timApp.timdb.newest import newest_first
 from timApp.timdb.sqa import db, run_sql
 from timApp.upload.uploadedfile import UploadedFile
@@ -742,6 +743,7 @@ def attach_files(
     left_out: set[tuple[str, str]] | None = None,
     index: UploadIndex | None = None,
     exclude_re: re.Pattern[str] | None = None,
+    kept: dict[str, KeptFile] | None = None,
 ) -> dict[str, Any]:
     """Attach the files of a ZIP to TIM documents.
 
@@ -764,6 +766,8 @@ def attach_files(
     :param exclude_re: The exclusion pattern of the ZIP: a file that a
         document refers to in a document that the pattern left out goes to
         that document.
+    :param kept: Files that keep their ids, by path in the ZIP: such a file
+        gets its id and belongs to its documents, whatever refers to it.
     :return: attached and unchanged as lists of {path, document}, skipped
         as a list of {path, reason}, missing as a list of {document, path}
         of files that changed documents refer to but that are nowhere, and
@@ -776,6 +780,19 @@ def attach_files(
     skipped: list[dict[str, str]] = []
     used_documents: set[str] = set()
     uploads: dict[tuple[str, str], Block] = {}
+    if kept:
+        attachments = _attach_kept_files(
+            root_path,
+            attachments,
+            kept,
+            documents,
+            imported,
+            user,
+            owner,
+            index,
+            {"attached": attached, "unchanged": unchanged, "skipped": skipped},
+            used_documents,
+        )
     attachments = [
         attachment
         for attachment in attachments
@@ -886,6 +903,123 @@ def attach_files(
         "missing": missing_files(root_path, by_document, changed, attachments, index),
         "documents": used_documents,
     }
+
+
+def _attach_kept_files(
+    root_path: str,
+    attachments: list[Attachment],
+    kept: dict[str, KeptFile],
+    documents: set[str],
+    imported: set[str],
+    user: User,
+    owner: UserGroup,
+    index: UploadIndex,
+    results: dict[str, list[dict[str, str]]],
+    used_documents: set[str],
+) -> list[Attachment]:
+    """Attach the files that keep their ids to the documents they belong to.
+
+    A file whose id is here already, as from an earlier transfer, is the same
+    file: it is not saved again. Two paths of the ZIP with the same id, such
+    as x/a.png and x/<id>_a.png, are one file.
+
+    :param root_path: TIM path of the folder the ZIP is imported to.
+    :param attachments: Attachments of the ZIP.
+    :param kept: The files that keep their ids, by path in the ZIP.
+    :param documents: Paths of the ZIP documents.
+    :param imported: Paths of the ZIP documents that were imported.
+    :param user: The importing user.
+    :param owner: Owner of new uploads.
+    :param index: Uploads and documents read before.
+    :param results: Gets {path, document} in its lists attached and unchanged,
+        and {path, reason} in skipped.
+    :param used_documents: Gets the paths of the documents that got files.
+    :return: The attachments that do not keep their ids, to be attached by name.
+    """
+    rest: list[Attachment] = []
+    blocks: dict[int, Block | None] = {}
+    for attachment in attachments:
+        file = kept.get(attachment.path)
+        if file is None:
+            rest.append(attachment)
+            continue
+        if file.id not in blocks:
+            blocks[file.id] = _kept_file_block(attachment, file, owner, results)
+        block = blocks[file.id]
+        if block is None:
+            continue
+        for doc_path in file.documents:
+            result = {"path": attachment.path, "document": doc_path}
+            if doc_path in documents and doc_path not in imported:
+                results["skipped"].append(
+                    {
+                        "path": attachment.path,
+                        "reason": _("The document of the file was skipped."),
+                    }
+                )
+                continue
+            doc = index.document(join_location(root_path, doc_path))
+            if doc is None:
+                continue
+            if not user.has_edit_access(doc):
+                results["skipped"].append(
+                    {
+                        "path": attachment.path,
+                        "reason": _("Missing edit access to document."),
+                    }
+                )
+                continue
+            used_documents.add(doc_path)
+            if block in doc.block.children:
+                results["unchanged"].append(result)
+                continue
+            doc.block.children.append(block)
+            index.forget(doc.block)
+            results["attached"].append(result)
+    return rest
+
+
+def _kept_file_block(
+    attachment: Attachment,
+    file: KeptFile,
+    owner: UserGroup,
+    results: dict[str, list[dict[str, str]]],
+) -> Block | None:
+    """Find the file of an id here, or save it with that id.
+
+    :param attachment: The file of the ZIP.
+    :param file: Its id and documents.
+    :param owner: Owner of a new upload.
+    :param results: Gets {path, reason} in skipped if the id is not a file here.
+    :return: The block of the file, or None if the id is something else here.
+    """
+    block = db.session.get(Block, file.id)
+    if block is not None:
+        if block.type_id in (BlockType.Image.value, BlockType.File.value):
+            return block
+        results["skipped"].append(
+            {
+                "path": attachment.path,
+                "reason": _("The id of the file is something else here."),
+            }
+        )
+        return None
+    if attachment.source is not None and attachment.source.is_file():
+        upload = UploadedFile.save_new(
+            attachment.name,
+            attachment.block_type,
+            original_file=attachment.source,
+            block_id=file.id,
+        )
+    else:
+        upload = UploadedFile.save_new(
+            attachment.name,
+            attachment.block_type,
+            file_data=attachment.content(),
+            block_id=file.id,
+        )
+    upload.block.set_owner(owner)
+    return upload.block
 
 
 def files_to_export(
