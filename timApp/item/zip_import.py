@@ -70,6 +70,7 @@ from timApp.item.zip_ids import (
     apply_moves,
     changed_ids,
     given_id,
+    given_time,
     keeps_ids,
     kept_files,
     plan_kept_ids,
@@ -2030,11 +2031,14 @@ def import_zip_result(
                 block_id=kept_ids.folders.get(path),
             )
             db.session.flush()
+            block = existing.block
+            assert block is not None
             directory_entry = dirs[path]
             if directory_entry is not None:
-                block = existing.block
-                assert block is not None
                 block.modified = directory_entry.modified
+            created = given_time(meta)
+            if path in kept_ids.folders and created is not None:
+                block.created = created
             rights_issues.extend(restore_zip_rights(existing, path, metadata, user))
             db.session.commit()
             imported.append(path + "/")
@@ -2200,6 +2204,10 @@ def import_zip_result(
                     or path.rsplit("/", 1)[-1],
                     block_id=kept_ids.documents.get(path),
                 )
+                created = given_time(metadata.get(path))
+                if path in kept_ids.documents and created is not None:
+                    # The same document as in the other TIM, so created then.
+                    doc.block.created = created
                 db.session.flush()
                 rights_issues.extend(restore_zip_rights(doc, path, metadata, user))
             assert doc is not None

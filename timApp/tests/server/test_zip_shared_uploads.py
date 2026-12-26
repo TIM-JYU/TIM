@@ -8,6 +8,7 @@ from io import BytesIO
 from sqlalchemy import select
 
 from timApp.document.docentry import DocEntry
+from timApp.item.block import Block
 from timApp.item.zip_export import ZIP_METADATA_NAME
 from timApp.tests.server.test_zip_attachments import PNG, make_zip, uploads
 from timApp.tests.server.timroutetest import TimRouteTest
@@ -91,6 +92,7 @@ class SharedUploadTest(TimRouteTest):
                 doc.block.children.append(image.block)
         db.session.commit()
         image_id = image.id
+        image_created = image.block.created
         self.post(
             f"/unzip/{root['id']}",
             data={
@@ -142,6 +144,10 @@ class SharedUploadTest(TimRouteTest):
         )
         self.assertEqual(["x/orig", "y/kopio", "z/kolmas"], names)
         self.get(f"/files/{other_image}/kuva.png", expect_content=PNG)
+        # The same file as in the other TIM, so created then.
+        copied = db.session.get(Block, other_image)
+        assert copied is not None
+        self.assertEqual(image_created, copied.created)
         # A second transfer finds the file here already.
         with self.temp_config({"TIM_MACHINE_ID": 100}):
             result = self.post(

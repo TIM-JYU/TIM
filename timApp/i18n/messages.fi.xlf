@@ -11647,14 +11647,6 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
           <context context-type="linenumber">60,62</context>
         </context-group>
       </trans-unit>
-      <trans-unit id="5925588991119398154" datatype="html">
-        <source>Aliases and references to other documents are not remapped. Uploaded files and document history are not transferred.</source>
-        <target state="translated">Aliaksia ja viittauksia muihin dokumentteihin ei kohdisteta uudelleen. Ladattuja tiedostoja eikä dokumenttihistoriaa siirretä.</target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
-          <context context-type="linenumber">63,64</context>
-        </context-group>
-      </trans-unit>
       <trans-unit id="8559780714836031420" datatype="html">
         <source>Only UTF-8 text files can be imported as documents. Folder and document names must be valid TIM paths.</source>
         <target state="translated">Vain UTF-8-tekstitiedostoja voidaan tuoda dokumentteina. Hakemistojen ja dokumenttien nimien on oltava kelvollisia TIM-polkuja.</target>
@@ -12176,6 +12168,14 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">139</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipImportIdsInstruction" datatype="html">
+        <source>The files of the documents are transferred with them. When both TIMs have a machine id, documents, folders and files keep their ids and creation times, so references by id work in both TIMs. Import as a copy gives new ids, and the references between the imported items are changed to them. Aliases and document history are not transferred.</source>
+        <target state="translated">Dokumenttien tiedostot siirtyvät niiden mukana. Kun molemmilla TIMeillä on konetunnus, dokumentit, kansiot ja tiedostot säilyttävät id:nsä ja luontiaikansa, joten id-viittaukset toimivat molemmissa TIMeissä. Kopiona tuonti antaa uudet id:t, ja tuotujen kohteiden väliset viittaukset muutetaan niihin. Aliaksia ja dokumenttihistoriaa ei siirretä.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
         </context-group>
       </trans-unit>
       <trans-unit id="zipImportAsCopy" datatype="html">

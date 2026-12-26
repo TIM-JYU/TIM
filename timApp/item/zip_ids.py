@@ -15,10 +15,14 @@ documents as in the other TIM, so that references to it by id work.
 An item that gets another id than it has in the ZIP, as in a copy, has its
 id references in the imported documents changed to the new id, so that the
 documents of a copy refer to each other and not to the originals.
+
+An item that keeps its id is the same item, so it keeps its creation time
+too. A copy is new: it is created at the import.
 """
 
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Callable, Mapping
 
 from flask import current_app
@@ -92,6 +96,23 @@ def given_id(meta: dict[str, Any] | None, key: str) -> int | None:
     """
     value = (meta or {}).get(key)
     return value if type(value) is int and value > 0 else None
+
+
+def given_time(meta: dict[str, Any] | None, key: str = "created") -> datetime | None:
+    """Return a time with a time zone from ZIP metadata.
+
+    :param meta: The metadata of an item, or None.
+    :param key: The key of the time.
+    :return: The time, or None if the metadata has no valid time.
+    """
+    value = (meta or {}).get(key)
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
 
 
 def plan_kept_ids(
@@ -220,6 +241,9 @@ class KeptFile:
     documents: tuple[str, ...]
     """Paths in the ZIP of the documents that the file belongs to."""
 
+    created: datetime | None = None
+    """When the file was created in the other TIM."""
+
 
 def kept_files(value: Any) -> dict[str, KeptFile]:
     """Read the files of the ZIP metadata that keep their ids.
@@ -239,7 +263,7 @@ def kept_files(value: Any) -> dict[str, KeptFile]:
             continue
         paths = tuple(d for d in documents if isinstance(d, str))
         if paths:
-            files[item["path"]] = KeptFile(file_id, paths)
+            files[item["path"]] = KeptFile(file_id, paths, given_time(item))
     return files
 
 

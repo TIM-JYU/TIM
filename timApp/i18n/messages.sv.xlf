@@ -11553,14 +11553,6 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
           <context context-type="linenumber">60,62</context>
         </context-group>
       </trans-unit>
-      <trans-unit id="5925588991119398154" datatype="html">
-        <source>Aliases and references to other documents are not remapped. Uploaded files and document history are not transferred.</source>
-        <target state="translated">Alias och hänvisningar till andra dokument mappas inte om. Uppladdade filer och dokumenthistorik överförs inte.</target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
-          <context context-type="linenumber">63,64</context>
-        </context-group>
-      </trans-unit>
       <trans-unit id="8559780714836031420" datatype="html">
         <source>Only UTF-8 text files can be imported as documents. Folder and document names must be valid TIM paths.</source>
         <target state="translated">Endast UTF-8-textfiler kan importeras som dokument. Mapp- och dokumentnamn måste vara giltiga TIM-sökvägar.</target>
@@ -12082,6 +12074,14 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">139</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipImportIdsInstruction" datatype="html">
+        <source>The files of the documents are transferred with them. When both TIMs have a machine id, documents, folders and files keep their ids and creation times, so references by id work in both TIMs. Import as a copy gives new ids, and the references between the imported items are changed to them. Aliases and document history are not transferred.</source>
+        <target state="translated">Dokumentens filer överförs med dem. När båda TIM har ett maskin-id behåller dokument, mappar och filer sina id:n och skapandetider, så att referenser med id fungerar i båda TIM. Import som kopia ger nya id:n, och referenserna mellan de importerade objekten ändras till dem. Alias och dokumenthistorik överförs inte.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
         </context-group>
       </trans-unit>
       <trans-unit id="zipImportAsCopy" datatype="html">

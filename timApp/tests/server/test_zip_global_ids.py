@@ -3,6 +3,7 @@ created with a given id."""
 
 import json
 import zipfile
+from datetime import datetime
 from io import BytesIO
 
 from timApp.document.docentry import DocEntry
@@ -134,13 +135,17 @@ class CreateWithIdTest(TimRouteTest):
 
 
 def other_machine_zip(
-    files: dict[str, str], ids: dict[str, int], folder_ids: dict[str, int] | None = None
+    files: dict[str, str],
+    ids: dict[str, int],
+    folder_ids: dict[str, int] | None = None,
+    created: str | None = None,
 ) -> BytesIO:
     """Make a ZIP as an export of machine 7 makes it.
 
     :param files: Text of each document by path.
     :param ids: The doc_id of each document by path.
     :param folder_ids: The folder_id of each folder by path.
+    :param created: The creation time of every item, or None for none.
     :return: The ZIP.
     """
     items: list[dict] = [{"path": "", "type": "folder", "title": "root"}]
@@ -162,23 +167,35 @@ def other_machine_zip(
         },
         "items": items,
     }
+    if created is not None:
+        for item in items[1:]:
+            item["created"] = created
     return make_zip({**files, ZIP_METADATA_NAME: json.dumps(metadata)})
 
 
 class ZipImportKeepsIdsTest(TimRouteTest):
     """An import from another machine keeps the ids of documents and folders."""
 
-    def try_import(self, folder_id: int, zip_file: BytesIO, **kwargs) -> dict:
+    def try_import(
+        self,
+        folder_id: int,
+        zip_file: BytesIO,
+        data_extra: dict[str, str] | None = None,
+        **kwargs,
+    ) -> dict:
         """Import a ZIP as machine 100.
 
         :param folder_id: The folder to import into.
         :param zip_file: The ZIP.
+        :param data_extra: Other fields of the form, such as copy.
         :param kwargs: Passed to post, such as expect_status.
         :return: The result of the import.
         """
         with self.temp_config({"TIM_MACHINE_ID": 100}):
             return self.post(
-                f"/unzip/{folder_id}", data={"file": (zip_file, "t.zip")}, **kwargs
+                f"/unzip/{folder_id}",
+                data={"file": (zip_file, "t.zip"), **(data_extra or {})},
+                **kwargs,
             )
 
     def test_new_items_get_the_ids_of_the_zip(self):
@@ -282,6 +299,39 @@ class ZipImportKeepsIdsTest(TimRouteTest):
         moved = DocEntry.find_by_path(f"{path}/sub/new")
         assert moved is not None
         self.assertEqual(doc_id, moved.id)
+
+    def test_kept_items_keep_their_creation_time(self):
+        """Items that keep their ids are created when they were in the other
+        TIM; a copy is created now."""
+        self.login_test1()
+        path = self.get_personal_item_path("zip-keep-created")
+        root = self.create_folder(path)
+        copy_path = self.get_personal_item_path("zip-keep-created-copy")
+        copy_root = self.create_folder(copy_path)
+        created = "2020-01-02T03:04:05+00:00"
+        args = (
+            {"sub/b": "B\n"},
+            {"sub/b": OTHER_MACHINE_ID + 61},
+            {"sub": OTHER_MACHINE_ID + 62},
+            created,
+        )
+        self.try_import(root["id"], other_machine_zip(*args))
+        self.try_import(
+            copy_root["id"], other_machine_zip(*args), data_extra={"copy": "true"}
+        )
+        expected = datetime.fromisoformat(created)
+        for base, kept in ((path, True), (copy_path, False)):
+            b = DocEntry.find_by_path(f"{base}/sub/b")
+            sub = Folder.find_by_path(f"{base}/sub")
+            assert b is not None and sub is not None
+            sub_block = sub.block
+            assert sub_block is not None
+            if kept:
+                self.assertEqual(expected, b.block.created)
+                self.assertEqual(expected, sub_block.created)
+            else:
+                self.assertGreater(b.block.created, expected)
+                self.assertGreater(sub_block.created, expected)
 
     def test_existing_folder_is_used_whatever_its_id(self):
         """A folder at the path is used, though it has another id than in the ZIP."""

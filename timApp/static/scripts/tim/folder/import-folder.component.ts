@@ -139,8 +139,11 @@ interface RemoteConnection {
                 <li i18n>Existing rights are preserved. For new items, rights are
                     restored for groups found by name; the importer remains an owner.
                     Check group names carefully when importing from another TIM.</li>
-                <li i18n>Aliases and references to other documents are not remapped.
-                    Uploaded files and document history are not transferred.</li>
+                <li i18n="@@zipImportIdsInstruction">The files of the documents are transferred with them.
+                    When both TIMs have a machine id, documents, folders and files keep their ids
+                    and creation times, so references by id work in both TIMs. Import as a copy
+                    gives new ids, and the references between the imported items are changed to
+                    them. Aliases and document history are not transferred.</li>
                 <li i18n>Only UTF-8 text files can be imported as documents.
                     Folder and document names must be valid TIM paths.</li>
             </ul>

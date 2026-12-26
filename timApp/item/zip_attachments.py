@@ -1028,6 +1028,9 @@ def _kept_file_block(
             block_id=file.id,
         )
     upload.block.set_owner(owner)
+    if file.created is not None:
+        # The same file as in the other TIM, so created then.
+        upload.block.created = file.created
     return upload.block
 
 
