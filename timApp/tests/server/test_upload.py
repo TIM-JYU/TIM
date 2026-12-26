@@ -97,6 +97,19 @@ class UploadTest(TimRouteTest):
         db.session.commit()
         self.get_no_warn(f'/files/{j["file"]}', expect_content="test file")
 
+    def test_missing_file_is_not_found(self):
+        """A file whose block exists but whose file is gone answers 404, not 500."""
+        self.login_test1()
+        d = self.create_doc()
+        j = self.upload_file(d, b"<svg/>", "logo.svg")
+        file = j["image"]
+        up_id = int(file.split("/")[0])
+        path = UploadedFile.find_by_id(up_id).filesystem_path
+        path.unlink()
+        self.get(f"/files/{file}", expect_status=404)
+        self.get(f"/images/{file}", expect_status=404)
+        self.get(f"/files/{d.path}/logo.svg", expect_status=404)
+
     def test_upload_image(self):
         self.login_test1()
         di, j = self.create_doc_with_image()

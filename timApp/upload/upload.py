@@ -682,6 +682,10 @@ def get_file(file_id: str, file_filename: str) -> Response:
     user = current_token.user if current_token else None
 
     verify_view_access(f, check_parents=True, user=user)
+    if not f.filesystem_path.is_file():
+        # The block exists but its file is missing, for example in a database
+        # copied without all its files: that is not an error of TIM.
+        raise NotExist("File not found")
     file_path = f.filesystem_path.as_posix()
     send_plain = get_option(request, "plain", False)
     if send_plain:
@@ -790,7 +794,7 @@ def get_image(image_id: str, image_filename: str) -> Response:
     user = current_token.user if current_token else None
 
     verify_view_access(f, check_parents=True, user=user)
-    if image_filename != f.filename:
+    if image_filename != f.filename or not f.filesystem_path.is_file():
         raise NotExist("Image not found")
     imgtype = guess_image_mime(f.filesystem_path)
     # Redirect if we can't deduce the image type
