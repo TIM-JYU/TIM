@@ -158,7 +158,7 @@ class ParEditorTest(BrowserTest):
             initial_par='``` {settings=""}\nmacros:\n  a: 1\n  b: 2\n```\n\n#-\n%%b%%'
         )
         settings, par = (p.get_id() for p in d.document.get_paragraphs())
-        self.goto_document(d, query={"editpar": par})
+        self.goto_document(d, query={"editpar": par, "editline": "1"})
         self.wait_for_editor_load()
         self.wait_until_present_and_vis(".ace_content")
         self.wait.until(lambda drv: "editpar" not in drv.current_url)

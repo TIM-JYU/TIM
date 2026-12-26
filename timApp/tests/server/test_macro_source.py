@@ -6,6 +6,9 @@ from timApp.document.specialnames import (
     PREAMBLE_FOLDER_NAME,
     TEMPLATE_FOLDER_NAME,
 )
+from timApp.document.usercontext import UserContext
+from timApp.document.viewcontext import default_view_ctx
+from timApp.plugin.plugin import Plugin
 from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.timdb.sqa import db
 
@@ -456,3 +459,41 @@ urlmacros:
             {"before": "", "selected": "a", "after": ""},
             expect_status=403,
         )
+
+    def test_random_numbers(self):
+        """The random numbers of the block are those that its plugin has on the page."""
+        md = (
+            '``` {#rndtask plugin="csPlugin" rnd="[[-10,10],[-10,-1]]" seed="answernr"}\n'
+            "type: text\n"
+            "stem: 'N%%rnd[0]%%,%%rnd[1]%%N'\n"
+            "```\n"
+        )
+        d = self.create_doc(initial_par=md)
+        par = d.document.get_paragraphs()[0]
+        par_id = par.get_id()
+        plugin = Plugin.from_paragraph(
+            par, default_view_ctx, UserContext.from_one_user(self.test_user_1)
+        )
+        first, second = plugin.values["stem"].strip("N").split(",")
+        pos = md.index("%%rnd[0]") + 4
+        params = {"before": md[:pos], "selected": "", "after": md[pos:], "par": par_id}
+        r = self.json_post(f"/macroSource/{d.id}", params)
+        self.check(r, first, ("rnd", "value", f"[{first}, {second}]", 0))
+        self.assertTrue(r["macros"][0]["local"])
+        (b,) = self.json_post(f"/expandedSource/{d.id}", params)
+        self.assertIn(f"N{first},{second}N", b["text"])
+
+        # A new block has no id, but its numbers do not change all the time.
+        del params["par"]
+        for route in ("macroSource", "expandedSource"):
+            self.assertEqual(
+                self.json_post(f"/{route}/{d.id}", params),
+                self.json_post(f"/{route}/{d.id}", params),
+            )
+
+    def test_named_random_numbers(self):
+        """The names of rndnames are found also in other blocks than plugins."""
+        text = '#- {rndnames="r1,r2" r1="s1:[5,5]" r2="s1:[6,6]"}\n%%r1[0]+r2[0]%%'
+        r = self.ask("%%r1[0]+r2[0]%%", text[: -len("%%r1[0]+r2[0]%%")])
+        self.check(r, "11", ("r1", "value", "[5]", 0), ("r2", "value", "[6]", 0))
+        self.assertEqual(["11"], self.expand(text))

@@ -135,6 +135,7 @@ def explain_selected_macros(
     selected: str,
     after: str,
     area: bool = False,
+    par: str | None = None,
     urlmacros: dict[str, str] | None = None,
 ) -> Response:
     """
@@ -145,6 +146,7 @@ def explain_selected_macros(
     :param selected: The selected text; if empty, the macro at the cursor is used.
     :param after: The text of the editor after the selection.
     :param area: Whether an area is being edited, instead of one block.
+    :param par: The id of the block being edited, if it is saved already.
     :param urlmacros: The parameters of the URL of the document.
     :return: The value and the macros of the text.
     """
@@ -152,7 +154,14 @@ def explain_selected_macros(
     verify_edit_access(d)
     return json_response(
         explain_macros(
-            d, before, selected, after, area, urlmacros or {}, get_current_user_object()
+            d,
+            before,
+            selected,
+            after,
+            area,
+            par,
+            urlmacros or {},
+            get_current_user_object(),
         )
     )
 
@@ -164,6 +173,7 @@ def expanded_source(
     selected: str,
     after: str,
     area: bool = False,
+    par: str | None = None,
     urlmacros: dict[str, str] | None = None,
 ) -> Response:
     """
@@ -174,13 +184,14 @@ def expanded_source(
     :param selected: The selected text; if empty, the block at the cursor is used.
     :param after: The text of the editor after the selection.
     :param area: Whether an area is being edited, instead of one block.
+    :param par: The id of the block being edited, if it is saved already.
     :param urlmacros: The parameters of the URL of the document.
     :return: The blocks.
     """
     d = get_doc_or_abort(doc_id)
     verify_edit_access(d)
     return json_response(
-        expand_selected_blocks(d, before, selected, after, area, urlmacros or {})
+        expand_selected_blocks(d, before, selected, after, area, par, urlmacros or {})
     )
 
 
