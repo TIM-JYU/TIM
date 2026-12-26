@@ -47,6 +47,9 @@ try:
 except ImportError:  # pragma: no cover
     from gettext import gettext as _
 
+MAX_LISTED_COLLISIONS = 10
+"""At most this many collisions are listed, so that the advice after them shows."""
+
 
 @dataclass
 class KeptIds:
@@ -197,13 +200,18 @@ def plan_kept_ids(
             continue
         kept.moves[path] = inside
     if collisions:
+        listed = collisions[:MAX_LISTED_COLLISIONS]
+        rest = len(collisions) - len(listed)
+        if rest:
+            listed.append(_("…and %(count)s more.") % {"count": rest})
         raise RouteException(
             _(
-                "The ids of the ZIP collide with documents here, so nothing was "
-                "imported:"
+                "The ids of %(count)s documents of the ZIP collide with documents "
+                "here, so nothing was imported:"
             )
+            % {"count": len(collisions)}
             + "\n"
-            + "\n".join(collisions)
+            + "\n".join(listed)
             + "\n"
             + _("To import the ZIP as a copy with new ids, choose Import as a copy.")
         )

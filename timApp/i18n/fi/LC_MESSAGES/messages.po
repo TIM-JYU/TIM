@@ -431,3 +431,30 @@ msgstr "Lähetetään suuria tiedostoja"
 
 msgid "The other TIM builds its ZIP and sends it"
 msgstr "Toinen TIM kokoaa ZIPinsä ja lähettää sen"
+
+#, python-format
+msgid "%(path)s: the ZIP has the same id %(id)s also at %(other)s."
+msgstr "%(path)s: ZIPissä on sama id %(id)s myös kohdassa %(other)s."
+
+#, python-format
+msgid "%(path)s: the document here has the id %(here)s, the one in the ZIP %(id)s."
+msgstr "%(path)s: täällä dokumentin id on %(here)s, ZIPissä %(id)s."
+
+#, python-format
+msgid "%(path)s: the id %(id)s is not a document here."
+msgstr "%(path)s: id %(id)s ei ole täällä dokumentti."
+
+#, python-format
+msgid "%(path)s: the document %(id)s is here at %(other)s."
+msgstr "%(path)s: dokumentti %(id)s on täällä kohdassa %(other)s."
+
+#, python-format
+msgid "…and %(count)s more."
+msgstr "…ja %(count)s muuta."
+
+#, python-format
+msgid "The ids of %(count)s documents of the ZIP collide with documents here, so nothing was imported:"
+msgstr "ZIPin %(count)s dokumentin id:t törmäävät täkäläisiin dokumentteihin, joten mitään ei tuotu:"
+
+msgid "To import the ZIP as a copy with new ids, choose Import as a copy."
+msgstr "Jos haluat tuoda ZIPin kopiona uusilla id:illä, valitse Tuo kopiona."

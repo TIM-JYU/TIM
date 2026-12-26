@@ -284,6 +284,29 @@ class ZipImportKeepsIdsTest(TimRouteTest):
         assert a is not None
         self.assertIn("here", a.document.export_markdown())
 
+    def test_many_collisions_are_listed_shortly(self):
+        """Only the first collisions are listed, so that the advice shows."""
+        self.login_test1()
+        path = self.get_personal_item_path("zip-keep-many")
+        root = self.create_folder(path)
+        names = [f"d{i:02}" for i in range(13)]
+        for name in names:
+            self.try_create_doc(f"{path}/{name}")
+        result = self.try_import(
+            root["id"],
+            other_machine_zip(
+                {name: "X\n" for name in names},
+                {name: OTHER_MACHINE_ID + 100 + i for i, name in enumerate(names)},
+            ),
+            expect_status=400,
+        )
+        error = result["error"]
+        self.assertIn("The ids of 13 documents", error)
+        self.assertIn("d09:", error)
+        self.assertNotIn("d10:", error)
+        self.assertIn("…and 3 more.", error)
+        self.assertTrue(error.endswith("choose Import as a copy."))
+
     def test_same_id_at_another_path_is_a_move(self):
         """A document of the folder at another path in the ZIP is moved there."""
         self.login_test1()
