@@ -300,6 +300,8 @@ par4
         self.find_element_by_text(
             "Cut selection", element="button", parent=menu
         ).click()
+        # Cutting asks for a confirmation first.
+        self.wait_and_click("tim-input-dialog button.timButton")
         self.wait_until_hidden(".par2")
         pars = self.find_par_elems()
         self.check_par_texts(

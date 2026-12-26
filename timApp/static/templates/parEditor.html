@@ -146,7 +146,7 @@
             </div>
         </div>
         <div class="editorOptions"><!--="inline-flex"-->
-            <label class="font-weight-normal margin-5-right" title="Show more options to editor"><input type="checkbox"
+            <label class="font-weight-normal margin-5-right" title="Show more options to editor (Ctrl+F10)"><input type="checkbox"
                                                                                                         ng-model="$ctrl.proeditor"/>
                 Advanced view </label>
             <span ng-show="$ctrl.proeditor">
@@ -184,11 +184,12 @@
          tim-draggable-fixed
          detachable="true"
          can-minimize="true"
+         mirror-window="Difference in original document"
          caption="Difference in original document"
          save="{{$ctrl.getOptions().localSaveTag}}Trdiff"
          id="diff">
         <div class="draggable-content">
-            <div class="border background">
+            <div class="border background mirror-window-hide">
                 <label class="font-weight-normal margin-5-right"><input type="checkbox" ng-model="$ctrl.sideBySide"
                                                                         ng-click="$ctrl.changePositioning()"/> View
                     beside the editor </label>
@@ -204,7 +205,8 @@
     <div tim-draggable-fixed
          detachable="true"
          can-minimize="true"
-         caption="Current Block {{ $ctrl.getPreviewCaption() }}"
+         mirror-window="Current Block"
+         caption="{{ $ctrl.trdiff ? 'Current Block ' : '' }}{{ $ctrl.getPreviewCaption() }}"
          save="{{$ctrl.getOptions().localSaveTag}}Preview"
          class="previewDiv"
          ng-show="$ctrl.proeditor"
@@ -221,6 +223,7 @@
     <div tim-draggable-fixed
          detachable="true"
          can-minimize="true"
+         mirror-window="Source Block"
          caption="Source Block {{ $ctrl.getPreviewCaption() }}"
          save="{{$ctrl.getOptions().localSaveTag}}Preview (original block)"
          class="previewDiv"

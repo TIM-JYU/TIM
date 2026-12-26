@@ -11571,6 +11571,158 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
           <context context-type="linenumber">124</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="mirrorWindowCloseAll" datatype="html">
+        <source>Close all windows</source>
+        <target state="translated">Sulje kaikki ikkunat</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/ui/mirrorWindow.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mirrorWindowCloseAllTitle" datatype="html">
+        <source>Close all windows (Shift+Esc). Esc closes this window.</source>
+        <target state="translated">Sulje kaikki ikkunat (Shift+Esc). Esc sulkee tämän ikkunan.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/ui/mirrorWindow.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mirrorWindowOpen" datatype="html">
+        <source>Open a view-only copy in a separate window</source>
+        <target state="translated">Avaa katselukopio erilliseen ikkunaan</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/ui/draggable.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mirrorWindowBlocked" datatype="html">
+        <source>The browser blocked the window. Allow pop-ups for this site and try again.</source>
+        <target state="translated">Selain esti ikkunan. Salli ponnahdusikkunat tälle sivustolle ja yritä uudelleen.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/ui/draggable.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="previewInWindow" datatype="html">
+        <source>The preview is in a separate window.</source>
+        <target state="translated">Esikatselu on erillisessä ikkunassa.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/pareditor.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="previewInWindowShow" datatype="html">
+        <source>Show</source>
+        <target state="translated">Näytä</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/pareditor.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="spellMenuNotFound" datatype="html">
+        <source>The word was not found in the text.</source>
+        <target state="translated">Sanaa ei löydy tekstistä.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/spell-error.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="spellMenuKeys" datatype="html">
+        <source>Choose also with the number keys.</source>
+        <target state="translated">Valitse myös numeronäppäimellä.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/spell-error.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="spellMenuNoSuggestions" datatype="html">
+        <source>No suggestions.</source>
+        <target state="translated">Ei ehdotuksia.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/spell-error.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="spellMenuIgnore" datatype="html">
+        <source>Ignore word</source>
+        <target state="translated">Ohita sana</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/spell-error.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="spellMenuIgnoreTitle" datatype="html">
+        <source>Do not mark the word from now on</source>
+        <target state="translated">Älä huomioi sanaa jatkossa</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/spell-error.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="spellMenuCancel" datatype="html">
+        <source>Cancel</source>
+        <target state="translated">Peruuta</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/spell-error.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="spellMenuOwnWord" datatype="html">
+        <source>Write the right form and press Enter (key 0 moves here)</source>
+        <target state="translated">Kirjoita oikea muoto ja paina Enter (näppäin 0 vie tähän)</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/spell-error.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mirrorWindowBack" datatype="html">
+        <source>Bring back to the editor (closes the window)</source>
+        <target state="translated">Tuo takaisin editoriin (sulkee ikkunan)</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/ui/draggable.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="cutConfirmDontAsk" datatype="html">
+        <source>Do not ask again</source>
+        <target state="translated">Älä kysy enää</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/confirmCut.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="cutConfirmTitleMany" datatype="html">
+        <source>Cut the blocks?</source>
+        <target state="translated">Leikataanko lohkot?</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/confirmCut.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="cutConfirmTitle" datatype="html">
+        <source>Cut the block?</source>
+        <target state="translated">Leikataanko lohko?</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/confirmCut.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="cutConfirmText" datatype="html">
+        <source>The cut blocks go to the TIM clipboard, not to that of the device: Paste or Ctrl+V brings them back.</source>
+        <target state="translated">Leikatut lohkot menevät TIMin leikepöydälle, eivät laitteen: Paste tai Ctrl+V palauttaa ne.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/confirmCut.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="cutConfirmOk" datatype="html">
+        <source>Cut</source>
+        <target state="translated">Leikkaa</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/confirmCut.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
     </body>
   </file>
 </xliff>

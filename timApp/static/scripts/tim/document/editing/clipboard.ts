@@ -17,6 +17,7 @@ import {getElementByParId} from "tim/document/parhelpers";
 import type {ViewCtrl} from "tim/document/viewctrl";
 import type {IParResponse} from "tim/document/editing/edittypes";
 import {EditType} from "tim/document/editing/edittypes";
+import {confirmCut} from "tim/document/editing/confirmCut";
 
 export type ClipboardMetaResponse =
     | {
@@ -294,6 +295,9 @@ export class ClipboardHandler {
     }
 
     async cutPar(e: MouseEvent, par: ParContext) {
+        if (par.isDeletableOnItsOwn() && !(await confirmCut(false))) {
+            return;
+        }
         if (!par.isDeletableOnItsOwn()) {
             showMessageDialog(
                 "Can't delete this paragraph on its own. " +
@@ -359,6 +363,9 @@ export class ClipboardHandler {
         const areaEnd = unb.end.originalPar.id;
         const docId = this.viewctrl.docId;
 
+        if (cut && !(await confirmCut(unb.hasMultiple()))) {
+            return;
+        }
         if (cut) {
             const r = await to(
                 $http.post<IClipBoardResponse>(

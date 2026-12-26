@@ -63,6 +63,8 @@ import type {SelectionRange} from "tim/editor/BaseParEditor";
 import {EditorType} from "tim/editor/BaseParEditor";
 import type {IPluginInfoResponse} from "tim/editor/parCompiler";
 import {ParCompiler} from "tim/editor/parCompiler";
+import {getMirrorWindow} from "tim/ui/mirrorWindow";
+import {blockIndexAt, splitBlocks} from "tim/editor/blockAtCursor";
 import {RestampDialogClose} from "tim/editor/restamp-dialog.component";
 import {TextAreaParEditor} from "tim/editor/TextAreaParEditor";
 import type {FormulaEvent} from "../../../../modules/cs/js/editor/math-editor/symbol-button-menu.component";
@@ -230,6 +232,12 @@ class DocumentImportHelp {
     images: string = $localize`Images embedded in the document are automatically uploaded. You will find the appropriate image references at the end of the imported content.`;
 }
 
+// The name of the separate window of the preview, as in parEditor.html.
+const PREVIEW_MIRROR_WINDOW = "Current Block";
+// Over this many blocks, the preview shows only the block at the cursor:
+// a preview of a whole long document can freeze the page.
+const LARGE_EDIT_BLOCKS = 30;
+
 export class PareditorController extends DialogController<
     {params: IEditorParams},
     IEditorResult
@@ -276,6 +284,16 @@ export class PareditorController extends DialogController<
     private activeTab?: string;
     private lastTab?: string;
     private tabs: IEditorTab[];
+    // The last answer of TIM for the preview, for its separate window.
+    private lastPreview?: IPluginInfoResponse;
+    // With a large text, the index of the block at the cursor that the
+    // preview shows; undefined when the preview shows the whole text.
+    private previewedBlock?: number;
+    // Counts the updates of the preview, so that only the last one asks
+    // TIM and shows its answer: one change may come as two events.
+    private previewRound = 0;
+    // Whether the spell check was on for the last preview.
+    private previewSpellCheck = false;
     private trdiff?: {old: string; new: string};
     private activeAttachments?: IAttachmentData[]; // Attachments (with stamps) currently in the editor.
     private liiteMacroStringBegin = "%%liite("; // Attachment macro with stamping.
@@ -1205,6 +1223,14 @@ ${backTicks}
 
     $onInit() {
         super.$onInit();
+        // The separate window of the preview shows a preview of its own,
+        // built from the same answer of TIM, so that plugins work there.
+        const mirror = getMirrorWindow(PREVIEW_MIRROR_WINDOW);
+        mirror.buildContent(
+            () => void this.previewWindowReady(),
+            // When the window closes, the preview is shown here again.
+            () => void this.buildPanelPreview()
+        );
         this.docSettings = documentglobals().docSettings;
 
         this.createTemplateButtons();
@@ -1396,9 +1422,29 @@ ${backTicks}
 
     $postLink() {
         this.initCustomTabs();
+        this.element[0].addEventListener("keydown", this.onModeKey, true);
     }
 
+    /**
+     * Ctrl+F10 switches between the basic and the advanced view. F10 keys
+     * are those of menus: F10 the menu bar and Shift+F10 the context menu.
+     */
+    private onModeKey = (ev: KeyboardEvent) => {
+        if (
+            ev.key === "F10" &&
+            (ev.ctrlKey || ev.metaKey) &&
+            !ev.altKey &&
+            !ev.shiftKey
+        ) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            this.proeditor = !this.proeditor;
+            this.scope.$applyAsync();
+        }
+    };
+
     $onDestroy() {
+        this.element[0].removeEventListener("keydown", this.onModeKey, true);
         setCurrentEditor(undefined);
     }
 
@@ -1574,9 +1620,107 @@ ${backTicks}
         });
         this.editor.setEditorText(text);
         textarea.on("input", () => this.editorChanged());
+        textarea.on("click keyup", () => this.cursorMoved());
         textarea.on("paste", (e) => this.onPaste(e));
         textarea.on("drop", (e) => this.onDrop(e));
         textarea.on("dragover", (e) => this.allowDrop(e));
+    }
+
+    /**
+     * Builds the last preview into the separate window of the preview, if
+     * it is open.
+     *
+     * @returns The number of blocks in the window, or undefined if it is
+     *     not open.
+     */
+    private async buildPreviewWindow(): Promise<number | undefined> {
+        const data = this.lastPreview;
+        const mirror = getMirrorWindow(PREVIEW_MIRROR_WINDOW);
+        const target = mirror.contentTarget(".previewcontent");
+        if (!data || !target) {
+            return undefined;
+        }
+        await mirror.keepScroll(() =>
+            ParCompiler.compileAndAppendTo(
+                $(target),
+                data,
+                this.scope,
+                this.resolve.params.viewCtrl
+            )
+        );
+        this.compileSpellErrors($(target));
+        // The compile may have added the styles of new plugins to the page.
+        mirror.copyNewStyles();
+        return target.children.length;
+    }
+
+    /**
+     * Builds the preview into its window when the window is ready, and
+     * tells in the editor that the preview is there.
+     */
+    private async previewWindowReady() {
+        const inWindow = await this.buildPreviewWindow();
+        if (inWindow !== undefined) {
+            this.showPreviewInWindowNote(angular.element(".previewcontent"));
+            this.parCount = inWindow;
+            this.scope.$applyAsync();
+        }
+    }
+
+    /**
+     * Makes the marks of the spell check in a built preview work, if the
+     * spell check was on for the preview.
+     */
+    private compileSpellErrors(root: JQuery) {
+        if (!this.previewSpellCheck) {
+            return;
+        }
+        root.find(".parContent[ng-non-bindable] tim-spell-error").each(
+            (i, e) => {
+                $compile(e)(this.scope);
+            }
+        );
+    }
+
+    /**
+     * Builds the last preview into the preview of the editor, as when its
+     * window has closed.
+     */
+    private async buildPanelPreview() {
+        const data = this.lastPreview;
+        if (!data) {
+            return;
+        }
+        const previewDiv = angular.element(".previewcontent");
+        await ParCompiler.compileAndAppendTo(
+            previewDiv,
+            data,
+            this.scope,
+            this.resolve.params.viewCtrl
+        );
+        this.compileSpellErrors(previewDiv);
+        this.parCount = previewDiv.children().length;
+        this.scope.$applyAsync();
+    }
+
+    /**
+     * Tells in the preview of the editor that the preview is in its window,
+     * with a button that brings the window to the front.
+     */
+    private showPreviewInWindowNote(previewDiv: JQuery) {
+        const button = $("<button>", {
+            type: "button",
+            class: "timButton",
+            text: $localize`:@@previewInWindowShow:Show`,
+        }).on("click", () => getMirrorWindow(PREVIEW_MIRROR_WINDOW).show());
+        previewDiv.empty().append(
+            $("<p>")
+                .text(
+                    $localize`:@@previewInWindow:The preview is in a separate window.` +
+                        " "
+                )
+                .append(button)
+        );
     }
 
     isFinnishDoc() {
@@ -1587,13 +1731,47 @@ ${backTicks}
         return item.lang_id == null || item.lang_id == "fi";
     }
 
+    /**
+     * Shows the preview of another block when the cursor moves to it, if
+     * the preview shows only the block at the cursor.
+     */
+    private cursorMoved() {
+        const editor = this.editor;
+        if (!editor || this.previewedBlock === undefined) {
+            return;
+        }
+        const blocks = splitBlocks(editor.getEditorText());
+        if (
+            blockIndexAt(blocks, editor.getPosition()[0]) !==
+            this.previewedBlock
+        ) {
+            void this.editorChanged();
+        }
+    }
+
+    /**
+     * Returns the text to preview: all of it, or with a large text only the
+     * block at the cursor, whose index is kept in previewedBlock.
+     */
+    private previewText(text: string): string {
+        const blocks = splitBlocks(text);
+        if (blocks.length <= LARGE_EDIT_BLOCKS || !this.editor) {
+            this.previewedBlock = undefined;
+            return text;
+        }
+        const i = blockIndexAt(blocks, this.editor.getPosition()[0]);
+        this.previewedBlock = i;
+        return text.slice(blocks[i].start, blocks[i].end);
+    }
+
     async editorChanged() {
         const editor = this.editor!;
+        const round = ++this.previewRound;
         this.outofdate = true;
         const text = editor.getEditorText();
         this.scope.$applyAsync();
         await $timeout(500);
-        if (text !== editor.getEditorText()) {
+        if (round !== this.previewRound || text !== editor.getEditorText()) {
             return;
         }
         const previewDiv = angular.element(".previewcontent");
@@ -1601,9 +1779,13 @@ ${backTicks}
         this.outofdate = true;
         const spellCheckInEffect = this.spellcheck && this.isFinnishDoc();
         const data = await this.resolve.params.previewCb(
-            text,
+            this.previewText(text),
             spellCheckInEffect
         );
+        if (round !== this.previewRound) {
+            // A newer update is on its way; this answer is out of date.
+            return;
+        }
         if (data.warnings && data.warnings.length > 0) {
             const clean = DOMPurify.sanitize(data.warnings);
             this.warnings = $sce.trustAsHtml(
@@ -1618,25 +1800,30 @@ ${backTicks}
                     .spellModule.name,
             ]);
         }
-        await ParCompiler.compileAndAppendTo(
-            previewDiv,
-            data,
-            this.scope,
-            this.resolve.params.viewCtrl
-        );
+        this.lastPreview = data;
+        this.previewSpellCheck = spellCheckInEffect;
+        // With an open window of the preview, the preview is built only
+        // there, not twice.
+        const inWindow = await this.buildPreviewWindow();
+        if (inWindow !== undefined) {
+            this.showPreviewInWindowNote(previewDiv);
+        } else {
+            await ParCompiler.compileAndAppendTo(
+                previewDiv,
+                data,
+                this.scope,
+                this.resolve.params.viewCtrl
+            );
+        }
         if (data.trdiff) {
             const module = await import("angular-diff-match-patch");
             $injector.loadNewModules([module.default]);
         }
         this.trdiff = data.trdiff;
         this.outofdate = false;
-        this.parCount = previewDiv.children().length;
-        if (spellCheckInEffect) {
-            previewDiv
-                .find(".parContent[ng-non-bindable] tim-spell-error")
-                .each((i, e) => {
-                    $compile(e)(this.scope);
-                });
+        this.parCount = inWindow ?? previewDiv.children().length;
+        if (inWindow === undefined) {
+            this.compileSpellErrors(previewDiv);
         }
         if (this.trdiff != undefined) {
             await this.compileOriginalPreview();
@@ -1903,6 +2090,32 @@ ${backTicks}
      * and opens formula editor. Closes editor if it was open.
      * @param event mouse click event
      */
+    /**
+     * Returns the index of the editor text where the previewed text starts:
+     * 0, or the start of the block at the cursor in a long edit.
+     */
+    private previewStart(): number {
+        if (this.previewedBlock === undefined || !this.editor) {
+            return 0;
+        }
+        const blocks = splitBlocks(this.editor.getEditorText());
+        return blocks[this.previewedBlock]?.start ?? 0;
+    }
+
+    /**
+     * Returns the part of the editor text that the preview shows, if it
+     * shows only the block at the cursor of a long edit.
+     */
+    previewRange(): {start: number; end: number} | undefined {
+        if (this.previewedBlock === undefined || !this.editor) {
+            return undefined;
+        }
+        const block = splitBlocks(this.editor.getEditorText())[
+            this.previewedBlock
+        ];
+        return block ? {start: block.start, end: block.end} : undefined;
+    }
+
     async handleSelectFormulaFromPreview(event: MouseEvent) {
         if (this.activeTab !== "tex" || !this.editor) {
             return;
@@ -1931,7 +2144,8 @@ ${backTicks}
             const success = selectFormulaFromPreview(
                 event,
                 this.editor,
-                previewRoot
+                previewRoot,
+                this.previewStart()
             );
             // open formula editor again
             if (success) {
@@ -1942,7 +2156,8 @@ ${backTicks}
             const success = selectFormulaFromPreview(
                 event,
                 this.editor,
-                previewRoot
+                previewRoot,
+                this.previewStart()
             );
             if (success) {
                 this.toggleFormulaEditor(false);
@@ -2572,6 +2787,9 @@ ${backTicks}
             neweditor.getSession().on("change", () => {
                 this.editorChanged();
             });
+            neweditor.getSelection().on("changeCursor", () => {
+                this.cursorMoved();
+            });
             this.editor.addContainerEventListener("paste", (e) =>
                 this.onPaste(e)
             );
@@ -2668,7 +2886,9 @@ ${backTicks}
 
     getPreviewCaption() {
         let str;
-        if (this.parCount === 0) {
+        if (this.previewedBlock !== undefined) {
+            str = "Preview (block at cursor)";
+        } else if (this.parCount === 0) {
             str = "Preview (empty)";
         } else if (this.parCount === 1) {
             str = "Preview (1 paragraph)";
