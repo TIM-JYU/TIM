@@ -50,14 +50,23 @@ from timApp.item.zip_attachments import (
     Attachment,
     FILES_MANIFEST_NAME,
     FileInfo,
+    TRANSLATION_PATH,
     attach_files,
     decoded,
     find_known_upload,
     has_own_uploads,
     UploadIndex,
     is_attachment,
+    is_plain_file,
     read_files_manifest,
     referred_file_names,
+)
+from timApp.item.plain_files import (
+    PLAIN_TEMPLATE_KEY,
+    fill_plain_template,
+    new_plain_source,
+    plain_content,
+    plain_template,
 )
 from timApp.item.validation import has_special_chars, validate_item
 from timApp.timdb.exceptions import TimDbException
@@ -111,10 +120,6 @@ MISSING_PAR_ATTR = "tim_missing_par"
 # How many times a document is read and merged again if another write
 # changes it while it is being imported.
 MAX_MERGE_ATTEMPTS = 3
-
-
-# A translation in a ZIP: <document>[<language>], see translation_zip_path.
-TRANSLATION_PATH = re.compile(r"(?P<doc>.+)\[(?P<lang>[A-Za-z0-9-]+)]")
 
 
 # The kind of a skip that only refused to delete an item: the item is
@@ -334,6 +339,35 @@ class ZipEntry:
     content: str | None = None
     # Raw bytes of an attachment; then content is None.
     data: bytes | None = None
+    # Content of a pure text file (see plain_files); the import makes the
+    # source of the document of it to content.
+    plain: bytes | None = None
+
+
+def plain_file_source(
+    data: bytes, name: str, meta: dict[str, Any], doc: DocInfo | None
+) -> str | None:
+    """Make the source of the document that a pure text file is.
+
+    :param data: Content of the file.
+    :param name: Name of the file.
+    :param meta: Metadata item of the document from the ZIP. Its template is
+        the document as it was exported, so the merge sees as changes of the
+        ZIP side only what was changed in the file.
+    :param doc: The existing document at the path, or None.
+    :return: The source, or None if the file cannot be kept as it is.
+    """
+    template = meta.get(PLAIN_TEMPLATE_KEY)
+    if isinstance(template, str):
+        return fill_plain_template(template, data)
+    if doc is None:
+        return new_plain_source(name, data)
+    # The file was not exported from here, so it has no ids of its own.
+    blocks = [par.dict() for par in doc.document]
+    if plain_content(blocks) is None:
+        # An ordinary document with a dot in the name, such as lib.js.
+        return decoded(data)
+    return fill_plain_template(plain_template(blocks), data)
 
 
 def parse_zip_right(right: dict[str, Any]) -> dict[str, Any]:
@@ -925,6 +959,14 @@ def read_zip(
                 raise RouteException(f"Duplicate ZIP path: {path}")
             paths.add(path)
             files.append((path, info, None if info.is_dir() else archive.read(info)))
+        # An attachment stays one also when the documents that refer to it
+        # are not in the ZIP.
+        listed = source.get("attachments") if source is not None else None
+        known = {
+            item["path"]
+            for item in (listed if isinstance(listed, list) else [])
+            if isinstance(item, dict) and isinstance(item.get("path"), str)
+        }
         # Whether a file is a document may depend on what the others refer to.
         referred = referred_file_names(
             text for _, _, data in files if (text := decoded(data)) is not None
@@ -932,8 +974,10 @@ def read_zip(
         for path, info, data in files:
             if data is None:
                 entries.append(ZipEntry(path, True, zip_modified(info)))
-            elif is_attachment(path, data, metadata, referred):
+            elif is_attachment(path, data, metadata, referred, known):
                 entries.append(ZipEntry(path, False, zip_modified(info), data=data))
+            elif is_plain_file(path, data, metadata):
+                entries.append(ZipEntry(path, False, zip_modified(info), plain=data))
             else:
                 content = decoded(data)
                 if content is None:
@@ -2145,6 +2189,22 @@ def import_zip_result(
             # of a translation found is not compared, because it has the
             # path of the first alias of its document, which can be another.
             doc = None
+        if entry.plain is not None:
+            entry.content = plain_file_source(
+                entry.plain, path.rsplit("/", 1)[-1], metadata.get(path, {}), doc
+            )
+            if entry.content is None:
+                skipped.append(
+                    {
+                        "path": path,
+                        "reason": _(
+                            "TIM cannot keep the text of this file exactly as it "
+                            "is, for example because of mixed line ends or "
+                            "control characters."
+                        ),
+                    }
+                )
+                continue
         if doc is not None and imported_from.setdefault(doc.id, path) != path:
             # Two paths of the ZIP are paths of one document here, as when
             # the ZIP side has separate documents at them.

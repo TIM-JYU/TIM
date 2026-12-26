@@ -62,9 +62,12 @@ class AttachmentTargetsTest(TimRouteTest):
             "plain.md": (b"plain text", False),
             "lib.js": (b"function f() {}", False),
             "luento.tex": (b"\\section{A}", False),
+            "rikki.log": (b"a\r\nb\n", True),
+            "iso.log": (b"a" * 300_000, True),
             "muu.csv": (b"a;b", False),
             "kaavio.svg": (settings.encode(), False),
-            "kuva.svg": (b"<svg></svg>", True),
+            "kuva.svg": (b"<svg></svg>", False),
+            "vanha.svg": (b"<svg></svg>", True),
             "kuva.png": (PNG, True),
             "ohje.pdf": (b"%PDF-1.4\n\0\xff", True),
             "data.csv": (b"a;b", True),
@@ -74,7 +77,9 @@ class AttachmentTargetsTest(TimRouteTest):
         }
         for name, (data, expected) in cases.items():
             with self.subTest(name=name):
-                self.assertEqual(expected, is_attachment(name, data, {}, referred))
+                self.assertEqual(
+                    expected, is_attachment(name, data, {}, referred, {"vanha.svg"})
+                )
         # The metadata decides.
         self.assertFalse(
             is_attachment("kuva.png", PNG, {"kuva.png": {"type": "document"}}, set())

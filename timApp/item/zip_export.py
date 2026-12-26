@@ -29,6 +29,11 @@ from timApp.item.zip_attachments import (
     files_manifest_json,
     files_to_export,
 )
+from timApp.item.plain_files import (
+    PLAIN_TEMPLATE_KEY,
+    plain_content,
+    plain_template,
+)
 from timApp.item.zip_import import ZIP_METADATA_NAME, get_tim_origin
 from timApp.item.zip_progress import report_progress
 from timApp.upload.uploadedfile import UploadedFile, get_storage_path
@@ -726,6 +731,9 @@ def write_document_to_zip(
 ) -> dict:
     """Write the text of a document or translation to a ZIP.
 
+    Of a pure text document (see plain_files), only the content of the file
+    is written, and the rest of the document goes to the metadata.
+
     :param zf: The ZIP.
     :param doc: The document or translation.
     :param zip_path: Its path in the ZIP.
@@ -736,9 +744,18 @@ def write_document_to_zip(
         changed after the transfer.
     """
     version = doc.document.get_version()
-    text = export_with_reference_paths(doc, user).encode("utf-8")
+    blocks = [par.dict() for par in doc.document]
+    # A translation refers to the blocks of its original, so it is no file.
+    plain = plain_content(blocks) if isinstance(doc, DocEntry) else None
+    text = (
+        plain
+        if plain is not None
+        else export_with_reference_paths(doc, user).encode("utf-8")
+    )
     zf.writestr(zip_item_info(doc, zip_path), text)
     meta = zip_item_metadata(doc, zip_path, user, base_time, version)
+    if plain is not None:
+        meta[PLAIN_TEMPLATE_KEY] = plain_template(blocks)
     meta["sha1"] = hashlib.sha1(text).hexdigest()
     return meta
 

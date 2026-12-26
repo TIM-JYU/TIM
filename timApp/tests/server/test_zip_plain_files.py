@@ -1,0 +1,321 @@
+"""Pure text files, such as scripts, in a ZIP (see timApp.item.plain_files)."""
+
+import json
+import zipfile
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from timApp.document.docentry import DocEntry
+from timApp.document.docinfo import DocInfo
+from timApp.item.plain_files import new_plain_source
+from timApp.item.tim_sync import build_push_zip, extract_pull_zip, local_files
+from timApp.tests.server.test_zip_attachments import make_zip, uploads
+from timApp.tests.server.timroutetest import TimRouteTest
+
+SCRIPT = "#!/bin/bash\n# otsikko\n\nN=1\necho a\n\necho b\necho %%x%% §\n"
+
+
+class PlainFileTest(TimRouteTest):
+    """A text file comes back from TIM exactly as it was sent there."""
+
+    def make_root(self, name: str) -> dict:
+        """Create an empty folder for the current user.
+
+        :param name: Name of the folder.
+        :return: The folder as JSON.
+        """
+        return self.create_folder(self.get_personal_item_path(name))
+
+    def send(self, root: dict, files: dict[str, bytes | str], **options: str) -> dict:
+        """Import files as a ZIP.
+
+        :param root: The folder.
+        :param files: Content by path.
+        :param options: Other fields of the form.
+        :return: The result of the import.
+        """
+        return self.post(
+            f"/unzip/{root['id']}",
+            data={"file": (make_zip(files), "t.zip"), **options},
+        )
+
+    def fetch(self, root: dict) -> dict[str, bytes]:
+        """Export the folder.
+
+        :param root: The folder.
+        :return: Content by path, with the metadata.
+        """
+        exported = self.json_post(f"/zip/{root['id']}", {"exclude": ""})
+        with zipfile.ZipFile(BytesIO(exported)) as zf:
+            return {n: zf.read(n) for n in zf.namelist() if not n.endswith("/")}
+
+    @staticmethod
+    def doc(root: dict, name: str) -> DocInfo:
+        """Find a document of the folder.
+
+        :param root: The folder.
+        :param name: Path relative to the folder.
+        :return: The document.
+        """
+        return DocEntry.try_find_by_path(f"{root['path']}/{name}")
+
+    def code(self, root: dict, name: str) -> tuple[list[str], str]:
+        """Read a document past the caches.
+
+        :param root: The folder.
+        :param name: Path relative to the folder.
+        :return: The ids of its paragraphs and the text of the last one.
+        """
+        document = self.doc(root, name).document
+        document.clear_mem_cache()
+        pars = document.get_paragraphs()
+        return [p.get_id() for p in pars], pars[-1].get_markdown()
+
+    def edit_in_tim(self, root: dict, name: str, old: str, new: str) -> None:
+        """Change the text of a document in TIM.
+
+        :param root: The folder.
+        :param name: Path relative to the folder.
+        :param old: Text to replace.
+        :param new: The new text.
+        """
+        doc = self.doc(root, name)
+        document = doc.document_as_current_user
+        document.clear_mem_cache()
+        text = document.export_markdown()
+        self.assertIn(old, text)
+        document.update(text.replace(old, new), text, True)
+        self.commit_db()
+
+    def test_content_is_kept(self):
+        """Every kind of text comes back as the same bytes, also when sent again."""
+        self.login_test1()
+        root = self.make_root("plain-kept")
+        files = {
+            "a.sh": SCRIPT.encode(),
+            "b.json": b'{"a": [1, 2]}',
+            "tyhja.log": b"",
+            "rivit.log": b"\n\n  a  \n\n\n",
+            "crlf.bat": b"@echo off\r\necho a\r\n",
+            "aidat.py": b'"""\n```\nx\n````\n"""\n',
+            "bom.csv": b"\xef\xbb\xbfa;b\n",
+            "kuva.svg": b'<svg xmlns="http://www.w3.org/2000/svg"></svg>\n',
+            "luento.tex": b"\\section{A}\n%%docid%%\n",
+            "sub/lib.js": b"// x\n# y\nfunction f() {}\n",
+        }
+        result = self.send(root, files)
+        self.assertEqual([], result["skipped"])
+        self.assertEqual(set(files), set(result["created_documents"]))
+        exported = self.fetch(root)
+        for name, data in files.items():
+            with self.subTest(name=name):
+                self.assertEqual(data, exported[name])
+        result = self.send(root, exported)
+        self.assertEqual(set(files), set(result["unchanged_documents"]))
+        self.assertEqual([], result["marked"])
+        tex = self.doc(root, "luento.tex").document.export_markdown()
+        self.assertIn("texplain: true", tex)
+
+    def test_text_that_tim_would_change_is_attached(self):
+        """A file that a document could not keep exactly is an attachment."""
+        self.login_test1()
+        root = self.make_root("plain-attached")
+        files = {
+            "seka.log": b"a\r\nb\n",
+            "ff.txt": b"a\x0cb\n",
+            "iso.log": b"a" * 300000,
+        }
+        result = self.send(root, files)
+        self.assertEqual(["files"], self.names(root))
+        self.assertEqual(3, len(result["attached_files"]))
+        self.assertEqual(
+            set(files.values()),
+            {u.data for u in uploads(f"{root['path']}/files")},
+        )
+
+    @staticmethod
+    def names(root: dict) -> list[str]:
+        """List the documents of the folder.
+
+        :param root: The folder.
+        :return: Their names, sorted.
+        """
+        prefix = root["path"] + "/"
+        return sorted(
+            e.name.removeprefix(prefix)
+            for e in DocEntry.get_all()
+            if e.name.startswith(prefix)
+        )
+
+    def test_changes_are_merged_by_line(self):
+        """Changes of both sides to separate lines are both kept, with the ids."""
+        self.login_test1()
+        root = self.make_root("plain-merge")
+        self.send(root, {"a.sh": SCRIPT})
+        exported = self.fetch(root)
+        ids, _ = self.code(root, "a.sh")
+        self.edit_in_tim(root, "a.sh", "N=1", "N=2")
+        exported["a.sh"] = exported["a.sh"].replace(b"echo b", b"echo c")
+        result = self.send(root, exported)
+        self.assertEqual([], result["marked"])
+        self.assertEqual(["a.sh"], result["updated_documents"])
+        expected = SCRIPT.replace("N=1", "N=2").replace("echo b", "echo c")
+        self.assertEqual(expected, self.fetch(root)["a.sh"].decode())
+        self.assertEqual(ids, self.code(root, "a.sh")[0])
+
+    def test_conflict(self):
+        """A conflict shows in the file, in /print and in TIM until it is resolved."""
+        self.login_test1()
+        for side in ("file", "tim"):
+            with self.subTest(resolved_in=side):
+                root = self.make_root(f"plain-conflict-{side}")
+                self.send(root, {"a.sh": SCRIPT})
+                exported = self.fetch(root)
+                ids, _ = self.code(root, "a.sh")
+                self.edit_in_tim(root, "a.sh", "N=1", "N=2")
+                exported["a.sh"] = exported["a.sh"].replace(b"N=1", b"N=3")
+                result = self.send(root, exported)
+                self.assertEqual(["a.sh"], result["marked"])
+                exported = self.fetch(root)
+                text = exported["a.sh"].decode()
+                for part in ("\n<<<<<<< [conflict]", "\nN=1\n", "\nN=2\n", "\nN=3\n"):
+                    self.assertIn(part, text)
+                self.assertTrue(text.startswith("#!/bin/bash\n"))
+                self.assertIn("tim-conflict", exported[".tim-metadata.json"].decode())
+                self.get(
+                    f"/print/{root['path']}/a.sh",
+                    expect_contains=["<<<<<<< [conflict]", "N=3"],
+                )
+                # Sending the conflict back as it is changes nothing.
+                result = self.send(root, exported)
+                self.assertEqual(["a.sh"], result["unchanged_documents"])
+
+                resolved = SCRIPT.replace("N=1", "N=3")
+                if side == "file":
+                    exported["a.sh"] = resolved.encode()
+                    self.send(root, exported)
+                else:
+                    start = text.index("<<<<<<<")
+                    end = text.index("\n", text.index(">>>>>>>"))
+                    self.edit_in_tim(root, "a.sh", text[start:end], "N=3")
+                self.assertEqual(resolved, self.fetch(root)["a.sh"].decode())
+                self.assertEqual(ids, self.code(root, "a.sh")[0])
+
+    def test_file_without_metadata(self):
+        """A changed file of a ZIP made by hand replaces the text of the same block."""
+        self.login_test1()
+        root = self.make_root("plain-hand")
+        self.send(root, {"a.log": "eka\n"})
+        ids, _ = self.code(root, "a.log")
+        self.send(root, {"a.log": "toka\n"})
+        self.assertEqual(ids, self.code(root, "a.log")[0])
+        self.assertEqual(b"toka\n", self.fetch(root)["a.log"])
+
+    def test_force(self):
+        """With force the file replaces the changes made in TIM."""
+        self.login_test1()
+        root = self.make_root("plain-force")
+        self.send(root, {"a.sh": SCRIPT})
+        exported = self.fetch(root)
+        self.edit_in_tim(root, "a.sh", "N=1", "N=2")
+        self.send(root, exported, force="true")
+        self.assertEqual(SCRIPT, self.fetch(root)["a.sh"].decode())
+
+    def test_to_another_folder(self):
+        """The settings and the line ends go along to a new document."""
+        self.login_test1()
+        root = self.make_root("plain-from")
+        self.send(root, {"a.bat": b"a\r\nb\r\n"})
+        self.edit_in_tim(root, "a.bat", "textplain: true", "textplain: true\nx: 1")
+        exported = self.fetch(root)
+        other = self.make_root("plain-to")
+        self.send(other, exported)
+        self.assertIn("x: 1", self.doc(other, "a.bat").document.export_markdown())
+        self.assertEqual(exported["a.bat"], self.fetch(other)["a.bat"])
+
+    def test_ordinary_documents_stay_as_they_are(self):
+        """Without the setting, or with other blocks, the file has the source."""
+        self.login_test1()
+        root = self.make_root("plain-ordinary")
+        source = '``` {settings=""}\ntextplain: true\n```\n\n```\nx\n```\n'
+        self.send(root, {"lib.js": source, "a.log": "eka\n"})
+        self.edit_in_tim(root, "a.log", "eka\n", 'eka\n```\n\n``` {a="b"}\ntoka\n')
+        exported = self.fetch(root)
+        self.assertIn(b"textplain: true", exported["lib.js"])
+        for part in (b"plainfile: true", b"eka", b"toka"):
+            self.assertIn(part, exported["a.log"])
+        items = json.loads(exported[".tim-metadata.json"])["items"]
+        self.assertFalse(any("plain_template" in item for item in items))
+        self.assertEqual(
+            {"lib.js", "a.log"}, set(self.send(root, exported)["unchanged_documents"])
+        )
+        # A file made pure by hand does not turn an ordinary document to one.
+        self.send(root, {"lib.js": "uusi\n"})
+        self.assertNotIn(
+            "plainfile", self.doc(root, "lib.js").document.export_markdown()
+        )
+
+    def test_block_added_in_tim(self):
+        """A block added in TIM meanwhile is kept when the file has changed."""
+        self.login_test1()
+        root = self.make_root("plain-block")
+        self.send(root, {"a.log": "eka\n"})
+        exported = self.fetch(root)
+        doc = self.doc(root, "a.log")
+        doc.document_as_current_user.add_paragraph("Huomautus")
+        self.commit_db()
+        exported["a.log"] = b"muutettu\n"
+        self.send(root, exported)
+        text = self.fetch(root)["a.log"].decode()
+        self.assertIn("muutettu", text)
+        self.assertIn("Huomautus", text)
+        self.assertNotIn("eka", text)
+
+    def test_tim_sync(self):
+        """The files of a folder that tim_sync pushes and pulls stay the same."""
+        self.login_test1()
+        root = self.make_root("plain-sync")
+        files = {"a.sh": SCRIPT.encode(), "b.bat": b"a\r\nb\r\n", "c.json": b"{}"}
+        with TemporaryDirectory() as folder:
+            local = Path(folder)
+            for name, data in files.items():
+                (local / name).write_bytes(data)
+
+            def sync() -> tuple[dict, list[str]]:
+                """Push and pull as tim_sync does.
+
+                :return: The result of the push and the files that the pull wrote.
+                """
+                archive = build_push_zip(local, manifest=local_files(local))
+                result = self.post(
+                    f"/unzip/{root['id']}", data={"file": (BytesIO(archive), "t.zip")}
+                )
+                exported = self.json_post(f"/zip/{root['id']}", {"exclude": ""})
+                return result, extract_pull_zip(local, exported)[0]
+
+            result, written = sync()
+            self.assertEqual(set(files), set(result["created_documents"]))
+            self.assertEqual([], written)
+            result, written = sync()
+            self.assertEqual(set(files), set(result["unchanged_documents"]))
+            self.assertEqual([], written)
+            (local / "c.json").write_bytes(b'{"a": 1}')
+            result, written = sync()
+            self.assertEqual(["c.json"], result["updated_documents"])
+            self.assertEqual([], written)
+            self.edit_in_tim(root, "a.sh", "N=1", "N=2")
+            _, written = sync()
+            self.assertEqual(["a.sh"], written)
+            self.assertEqual(
+                SCRIPT.replace("N=1", "N=2").encode(), (local / "a.sh").read_bytes()
+            )
+
+    def test_source(self):
+        """The source of a new document has the settings and one longer fence."""
+        source = new_plain_source("a.md.txt", b"```\n")
+        self.assertEqual(
+            '``` {settings=""}\ntextplain: true\nplainfile: true\n```\n\n'
+            '```` {nomacros="true"}\n```\n\n````\n',
+            source,
+        )

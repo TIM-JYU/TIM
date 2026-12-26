@@ -39,6 +39,7 @@ from timApp.document.viewcontext import default_view_ctx
 from timApp.folder.folder import Folder
 from timApp.item.block import Block, BlockType
 from timApp.item.blockassociation import BlockAssociation
+from timApp.item.plain_files import PLAIN_TEMPLATE_KEY, new_plain_source
 from timApp.item.validation import validate_item
 from timApp.item.zip_ids import KeptFile
 from timApp.timdb.newest import newest_first
@@ -84,6 +85,8 @@ ID_REFERENCE = re.compile(
 FILE_REFERENCE_NAME = re.compile(r"/(?:images|files)/[^\s\"'()<>]*/([\w.-]+)")
 # The start of a TIM block with attributes, which only a document has.
 TIM_BLOCK = re.compile(r"^(?:#-\s*\{|(?:`{3,}|~{3,})\s*\{)", re.MULTILINE)
+# The path of a translation in a ZIP, such as kissat[en-GB].
+TRANSLATION_PATH = re.compile(r"(?P<doc>.+)\[(?P<lang>[A-Za-z0-9-]+)]")
 # The name of an upload referred to by its id, as a file of a ZIP.
 ID_FILE_NAME = re.compile(r"(\d+)_([\w.-]+)")
 
@@ -348,6 +351,7 @@ def is_attachment(
     data: bytes,
     metadata: dict[str, dict[str, Any]],
     referred: set[str],
+    known: set[str] | None = None,
 ) -> bool:
     """Tell whether a file of a ZIP is an attachment rather than a document.
 
@@ -356,14 +360,18 @@ def is_attachment(
     the metadata; binary content is an attachment, also with a name
     without a dot, because an upload may have such a name; text with a name
     without a dot is a document; text with TIM blocks, such as a settings block, is a
-    document; an image extension is an attachment; text that another file
-    refers to as /files/.../name or /images/.../name is an attachment;
-    other text is a document.
+    document; a file that was an attachment at the export stays one; the
+    extension of a binary image is an attachment; text that another file
+    refers to as /files/.../name or /images/.../name is an attachment; a .md
+    file is a document. Other text, also an SVG image, is a pure text
+    document (see plain_files), or an attachment if it is too large for one or
+    TIM could not keep it exactly as it is.
 
     :param path: Path of the file in the ZIP.
     :param data: Content of the file.
     :param metadata: ZIP metadata by path.
     :param referred: Names that the files of the ZIP refer to as files.
+    :param known: Paths of the attachments that the ZIP metadata lists.
     :return: True if the file is an attachment.
     """
     meta_type = metadata.get(path, {}).get("type")
@@ -373,13 +381,41 @@ def is_attachment(
     if text is None:
         return True
     name = path.rsplit("/", 1)[-1]
-    if "." not in name:
+    if "." not in name or TRANSLATION_PATH.fullmatch(path):
         return False
     if TIM_BLOCK.search(text):
         return False
-    if name.rsplit(".", 1)[-1].lower() in IMAGE_EXTENSIONS:
+    if known and path in known:
         return True
-    return name in referred
+    extension = name.rsplit(".", 1)[-1].lower()
+    if extension in IMAGE_EXTENSIONS and extension != "svg":
+        return True
+    if name in referred:
+        return True
+    return extension != "md" and new_plain_source(name, data) is None
+
+
+def is_plain_file(path: str, data: bytes, metadata: dict[str, dict[str, Any]]) -> bool:
+    """Tell whether a document of a ZIP is only the content of a text file.
+
+    :param path: Path of the file in the ZIP.
+    :param data: Content of a file for which is_attachment is False.
+    :param metadata: ZIP metadata by path.
+    :return: True for a pure text document (see plain_files), False for the
+        source of an ordinary document.
+    """
+    meta = metadata.get(path)
+    if meta is not None:
+        return isinstance(meta.get(PLAIN_TEMPLATE_KEY), str)
+    name = path.rsplit("/", 1)[-1]
+    text = decoded(data)
+    return (
+        text is not None
+        and "." in name
+        and TRANSLATION_PATH.fullmatch(path) is None
+        and not name.lower().endswith(".md")
+        and TIM_BLOCK.search(text) is None
+    )
 
 
 def with_macros(content: str) -> str:
