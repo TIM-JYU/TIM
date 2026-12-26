@@ -30,6 +30,9 @@ import {setCurrentEditor} from "tim/editor/editorScope";
 import {markAsUsed, TimStorage, to, to2} from "tim/util/utils";
 import {DialogController} from "tim/ui/dialogController";
 import {showRestampDialog} from "tim/editor/showRestampDialog";
+import {showMacroDialog} from "tim/editor/showMacroDialog";
+import {showSourceDialog} from "tim/editor/showSourceDialog";
+import type {IEditorState} from "tim/editor/editorState";
 import {showMessageDialog} from "tim/ui/showMessageDialog";
 import {conflictVersions, lineOffsets} from "tim/editor/conflictnotes";
 import type {IMergeTexts} from "tim/editor/lineorigin";
@@ -711,6 +714,19 @@ ${backTicks}
                         title: "Toggle insert mode on or off",
                         name: "Ins",
                         func: () => this.editor!.insertClicked(),
+                    },
+                    {
+                        title: $localize`:@@findMacroHelp:Show the value of the selected macro or text, or of the macro at the cursor, and where the macros are defined`,
+                        name: $localize`:@@findMacro:Find macro`,
+                        func: () => showMacroDialog(this.getEditorState()),
+                    },
+                    {
+                        title: $localize`:@@expandedSourceHelp:Show the block at the cursor or the selected blocks as they are after expanding the macros`,
+                        name: $localize`:@@expandedSource:Show source`,
+                        func: () =>
+                            showSourceDialog(() =>
+                                this.closed ? undefined : this.getEditorState()
+                            ),
                     },
                 ],
                 name: "Navigation",
@@ -1720,6 +1736,16 @@ ${backTicks}
         this.element[0].removeEventListener("keydown", this.onModeKey, true);
         setCurrentEditor(undefined);
         window.removeEventListener("resize", this.onWindowResize);
+    }
+
+    private getEditorState(): IEditorState {
+        const data = this.getExtraData();
+        return {
+            docId: data.docId,
+            text: this.editor!.getEditorText(),
+            selection: this.editor!.getPosition(),
+            area: data.area_start != null && data.area_end != null,
+        };
     }
 
     getCiteText(): string {
