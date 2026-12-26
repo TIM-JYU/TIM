@@ -1,11 +1,12 @@
 import json
 from typing import Any, Optional, List, TYPE_CHECKING
 
-from sqlalchemy import func, ForeignKey
+from sqlalchemy import func, ForeignKey, ColumnElement
 from sqlalchemy.orm import mapped_column, Mapped, relationship, DynamicMapped
 
 from timApp.answer.answer_models import UserAnswer, AnswerUpload
 from timApp.plugin.taskid import TaskId
+from timApp.timdb.newest import newest_first, newest_id
 from timApp.timdb.sqa import include_if_loaded, db
 from timApp.timdb.types import datetime_tz
 
@@ -46,7 +47,8 @@ class Answer(db.Model):
     """Points."""
 
     answered_on: Mapped[datetime_tz] = mapped_column(default=func.now())
-    """Answer timestamp."""
+    """Answer timestamp: when the answer was saved, or last overwritten (saveSingleAnswer).
+    The newest answer is chosen by this time, not by the id; see :data:`NEWEST_ANSWER_FIRST`."""
 
     valid: Mapped[bool]
     """Whether this answer is valid."""
@@ -78,10 +80,24 @@ class Answer(db.Model):
         return json.loads(self.content)
 
     def get_answer_number(self) -> int:
+        """
+        Returns the ordinal number of this answer among the answers of its first user to the same task,
+        counted from the oldest by the answer time. The id only breaks ties of equal times.
+
+        :return: The number, starting from 1. If the answer has no users, 1.
+        """
         u: User | None = self.users.first()
         if not u:
             return 1
-        return u.get_answers_for_task(self.task_id).filter(Answer.id <= self.id).count()
+        answered_on = self.answered_on
+        return (
+            u.get_answers_for_task(self.task_id)
+            .filter(
+                (Answer.answered_on < answered_on)
+                | ((Answer.answered_on == answered_on) & (Answer.id <= self.id))
+            )
+            .count()
+        )
 
     @property
     def task_name(self) -> str:
@@ -117,3 +133,22 @@ class Answer(db.Model):
 
 
 AnswerData = dict[str, Any]
+
+NEWEST_ANSWER_FIRST = newest_first(Answer.answered_on, Answer.id)
+"""ORDER BY terms that put the newest answer first: by the answer time, and by the id in ties.
+Ids are not in time order, for example after /importAnswers."""
+
+
+def newest_answer_id(
+    where: ColumnElement[bool] | None = None, oldest: bool = False
+) -> ColumnElement[int]:
+    """
+    Returns an aggregate that gives the id of the newest answer in each group of a GROUP BY query.
+    Use it instead of ``func.max(Answer.id)``.
+
+    :param where: An optional condition: only the answers that match it are considered,
+        for example ``Answer.valid == True``.
+    :param oldest: If True, gives the id of the oldest answer instead.
+    :return: The aggregate expression; NULL for a group with no matching answers.
+    """
+    return newest_id(Answer.id, Answer.answered_on, where, oldest)

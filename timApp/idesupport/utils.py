@@ -10,7 +10,7 @@ from bs4 import BeautifulSoup
 from marshmallow import EXCLUDE
 from sqlalchemy import select
 
-from timApp.answer.answer import Answer
+from timApp.answer.answer import Answer, NEWEST_ANSWER_FIRST
 from timApp.answer.answer_models import UserAnswer
 from timApp.answer.answers import valid_answers_query
 from timApp.answer.routes import (
@@ -921,6 +921,6 @@ def get_task_points(doc_id: int, task_id: str, user: User) -> float | None:
             & (Answer.valid == True)
             & (UserAnswer.user_id == user.id)
         )
-        .order_by(Answer.id.desc())
+        .order_by(*NEWEST_ANSWER_FIRST)
         .limit(1)
     ).scalar()

@@ -11,7 +11,7 @@ import yaml
 import yaml.parser
 from sqlalchemy import func, select
 
-from timApp.answer.answer import Answer
+from timApp.answer.answer import Answer, newest_answer_id
 from timApp.answer.answers import valid_answers_query, valid_taskid_filter
 from timApp.auth.accesshelper import has_edit_access, verify_view_access
 from timApp.document.docentry import DocEntry
@@ -381,7 +381,16 @@ KeyType = tuple[int, Range]
 
 
 def get_answers(user: User, task_ids, answer_map):
-    col = func.max(Answer.id).label("col")
+    """
+    Adds the newest valid answer (by the answer time) of each task and the number of valid answers
+    to answer_map.
+
+    :param user: The user whose answers are wanted, or None for global tasks (all users' answers).
+    :param task_ids: The tasks to query.
+    :param answer_map: A dict where to add each taskID: (answer, count).
+    :return: The count of the last answer in the loop, and the list of (answer, count) pairs.
+    """
+    col = newest_answer_id().label("col")
     cnt = func.count(Answer.id).label("cnt")
     if user is None:
         sub = (
