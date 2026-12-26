@@ -1,5 +1,6 @@
 import {CommonModule} from "@angular/common";
 import {Component, NgModule} from "@angular/core";
+import type {IEditorState} from "tim/editor/editorState";
 import {AngularDialogComponent} from "tim/ui/angulardialog/angular-dialog-component.directive";
 import {DialogModule} from "tim/ui/angulardialog/dialog.module";
 import {TimUtilityModule} from "tim/ui/tim-utility.module";
@@ -10,6 +11,7 @@ export interface IMacroSource {
     // The setting that has the macro, as macros or globalmacros.ADDFOREVERY.
     kind: string;
     effective: boolean;
+    can_edit: boolean;
     // null if the user may not know the document.
     path: string | null;
     url: string | null;
@@ -30,6 +32,12 @@ export interface IMacroQueryResult {
     value: string | null;
     error: string | null;
     macros: IMacroUse[];
+}
+
+export interface IMacroDialogParams {
+    // The editor when the macros were asked for.
+    state: IEditorState;
+    result: IMacroQueryResult;
 }
 
 const LONG_VALUE = 200;
@@ -75,12 +83,14 @@ const LONG_VALUE = 200;
                         <li *ngIf="m.builtin" i18n="@@macroBuiltin">Defined by TIM</li>
                         <li *ngFor="let s of m.sources" [class.text-muted]="!s.effective">
                             <a *ngIf="s.url; else hidden" [href]="s.url" [title]="s.path" target="_blank">
-                                <ng-container *ngIf="s.doc_id === data.docId; else path" i18n="@@macroThisDocument">This document</ng-container>
+                                <ng-container *ngIf="s.doc_id === data.state.docId; else path" i18n="@@macroThisDocument">This document</ng-container>
                                 <ng-template #path>{{ s.path }}</ng-template>
                             </a>
                             <ng-template #hidden><em i18n="@@macroHiddenDocument">A document that you cannot view</em></ng-template>
                             <ng-container *ngIf="s.line">, <ng-container i18n="@@macroLine">line</ng-container> {{ s.line }}</ng-container>
                             <small>&ngsp;{{ s.kind }}</small>
+                            <a *ngIf="canEdit(s)" class="edit" [href]="editUrl(s)" target="_blank"
+                               title="Edit the definition" i18n-title="@@macroEdit"><i class="glyphicon glyphicon-pencil"></i></a>
                             <em *ngIf="!s.effective">&ngsp;(<ng-container i18n="@@macroOverridden">overridden</ng-container>)</em>
                         </li>
                     </ul>
@@ -107,6 +117,9 @@ const LONG_VALUE = 200;
             .whole {
                 margin-bottom: 1em;
             }
+            .edit {
+                margin-left: 0.5em;
+            }
             ul {
                 padding-left: 1.5em;
             }
@@ -117,7 +130,7 @@ const LONG_VALUE = 200;
     ],
 })
 export class MacroDialogComponent extends AngularDialogComponent<
-    {docId: number; result: IMacroQueryResult},
+    IMacroDialogParams,
     void
 > {
     protected dialogName = "findMacro";
@@ -128,6 +141,24 @@ export class MacroDialogComponent extends AngularDialogComponent<
 
     dismiss() {
         this.close();
+    }
+
+    /**
+     * Tells whether the source can be opened in another editor. The blocks
+     * that are open in this one cannot, as the changes would conflict.
+     */
+    canEdit(s: IMacroSource) {
+        const state = this.data.state;
+        const isOpen =
+            s.doc_id === state.docId &&
+            (s.par_id === state.parId ||
+                state.text.includes(`id="${s.par_id}"`));
+        return s.can_edit && s.url != null && !isOpen;
+    }
+
+    editUrl(s: IMacroSource) {
+        const line = s.line ? `&editline=${s.line}` : "";
+        return s.url!.replace("#", `?editpar=${s.par_id}${line}#`);
     }
 
     isLong(value: string) {

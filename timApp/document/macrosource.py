@@ -221,7 +221,8 @@ def find_macro_sources(
         if can_view:
             try:
                 par = Document(block.doc_id).get_paragraph(block.par_id)
-                line = _find_line(par.get_markdown(), kind, key)
+                # The text as the editor shows it, for moving the cursor there.
+                line = _find_line(par.get_exported_markdown(), kind, key)
             except TimDbException:
                 pass
         result.append(

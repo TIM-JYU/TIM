@@ -1425,6 +1425,7 @@ ${backTicks}
             text: this.editor!.getEditorText(),
             selection: this.editor!.getPosition(),
             area: data.area_start != null && data.area_end != null,
+            parId: data.par?.originalPar.id,
         };
     }
 

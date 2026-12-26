@@ -10,6 +10,8 @@ export interface IEditorState {
     selection: SelectionRange;
     // Whether an area is being edited, instead of one block.
     area: boolean;
+    // The id of the block being edited, if it exists already.
+    parId?: string;
 }
 
 /**

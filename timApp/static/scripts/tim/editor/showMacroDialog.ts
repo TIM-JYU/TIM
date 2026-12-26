@@ -1,6 +1,7 @@
 import type {IEditorState} from "tim/editor/editorState";
 import {selectionParams} from "tim/editor/editorState";
 import type {
+    IMacroDialogParams,
     IMacroQueryResult,
     MacroDialogComponent,
 } from "tim/editor/macro-dialog.component";
@@ -18,10 +19,9 @@ let current: MacroDialogComponent | undefined;
  * @param state The text of the editor and the selection in it.
  */
 export async function showMacroDialog(state: IEditorState) {
-    const docId = state.docId;
     const r = await to(
         $http.post<IMacroQueryResult>(
-            `/macroSource/${docId}`,
+            `/macroSource/${state.docId}`,
             selectionParams(state)
         )
     );
@@ -36,8 +36,8 @@ export async function showMacroDialog(state: IEditorState) {
         current.close();
     }
     current = await angularDialog.open<
-        {docId: number; result: IMacroQueryResult},
+        IMacroDialogParams,
         void,
         MacroDialogComponent
-    >(dialog, {docId, result: r.result.data});
+    >(dialog, {state, result: r.result.data});
 }

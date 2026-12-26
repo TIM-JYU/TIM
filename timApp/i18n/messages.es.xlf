@@ -11623,6 +11623,14 @@ Separate multiple addresses with commas or write each address on a new line.</so
         <source>Show white space</source>
         <target state="translated">Mostrar espacios</target>
       </trans-unit>
+      <trans-unit id="macroEdit" datatype="html">
+        <source>Edit the definition</source>
+        <target state="translated">Editar la definición</target>
+      </trans-unit>
+      <trans-unit id="editBlockNotFound" datatype="html">
+        <source>The block to edit is not on this page.</source>
+        <target state="translated">El bloque que se va a editar no está en esta página.</target>
+      </trans-unit>
       <trans-unit id="7427707969011543133" datatype="html">
         <source>Could not set helper qubits.</source>
         <target state="translated">No se pudieron establecer los cúbits auxiliares.</target>
