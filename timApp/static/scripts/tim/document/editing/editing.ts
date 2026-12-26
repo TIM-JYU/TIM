@@ -105,6 +105,8 @@ function mergeTexts(
 }
 
 export interface IParEditorOptions {
+    // The line where the cursor is placed in the text of the block, from 1.
+    cursorLine?: number;
     forcedClasses?: string[];
     showDelete?: boolean;
     showSettings?: boolean;
@@ -496,6 +498,42 @@ export class EditingHandler {
         }
     }
 
+    /**
+     * Opens the editor of the block that the URL tells: editpar is the id of
+     * the block and editline the line for the cursor. The parameters are
+     * removed from the URL, so that reloading does not open the editor again.
+     */
+    async openEditorFromUrl() {
+        const url = new URL(location.href);
+        const parId = url.searchParams.get("editpar");
+        if (!parId) {
+            return;
+        }
+        const line = parseInt(url.searchParams.get("editline") ?? "", 10);
+        url.searchParams.delete("editpar");
+        url.searchParams.delete("editline");
+        window.history.replaceState(undefined, document.title, url.href);
+        if (!this.viewctrl.item.rights.editable) {
+            return;
+        }
+        await $timeout();
+        const element = document.getElementById(parId);
+        if (!element?.classList.contains("par")) {
+            await showMessageDialog(
+                $localize`:@@editBlockNotFound:The block to edit is not on this page.`
+            );
+            return;
+        }
+        const par = createParContext(element);
+        await this.toggleParEditor(
+            {
+                type: EditType.Edit,
+                pars: getMinimalUnbrokenSelection(par, par),
+            },
+            {cursorLine: line > 0 ? line : undefined}
+        );
+    }
+
     async toggleParEditor(params: EditPosition, options: IParEditorOptions) {
         if (getCurrentEditor() || this.viewctrl.editing || this.editorLoad) {
             await showMessageDialog("Some editor is already open.");
@@ -575,6 +613,13 @@ export class EditingHandler {
                 );
                 return;
             }
+        }
+        if (options.cursorLine !== undefined) {
+            const lines = initialText.split("\n");
+            cursorPos = lines
+                .slice(0, options.cursorLine - 1)
+                .reduce((pos, line) => pos + line.length + 1, 0);
+            cursorPos = Math.min(cursorPos, initialText.length);
         }
         this.viewctrl.editing = true;
 

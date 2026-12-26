@@ -66,6 +66,9 @@ const CHECK_INTERVAL = 1000;
                 margin-bottom: 0.5em;
             }
             label {
+                display: inline-flex;
+                align-items: center;
+                gap: 0.4em;
                 font-weight: normal;
                 margin: 0;
             }

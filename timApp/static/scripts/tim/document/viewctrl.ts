@@ -858,6 +858,7 @@ export class ViewCtrl implements IController {
             this.editingHandler.insertHelpPar();
         }
         this.viewRangeInfo.loadRanges();
+        void this.editingHandler.openEditorFromUrl();
 
         if (this.teacherMode) {
             document.addEventListener("keydown", async (e) => {

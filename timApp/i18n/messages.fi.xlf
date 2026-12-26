@@ -11611,6 +11611,14 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
         <source>Show white space</source>
         <target state="translated">Näytä välilyönnit</target>
       </trans-unit>
+      <trans-unit id="macroEdit" datatype="html">
+        <source>Edit the definition</source>
+        <target state="translated">Muokkaa määrittelyä</target>
+      </trans-unit>
+      <trans-unit id="editBlockNotFound" datatype="html">
+        <source>The block to edit is not on this page.</source>
+        <target state="translated">Muokattava lohko ei ole tällä sivulla.</target>
+      </trans-unit>
       <trans-unit id="7427707969011543133" datatype="html">
         <source>Could not set helper qubits.</source>
         <target state="translated">Apukubittien asettaminen epäonnistui.</target>
