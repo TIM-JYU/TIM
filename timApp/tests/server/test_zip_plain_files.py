@@ -272,6 +272,24 @@ class PlainFileTest(TimRouteTest):
         self.assertIn("Huomautus", text)
         self.assertNotIn("eka", text)
 
+    def test_print(self):
+        """/print gives the file itself, and an SVG as an image."""
+        self.login_test1()
+        root = self.make_root("plain-print")
+        svg = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"></circle></svg>\n'
+        tex = "\\section{A}\n"
+        texts = {"a.sh": SCRIPT, "b.json": '{"a": 1}\n', "c.html": "<p>a</p>\n"}
+        self.send(root, {**texts, "k.svg": svg, "l.tex": tex})
+        with self.client.get(f"/print/{root['path']}/k.svg") as resp:
+            self.assertEqual("image/svg+xml", resp.mimetype)
+            self.assertEqual("sandbox", resp.headers["Content-Security-Policy"])
+            self.assertEqual(svg, resp.get_data(as_text=True))
+        for path, text in {**texts, "l.tex?file_type=plain": tex}.items():
+            with self.subTest(path=path):
+                with self.client.get(f"/print/{root['path']}/{path}") as resp:
+                    self.assertEqual("text/plain", resp.mimetype)
+                    self.assertEqual(text, resp.get_data(as_text=True))
+
     def test_tim_sync(self):
         """The files of a folder that tim_sync pushes and pulls stay the same."""
         self.login_test1()

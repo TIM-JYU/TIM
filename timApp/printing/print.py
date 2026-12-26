@@ -30,6 +30,7 @@ from timApp.document.docviewparams import DocPrintParams, PrintModelSchema
 from timApp.document.usercontext import UserContext
 from timApp.document.viewcontext import default_view_ctx, ViewRoute, ViewContext
 from timApp.document.yamlblock import YamlBlock
+from timApp.item.plain_files import plain_content
 from timApp.markdown.autocounters import (
     REMOTE_REFS_KEY,
     AUTOCNTS_KEY,
@@ -261,6 +262,42 @@ def print_document(
     return json_response({"success": True, "url": print_access_url}, status_code=201)
 
 
+def plain_file_response(doc: DocInfo, file_type: str | None) -> Response | None:
+    """Return a pure text file (see plain_files) exactly as it is in a ZIP.
+
+    Pandoc would add empty lines, which breaks a script that must start with
+    #!, and would need a LaTeX template for formats such as SVG. Conflict
+    notes are kept: neither version may be taken for a working file.
+
+    :param doc: The document.
+    :param file_type: The requested format; without it, the extension of an
+        SVG or ICS file gives the content type.
+    :return: The file, or None if the document must be printed: an ordinary
+        document, another format, or by default a .tex file, whose setting
+        texplain means a PDF.
+    """
+    settings = doc.document.get_settings()
+    wanted = (file_type or "").lower()
+    if wanted not in ("", PrintFormat.PLAIN.value) or (
+        not wanted and not settings.is_textplain()
+    ):
+        return None
+    content = plain_content([par.dict() for par in doc.document.get_paragraphs()])
+    if content is None:
+        return None
+    mime = "text/plain"
+    if not wanted and not doc.lang_id:
+        extension = Path(doc.path).suffix[1:].lower()
+        if extension in (PrintFormat.SVG.value, PrintFormat.ICS.value):
+            mime = get_mimetype_for_format(PrintFormat(extension))
+    response = make_response(content)
+    response.headers["Content-Type"] = f"{mime}; charset=utf-8"
+    add_no_cache_headers(response)
+    # The sandbox stops the scripts of an SVG image that is opened alone.
+    add_csp_if_not_script_safe(response, mime, "sandbox")
+    return response
+
+
 @print_blueprint.get("/<path:doc_path>")
 def get_printed_document(
     doc_path: str,
@@ -271,6 +308,9 @@ def get_printed_document(
     showerror: bool = False,
 ) -> Response:
     doc: DocInfo = g.doc_entry
+    plain_file = plain_file_response(doc, file_type)
+    if plain_file is not None:
+        return plain_file
     doc_settings = doc.document.get_settings()
     def_file_type = "pdf"
     textplain = None
