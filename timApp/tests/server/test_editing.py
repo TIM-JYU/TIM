@@ -867,6 +867,28 @@ test
             f"/download/{d.id}", query_string={"format": "json"}, expect_status=403
         )
 
+    def test_download_by_path(self):
+        """A document can be downloaded by its path as well as by its id."""
+        self.login_test1()
+        d = self.create_doc(initial_par="test")
+        by_id = self.get(f"/download/{d.id}")
+        self.get(f"/download/{d.path}", expect_content=by_id)
+        self.get(
+            f"/download/{d.path}",
+            query_string={"format": "json"},
+            expect_content=d.document.export_raw_data(),
+        )
+        tr = self.create_translation(d)
+        tr_by_id = self.get(f"/download/{tr.id}")
+        self.assertNotEqual(by_id, tr_by_id)
+        self.get(f"/download/{tr.path}", expect_content=tr_by_id)
+        version = "/".join(str(v) for v in d.document.get_version())
+        self.get(f"/download/{d.id}/{version}", expect_content=by_id)
+        self.get(f"/download/{d.path}-missing", expect_status=404)
+        self.get("/download/999999999", expect_status=404)
+        self.login_test2()
+        self.get(f"/download/{d.path}", expect_status=403)
+
     def test_download_with_tls(self):
         self.login_test1()
         d1 = self.create_doc(initial_par="Original text")

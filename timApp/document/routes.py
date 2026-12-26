@@ -9,6 +9,7 @@ from timApp.auth.accesshelper import (
     verify_copy_access,
 )
 from timApp.auth.sessioninfo import get_current_user_object
+from timApp.document.docentry import DocEntry
 from timApp.document.docparagraph import DocParagraph
 from timApp.document.document import Document
 from timApp.document.documentversion import DocumentVersion
@@ -22,9 +23,20 @@ doc_bp = TypedBlueprint("document", __name__, url_prefix="")
 
 # The parameter name format is the query parameter name, so it cannot be renamed.
 # noinspection PyShadowingBuiltins
-@doc_bp.get("/download/<int:doc_id>")
-def download_document(doc_id: int, format: str = "md", with_tl: bool = False):
-    d = get_doc_or_abort(doc_id)
+@doc_bp.get("/download/<path:doc_path>")
+def download_document(doc_path: str, format: str = "md", with_tl: bool = False):
+    """
+    Downloads the source of a document.
+
+    :param doc_path: Path or id of the document.
+    :param format: "json" for the raw paragraph data, otherwise markdown.
+    :param with_tl: Whether to include the original text in untranslated paragraphs.
+    :return: The document source.
+    :raises NotExist: If there is no such document.
+    """
+    d = DocEntry.find_by_path(doc_path, fallback_to_id=True)
+    if d is None:
+        raise NotExist("Document not found")
     verify_copy_access(d)
     return return_doc_content(d.document, format, with_tl)
 
