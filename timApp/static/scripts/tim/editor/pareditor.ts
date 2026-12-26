@@ -31,6 +31,8 @@ import {markAsUsed, TimStorage, to, to2} from "tim/util/utils";
 import {DialogController} from "tim/ui/dialogController";
 import {showRestampDialog} from "tim/editor/showRestampDialog";
 import {showMacroDialog} from "tim/editor/showMacroDialog";
+import {showSourceDialog} from "tim/editor/showSourceDialog";
+import type {IEditorState} from "tim/editor/editorState";
 import {showMessageDialog} from "tim/ui/showMessageDialog";
 import {
     fullscreenSupported,
@@ -480,11 +482,14 @@ ${backTicks}
                     {
                         title: $localize`:@@findMacroHelp:Show the value of the selected macro or text, or of the macro at the cursor, and where the macros are defined`,
                         name: $localize`:@@findMacro:Find macro`,
+                        func: () => showMacroDialog(this.getEditorState()),
+                    },
+                    {
+                        title: $localize`:@@expandedSourceHelp:Show the block at the cursor or the selected blocks as they are after expanding the macros`,
+                        name: $localize`:@@expandedSource:Show source`,
                         func: () =>
-                            showMacroDialog(
-                                this.getExtraData().docId,
-                                this.editor!.getEditorText(),
-                                this.editor!.getPosition()
+                            showSourceDialog(() =>
+                                this.closed ? undefined : this.getEditorState()
                             ),
                     },
                 ],
@@ -1411,6 +1416,16 @@ ${backTicks}
 
     $onDestroy() {
         setCurrentEditor(undefined);
+    }
+
+    private getEditorState(): IEditorState {
+        const data = this.getExtraData();
+        return {
+            docId: data.docId,
+            text: this.editor!.getEditorText(),
+            selection: this.editor!.getPosition(),
+            area: data.area_start != null && data.area_end != null,
+        };
     }
 
     getCiteText(): string {

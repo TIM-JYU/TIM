@@ -11501,6 +11501,26 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
         <source>overridden</source>
         <target state="translated">åsidosatt</target>
       </trans-unit>
+      <trans-unit id="expandedSource" datatype="html">
+        <source>Show source</source>
+        <target state="translated">Visa källan</target>
+      </trans-unit>
+      <trans-unit id="expandedSourceHelp" datatype="html">
+        <source>Show the block at the cursor or the selected blocks as they are after expanding the macros</source>
+        <target state="translated">Visa blocket vid markören eller de markerade blocken som de är efter att makrona har expanderats</target>
+      </trans-unit>
+      <trans-unit id="expandedSourceUpdate" datatype="html">
+        <source>Update</source>
+        <target state="translated">Uppdatera</target>
+      </trans-unit>
+      <trans-unit id="expandedSourceAuto" datatype="html">
+        <source>Update automatically</source>
+        <target state="translated">Uppdatera automatiskt</target>
+      </trans-unit>
+      <trans-unit id="expandedSourceWhitespace" datatype="html">
+        <source>Show white space</source>
+        <target state="translated">Visa blanksteg</target>
+      </trans-unit>
       <trans-unit id="7427707969011543133" datatype="html">
         <source>Could not set helper qubits.</source>
         <target state="translated">Det gick inte att ange hjälpkvantbitar.</target>

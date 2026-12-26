@@ -1,4 +1,5 @@
-import type {SelectionRange} from "tim/editor/BaseParEditor";
+import type {IEditorState} from "tim/editor/editorState";
+import {selectionParams} from "tim/editor/editorState";
 import type {
     IMacroQueryResult,
     MacroDialogComponent,
@@ -6,7 +7,7 @@ import type {
 import {angularDialog} from "tim/ui/angulardialog/dialog.service";
 import {showMessageDialog} from "tim/ui/showMessageDialog";
 import {$http} from "tim/util/ngimport";
-import {getUrlParamsJSON, to} from "tim/util/utils";
+import {to} from "tim/util/utils";
 
 let current: MacroDialogComponent | undefined;
 
@@ -14,22 +15,15 @@ let current: MacroDialogComponent | undefined;
  * Shows the value of the selected text, or of the macro at the cursor, and
  * where its macros are defined. Replaces the earlier dialog, if it is open.
  *
- * @param docId The document that is being edited.
- * @param text The text of the editor.
- * @param selection The start and the end of the selection in the text.
+ * @param state The text of the editor and the selection in it.
  */
-export async function showMacroDialog(
-    docId: number,
-    text: string,
-    [start, end]: SelectionRange
-) {
+export async function showMacroDialog(state: IEditorState) {
+    const docId = state.docId;
     const r = await to(
-        $http.post<IMacroQueryResult>(`/macroSource/${docId}`, {
-            before: text.substring(0, start),
-            selected: text.substring(start, end),
-            after: text.substring(end),
-            urlmacros: getUrlParamsJSON(),
-        })
+        $http.post<IMacroQueryResult>(
+            `/macroSource/${docId}`,
+            selectionParams(state)
+        )
     );
     if (!r.ok) {
         await showMessageDialog(r.result.data.error);

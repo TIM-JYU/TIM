@@ -389,3 +389,67 @@ urlmacros:
             {"before": "", "selected": "a", "after": ""},
             expect_status=403,
         )
+
+    def expand(
+        self, selected: str, before: str = "", after: str = "", area: bool = True
+    ) -> list[str]:
+        """
+        Expands the macros of the selected blocks.
+
+        :param selected: The selected text.
+        :param before: The text before it.
+        :param after: The text after it.
+        :param area: Whether an area is being edited.
+        :return: The blocks without the surrounding white space.
+        """
+        blocks = self.json_post(
+            f"/expandedSource/{self.d.id}",
+            {"before": before, "selected": selected, "after": after, "area": area},
+        )
+        self.assertEqual([None] * len(blocks), [b["error"] for b in blocks])
+        return [b["text"].strip() for b in blocks]
+
+    def test_expanded_source(self):
+        """The blocks at the cursor or in the selection are expanded."""
+        one = "#- {.x #y}\n%%a%%\n{% if b %}\n- %%b%%\n{% endif %}\n"
+        two = '``` {plugin="textfield"}\nx: %%b%%\n```\n'
+        three = '#- {nomacros="true"}\n%%a%%\n'
+        text = one + two + three
+        blocks = ["5\n- 7", "```\nx: 7\n```", "%%a%%"]
+        for i, start in enumerate((0, len(one), len(one + two))):
+            size = len((one, two, three)[i])
+            for pos in (start, start + 3, start + size - 1):
+                with self.subTest(pos):
+                    self.assertEqual(
+                        [blocks[i]], self.expand("", text[:pos], text[pos:])
+                    )
+        self.assertEqual(blocks, self.expand(text))
+        self.assertEqual(blocks[:2], self.expand(one + two, "", three))
+        self.assertEqual(blocks[:2], self.expand("a%%\n" + two[:9], one[:13], "x"))
+        self.assertEqual([], self.expand(""))
+
+    def test_expanded_code_block(self):
+        """A code block without attributes is a part of the block being edited."""
+        text = "%%a%%\n\n```\n%%b%%\n```\n"
+        self.assertEqual(["5\n\n```\n7\n```"], self.expand("", "", text, area=False))
+        self.assertEqual(["5"], self.expand("", "", text))
+
+    def test_expanded_settings_and_errors(self):
+        """Settings are not expanded, and an error is told as text."""
+        text = '``` {settings=""}\nmacros:\n  z: "%%a%%"\n```'
+        self.assertEqual(['```\nmacros:\n  z: "%%a%%"\n```'], self.expand(text))
+        (b,) = self.json_post(
+            f"/expandedSource/{self.d.id}",
+            {"before": "%%a/0%%", "selected": "", "after": ""},
+        )
+        self.assertEqual("", b["text"])
+        self.assertIn("division by zero", b["error"])
+
+    def test_expanded_access(self):
+        """Expanding needs edit access."""
+        self.login_test2()
+        self.json_post(
+            f"/expandedSource/{self.d.id}",
+            {"before": "", "selected": "a", "after": ""},
+            expect_status=403,
+        )

@@ -12,6 +12,7 @@ from timApp.auth.sessioninfo import user_context_with_logged_in
 from timApp.document.docinfo import DocInfo
 from timApp.document.docsettings import DocSettings
 from timApp.document.documentparser import DocumentParser
+from timApp.document.documentparseroptions import DocumentParserOptions
 from timApp.document.macroinfo import MacroInfo
 from timApp.document.macrosource import (
     MacroSource,
@@ -32,8 +33,8 @@ MAX_VALUE_LENGTH = 20000
 """How many characters of a value are returned at most."""
 
 # Characters that do not appear in documents. They separate the value from the
-# text that ADDFOREVERY adds, and mark the place of the cursor.
-_START, _END, _CURSOR = "\x02", "\x03", "\x04"
+# text that ADDFOREVERY adds.
+_START, _END = "\x02", "\x03"
 
 _BLOCK_DEFINITIONS = re.compile(
     r"{%[-+]?\s*macro\s.*?{%[-+]?\s*endmacro\s*[-+]?%}"
@@ -106,8 +107,7 @@ class _Evaluator:
             result = self._expand(_START + text + _END)
         _, start, rest = result.partition(_START)
         if not start:
-            message = html.unescape(re.sub(r"<[^>]*>", "", result)).strip()
-            return None, message
+            return None, _error_text(result)
         return rest.partition(_END)[0][:MAX_VALUE_LENGTH], None
 
     def _expand(self, text: str) -> str:
@@ -231,19 +231,118 @@ def _is_local(name: str, block: str) -> bool:
         return False
 
 
-def _block_at(before: str, text: str) -> str:
+def _parser_options(area: bool) -> DocumentParserOptions:
     """
-    Gets the block that has the place in the text of the editor.
+    Gets the options that split the text of the editor as saving it does.
 
-    :param before: The text before the place.
-    :param text: The text after the place.
-    :return: The text of the block, or the whole text if the place is in the
-        attributes of a block.
+    :param area: Whether an area is being edited, instead of one block.
+    :return: The options.
     """
-    for b in DocumentParser(before + _CURSOR + text).get_blocks():
-        if _CURSOR in b["md"]:
-            return b["md"].replace(_CURSOR, "")
-    return before + text
+    if area:
+        return DocumentParserOptions.whole_document()
+    return DocumentParserOptions.single_paragraph()
+
+
+def _block_index(text: str, position: int, area: bool) -> int:
+    """
+    Finds the block at a position.
+
+    :param text: The text of the editor.
+    :param position: The position in the text.
+    :param area: Whether an area is being edited, instead of one block.
+    :return: The index of the block; between blocks, the one before.
+    """
+    # The text up to the end of the line has the blocks that begin before it.
+    end = text.find("\n", position)
+    start_text = text if end < 0 else text[:end]
+    blocks = DocumentParser(start_text, _parser_options(area)).get_blocks()
+    return max(len(blocks) - 1, 0)
+
+
+def _block_at(text: str, position: int, area: bool) -> str:
+    """
+    Gets the text of the block at a position.
+
+    :param text: The text of the editor.
+    :param position: The position in the text.
+    :param area: Whether an area is being edited, instead of one block.
+    :return: The text of the block without its attributes.
+    """
+    blocks = DocumentParser(text, _parser_options(area)).get_blocks()
+    index = _block_index(text, position, area)
+    return blocks[index]["md"] if index < len(blocks) else ""
+
+
+def _macro_info(settings: DocSettings, url_macros: dict[str, str]) -> MacroInfo:
+    """
+    Gets the macros of a document as the current user sees them in a preview.
+
+    :param settings: The settings of the document.
+    :param url_macros: The parameters of the URL of the document.
+    :return: The macros.
+    """
+    return settings.get_macroinfo(
+        ViewContext(ViewRoute.View, True, urlmacros=tuple(url_macros.items())),
+        user_context_with_logged_in(None),
+    )
+
+
+def _error_text(error_html: str) -> str:
+    """
+    Gets the message of an error of macros.
+
+    :param error_html: The error as HTML.
+    :return: The message as text.
+    """
+    return html.unescape(re.sub(r"<[^>]*>", "", error_html)).strip()
+
+
+@dataclass
+class ExpandedBlock:
+    """A block as it is after its macros are expanded."""
+
+    text: str
+    """The Markdown that is converted to HTML, or the YAML of a plugin."""
+    error: str | None = None
+
+
+def expand_selected_blocks(
+    d: DocInfo,
+    before: str,
+    selected: str,
+    after: str,
+    area: bool,
+    url_macros: dict[str, str],
+) -> list[ExpandedBlock]:
+    """
+    Expands the macros of the blocks that are selected in the editor.
+
+    :param d: The document that is being edited. Its saved settings are used.
+    :param before: The text of the editor before the selection.
+    :param selected: The selected text; if empty, the block at the cursor is used.
+    :param after: The text of the editor after the selection.
+    :param area: Whether an area is being edited, instead of one block.
+    :param url_macros: The parameters of the URL of the document.
+    :return: The blocks. The text of a settings block is not changed.
+    """
+    text = before + selected + after
+    pars, _ = d.document.text_to_paragraphs(text, area)
+    first = _block_index(text, len(before), area)
+    # A selection of whole lines ends at the beginning of the next line.
+    end = len(before) + len(selected.rstrip("\n"))
+    last = _block_index(text, end, area)
+    macro_info = _macro_info(d.document.get_settings(), url_macros)
+    result = []
+    for p in pars[first : last + 1]:
+        if p.is_setting():
+            result.append(ExpandedBlock(p.get_markdown()))
+            continue
+        expanded = p.get_expanded_markdown(macro_info)
+        if expanded.startswith('<span class="error"'):
+            result.append(ExpandedBlock("", _error_text(expanded)))
+        else:
+            result.append(ExpandedBlock(expanded))
+    return result
 
 
 def explain_macros(
@@ -251,6 +350,7 @@ def explain_macros(
     before: str,
     selected: str,
     after: str,
+    area: bool,
     url_macros: dict[str, str],
     user: User,
 ) -> MacroQueryResult:
@@ -262,6 +362,7 @@ def explain_macros(
     :param selected: The selected text: a name, an expression or a text that
         has macros. If empty, the macro at the cursor is explained.
     :param after: The text of the editor after the selection.
+    :param area: Whether an area is being edited, instead of one block.
     :param url_macros: The parameters of the URL of the document.
     :param user: The user who asks.
     :return: The explanation.
@@ -273,11 +374,8 @@ def explain_macros(
     if not text:
         return result
 
-    macro_info = settings.get_macroinfo(
-        ViewContext(ViewRoute.View, True, urlmacros=tuple(url_macros.items())),
-        user_context_with_logged_in(None),
-    )
-    block = _block_at(before, selected + after)
+    macro_info = _macro_info(settings, url_macros)
+    block = _block_at(before + selected + after, len(before), area)
     evaluator = _Evaluator(settings, macro_info, block)
     sources = get_setting_sources(d)
     char_macros = settings.get_yaml_block().get(DocSettings.charmacros_key)

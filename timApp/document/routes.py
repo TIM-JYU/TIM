@@ -14,7 +14,7 @@ from timApp.auth.sessioninfo import get_current_user_object
 from timApp.document.docparagraph import DocParagraph
 from timApp.document.document import Document
 from timApp.document.documentversion import DocumentVersion
-from timApp.document.macroquery import explain_macros
+from timApp.document.macroquery import expand_selected_blocks, explain_macros
 from timApp.document.macrosource import find_macro_sources, is_builtin_macro
 from timApp.timdb.exceptions import TimDbException
 from timApp.util.flask.requesthelper import NotExist
@@ -121,6 +121,7 @@ def explain_selected_macros(
     before: str,
     selected: str,
     after: str,
+    area: bool = False,
     urlmacros: dict[str, str] | None = None,
 ) -> Response:
     """
@@ -130,6 +131,7 @@ def explain_selected_macros(
     :param before: The text of the editor before the selection.
     :param selected: The selected text; if empty, the macro at the cursor is used.
     :param after: The text of the editor after the selection.
+    :param area: Whether an area is being edited, instead of one block.
     :param urlmacros: The parameters of the URL of the document.
     :return: The value and the macros of the text.
     """
@@ -137,8 +139,35 @@ def explain_selected_macros(
     verify_edit_access(d)
     return json_response(
         explain_macros(
-            d, before, selected, after, urlmacros or {}, get_current_user_object()
+            d, before, selected, after, area, urlmacros or {}, get_current_user_object()
         )
+    )
+
+
+@doc_bp.post("/expandedSource/<int:doc_id>")
+def expanded_source(
+    doc_id: int,
+    before: str,
+    selected: str,
+    after: str,
+    area: bool = False,
+    urlmacros: dict[str, str] | None = None,
+) -> Response:
+    """
+    Shows the blocks selected in the editor as they are after expanding the macros.
+
+    :param doc_id: The document that is being edited.
+    :param before: The text of the editor before the selection.
+    :param selected: The selected text; if empty, the block at the cursor is used.
+    :param after: The text of the editor after the selection.
+    :param area: Whether an area is being edited, instead of one block.
+    :param urlmacros: The parameters of the URL of the document.
+    :return: The blocks.
+    """
+    d = get_doc_or_abort(doc_id)
+    verify_edit_access(d)
+    return json_response(
+        expand_selected_blocks(d, before, selected, after, area, urlmacros or {})
     )
 
 
