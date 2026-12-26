@@ -811,7 +811,7 @@ class GetDocumentUploadsArgs:
 @upload.get("/docUploads/<path:doc_path>")
 @use_model(GetDocumentUploadsArgs)
 def get_document_uploads(args: GetDocumentUploadsArgs, doc_path: str) -> Response:
-    doc = DocEntry.find_by_path(doc_path, fallback_to_id=True, try_translation=True)
+    doc = DocEntry.find_by_url_path(doc_path)
     if not doc:
         raise NotExist("Document not found")
     verify_manage_access(doc)

@@ -34,7 +34,7 @@ def download_document(doc_path: str, format: str = "md", with_tl: bool = False):
     :return: The document source.
     :raises NotExist: If there is no such document.
     """
-    d = DocEntry.find_by_path(doc_path, fallback_to_id=True)
+    d = DocEntry.find_by_url_path(doc_path)
     if d is None:
         raise NotExist("Document not found")
     verify_copy_access(d)

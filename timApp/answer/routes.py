@@ -1991,7 +1991,7 @@ def get_answers(task_id: str, user_id: int) -> Response:
 
 @answers.get("/allDocumentAnswersPlain/<path:doc_path>", model=AllAnswersOptions)
 def get_document_answers(doc_path: str, options: AllAnswersOptions) -> Response:
-    d = DocEntry.find_by_path(doc_path, fallback_to_id=True)
+    d = DocEntry.find_by_url_path(doc_path)
     if not d:
         raise NotExist(f"Document not found")
     pars = d.document.get_dereferenced_paragraphs(default_view_ctx)
@@ -2391,7 +2391,7 @@ def get_task_users(task_id: str, peer_review: bool = False) -> Response:
 
 @answers.get("/renameAnswers/<old_name>/<new_name>/<path:doc_path>")
 def rename_answers(old_name: str, new_name: str, doc_path: str) -> Response:
-    d = DocEntry.find_by_path(doc_path, fallback_to_id=True)
+    d = DocEntry.find_by_url_path(doc_path)
     if not d:
         raise NotExist()
     verify_manage_access(d)

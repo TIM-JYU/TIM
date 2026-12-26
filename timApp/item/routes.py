@@ -300,7 +300,7 @@ def par_info(doc_id, par_id):
 
 @view_page.get("/docViewInfo/<path:doc_name>")
 def doc_access_info(doc_name: str, require_valid_session: bool = True):
-    doc_info = DocEntry.find_by_path(doc_name, fallback_to_id=True)
+    doc_info = DocEntry.find_by_url_path(doc_name)
     if not doc_info:
         raise NotExist()
 
@@ -407,7 +407,7 @@ def gen_cache(
     :param force: Whether to force cache generation even if the existing cache seems up-to-date.
     """
 
-    doc_info = DocEntry.find_by_path(doc_path, fallback_to_id=True)
+    doc_info = DocEntry.find_by_url_path(doc_path)
     if not doc_info:
         raise NotExist("Document not found")
     verify_manage_access(doc_info)
@@ -561,9 +561,8 @@ def view(item_path: str, route: ViewRoute, render_doc: bool = True) -> FlaskView
 
     save_last_page()
 
-    doc_info = DocEntry.find_by_path(
+    doc_info = DocEntry.find_by_url_path(
         item_path,
-        fallback_to_id=True,
         docentry_load_opts=[
             defaultload(DocEntry._block)
             .defaultload(Block.accesses)
@@ -1399,9 +1398,9 @@ def get_task_summary_html(doc_id: int) -> Response:
 
 @view_page.get("/itemInfo/<path:item_path>")
 def get_doc_basic_info(item_path: str) -> Response:
-    item: Item | None = DocEntry.find_by_path(
+    item: Item | None = DocEntry.find_by_url_path(item_path) or Folder.find_by_path(
         item_path, fallback_to_id=True
-    ) or Folder.find_by_path(item_path, fallback_to_id=True)
+    )
     if item is None:
         raise NotExist("Document does not exist")
     verify_view_access(item)

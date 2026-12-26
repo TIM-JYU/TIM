@@ -234,7 +234,7 @@ class UploadedFile(ItemBase):
         :param filename: File name, which may contain "_stamped".
         :return: UploadedFile, StampedPDF, or None, if neither was found.
         """
-        d = DocEntry.find_by_path(doc_path, fallback_to_id=True)
+        d = DocEntry.find_by_url_path(doc_path)
         if not d:
             return None
         f = UploadedFile.find_first_child(d.block, filename)

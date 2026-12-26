@@ -250,7 +250,7 @@ class FolderTest(TimRouteTest):
         #    - If unsure, try joinedload() and see if the test fails. If so, use selectinload().
         # 5. If all optimizations are done, update the expected statement count below.
 
-        self.assertEqual(stmts, 13)
+        self.assertEqual(stmts, 14)
 
 
 # noinspection DuplicatedCode

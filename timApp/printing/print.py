@@ -79,7 +79,7 @@ def pull_doc_path(endpoint: str | None, values: dict[str, str] | None) -> None:
         if doc_path is None:
             raise RouteException()
         g.doc_path = doc_path
-        g.doc_entry = DocEntry.find_by_path(doc_path)
+        g.doc_entry = DocEntry.find_by_url_path(doc_path)
         if not g.doc_entry:
             raise NotExist("Document not found")
         verify_view_access(g.doc_entry)
@@ -281,7 +281,8 @@ def get_printed_document(
         textplain = doc_settings.is_textplain()
     if textplain:
         if textplain:
-            suffix = Path(doc_path).suffix
+            # The URL may lack the extension of the document.
+            suffix = Path(doc.path).suffix
             if suffix:
                 def_file_type = suffix[1:].lower()
             else:
@@ -614,13 +615,13 @@ def get_numbering(doc_path: str, recurse: bool = False) -> Response:
     :param recurse: Should the referenced documents be renumbered as well?
     :return: ok-response
     """
-    doc_entry = DocEntry.find_by_path(doc_path)
+    doc_entry = DocEntry.find_by_url_path(doc_path)
     if doc_entry is None:
         raise NotExist(doc_path)
     verify_edit_access(doc_entry)  # throws exception
     used_names = None
     if recurse:
-        used_names = [doc_path]
+        used_names = [doc_entry.path]
     view_ctx = view_ctx_with_urlmacros(ViewRoute.View)
     errors = handle_doc_numbering(view_ctx, doc_entry, used_names)
 
@@ -811,7 +812,7 @@ def pull_doc_path_svg(endpoint: str | None, values: dict[str, str] | None) -> No
             g.setdefault("error", "Docname is missing")
             return
         g.doc_path = doc_path
-        g.doc_entry = DocEntry.find_by_path(doc_path)
+        g.doc_entry = DocEntry.find_by_url_path(doc_path)
         if not g.doc_entry:
             g.setdefault("error", "Doc not found")
             return

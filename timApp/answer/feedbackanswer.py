@@ -228,7 +228,7 @@ def print_feedback_report(doc_path: str):
     :return: report in a CSV-form.
     """
 
-    d = DocEntry.find_by_path(doc_path, fallback_to_id=True)
+    d = DocEntry.find_by_url_path(doc_path)
 
     all_id = get_documents_in_folder(d.location)
 

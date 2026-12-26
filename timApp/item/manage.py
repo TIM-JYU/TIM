@@ -110,7 +110,7 @@ def manage(path: str) -> Response | str:
         return redirect(
             remove_path_special_chars(request.path) + (f"?{qs}" if qs else "")
         )
-    item = DocEntry.find_by_path(path, fallback_to_id=True)
+    item = DocEntry.find_by_url_path(path)
     if item is None:
         item = Folder.find_by_path(path, fallback_to_id=True)
         if item is None:

@@ -235,6 +235,75 @@ class DocEntry(db.Model, DocInfo):
         return d
 
     @staticmethod
+    def find_by_url_path(
+        path: str,
+        docentry_load_opts: Any = None,
+    ) -> DocInfo | None:
+        """Finds the document that the path of a URL such as /view/<path> means.
+
+        Local files often have the extension .md, which stays in the name of the
+        document in TIM. The extension may be left out of a URL. The first match
+        of this order is returned, so a document or folder that has exactly the
+        given path is never hidden by a .md document:
+
+        1. the document at the exact path, for example ``a/x``
+        2. the translation at the exact path: ``a/x/en`` is ``en`` of ``a/x``
+        3. the document whose id the path is: ``123``. The search ends here for
+           every number, so ``123.md`` cannot take the URL of an id.
+        4. None, if there is a folder at the exact path; the caller shows it
+        5. the document ``path.md``: ``a/x`` is ``a/x.md``. The path ``a/en`` can
+           mean the document ``a/en.md`` or a translation of ``a.md``; the
+           document wins, as in 1 and 2.
+        6. the translation of a .md document: ``a/x/en`` is ``en`` of
+           ``a/x.md``, if there is no document or folder ``a/x``
+
+        Use this only for paths that a user gives in a URL. Code that creates or
+        imports documents or changes their rights must use find_by_path, because
+        there ``x`` must never mean the different document ``x.md``.
+
+        :param path: The path from the URL, without the route.
+        :param docentry_load_opts: Load options for DocEntry.
+        :return: The document or translation, or None if not found.
+        """
+        # Steps 1-3: the exact path, its translation and the id.
+        d = DocEntry.find_by_path(
+            path, fallback_to_id=True, docentry_load_opts=docentry_load_opts
+        )
+        if d or is_int(path):
+            return d
+
+        from timApp.folder.folder import Folder
+
+        # Step 4: the callers look for a folder only after the document, so a
+        # match from the steps below would hide the folder. Only the existence is
+        # checked, because this query is extra for every view of a folder.
+        if Folder.exists_at_path(path):
+            return None
+
+        # Step 5: the extension is after the whole path.
+        d = DocEntry.find_by_path(
+            f"{path}.md",
+            try_translation=False,
+            docentry_load_opts=docentry_load_opts,
+        )
+        if d:
+            return d
+
+        # Step 6: the extension is before the language. If the base path is an
+        # item itself, the URL is about that item and not about the .md document.
+        base_path, lang = split_location(path)
+        if (
+            not base_path
+            or not lang
+            or DocEntry.find_by_path(base_path, try_translation=False)
+            or Folder.exists_at_path(base_path)
+        ):
+            return None
+        return DocEntry.find_by_path(
+            f"{base_path}.md/{lang}", docentry_load_opts=docentry_load_opts
+        )
+
+    @staticmethod
     def try_find_by_path(
         path: str,
         fallback_to_id: bool = False,
