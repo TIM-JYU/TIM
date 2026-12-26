@@ -229,7 +229,11 @@ def is_translation_in(doc: DocInfo, lang: str) -> bool:
 
 
 def create_zip_translation(
-    source_path: str, lang: str, title: str | None, user: User
+    source_path: str,
+    lang: str,
+    title: str | None,
+    user: User,
+    block_id: int | None = None,
 ) -> DocInfo:
     """Create an empty translation of a document for a ZIP import.
 
@@ -240,6 +244,8 @@ def create_zip_translation(
     :param lang: Language of the translation.
     :param title: Title of the translation, if any.
     :param user: Importing user.
+    :param block_id: The id of the translation in the ZIP, to keep it, or None
+        for a new id.
     :return: The translation.
     :raises ValidationException: If the original or the language is missing.
     :raises AccessDenied: Without manage access to the original.
@@ -267,7 +273,7 @@ def create_zip_translation(
             _("The document already has a translation in this language.")
         )
     owner = user.get_personal_group()
-    cite_doc = create_document_and_block(owner)
+    cite_doc = create_document_and_block(owner, block_id=block_id)
     tr = Translation(doc_id=cite_doc.doc_id, src_docid=source.id, lang_id=lang)
     db.session.add(tr)
     tr.title = title
@@ -275,6 +281,22 @@ def create_zip_translation(
     copy_rights(source, tr, None, copy_expired=False)
     db.session.flush()
     return tr
+
+
+def keep_zip_language(doc: DocEntry, lang: Any) -> None:
+    """Give a document the language of the original in the ZIP.
+
+    A ZIP without a language, or with an unknown one, leaves it as it is.
+
+    :param doc: The imported document.
+    :param lang: The language in the metadata of the ZIP, if any.
+    """
+    # The translation routes import much of TIM, so only when needed.
+    from timApp.document.translation.routes import is_valid_language_id
+
+    if isinstance(lang, str) and lang and doc.lang_id != lang:
+        if is_valid_language_id(lang):
+            doc.lang_id = lang
 
 
 def keep_reference_forms(content: str, document: Document, folder: str) -> str:
@@ -2150,6 +2172,12 @@ def import_zip_result(
             tim_path_of,
             offers_copy,
             (lambda d: user.has_manage_access(d) is not None) if adopt else None,
+            [
+                (d.path, parts[1])
+                for d in docs
+                if (parts := translation_parts(d.path)) is not None
+            ],
+            is_translation_in,
         )
         if keeps_ids(zip_source, as_copy)
         else KeptIds()
@@ -2376,8 +2404,15 @@ def import_zip_result(
             is_new = doc is None
             if is_new and tr_parts is not None:
                 doc = create_zip_translation(
-                    item_path, tr_parts[1], metadata.get(path, {}).get("title"), user
+                    item_path,
+                    tr_parts[1],
+                    metadata.get(path, {}).get("title"),
+                    user,
+                    kept_ids.translations.get(path),
                 )
+                created = given_time(metadata.get(path))
+                if path in kept_ids.translations and created is not None:
+                    doc.block.created = created
             elif is_new:
                 validate_item(target, BlockType.Document)
                 doc = DocEntry.create(
@@ -2397,6 +2432,8 @@ def import_zip_result(
                 db.session.flush()
                 rights_issues.extend(restore_zip_rights(doc, path, metadata, user))
             assert doc is not None
+            if tr_parts is None and isinstance(doc, DocEntry):
+                keep_zip_language(doc, metadata.get(path, {}).get("lang"))
             document = doc.document_as_current_user
             document.preload_option = PreloadOption.all
             original = document.export_markdown()

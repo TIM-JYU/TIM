@@ -901,6 +901,9 @@ def add_folder_to_zip(
             count=True,
         )
         meta = write_document_to_zip(zf, doc, zip_path, user, base_time)
+        if doc.lang_id:
+            # The language of the original; a translation has its own below.
+            meta["lang"] = doc.lang_id
         if aliases is not None and zip_path in aliases.others:
             meta["aliases"] = aliases.others[zip_path]
         metadata_items.append(meta)

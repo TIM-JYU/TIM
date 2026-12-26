@@ -68,7 +68,10 @@ class KeptIds:
     new path in the ZIP."""
 
     adoptions: list[Adoption] = field(default_factory=list)
-    """Documents here that get the id of the same path in the ZIP."""
+    """Documents and translations here that get the id of the same path in the ZIP."""
+
+    translations: dict[str, int] = field(default_factory=dict)
+    """Ids of the new translations, by path in the ZIP."""
 
 
 def keeps_ids(source: dict[str, Any], as_copy: bool = False) -> bool:
@@ -223,6 +226,8 @@ def plan_kept_ids(
     item_path: Callable[[str], str],
     offers_copy: bool = False,
     may_adopt: Callable[[DocInfo], bool] | None = None,
+    translations: list[tuple[str, str]] | None = None,
+    is_translation: Callable[[DocInfo, str], bool] | None = None,
 ) -> KeptIds:
     """Decide the ids of the imported documents and folders before importing.
 
@@ -238,6 +243,13 @@ def plan_kept_ids(
     :param may_adopt: If given, a document here at the path of a ZIP document
         with another id gets the id of the ZIP, if the id is free here and this
         tells that the user may change the document (see zip_adopt).
+    :param translations: Paths of the translations in the ZIP with their
+        languages. A new one keeps the id of the ZIP if it is free here; one
+        here with another id gets the id of the ZIP only with may_adopt, and
+        otherwise is found by its path, as before machine ids.
+    :param is_translation: Tells whether a document found by the path of a
+        translation is that translation; without it, the path finds the
+        original.
     :return: The ids, moves and adoptions.
     :raises RouteException: If documents collide; nothing is changed then.
     """
@@ -314,6 +326,21 @@ def plan_kept_ids(
             )
             continue
         kept.moves[path] = inside
+    for path, lang in translations or []:
+        doc_id = given_id(metadata.get(path), "doc_id")
+        if doc_id is None or zip_path_of.setdefault(doc_id, path) != path:
+            continue
+        here = find_document(item_path(path))
+        if here is not None and (
+            is_translation is None or not is_translation(here, lang)
+        ):
+            here = None
+        free = db.session.get(Block, doc_id) is None
+        if here is None:
+            if free:
+                kept.translations[path] = doc_id
+        elif here.id != doc_id and may_adopt is not None and free and may_adopt(here):
+            kept.adoptions.append(Adoption(path, here.id, doc_id))
     if collisions or separate or not_adopted:
         raise RouteException(
             collision_message(separate, collisions, offers_copy, not_adopted)

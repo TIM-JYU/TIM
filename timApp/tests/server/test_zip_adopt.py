@@ -252,3 +252,33 @@ class ZipAdoptTest(TimRouteTest):
         self.assertEqual(["a"], push(True)["adopted_documents"])
         self.assertIsNone(db.session.get(Block, a_id))
         self.assertIsNotNone(db.session.get(Block, new_id))
+
+    def test_translations_keep_and_adopt_their_ids(self):
+        """A new translation keeps the id of the ZIP, and one here gets it
+        with the option, as documents do. The original gets the language of
+        the ZIP."""
+        self.login_test1()
+        root, a_id, _ = self.make_course("zip-adopt-tr")
+        a = DocEntry.find_by_id(a_id)
+        assert a is not None
+        tr = self.create_translation(a, "A en", "en")
+        assert tr is not None
+        tr_id = tr.id
+        new_a, new_tr, new_sv = (OTHER_MACHINE_ID + n for n in (86, 87, 88))
+        result = self.try_import(
+            root["id"],
+            other_machine_zip(
+                {"a": "Here\n", "a[en]": "Here in English\n", "a[sv]": "Här\n"},
+                {"a": new_a, "a[en]": new_tr, "a[sv]": new_sv},
+                langs={"a": "fi"},
+            ),
+            adopt=True,
+        )
+        self.assertEqual(["a", "a[en]"], sorted(result["adopted_documents"]))
+        self.assertIsNone(db.session.get(Block, tr_id))
+        self.assertIsNotNone(db.session.get(Block, new_tr))
+        self.assertIsNotNone(db.session.get(Block, new_sv))
+        a = DocEntry.find_by_id(new_a)
+        assert a is not None
+        self.assertEqual({new_a, new_tr, new_sv}, {t.doc_id for t in a.trs} | {new_a})
+        self.assertEqual("fi", a.lang_id)

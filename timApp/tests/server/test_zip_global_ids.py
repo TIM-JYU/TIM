@@ -141,6 +141,7 @@ def other_machine_zip(
     ids: dict[str, int],
     folder_ids: dict[str, int] | None = None,
     created: str | None = None,
+    langs: dict[str, str] | None = None,
 ) -> BytesIO:
     """Make a ZIP as an export of machine 7 makes it.
 
@@ -148,6 +149,7 @@ def other_machine_zip(
     :param ids: The doc_id of each document by path.
     :param folder_ids: The folder_id of each folder by path.
     :param created: The creation time of every item, or None for none.
+    :param langs: The language of each document by path, if any.
     :return: The ZIP.
     """
     items: list[dict] = [{"path": "", "type": "folder", "title": "root"}]
@@ -159,6 +161,8 @@ def other_machine_zip(
         items.append(
             {"path": path, "type": "document", "title": path, "doc_id": ids[path]}
         )
+        if langs and path in langs:
+            items[-1]["lang"] = langs[path]
     metadata = {
         "version": 1,
         "source": {
