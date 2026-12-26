@@ -239,3 +239,153 @@ macros:
         self.assertEqual(p.path, found["path"])
         self.assertIsNone(found["line"])
         self.assertFalse(found["can_edit"])
+
+
+class MacroQueryTest(TimRouteTest):
+    """Tests explaining the text that is selected in the editor."""
+
+    SETTINGS = """
+``` {settings=""}
+macros:
+  a: 5
+  b: 7
+  text: "x<y"
+  person:
+    age: 40
+globalmacros:
+  glob: "G%%a%%"
+  ADDFOREVERY: |!!
+{% macro double(x) %}%%x*2%%{% endmacro %}
+!!
+charmacros:
+  "§": "%%b%%"
+urlmacros:
+  u: 1
+```
+"""
+
+    def setUp(self) -> None:
+        """Makes the document whose macros are used."""
+        super().setUp()
+        self.login_test1()
+        self.d = self.try_create_doc(initial_par=self.SETTINGS)
+
+    def ask(self, selected: str, before: str = "", after: str = "", **url: str) -> dict:
+        """
+        Explains a selection.
+
+        :param selected: The selected text.
+        :param before: The text before it.
+        :param after: The text after it.
+        :param url: The parameters of the URL.
+        :return: The explanation.
+        """
+        return self.json_post(
+            f"/macroSource/{self.d.id}",
+            {
+                "before": before,
+                "selected": selected,
+                "after": after,
+                "urlmacros": url,
+            },
+        )
+
+    def check(self, result: dict, value: str | None, *macros: tuple) -> None:
+        """
+        Checks an explanation.
+
+        :param result: The explanation.
+        :param value: The expected value of the whole text.
+        :param macros: The name, status, value and number of sources of each macro.
+        """
+        self.assertIsNone(result["error"])
+        self.assertEqual(value, result["value"])
+        self.assertEqual(
+            list(macros),
+            [
+                (m["name"], m["status"], m["value"], len(m["sources"]))
+                for m in result["macros"]
+            ],
+        )
+
+    def test_one_macro(self):
+        """A macro can be selected with or without its delimiters."""
+        a = ("a", "value", "5", 1)
+        for s in ("a", "%%a%%", " a ", "%%a", "a%%", "%a%"):
+            with self.subTest(s):
+                self.check(self.ask(s), None, a)
+        self.check(self.ask("person.age"), None, ("person.age", "value", "40", 1))
+        self.check(self.ask("text"), None, ("text", "value", "x<y", 1))
+        self.check(self.ask("nothing"), None, ("nothing", "undefined", None, 0))
+        self.check(self.ask("nothing.x"), None, ("nothing.x", "undefined", None, 0))
+
+    def test_text(self):
+        """All the macros of a text are explained, and the value of the text."""
+        a, b = ("a", "value", "5", 1), ("b", "value", "7", 1)
+        self.check(self.ask("%%a%% on %%b%%"), "5 on 7", a, b)
+        self.check(self.ask("a+b"), "12", a, b)
+        self.check(self.ask("%%a|fmt('5.2f')%%"), " 5.00", a)
+        self.check(self.ask("%%glob%%"), None, ("glob", "value", "G5", 1))
+        self.check(self.ask("§"), "7", ("§", "value", "%%b%%", 1), b)
+        self.check(self.ask("%%u%%", u="3"), None, ("u", "value", "3", 1))
+
+    def test_function(self):
+        """A call has a value, and the function its source."""
+        f = ("double", "function", None, 1)
+        self.check(self.ask("%%double(a)%%"), "10", f, ("a", "value", "5", 1))
+        self.check(self.ask("double(4)"), "8", f)
+        self.check(self.ask("double"), None, f)
+        r = self.ask("range(3)|list")
+        self.check(r, "[0, 1, 2]", ("range", "function", None, 0))
+        self.assertTrue(r["macros"][0]["builtin"])
+
+    def test_cursor(self):
+        """Without a selection the macro at the cursor is used."""
+        a = ("a", "value", "5", 1)
+        self.check(self.ask("", "%%b%% %%", "a%% x"), None, a)
+        self.check(self.ask("", "%%b%% %%a%", "% x"), None, a)
+        self.check(self.ask("", "{% if a", " %}"), None, a)
+        r = self.ask("", "x ", " y")
+        self.assertEqual("", r["text"])
+        self.assertEqual([], r["macros"])
+
+    def test_local(self):
+        """The definitions of the block are used, but not those of other blocks."""
+        for before in (
+            "{% set a = 6 %}\n",
+            "{% set a %}6{% endset %}\n",
+            "{!!!LOCAL\na: 6\n!!!}\n",
+        ):
+            with self.subTest(before):
+                r = self.ask("%%a%%", before)
+                self.check(r, None, ("a", "value", "6", 1))
+                self.assertTrue(r["macros"][0]["local"])
+        r = self.ask("%%a%%", "{% set a = 6 %}\n\n#-\n")
+        self.check(r, None, ("a", "value", "5", 1))
+        self.assertFalse(r["macros"][0]["local"])
+        r = self.ask("i", "{% for k, i in [] %}%%", "%%{% endfor %}")
+        self.check(r, None, ("i", "undefined", None, 0))
+        self.assertTrue(r["macros"][0]["local"])
+        r = self.ask("p", "{% macro f(o, p) %}%%", "%%{% endmacro %}")
+        self.assertTrue(r["macros"][0]["local"])
+
+    def test_errors(self):
+        """Errors are told as text, and the macros are still explained."""
+        r = self.ask("just some words")
+        self.assertTrue(r["error"])
+        self.assertEqual([], r["macros"])
+        r = self.ask("%%a/0%%")
+        self.assertIn("division by zero", r["error"])
+        self.assertNotIn("<", r["error"])
+        self.assertEqual("5", r["macros"][0]["value"])
+
+    def test_access(self):
+        """Explaining needs edit access."""
+        self.test_user_2.grant_access(self.d, AccessType.view)
+        db.session.commit()
+        self.login_test2()
+        self.json_post(
+            f"/macroSource/{self.d.id}",
+            {"before": "", "selected": "a", "after": ""},
+            expect_status=403,
+        )

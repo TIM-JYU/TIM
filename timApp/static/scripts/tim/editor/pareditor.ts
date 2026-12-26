@@ -30,6 +30,7 @@ import {setCurrentEditor} from "tim/editor/editorScope";
 import {markAsUsed, TimStorage, to, to2} from "tim/util/utils";
 import {DialogController} from "tim/ui/dialogController";
 import {showRestampDialog} from "tim/editor/showRestampDialog";
+import {showMacroDialog} from "tim/editor/showMacroDialog";
 import {showMessageDialog} from "tim/ui/showMessageDialog";
 import {
     fullscreenSupported,
@@ -475,6 +476,16 @@ ${backTicks}
                         title: "Toggle insert mode on or off",
                         name: "Ins",
                         func: () => this.editor!.insertClicked(),
+                    },
+                    {
+                        title: $localize`:@@findMacroHelp:Show the value of the selected macro or text, or of the macro at the cursor, and where the macros are defined`,
+                        name: $localize`:@@findMacro:Find macro`,
+                        func: () =>
+                            showMacroDialog(
+                                this.getExtraData().docId,
+                                this.editor!.getEditorText(),
+                                this.editor!.getPosition()
+                            ),
                     },
                 ],
                 name: "Navigation",

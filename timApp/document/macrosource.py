@@ -69,7 +69,7 @@ def is_builtin_macro(name: str) -> bool:
     )
 
 
-def _code_definition(name: str) -> re.Pattern[str]:
+def code_definition(name: str) -> re.Pattern[str]:
     """
     Makes the pattern of a macro or set tag that defines the name.
 
@@ -106,7 +106,7 @@ def _find_line(md: str, kind: str, name: str) -> int | None:
     lines = md.split("\n")
     section, _, code_macro = kind.partition(".")
     if code_macro:
-        matches = list(_code_definition(name).finditer(md))
+        matches = list(code_definition(name).finditer(md))
         return md.count("\n", 0, matches[-1].start()) + 1 if matches else None
     start = next(
         (i for i, line in enumerate(lines) if _key_definition(section).search(line)), 0
@@ -161,7 +161,7 @@ def _definitions(
                 result.append(("fieldmacros", first_name, d))
                 break
 
-    pattern = _code_definition(first_name)
+    pattern = code_definition(first_name)
     global_macros = sources.children.get("globalmacros") or SettingSources()
     for code_macro in CODE_MACROS:
         code = global_macros.children.get(code_macro)
@@ -179,18 +179,31 @@ def _definitions(
     return result
 
 
-def find_macro_sources(d: DocInfo, name: str, user: User) -> list[MacroSource]:
+def get_setting_sources(d: DocInfo) -> SettingSources:
+    """
+    Gets the sources of all the settings of a document.
+
+    :param d: The document.
+    :return: The sources, for find_macro_sources.
+    """
+    yaml_block = d.document.get_settings_with_sources().get_yaml_block()
+    return yaml_block.sources or SettingSources()
+
+
+def find_macro_sources(
+    d: DocInfo, name: str, user: User, sources: SettingSources | None = None
+) -> list[MacroSource]:
     """
     Finds the settings blocks that define a macro that a document can use.
 
     :param d: The document that uses the macro.
     :param name: The name of the macro; a value inside it as macro.key.
     :param user: The user who asks.
+    :param sources: The sources of the settings, if they are already known.
     :return: The definitions, those in effect first and the latest first.
     """
-    sources = d.document.get_settings_with_sources().get_yaml_block().sources
     if sources is None:
-        return []
+        sources = get_setting_sources(d)
     known_docs = {d.id, *(p.id for p in d.get_preamble_docs())}
     result = []
     for kind, key, definition in _definitions(sources, name.strip()):

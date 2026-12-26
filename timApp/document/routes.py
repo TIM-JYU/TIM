@@ -14,6 +14,7 @@ from timApp.auth.sessioninfo import get_current_user_object
 from timApp.document.docparagraph import DocParagraph
 from timApp.document.document import Document
 from timApp.document.documentversion import DocumentVersion
+from timApp.document.macroquery import explain_macros
 from timApp.document.macrosource import find_macro_sources, is_builtin_macro
 from timApp.timdb.exceptions import TimDbException
 from timApp.util.flask.requesthelper import NotExist
@@ -111,6 +112,33 @@ def get_macro_source(doc_id: int, name: str) -> Response:
             "builtin": is_builtin_macro(name),
             "sources": find_macro_sources(d, name, get_current_user_object()),
         }
+    )
+
+
+@doc_bp.post("/macroSource/<int:doc_id>")
+def explain_selected_macros(
+    doc_id: int,
+    before: str,
+    selected: str,
+    after: str,
+    urlmacros: dict[str, str] | None = None,
+) -> Response:
+    """
+    Tells the value of a text selected in the editor and where its macros are defined.
+
+    :param doc_id: The document that is being edited.
+    :param before: The text of the editor before the selection.
+    :param selected: The selected text; if empty, the macro at the cursor is used.
+    :param after: The text of the editor after the selection.
+    :param urlmacros: The parameters of the URL of the document.
+    :return: The value and the macros of the text.
+    """
+    d = get_doc_or_abort(doc_id)
+    verify_edit_access(d)
+    return json_response(
+        explain_macros(
+            d, before, selected, after, urlmacros or {}, get_current_user_object()
+        )
     )
 
 

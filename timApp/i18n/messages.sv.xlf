@@ -11453,6 +11453,54 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
           <context context-type="linenumber">313,312</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="findMacro" datatype="html">
+        <source>Find macro</source>
+        <target state="translated">Sök makro</target>
+      </trans-unit>
+      <trans-unit id="findMacroHelp" datatype="html">
+        <source>Show the value of the selected macro or text, or of the macro at the cursor, and where the macros are defined</source>
+        <target state="translated">Visa värdet av den markerade makron eller texten, eller av makron vid markören, och var makrona är definierade</target>
+      </trans-unit>
+      <trans-unit id="macroNone" datatype="html">
+        <source>Select a macro or a text that has macros, or place the cursor on a macro.</source>
+        <target state="translated">Markera en makro eller en text med makron, eller placera markören på en makro.</target>
+      </trans-unit>
+      <trans-unit id="macroSavedSettings" datatype="html">
+        <source>The values are calculated for you with the saved settings.</source>
+        <target state="translated">Värdena är beräknade för dig med de sparade inställningarna.</target>
+      </trans-unit>
+      <trans-unit id="macroFunction" datatype="html">
+        <source>function</source>
+        <target state="translated">funktion</target>
+      </trans-unit>
+      <trans-unit id="macroNotFound" datatype="html">
+        <source>not found</source>
+        <target state="translated">hittades inte</target>
+      </trans-unit>
+      <trans-unit id="macroLocal" datatype="html">
+        <source>Defined in this block</source>
+        <target state="translated">Definierad i detta block</target>
+      </trans-unit>
+      <trans-unit id="macroBuiltin" datatype="html">
+        <source>Defined by TIM</source>
+        <target state="translated">Definierad av TIM</target>
+      </trans-unit>
+      <trans-unit id="macroThisDocument" datatype="html">
+        <source>This document</source>
+        <target state="translated">Detta dokument</target>
+      </trans-unit>
+      <trans-unit id="macroHiddenDocument" datatype="html">
+        <source>A document that you cannot view</source>
+        <target state="translated">Ett dokument som du inte kan visa</target>
+      </trans-unit>
+      <trans-unit id="macroLine" datatype="html">
+        <source>line</source>
+        <target state="translated">rad</target>
+      </trans-unit>
+      <trans-unit id="macroOverridden" datatype="html">
+        <source>overridden</source>
+        <target state="translated">åsidosatt</target>
+      </trans-unit>
       <trans-unit id="7427707969011543133" datatype="html">
         <source>Could not set helper qubits.</source>
         <target state="translated">Det gick inte att ange hjälpkvantbitar.</target>
