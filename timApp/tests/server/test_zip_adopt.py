@@ -115,7 +115,7 @@ class ZipAdoptTest(TimRouteTest):
             adopt=False,
             expect_status=400,
         )["error"]
-        self.assertIn("Use the ids of the other machine", error)
+        self.assertIn("Match the same paths by id", error)
         a = DocEntry.find_by_path(self.get_personal_item_path("zip-adopt-advice/a"))
         assert a is not None
         self.assertEqual(a_id, a.id)
@@ -189,8 +189,8 @@ class ZipAdoptTest(TimRouteTest):
         )
         self.assertTrue(in_doc)
 
-    def test_sync_and_push_refuse_the_option(self):
-        """The option works only in a pull, as a sync and a push send first."""
+    def test_sync_refuses_the_option(self):
+        """The option works in a pull and in a push, not in a sync."""
         self.login_test1()
         root = self.create_folder(self.get_personal_item_path("zip-adopt-sync"))
         data = {
@@ -201,9 +201,54 @@ class ZipAdoptTest(TimRouteTest):
             "pin": "1234",
             "adopt": True,
         }
-        for suffix in ("/sync", ""):
-            with self.subTest(suffix=suffix):
-                result = self.json_post(
-                    f"/manage/zip-push/{root['id']}{suffix}", data, expect_status=400
+        result = self.json_post(
+            f"/manage/zip-push/{root['id']}/sync", data, expect_status=400
+        )
+        self.assertIn("not in a sync", result["error"])
+
+    def test_push_with_the_option_adopts_on_the_receiving_machine(self):
+        """A push from another machine, with the option, gives the documents
+        of the receiving machine its ids; without it, the advice does not
+        offer the copy option of the upload form."""
+        self.login_test1()
+        root, a_id, _ = self.make_course("zip-adopt-push")
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "push",
+                "pin": "test",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )
+        new_id = OTHER_MACHINE_ID + 85
+
+        def push(adopt: bool, status: int = 200) -> dict:
+            """Push the ZIP of machine 7 into the folder through the API.
+
+            :param adopt: Whether to send the option.
+            :param status: The expected HTTP status.
+            :return: The result.
+            """
+            with self.temp_config({"TIM_MACHINE_ID": 100}):
+                return self.post(
+                    "/api/zip-transfer/push",
+                    data={
+                        "username": "testuser1",
+                        "key": created["key"],
+                        "pin": "test",
+                        "folder": self.get_personal_item_path("zip-adopt-push"),
+                        "adopt": str(adopt).lower(),
+                        "file": (
+                            other_machine_zip({"a": "Here\n"}, {"a": new_id}),
+                            "t.zip",
+                        ),
+                    },
+                    expect_status=status,
                 )
-                self.assertIn("works only in a pull", result["error"])
+
+        error = push(False, 400)["error"]
+        self.assertNotIn("Import as a copy", error)
+        self.assertIsNotNone(db.session.get(Block, a_id))
+        self.assertEqual(["a"], push(True)["adopted_documents"])
+        self.assertIsNone(db.session.get(Block, a_id))
+        self.assertIsNotNone(db.session.get(Block, new_id))

@@ -12227,24 +12227,24 @@ Separate multiple addresses with commas or write each address on a new line.</so
         </context-group>
       </trans-unit>
       <trans-unit id="zipImportAdopt" datatype="html">
-        <source>Use the ids of the other machine</source>
-        <target state="translated">Usar los id de la otra máquina</target>
+        <source>Use the ids of the ZIP</source>
+        <target state="translated">Usar los id del ZIP</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">1</context>
         </context-group>
       </trans-unit>
       <trans-unit id="zipTransferAdopt" datatype="html">
-        <source>Use the ids of the other machine (pull)</source>
-        <target state="translated">Usar los id de la otra máquina (descarga)</target>
+        <source>Match the same paths by id</source>
+        <target state="translated">Emparejar las mismas rutas por id</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">1</context>
         </context-group>
       </trans-unit>
       <trans-unit id="zipTransferAdoptHelp" datatype="html">
-        <source>For a folder that was copied between machines before they had machine ids: a pull gives the documents here the ids of the documents at the same paths on the other machine. The documents keep their answers and other data, and transfers work both ways after that. Sync and push are not possible with this option. An official TIM, such as tim.jyu.fi, keeps its ids, so pull to the other machine.</source>
-        <target state="translated">Para una carpeta copiada entre máquinas antes de que tuvieran id de máquina: una descarga da a los documentos de aquí los id de los documentos en las mismas rutas de la otra máquina. Los documentos conservan sus respuestas y demás datos, y después las transferencias funcionan en ambos sentidos. La sincronización y el envío no son posibles con esta opción. Un TIM oficial, como tim.jyu.fi, conserva sus id, así que descarga en la otra máquina.</target>
+        <source>For a folder that was copied between machines before they had machine ids, so that its documents have the same paths with other ids. Pull: this machine gets the ids of the remote TIM. Push: the remote TIM gets the ids of this machine. The documents keep their answers and other data, and transfers work both ways after that. Sync is not possible with this option. An official TIM, such as tim.jyu.fi, keeps its ids.</source>
+        <target state="translated">Para una carpeta copiada entre máquinas antes de que tuvieran id de máquina, de modo que sus documentos tienen las mismas rutas con otros id. Descargar: esta máquina recibe los id del TIM remoto. Enviar: el TIM remoto recibe los id de esta máquina. Los documentos conservan sus respuestas y demás datos, y después las transferencias funcionan en ambos sentidos. La sincronización no es posible con esta opción. Un TIM oficial, como tim.jyu.fi, conserva sus id.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">1</context>

@@ -136,6 +136,10 @@ class ZipPushNetworkTest(unittest.TestCase):
                 "https://example.com", "u", "k", "p", "folder", False, []
             ) as remote:
                 self.assertEqual(remote.push(BytesIO(b"zip")), self.result)
+                response.read.side_effect = [response_data, b""]
+                remote.push(BytesIO(b"zip"), adopt=True)
+            sent = b"".join(pool.return_value.urlopen.call_args.kwargs["body"])
+            self.assertIn(b'name="adopt"', sent)
             self.assertEqual(pool.call_args.args, ("8.8.8.8", 443))
             self.assertEqual(pool.call_args.kwargs["server_hostname"], "example.com")
             self.assertEqual(pool.call_args.kwargs["assert_hostname"], "example.com")

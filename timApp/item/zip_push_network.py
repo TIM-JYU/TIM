@@ -548,6 +548,7 @@ class RemoteTim:
         base_time: datetime | None = None,
         source_name: str | None = None,
         allow_deletions: bool = False,
+        adopt: bool = False,
     ) -> dict:
         """Send an archive and validate the remote import result.
 
@@ -561,6 +562,8 @@ class RemoteTim:
             texts.
         :param allow_deletions: Let the remote TIM delete also when the push
             would move a large part of its folder to the trash.
+        :param adopt: Let the remote TIM give its documents the ids of the
+            archive at the same paths (see zip_adopt).
         :return: Validated import result from the remote TIM.
         :raises RouteException: If the transfer or remote response is invalid.
         """
@@ -571,6 +574,8 @@ class RemoteTim:
             fields["source_name"] = source_name
         if allow_deletions:
             fields["allow_deletions"] = "true"
+        if adopt:
+            fields["adopt"] = "true"
         if base_time is not None:
             fields["base_time"] = base_time.isoformat()
         answer = BytesIO()

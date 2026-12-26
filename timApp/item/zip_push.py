@@ -140,8 +140,8 @@ class TransferRequest:
     # Whether to delete also when a transfer would move a large part of a
     # folder to the trash (see deletion_brake).
     allow_deletions: bool = False
-    # Whether a pull gives the local documents the ids of the remote ones at
-    # the same paths (see zip_adopt).
+    # Whether the receiving machine gives its documents the ids of the sending
+    # one at the same paths (see zip_adopt): here in a pull, there in a push.
     adopt: bool = False
 
 
@@ -167,12 +167,12 @@ def read_transfer_request(name: str) -> TransferRequest:
     adopt = data.get("adopt", False)
     if not isinstance(adopt, bool):
         raise RouteException("Invalid adopt option.")
-    if adopt and name != "pull":
+    if adopt and name == "sync":
         raise RouteException(
             _(
-                "The option Use the ids of the other machine works only in a "
-                "pull: a sync or a push sends the documents to the other machine "
-                "first, and it refuses them. Pull first, then sync."
+                "The option Match the same paths by id works in a pull and in a push, "
+                "not in a sync, which transfers both ways. Pull or push first, then "
+                "sync."
             )
         )
     return TransferRequest(
@@ -361,6 +361,7 @@ def push_to_remote(
             allow_deletions=req.allow_deletions,
             base_time=state.remote_synced_at if state else None,
             source_name=folder_display_name(source.path),
+            adopt=req.adopt,
         )
     timer.step("sent the ZIP; the remote TIM imported it")
     if target.separate:
@@ -811,7 +812,7 @@ def receive_folder() -> Response:
     authenticate_transfer()
     folder = get_remote_folder()
     start_request_progress()
-    return import_zip(folder.id)
+    return import_zip(folder.id, offers_copy=False)
 
 
 @zip_push.post("/api/zip-transfer/files")

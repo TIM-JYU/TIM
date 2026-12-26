@@ -190,7 +190,7 @@ interface RemoteConnection {
                i18n-title="@@zipImportAdoptTitle">
             <input type="checkbox" style="margin-right: 0.5em;"
                    [(ngModel)]="adopt" [disabled]="importing || asCopy">
-            <ng-container i18n="@@zipImportAdopt">Use the ids of the other machine</ng-container>
+            <ng-container i18n="@@zipImportAdopt">Use the ids of the ZIP</ng-container>
         </label>
         <button type="button" class="timButton" [disabled]="!file || importing"
                 (click)="upload()" i18n>Import ZIP</button>
@@ -380,9 +380,9 @@ interface RemoteConnection {
                 <label>
                     <input type="checkbox" [(ngModel)]="remoteAdopt" [disabled]="pushing"
                            aria-describedby="remote-tim-adopt-help">
-                    <ng-container i18n="@@zipTransferAdopt">Use the ids of the other machine (pull)</ng-container>
+                    <ng-container i18n="@@zipTransferAdopt">Match the same paths by id</ng-container>
                 </label>
-                <span id="remote-tim-adopt-help" class="help-block" i18n="@@zipTransferAdoptHelp">For a folder that was copied between machines before they had machine ids: a pull gives the documents here the ids of the documents at the same paths on the other machine. The documents keep their answers and other data, and transfers work both ways after that. Sync and push are not possible with this option. An official TIM, such as tim.jyu.fi, keeps its ids, so pull to the other machine.</span>
+                <span id="remote-tim-adopt-help" class="help-block" i18n="@@zipTransferAdoptHelp">For a folder that was copied between machines before they had machine ids, so that its documents have the same paths with other ids. Pull: this machine gets the ids of the remote TIM. Push: the remote TIM gets the ids of this machine. The documents keep their answers and other data, and transfers work both ways after that. Sync is not possible with this option. An official TIM, such as tim.jyu.fi, keeps its ids.</span>
             </div>
             <p *ngIf="remoteUrls().length > 1" role="status" i18n="@@zipPushSeveralHelp">This connection has {{remoteUrls().length}} addresses, so only a force push to each of them is possible: the files would share a common base with at most one of them. To sync or pull, use one address.</p>
             <div class="transfer-buttons">
@@ -391,7 +391,7 @@ interface RemoteConnection {
                     [disabled]="!canTransfer() || remoteForce || remoteAdopt || remoteUrls().length > 1"
                     i18n="@@zipSyncButton">Sync with remote TIM</button>
             <button type="button" class="timButton" (click)="transferRemote('push')"
-                    [disabled]="!canTransfer() || remoteAdopt"
+                    [disabled]="!canTransfer()"
                     i18n="@@zipPushButton">Push to remote TIM</button>
             <button type="button" class="timButton" (click)="transferRemote('pull')"
                     [disabled]="!canTransfer() || remoteUrls().length > 1"

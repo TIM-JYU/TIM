@@ -1216,10 +1216,13 @@ def restore_zip_rights(
     return issues
 
 
-def import_zip(folder_id: int) -> Response:
+def import_zip(folder_id: int, offers_copy: bool = True) -> Response:
     """Import permitted entries from the uploaded ZIP.
 
     :param folder_id: Destination folder ID.
+    :param offers_copy: Whether the request came from the ZIP upload form,
+        which has the option Import as a copy; a push from another machine
+        has not.
     :return: JSON response with import results and source owners.
     :raises RouteException: If the uploaded archive is missing or invalid.
     :raises AccessDenied: If the user lacks required access to the destination.
@@ -1256,6 +1259,7 @@ def import_zip(folder_id: int) -> Response:
         options["allow_deletions"],
         options["copy"],
         options["adopt"],
+        offers_copy,
     )
 
 
@@ -1712,6 +1716,7 @@ def import_zip_stream(
     allow_deletions: bool = False,
     as_copy: bool = False,
     adopt: bool = False,
+    offers_copy: bool = True,
 ) -> Response:
     """Import a seekable ZIP stream and return the result as a JSON response.
 
@@ -1725,6 +1730,7 @@ def import_zip_stream(
     :param allow_deletions: As in import_zip_result.
     :param as_copy: As in import_zip_result.
     :param adopt: As in import_zip_result.
+    :param offers_copy: As in import_zip_result.
     :return: JSON response with import results and source owners.
     """
     result = import_zip_result(
@@ -1737,7 +1743,7 @@ def import_zip_stream(
         sync_deletions,
         allow_deletions=allow_deletions,
         as_copy=as_copy,
-        offers_copy=True,
+        offers_copy=offers_copy,
         adopt=adopt,
     )
     return json_response(result)
@@ -2047,10 +2053,10 @@ def import_zip_result(
     if adopt and is_official(current_app.config.get("TIM_MACHINE_ID", -1)):
         raise RouteException(
             _(
-                "This machine is an official TIM, so its ids are the right ones: "
-                "it does not take the ids of another machine. Pull the folder from "
-                "here to the other machine with the option Use the ids of the "
-                "other machine (pull)."
+                "This machine is an official TIM, so its ids are the right ones: it "
+                "does not take the ids of another machine. Pull the folder from this "
+                "machine on the other machine with the option Match the same paths by "
+                "id, or push it from here with the same option."
             )
         )
     dirs: dict[str, ZipEntry | None] = {}

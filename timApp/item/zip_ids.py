@@ -160,17 +160,18 @@ def collision_message(
         if is_official(current_app.config.get("TIM_MACHINE_ID", -1)):
             advice = _(
                 "On the other machine, pull the folder from this machine with the "
-                "option Use the ids of the other machine (pull): the documents "
-                "there keep their answers and get the ids of this machine, and "
-                "transfers work both ways after that. Or rename or delete the "
-                "folder on one of the machines."
+                "option Match the same paths by id, or push it from here with the same "
+                "option: the documents there keep their answers and get the ids of this "
+                "machine, and transfers work both ways after that. Or rename or delete "
+                "the folder on one of the machines."
             )
         else:
             advice = _(
-                "To give the documents here the ids of the other machine, so that "
-                "they keep their answers, pull the folder from the other machine "
-                "or import its ZIP with the option Use the ids of the other "
-                "machine. Or rename or delete the folder on one of the machines."
+                "To give the documents here the ids of the other machine, so that they "
+                "keep their answers, transfer the folder again: pull it from the other "
+                "machine or push it from there with the option Match the same paths by "
+                "id, or import its ZIP with the option Use the ids of the ZIP. Or "
+                "rename or delete the folder on one of the machines."
             )
         parts.append(
             _(
