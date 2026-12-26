@@ -57,6 +57,19 @@ type SkippedItem = ImportResult["skipped"][number];
 
 // Skipped items of one reason: documents with their structure errors, and
 // the files left out by the document that uses them.
+/**
+ * Makes an error message of the server readable in the message dialog,
+ * which shows HTML: the text is escaped and its line breaks are kept.
+ *
+ * @param message The message as plain text.
+ * @returns The message as HTML.
+ */
+function messageAsHtml(message: string): string {
+    const element = document.createElement("div");
+    element.textContent = message;
+    return element.innerHTML.replace(/\n/g, "<br>");
+}
+
 interface SkipGroup {
     reason: string;
     items: SkippedItem[];
@@ -380,7 +393,7 @@ interface RemoteConnection {
             </p>
             <div *ngFor="let failure of transferFailures" role="alert">
                 <h5 i18n="@@zipPushFailedTitle">Push failed: {{failure.url}}</h5>
-                <p>{{failure.message}}</p>
+                <p class="zip-error">{{failure.message}}</p>
             </div>
             <div *ngFor="let t of transferResults">
                 <h5>{{t.title}}</h5>
@@ -467,6 +480,9 @@ interface RemoteConnection {
     `,
     styles: [
         `
+        .zip-error {
+            white-space: pre-line;
+        }
         .zip-transfer {
             border: 1px solid #ddd;
             border-radius: 4px;
@@ -1086,7 +1102,7 @@ export class ImportFolderComponent {
             if (several) {
                 this.transferFailures.push({url: remoteUrl, message});
             } else {
-                await showMessageDialog(message);
+                await showMessageDialog(messageAsHtml(message));
             }
             return;
         }
@@ -1179,7 +1195,7 @@ export class ImportFolderComponent {
         );
         this.importing = false;
         if (!response.ok) {
-            await showMessageDialog(response.result.error.error);
+            await showMessageDialog(messageAsHtml(response.result.error.error));
             return;
         }
         this.result = response.result;

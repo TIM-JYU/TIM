@@ -10,10 +10,12 @@ from timApp.document.docentry import DocEntry
 from timApp.folder.folder import Folder
 from timApp.item.block import Block, BlockType, insert_block
 from timApp.item.zip_export import ZIP_METADATA_NAME
+from timApp.item.zip_import import import_zip_result
 from timApp.tests.server.test_zip_attachments import PNG, make_zip, uploads
 from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.timdb.sqa import db
 from timApp.upload.uploadedfile import UploadedFile
+from timApp.util.flask.requesthelper import RouteException
 
 OTHER_MACHINE_ID = 7 * 10**11 + 5
 """An id of machine 7, which the test database does not give."""
@@ -278,7 +280,7 @@ class ZipImportKeepsIdsTest(TimRouteTest):
                 other_machine_zip({"a": "A\n", "new": "N\n"}, ids),
                 expect_status=400,
             )
-            self.assertIn("nothing was imported", result["error"])
+            self.assertIn("Nothing was imported.", result["error"])
             self.assertIsNone(DocEntry.find_by_path(f"{path}/new"))
         a = DocEntry.find_by_path(f"{path}/a")
         assert a is not None
@@ -301,11 +303,35 @@ class ZipImportKeepsIdsTest(TimRouteTest):
             expect_status=400,
         )
         error = result["error"]
-        self.assertIn("The ids of 13 documents", error)
-        self.assertIn("d09:", error)
-        self.assertNotIn("d10:", error)
-        self.assertIn("…and 3 more.", error)
+        self.assertIn("13 documents are in both TIMs", error)
+        self.assertIn("d09, …and 3 more.", error)
+        self.assertNotIn("d10", error)
+        # The same paths have other ids: a copy would not help.
+        self.assertIn("each TIM made its own", error)
+        self.assertNotIn("Import as a copy", error)
+
+    def test_advice_tells_the_copy_option_where_it_is(self):
+        """An id elsewhere is advised to be copied: in the upload form with its
+        option, elsewhere through the upload form."""
+        self.login_test1()
+        path = self.get_personal_item_path("zip-keep-advice")
+        root = self.create_folder(path)
+        outside = self.try_create_doc(self.get_personal_item_path("zip-advice-out"))
+        error = self.try_import(
+            root["id"],
+            other_machine_zip({"a": "A\n"}, {"a": outside.id}),
+            expect_status=400,
+        )["error"]
         self.assertTrue(error.endswith("choose Import as a copy."))
+        self.assertNotIn("each TIM made its own", error)
+        with (
+            self.temp_config({"TIM_MACHINE_ID": 100}),
+            self.assertRaises(RouteException) as caught,
+        ):
+            import_zip_result(
+                root["id"], other_machine_zip({"a": "A\n"}, {"a": outside.id})
+            )
+        self.assertIn("download the ZIP and import it", caught.exception.description)
 
     def test_same_id_at_another_path_is_a_move(self):
         """A document of the folder at another path in the ZIP is moved there."""

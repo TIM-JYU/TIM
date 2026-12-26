@@ -433,28 +433,38 @@ msgid "The other TIM builds its ZIP and sends it"
 msgstr "Toinen TIM kokoaa ZIPinsä ja lähettää sen"
 
 #, python-format
-msgid "%(path)s: the ZIP has the same id %(id)s also at %(other)s."
-msgstr "%(path)s: ZIPissä on sama id %(id)s myös kohdassa %(other)s."
+msgid "%(path)s and %(other)s are the same document in the ZIP."
+msgstr "%(path)s ja %(other)s ovat ZIPissä sama dokumentti."
 
 #, python-format
-msgid "%(path)s: the document here has the id %(here)s, the one in the ZIP %(id)s."
-msgstr "%(path)s: täällä dokumentin id on %(here)s, ZIPissä %(id)s."
+msgid "%(path)s: its id %(id)s is something else than a document here."
+msgstr "%(path)s: sen id %(id)s on täällä jokin muu kuin dokumentti."
 
 #, python-format
-msgid "%(path)s: the id %(id)s is not a document here."
-msgstr "%(path)s: id %(id)s ei ole täällä dokumentti."
-
-#, python-format
-msgid "%(path)s: the document %(id)s is here at %(other)s."
-msgstr "%(path)s: dokumentti %(id)s on täällä kohdassa %(other)s."
+msgid "%(path)s is here at %(other)s."
+msgstr "%(path)s on täällä kohdassa %(other)s."
 
 #, python-format
 msgid "…and %(count)s more."
 msgstr "…ja %(count)s muuta."
 
+msgid "Nothing was imported."
+msgstr "Mitään ei tuotu."
+
 #, python-format
-msgid "The ids of %(count)s documents of the ZIP collide with documents here, so nothing was imported:"
-msgstr "ZIPin %(count)s dokumentin id:t törmäävät täkäläisiin dokumentteihin, joten mitään ei tuotu:"
+msgid "%(count)s documents are in both TIMs at the same path, but they are not the same documents: each TIM made its own, for example when the folder was copied before the TIMs had machine ids. Rename or delete the folder in one of the TIMs and transfer again."
+msgstr "%(count)s dokumenttia on kummassakin TIMissä samassa polussa, mutta ne eivät ole samoja dokumentteja: kumpikin TIM on tehnyt omansa, esimerkiksi kun kansio kopioitiin ennen kuin TIMeillä oli konetunnukset. Nimeä kansio uudelleen tai poista se toisesta TIMistä ja siirrä uudelleen."
+
+#, python-format
+msgid "Documents: %(paths)s"
+msgstr "Dokumentit: %(paths)s"
+
+#, python-format
+msgid "%(count)s documents of the ZIP are already in this TIM at another place:"
+msgstr "ZIPin %(count)s dokumenttia on jo tässä TIMissä toisessa paikassa:"
 
 msgid "To import the ZIP as a copy with new ids, choose Import as a copy."
 msgstr "Jos haluat tuoda ZIPin kopiona uusilla id:illä, valitse Tuo kopiona."
+
+msgid "To make a copy with new ids, download the ZIP and import it in the folder with the option Import as a copy."
+msgstr "Jos haluat kopion uusilla id:illä, lataa ZIP ja tuo se kansioon valinnalla Tuo kopiona."

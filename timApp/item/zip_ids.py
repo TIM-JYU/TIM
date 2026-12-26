@@ -118,6 +118,65 @@ def given_time(meta: dict[str, Any] | None, key: str = "created") -> datetime | 
     return parsed if parsed.tzinfo is not None else None
 
 
+def listed(items: list[str], separator: str) -> str:
+    """Join the first items of a list and tell how many were left out.
+
+    :param items: The items.
+    :param separator: Text between the items.
+    :return: At most MAX_LISTED_COLLISIONS items and "…and N more".
+    """
+    shown = items[:MAX_LISTED_COLLISIONS]
+    text = separator.join(shown)
+    rest = len(items) - len(shown)
+    if rest:
+        text += separator + _("…and %(count)s more.") % {"count": rest}
+    return text
+
+
+def collision_message(separate: list[str], others: list[str], offers_copy: bool) -> str:
+    """Tell in plain words why a ZIP import stopped and what to do.
+
+    :param separate: Paths that have another document here: documents made
+        separately in each TIM.
+    :param others: Descriptions of the other collisions: an id of the ZIP that
+        is here at another place or is not a document.
+    :param offers_copy: Whether the import has the option Import as a copy.
+    :return: The message, in paragraphs separated by empty lines.
+    """
+    parts = [_("Nothing was imported.")]
+    if separate:
+        parts.append(
+            _(
+                "%(count)s documents are in both TIMs at the same path, but they "
+                "are not the same documents: each TIM made its own, for example "
+                "when the folder was copied before the TIMs had machine ids. "
+                "Rename or delete the folder in one of the TIMs and transfer again."
+            )
+            % {"count": len(separate)}
+            + "\n"
+            + _("Documents: %(paths)s") % {"paths": listed(separate, ", ")}
+        )
+    if others:
+        parts.append(
+            _(
+                "%(count)s documents of the ZIP are already in this TIM at another place:"
+            )
+            % {"count": len(others)}
+            + "\n"
+            + listed(others, "\n")
+            + "\n"
+            + (
+                _("To import the ZIP as a copy with new ids, choose Import as a copy.")
+                if offers_copy
+                else _(
+                    "To make a copy with new ids, download the ZIP and import it in "
+                    "the folder with the option Import as a copy."
+                )
+            )
+        )
+    return "\n\n".join(parts)
+
+
 def plan_kept_ids(
     root_path: str,
     doc_paths: list[str],
@@ -125,6 +184,7 @@ def plan_kept_ids(
     metadata: dict[str, dict[str, Any]],
     find_document: Callable[[str], DocInfo | None],
     item_path: Callable[[str], str],
+    offers_copy: bool = False,
 ) -> KeptIds:
     """Decide the ids of the imported documents and folders before importing.
 
@@ -134,11 +194,16 @@ def plan_kept_ids(
     :param metadata: The metadata of the ZIP by path.
     :param find_document: Finds a document by its TIM path.
     :param item_path: Gives the TIM path of a ZIP path.
+    :param offers_copy: Whether the import was asked in a way that has the
+        option Import as a copy (the ZIP upload form). Otherwise the advice
+        tells how to get there.
     :return: The ids and moves.
     :raises RouteException: If documents collide; nothing is changed then.
     """
     kept = KeptIds()
     collisions: list[str] = []
+    separate: list[str] = []
+    """Paths that have another document here: documents made separately."""
     zip_path_of: dict[int, str] = {}
     in_zip = set(doc_paths)
     for path in doc_paths:
@@ -148,21 +213,15 @@ def plan_kept_ids(
         other = zip_path_of.setdefault(doc_id, path)
         if other != path:
             collisions.append(
-                _("%(path)s: the ZIP has the same id %(id)s also at %(other)s.")
-                % {"path": path, "id": doc_id, "other": other}
+                _("%(path)s and %(other)s are the same document in the ZIP.")
+                % {"path": path, "other": other}
             )
             continue
         target = item_path(path)
         here = find_document(target)
         if here is not None:
             if here.id != doc_id:
-                collisions.append(
-                    _(
-                        "%(path)s: the document here has the id %(here)s, the one "
-                        "in the ZIP %(id)s."
-                    )
-                    % {"path": path, "here": here.id, "id": doc_id}
-                )
+                separate.append(path)
             continue
         block = db.session.get(Block, doc_id)
         if block is None:
@@ -170,7 +229,7 @@ def plan_kept_ids(
             continue
         if block.type_id != BlockType.Document.value:
             collisions.append(
-                _("%(path)s: the id %(id)s is not a document here.")
+                _("%(path)s: its id %(id)s is something else than a document here.")
                 % {"path": path, "id": doc_id}
             )
             continue
@@ -190,31 +249,13 @@ def plan_kept_ids(
         if inside is None or old_path in in_zip:
             elsewhere = DocEntry.find_by_id(doc_id)
             collisions.append(
-                _("%(path)s: the document %(id)s is here at %(other)s.")
-                % {
-                    "path": path,
-                    "id": doc_id,
-                    "other": elsewhere.path if elsewhere else doc_id,
-                }
+                _("%(path)s is here at %(other)s.")
+                % {"path": path, "other": elsewhere.path if elsewhere else doc_id}
             )
             continue
         kept.moves[path] = inside
-    if collisions:
-        listed = collisions[:MAX_LISTED_COLLISIONS]
-        rest = len(collisions) - len(listed)
-        if rest:
-            listed.append(_("…and %(count)s more.") % {"count": rest})
-        raise RouteException(
-            _(
-                "The ids of %(count)s documents of the ZIP collide with documents "
-                "here, so nothing was imported:"
-            )
-            % {"count": len(collisions)}
-            + "\n"
-            + "\n".join(listed)
-            + "\n"
-            + _("To import the ZIP as a copy with new ids, choose Import as a copy.")
-        )
+    if collisions or separate:
+        raise RouteException(collision_message(separate, collisions, offers_copy))
     for path in dir_paths:
         folder_id = given_id(metadata.get(path), "folder_id")
         if (

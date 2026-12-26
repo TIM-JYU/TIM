@@ -1730,6 +1730,7 @@ def import_zip_stream(
         sync_deletions,
         allow_deletions=allow_deletions,
         as_copy=as_copy,
+        offers_copy=True,
     )
     return json_response(result)
 
@@ -1892,6 +1893,7 @@ def import_zip_result(
     leave_alone: set[str] | None = None,
     edits_since: datetime | None = None,
     as_copy: bool = False,
+    offers_copy: bool = False,
 ) -> dict[str, Any]:
     """Import a seekable ZIP stream using the current user's permissions.
 
@@ -1937,6 +1939,8 @@ def import_zip_result(
     :param as_copy: Give all items new ids, also from another machine, so
         that a ZIP can be imported beside the items it came from; id
         references between the imported items are changed to the new ids.
+    :param offers_copy: Whether the import was asked with the ZIP upload form,
+        which has the option as_copy; the advice of an id collision depends on it.
     :return: Import results and source owners, the earliest export time in
         the ZIP metadata as exported_at (or None), and the time when the
         import ended as imported_at, both as ISO 8601 text. edited_meanwhile
@@ -2084,6 +2088,7 @@ def import_zip_result(
             metadata,
             upload_index.document,
             tim_path_of,
+            offers_copy,
         )
         if keeps_ids(zip_source, as_copy)
         else KeptIds()
