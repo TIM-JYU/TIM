@@ -430,6 +430,14 @@ Select one of the following based on your needs:
 
     config.set("compose", "profile", profile)
 
+    if profile != "prod":
+        # A port given on the command line is used in every profile, so that,
+        # for example, CI can avoid ports that are taken on its machine.
+        if args.http_port:
+            config.set("caddy", "http_port", str(args.http_port))
+        if args.https_port:
+            config.set("caddy", "https_port", str(args.https_port))
+
     if profile == "prod":
         http_port = get_value(
             str(args.http_port) if args.http_port else "",
