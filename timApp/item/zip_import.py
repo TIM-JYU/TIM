@@ -1006,6 +1006,46 @@ def preserve_missing_paragraphs(
     return DocumentWriter(merged).get_text(), marked  # type: ignore[no-untyped-call]
 
 
+def pair_unchanged_paragraphs(
+    incoming: list[dict[str, Any]],
+    without_id: list[int],
+    existing: list[DocParagraph],
+) -> int:
+    """Give paragraphs of a ZIP without ids the ids of equal paragraphs here.
+
+    A ZIP made by hand, or a text pasted into one, has paragraphs without
+    ids. Such a paragraph with the same text and attributes as a paragraph of
+    the document that the ZIP does not have is the same paragraph: it gets
+    its id, so that it is not added again and the old one is not marked
+    missing. The pairs are found in order, so equal paragraphs pair one to
+    one. A paragraph with any change gets a new id, as before.
+
+    :param incoming: Parsed ZIP paragraphs; ids are set in place.
+    :param without_id: Indexes of the paragraphs that had no id in the ZIP.
+    :param existing: Current paragraphs in document order.
+    :return: How many paragraphs got an id.
+    """
+    if not without_id:
+        return 0
+    idless = set(without_id)
+    given = {p.get("id") for i, p in enumerate(incoming) if i not in idless}
+    free = [p for p in existing if p.get_id() not in given]
+    paired = 0
+    start = 0
+    for i in without_id:
+        par = incoming[i]
+        md = str(par.get("md") or "").rstrip()
+        attrs = par.get("attrs") or {}
+        for j in range(start, len(free)):
+            old = free[j]
+            if old.get_markdown().rstrip() == md and (old.get_attrs() or {}) == attrs:
+                par["id"] = old.get_id()
+                paired += 1
+                start = j + 1
+                break
+    return paired
+
+
 def add_new_paragraphs(
     incoming: list[dict[str, Any]],
     existing: list[DocParagraph],
@@ -2044,7 +2084,7 @@ def import_zip_result(
         try:
             parser = DocumentParser(entry.content)
             blocks = parser.get_blocks()
-            stable_ids = all(p.get("id") for p in blocks)
+            without_id = [i for i, p in enumerate(blocks) if not p.get("id")]
             parser.add_missing_attributes()  # type: ignore[no-untyped-call]
             check_structure(parser)
             is_new = doc is None
@@ -2074,7 +2114,16 @@ def import_zip_result(
                     entry.content = incoming = kept
                     parser = DocumentParser(kept)
                     blocks = parser.get_blocks()
+                    without_id = [i for i, p in enumerate(blocks) if not p.get("id")]
                     parser.add_missing_attributes()  # type: ignore[no-untyped-call]
+            paired = (
+                0
+                if is_new
+                else pair_unchanged_paragraphs(
+                    blocks, without_id, document.get_paragraphs()
+                )
+            )
+            stable_ids = paired == len(without_id)
             old_modified = _modified_utc(doc)
             if not is_new and old_modified > edits_since:
                 saved_before.add(doc.id)
