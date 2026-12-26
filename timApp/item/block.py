@@ -196,16 +196,26 @@ def insert_block(
     block_type: BlockType,
     description: str | None,
     owner_groups: list[UserGroup] | None = None,
+    block_id: int | None = None,
 ) -> Block:
     """Inserts a block to database.
 
     :param description: The name (description) of the block.
     :param owner_groups: The owner groups of the block.
     :param block_type: The type of the block.
+    :param block_id: The id to give, such as the id of the block in the TIM that
+        it was transferred from; None to take the next id of this machine.
     :returns: The id of the block.
-
+    :raises ValueError: If block_id is not positive or a block has it already.
     """
+    if block_id is not None:
+        if block_id <= 0:
+            raise ValueError(f"A block id must be positive, not {block_id}")
+        if db.session.get(Block, block_id) is not None:
+            raise ValueError(f"Block {block_id} exists already")
     b = Block(description=description, type_id=block_type.value)
+    if block_id is not None:
+        b.id = block_id
     db.session.add(b)
     if owner_groups:
         for owner_group in owner_groups:

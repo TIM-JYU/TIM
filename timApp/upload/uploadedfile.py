@@ -309,7 +309,22 @@ class UploadedFile(ItemBase):
         original_file: Path | None = None,
         upload_info: PluginUploadInfo | None = None,
         forced_name: bool = False,
+        block_id: int | None = None,
     ) -> "UploadedFile":
+        """Saves a new uploaded file, image or answer upload.
+
+        :param file_filename: The file name, or for a forced name its path.
+        :param block_type: The kind of file: BlockType.File, Image or Upload.
+        :param file_data: The content, or None to copy original_file.
+        :param original_file: The file to copy, if file_data is None.
+        :param upload_info: The document, task and user of an answer upload.
+        :param forced_name: Whether file_filename is the path to save at.
+        :param block_id: The id to give, such as the id of the file in the TIM
+            that it was transferred from; None to take a new id.
+        :return: The saved file.
+        :raises TimDbException: If neither content is given or the type is wrong.
+        :raises RouteException: If a forced name has the form of a normal upload.
+        """
         if file_data is None and original_file is None:
             raise TimDbException(
                 "Either file data or original file location must be given"
@@ -350,11 +365,14 @@ class UploadedFile(ItemBase):
             file_block = insert_block(
                 block_type=block_type,
                 description=path.relative_to(base_path).as_posix(),
+                block_id=block_id,
             )
             au = AnswerUpload(block=file_block)
             db.session.add(au)
         else:
-            file_block = insert_block(block_type=block_type, description=secured_name)
+            file_block = insert_block(
+                block_type=block_type, description=secured_name, block_id=block_id
+            )
         db.session.flush()
         f = CLASS_MAPPING[block_type](file_block)
         p = f.filesystem_path

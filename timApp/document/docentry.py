@@ -263,6 +263,7 @@ class DocEntry(db.Model, DocInfo):
         initial_par: str | list[str] | None = None,
         settings: dict | None = None,
         folder_opts: FolderCreationOptions = FolderCreationOptions(),
+        block_id: int | None = None,
     ) -> DocEntry:
         """Creates a new document with the specified properties.
 
@@ -274,6 +275,8 @@ class DocEntry(db.Model, DocInfo):
          to the database; only Block and Document objects are created.
         :param owner_group: The owner group.
         :param folder_opts: Options for creating intermediate folders.
+        :param block_id: The id to give the document, such as its id in the TIM
+            that it was transferred from; None to take a new id.
         :returns: The newly created document object.
 
         """
@@ -283,7 +286,7 @@ class DocEntry(db.Model, DocInfo):
 
         Folder.create(location, owner_groups=owner_group, creation_opts=folder_opts)
 
-        document = create_document_and_block(owner_group, title or path)
+        document = create_document_and_block(owner_group, title or path, block_id)
 
         docentry = DocEntry(id=document.doc_id, name=path, public=True)
         docentry._doc = document
@@ -312,10 +315,19 @@ class DocEntry(db.Model, DocInfo):
 
 
 def create_document_and_block(
-    owner_group: UserGroup | None, desc: str | None = None
+    owner_group: UserGroup | None,
+    desc: str | None = None,
+    block_id: int | None = None,
 ) -> Document:
+    """Creates the block of a new document and the document on disk.
+
+    :param owner_group: The owner of the document, or None.
+    :param desc: The description of the block.
+    :param block_id: The id to give, or None to take a new id.
+    :return: The document.
+    """
     block = insert_block(
-        BlockType.Document, desc, [owner_group] if owner_group else None
+        BlockType.Document, desc, [owner_group] if owner_group else None, block_id
     )
     # Must flush because we need to know the document id in order to create the document in the filesystem.
     db.session.flush()

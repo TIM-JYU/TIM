@@ -283,6 +283,7 @@ class Folder(db.Model, Item):
         owner_groups: list[UserGroup] | UserGroup | None = None,
         title=None,
         creation_opts: FolderCreationOptions = FolderCreationOptions(),
+        block_id: int | None = None,
     ) -> Folder:
         """Creates a new folder with the specified name. If the folder already exists, it is returned.
 
@@ -290,6 +291,9 @@ class Folder(db.Model, Item):
         :param creation_opts: Additional folder creation options.
         :param path: The name of the folder to be created.
         :param owner_groups: The owner group.
+        :param block_id: The id to give the folder if it is created, such as its id
+            in the TIM that it was transferred from; None to take a new id.
+            Missing parent folders always get new ids.
         :returns: The created or existing folder.
 
         """
@@ -336,6 +340,7 @@ class Folder(db.Model, Item):
             BlockType.Folder,
             title or rel_name,
             owner_groups,
+            block_id,
         )
 
         f = Folder(_block=block, name=rel_name, location=rel_path)
