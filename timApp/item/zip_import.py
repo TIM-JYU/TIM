@@ -83,6 +83,8 @@ from timApp.item.zip_ids import (
     changed_ids,
     given_id,
     given_time,
+    files_here,
+    comes_back,
     keeps_ids,
     kept_files,
     plan_kept_ids,
@@ -2682,7 +2684,14 @@ def import_zip_result(
         (
             kept_files(zip_source.get("attachments"))
             if keeps_ids(zip_source, as_copy)
-            else None
+            else (
+                files_here(
+                    kept_files(zip_source.get("attachments")),
+                    {a.path: a.sha1 for a in attachments},
+                )
+                if not as_copy and comes_back(zip_source, root.path)
+                else None
+            )
         ),
     )
     db.session.commit()

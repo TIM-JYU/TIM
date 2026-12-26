@@ -42,6 +42,7 @@ from timApp.timdb.machine_id_convert import (
     TASK_ID_IN_TEXT,
 )
 from timApp.timdb.sqa import db, run_sql
+from timApp.upload.uploadedfile import UploadedFile
 from timApp.util.flask.requesthelper import RouteException
 
 try:
@@ -381,6 +382,55 @@ class KeptFile:
 
     created: datetime | None = None
     """When the file was created in the other TIM."""
+
+
+def files_here(
+    files: dict[str, KeptFile], sha1s: Mapping[str, str]
+) -> dict[str, KeptFile]:
+    """Keep the files that are unchanged files here, by their ids.
+
+    A ZIP of this machine, as a sync back from tim_sync, lists the ids of its
+    files; with such an id and the same content here, the file is that
+    upload, whatever its name. A changed file is left to be attached by its
+    name, as a new version.
+
+    :param files: The files of the ZIP by path, as kept_files reads them.
+    :param sha1s: The SHA-1 of the content of each file of the ZIP by path.
+    :return: Those whose id is an image or a file here with the same content.
+    """
+    file_types = (BlockType.Image.value, BlockType.File.value)
+    kept: dict[str, KeptFile] = {}
+    for path, file in files.items():
+        block = db.session.get(Block, file.id)
+        if block is None or block.type_id not in file_types:
+            continue
+        upload = UploadedFile.find_by_id(file.id)
+        if upload is not None and upload.sha1_digest == sha1s.get(path):
+            kept[path] = file
+    return kept
+
+
+def comes_back(source: dict[str, Any], root_path: str) -> bool:
+    """Tell whether a ZIP comes back to the folder of this machine it is of.
+
+    So does a sync back from tim_sync. A ZIP of this machine imported to
+    another folder is a copy, whose items get new ids.
+
+    :param source: The source of the ZIP metadata.
+    :param root_path: TIM path of the folder imported to.
+    :return: True if the ZIP was exported from this folder of this machine.
+    """
+    own = current_app.config.get("TIM_MACHINE_ID", -1)
+    other = source.get("machine_id")
+    folder = source.get("folder")
+    return (
+        isinstance(own, int)
+        and own >= 0
+        and type(other) is int
+        and other == own
+        and isinstance(folder, str)
+        and folder.strip("/") == root_path.strip("/")
+    )
 
 
 def kept_files(value: Any) -> dict[str, KeptFile]:

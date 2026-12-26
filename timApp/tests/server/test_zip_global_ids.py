@@ -7,6 +7,8 @@ import zipfile
 from datetime import datetime
 from io import BytesIO
 
+from sqlalchemy import func, select
+
 from timApp.document.docentry import DocEntry
 from timApp.folder.folder import Folder
 from timApp.item.block import Block, BlockType, insert_block
@@ -594,3 +596,112 @@ class FileHereUnderOldNameTest(TimRouteTest):
         # to the file route, which sends it.
         self.assertEqual("kuva.png", image.filename)
         self.get(f"/files/{file_id}/kuva.png")
+
+
+class OwnFileNamesTest(TimRouteTest):
+    """With machine ids, a file referred to by its id has its own name."""
+
+    def make_folder(self, name: str) -> tuple[dict, int, int]:
+        """Make a folder where a refers to the image of b by id, and the
+        folder has another kuva.png of c, referred to by path.
+
+        :param name: Name of the folder.
+        :return: The folder, and the ids of the images of b and c.
+        """
+        self.login_test1()
+        path = self.get_personal_item_path(name)
+        root = self.create_folder(path)
+        self.post(
+            f"/unzip/{root['id']}",
+            data={
+                "file": (
+                    make_zip(
+                        {
+                            "c": "![k](/images/%%docpath%%/kuva.png)\n",
+                            "kuva.png": PNG + b"c",
+                            "b": "text\n",
+                        }
+                    ),
+                    "t.zip",
+                )
+            },
+        )
+        b = DocEntry.find_by_path(f"{path}/b")
+        assert b is not None
+        image = UploadedFile.save_new("kuva.png", BlockType.Image, file_data=PNG)
+        image.block.set_owner(self.test_user_1.get_personal_group())
+        b.block.children.append(image.block)
+        db.session.commit()
+        image_id = image.id
+        self.post(
+            f"/unzip/{root['id']}",
+            data={
+                "file": (
+                    make_zip({"a": f"![k](/images/{image_id}/kuva.png)\n"}),
+                    "t.zip",
+                )
+            },
+        )
+        return root, image_id, uploads(f"{path}/c")[0].id
+
+    def test_export_names_and_sync_back(self):
+        """The name is <id>_<name> only when another file has it. A ZIP
+        that comes back to its folder, as from tim_sync, finds the files
+        by their ids, so no copies are made; a changed one is a new version
+        by its name."""
+        root, image_id, c_id = self.make_folder("zip-own-names")
+        with self.temp_config({"TIM_MACHINE_ID": 100}):
+            exported = self.json_post(f"/zip/{root['id']}", {"exclude": ""})
+        with zipfile.ZipFile(BytesIO(exported)) as zf:
+            names = set(zf.namelist())
+            files = {
+                i["path"]: i["id"]
+                for i in json.loads(zf.read(ZIP_METADATA_NAME))["attachments"]
+            }
+        self.assertIn(f"{image_id}_kuva.png", names)
+        self.assertEqual({"kuva.png": c_id, f"{image_id}_kuva.png": image_id}, files)
+        # The same name is free in another folder.
+        self.assertNotIn(f"{image_id}_kuva.png", self.names_without_c(root))
+
+        blocks = db.session.scalar(select(func.count()).select_from(Block))
+        with self.temp_config({"TIM_MACHINE_ID": 100}):
+            result = self.post(
+                f"/unzip/{root['id']}", data={"file": (BytesIO(exported), "t.zip")}
+            )
+        self.assertEqual([], [s for s in result["skipped"] if "kuva" in s["path"]])
+        self.assertEqual(
+            blocks, db.session.scalar(select(func.count()).select_from(Block))
+        )
+
+        changed = BytesIO()
+        with zipfile.ZipFile(BytesIO(exported)) as source, zipfile.ZipFile(
+            changed, "w"
+        ) as target:
+            for info in source.infolist():
+                data = source.read(info)
+                target.writestr(
+                    info, PNG + b"new" if info.filename == "kuva.png" else data
+                )
+        changed.seek(0)
+        with self.temp_config({"TIM_MACHINE_ID": 100}):
+            result = self.post(
+                f"/unzip/{root['id']}", data={"file": (changed, "t.zip")}
+            )
+        # c refers to kuva.png by path, so it gets the changed one as new.
+        self.assertEqual([], [s for s in result["skipped"] if "kuva" in s["path"]])
+        c_images = uploads(self.get_personal_item_path("zip-own-names/c"))
+        self.assertEqual(PNG + b"new", c_images[0].data)
+        self.assertNotEqual(c_id, c_images[0].id)
+
+    def names_without_c(self, root: dict) -> set[str]:
+        """Export the folder without c, whose kuva.png takes the name.
+
+        :param root: The folder.
+        :return: The names in the ZIP.
+        """
+        with self.temp_config({"TIM_MACHINE_ID": 100}):
+            exported = self.json_post(f"/zip/{root['id']}", {"exclude": "/c$"})
+        with zipfile.ZipFile(BytesIO(exported)) as zf:
+            names = set(zf.namelist())
+        self.assertIn("kuva.png", names)
+        return names

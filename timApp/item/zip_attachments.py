@@ -27,6 +27,7 @@ from typing import Any, Callable, Iterable, NamedTuple
 from urllib.parse import urlparse
 
 import commonmark  # type: ignore[import-untyped]
+from flask import current_app
 
 from timApp.document.docentry import DocEntry
 from timApp.document.docinfo import DocInfo
@@ -755,17 +756,20 @@ def _known_id_file(
     if upload.sha1_digest == attachment.sha1:
         unchanged.append({"path": attachment.path, "document": document})
     else:
-        skipped.append(
-            {
-                "path": attachment.path,
-                "reason": _(
-                    "The file has changed, but documents refer to it by its id, "
-                    "which always gives the old file. Give the file a new name "
-                    "and refer to it as /images/%%docpath%%/name."
-                ),
-            }
-        )
+        skipped.append({"path": attachment.path, "reason": changed_id_file_reason()})
     return True
+
+
+def changed_id_file_reason() -> str:
+    """Tell why a changed file that documents refer to by its id is skipped.
+
+    :return: The reason, in the language of the user.
+    """
+    return _(
+        "The file has changed, but documents refer to it by its id, "
+        "which always gives the old file. Give the file a new name "
+        "and refer to it as /images/%%docpath%%/name."
+    )
 
 
 def attach_files(
@@ -1041,6 +1045,12 @@ def _kept_file_block(
     block = db.session.get(Block, file.id)
     if block is not None:
         if block.type_id in (BlockType.Image.value, BlockType.File.value):
+            upload = UploadedFile.find_by_id(block.id)
+            if upload is not None and upload.sha1_digest != attachment.sha1:
+                results["skipped"].append(
+                    {"path": attachment.path, "reason": changed_id_file_reason()}
+                )
+                return None
             return block
         results["skipped"].append(
             {
@@ -1125,6 +1135,11 @@ def files_to_export(
         return False
 
     host = this_host()
+    # With global ids the ZIP metadata lists the id of each file, so a file
+    # referred to by its id goes under its own name; <id>_<name> is needed
+    # only without them, or when another file has the name in the folder.
+    global_ids = current_app.config.get("TIM_MACHINE_ID", -1) >= 0
+    by_id_reference: list[tuple[str, UploadedFile, str]] = []
     by_id = {doc.id: path for path, doc in documents.items()}
     index = UploadIndex()
     index.load(doc.block for doc in documents.values())
@@ -1162,11 +1177,19 @@ def files_to_export(
             if not owners:
                 continue
             owner = path if path in owners else owners[0]
-            folder = str(PurePosixPath(owner).parent).lstrip(".")
-            file_name = f"{block_id}_{name}"
+            by_id_reference.append((owner, upload, name))
+    # After the files referred to by path, which keep their names.
+    for owner, upload, name in by_id_reference:
+        folder = str(PurePosixPath(owner).parent).lstrip(".")
+        own = join_location(folder, name) if folder else name
+        taken = result.get(own)
+        if global_ids and (taken is None or taken.id == upload.id):
+            zip_path = own
+        else:
+            file_name = f"{upload.id}_{name}"
             zip_path = join_location(folder, file_name) if folder else file_name
-            if readable(upload, zip_path, owner):
-                result.setdefault(zip_path, upload)
+        if readable(upload, zip_path, owner):
+            result.setdefault(zip_path, upload)
     if local:
         for path, upload in list(result.items()):
             info = local.get(path)
