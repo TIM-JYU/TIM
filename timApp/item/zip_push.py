@@ -140,6 +140,9 @@ class TransferRequest:
     # Whether to delete also when a transfer would move a large part of a
     # folder to the trash (see deletion_brake).
     allow_deletions: bool = False
+    # Whether a pull gives the local documents the ids of the remote ones at
+    # the same paths (see zip_adopt).
+    adopt: bool = False
 
 
 def read_transfer_request(name: str) -> TransferRequest:
@@ -161,6 +164,9 @@ def read_transfer_request(name: str) -> TransferRequest:
     allow_deletions = data.get("allow_deletions", False)
     if not isinstance(allow_deletions, bool):
         raise RouteException("Invalid allow_deletions option.")
+    adopt = data.get("adopt", False)
+    if not isinstance(adopt, bool):
+        raise RouteException("Invalid adopt option.")
     return TransferRequest(
         url=required_text(data.get("url"), "address", 2048),
         folder=folder_path(data.get("folder")),
@@ -170,6 +176,7 @@ def read_transfer_request(name: str) -> TransferRequest:
         force=force,
         large_files=large_files,
         allow_deletions=allow_deletions,
+        adopt=adopt,
     )
 
 
@@ -564,6 +571,7 @@ def pull_from_remote(
             leave_alone=leave_alone,
             # In a sync, saves after the push are not on the remote TIM.
             edits_since=local_base_time,
+            adopt=req.adopt,
         )
     if record:
         _record_sync(

@@ -32,6 +32,8 @@ from timApp.document.docentry import DocEntry
 from timApp.document.docinfo import DocInfo
 from timApp.folder.folder import Folder
 from timApp.item.block import Block, BlockType
+from timApp.item.zip_adopt import Adoption
+from timApp.timdb.machine_id import is_official
 from timApp.timdb.machine_id_convert import (
     BLOCK_URL,
     FIELD_LINE,
@@ -64,6 +66,9 @@ class KeptIds:
     moves: dict[str, DocEntry] = field(default_factory=dict)
     """Documents of the imported folder that move to another path, by their
     new path in the ZIP."""
+
+    adoptions: list[Adoption] = field(default_factory=list)
+    """Documents here that get the id of the same path in the ZIP."""
 
 
 def keeps_ids(source: dict[str, Any], as_copy: bool = False) -> bool:
@@ -133,7 +138,12 @@ def listed(items: list[str], separator: str) -> str:
     return text
 
 
-def collision_message(separate: list[str], others: list[str], offers_copy: bool) -> str:
+def collision_message(
+    separate: list[str],
+    others: list[str],
+    offers_copy: bool,
+    not_adopted: list[str] | None = None,
+) -> str:
     """Tell in plain words why a ZIP import stopped and what to do.
 
     :param separate: Paths that have another document here: documents made
@@ -141,20 +151,44 @@ def collision_message(separate: list[str], others: list[str], offers_copy: bool)
     :param others: Descriptions of the other collisions: an id of the ZIP that
         is here at another place or is not a document.
     :param offers_copy: Whether the import has the option Import as a copy.
+    :param not_adopted: Descriptions of the documents that cannot get the ids
+        of the ZIP, although the import was asked to adopt them.
     :return: The message, in paragraphs separated by empty lines.
     """
     parts = [_("Nothing was imported.")]
     if separate:
+        if is_official(current_app.config.get("TIM_MACHINE_ID", -1)):
+            advice = _(
+                "In the other TIM, pull the folder from this TIM with the option "
+                "Use the ids of the other TIM: the documents there keep their "
+                "answers and get the ids of this TIM, and transfers work both ways "
+                "after that. Or rename or delete the folder in one of the TIMs."
+            )
+        else:
+            advice = _(
+                "To give the documents here the ids of the other TIM, so that "
+                "they keep their answers, pull the folder from the other TIM or "
+                "import its ZIP with the option Use the ids of the other TIM. Or "
+                "rename or delete the folder in one of the TIMs."
+            )
         parts.append(
             _(
                 "%(count)s documents are in both TIMs at the same path, but they "
                 "are not the same documents: each TIM made its own, for example "
-                "when the folder was copied before the TIMs had machine ids. "
-                "Rename or delete the folder in one of the TIMs and transfer again."
+                "when the folder was copied before the TIMs had machine ids."
             )
             % {"count": len(separate)}
+            + " "
+            + advice
             + "\n"
             + _("Documents: %(paths)s") % {"paths": listed(separate, ", ")}
+        )
+    if not_adopted:
+        parts.append(
+            _("%(count)s documents here cannot get the ids of the other TIM:")
+            % {"count": len(not_adopted)}
+            + "\n"
+            + listed(not_adopted, "\n")
         )
     if others:
         parts.append(
@@ -185,6 +219,7 @@ def plan_kept_ids(
     find_document: Callable[[str], DocInfo | None],
     item_path: Callable[[str], str],
     offers_copy: bool = False,
+    may_adopt: Callable[[DocInfo], bool] | None = None,
 ) -> KeptIds:
     """Decide the ids of the imported documents and folders before importing.
 
@@ -197,13 +232,17 @@ def plan_kept_ids(
     :param offers_copy: Whether the import was asked in a way that has the
         option Import as a copy (the ZIP upload form). Otherwise the advice
         tells how to get there.
-    :return: The ids and moves.
+    :param may_adopt: If given, a document here at the path of a ZIP document
+        with another id gets the id of the ZIP, if the id is free here and this
+        tells that the user may change the document (see zip_adopt).
+    :return: The ids, moves and adoptions.
     :raises RouteException: If documents collide; nothing is changed then.
     """
     kept = KeptIds()
     collisions: list[str] = []
     separate: list[str] = []
     """Paths that have another document here: documents made separately."""
+    not_adopted: list[str] = []
     zip_path_of: dict[int, str] = {}
     in_zip = set(doc_paths)
     for path in doc_paths:
@@ -220,8 +259,26 @@ def plan_kept_ids(
         target = item_path(path)
         here = find_document(target)
         if here is not None:
-            if here.id != doc_id:
+            if here.id == doc_id:
+                continue
+            if may_adopt is None:
                 separate.append(path)
+            elif db.session.get(Block, doc_id) is not None:
+                user_of_id = DocEntry.find_by_id(doc_id)
+                not_adopted.append(
+                    _("%(path)s: its id in the ZIP is used here by %(other)s.")
+                    % {
+                        "path": path,
+                        "other": user_of_id.path if user_of_id else doc_id,
+                    }
+                )
+            elif not may_adopt(here):
+                not_adopted.append(
+                    _("%(path)s: you do not have the right to manage it here.")
+                    % {"path": path}
+                )
+            else:
+                kept.adoptions.append(Adoption(path, here.id, doc_id))
             continue
         block = db.session.get(Block, doc_id)
         if block is None:
@@ -254,8 +311,10 @@ def plan_kept_ids(
             )
             continue
         kept.moves[path] = inside
-    if collisions or separate:
-        raise RouteException(collision_message(separate, collisions, offers_copy))
+    if collisions or separate or not_adopted:
+        raise RouteException(
+            collision_message(separate, collisions, offers_copy, not_adopted)
+        )
     for path in dir_paths:
         folder_id = given_id(metadata.get(path), "folder_id")
         if (

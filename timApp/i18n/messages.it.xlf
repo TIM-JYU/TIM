@@ -12233,6 +12233,54 @@ Separate multiple addresses with commas or write each address on a new line.</so
           <context context-type="linenumber">1</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="zipImportAdoptTitle" datatype="html">
+        <source>A document here at the path of a document of the ZIP with another id gets the id of the ZIP and keeps its answers. For folders that were copied between the TIMs before they had machine ids.</source>
+        <target state="translated">Un documento qui nel percorso di un documento dello ZIP con un altro id riceve l'id dello ZIP e conserva le sue risposte. Per cartelle copiate tra i TIM prima che avessero un id macchina.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipImportAdopt" datatype="html">
+        <source>Use the ids of the other TIM</source>
+        <target state="translated">Usa gli id dell'altro TIM</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferAdopt" datatype="html">
+        <source>Use the ids of the other TIM (pull)</source>
+        <target state="translated">Usa gli id dell'altro TIM (scaricamento)</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferAdoptHelp" datatype="html">
+        <source>For a folder that was copied between the TIMs before they had machine ids: a pull gives the documents here the ids of the documents at the same paths in the other TIM. The documents keep their answers and other data, and transfers work both ways after that. An official TIM, such as tim.jyu.fi, keeps its ids, so pull into the other TIM.</source>
+        <target state="translated">Per una cartella copiata tra i TIM prima che avessero un id macchina: uno scaricamento dà ai documenti qui gli id dei documenti negli stessi percorsi dell'altro TIM. I documenti conservano le loro risposte e gli altri dati, e dopo i trasferimenti funzionano in entrambe le direzioni. Un TIM ufficiale, come tim.jyu.fi, conserva i suoi id, quindi scarica nell'altro TIM.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipAdoptedDocuments" datatype="html">
+        <source>Documents that got the ids of the other TIM:</source>
+        <target state="translated">Documenti che hanno ricevuto gli id dell'altro TIM:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipAdoptedDocumentsCount" datatype="html">
+        <source>Documents that got the ids of the other TIM: <x id="INTERPOLATION" equiv-text="{{t.result.adopted_documents?.length}}"/></source>
+        <target state="translated">Documenti che hanno ricevuto gli id dell'altro TIM: <x id="INTERPOLATION" equiv-text="{{t.result.adopted_documents?.length}}"/></target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
       <trans-unit id="zipTransferAttachedFiles" datatype="html">
         <source>Attached files</source>
         <target state="new">Attached files</target>

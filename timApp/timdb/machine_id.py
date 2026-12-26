@@ -32,6 +32,22 @@ JavaScript. If more machines are needed, ids must go to JavaScript as strings.""
 NO_MACHINE_ID = -1
 """The value of TIM_MACHINE_ID when the ids are not global yet."""
 
+OFFICIAL_MACHINES = range(0, 100)
+"""Machine ids of official TIMs, such as production. 100–199 are for the
+machines of developers and 200–299 for test machines."""
+
+
+def is_official(machine: int) -> bool:
+    """Tell whether a machine is an official TIM, whose ids are the right ones.
+
+    An official TIM never gives its documents the ids of another TIM.
+
+    :param machine: The machine id.
+    :return: True for machines 0–99.
+    """
+    return machine in OFFICIAL_MACHINES
+
+
 FULL_WARNING_SHARE = 0.9
 """Warn at startup when a sequence has used this share of its range."""
 

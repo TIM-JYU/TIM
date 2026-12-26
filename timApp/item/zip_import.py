@@ -70,10 +70,13 @@ from timApp.item.plain_files import (
 )
 from timApp.item.validation import has_special_chars, validate_item
 from timApp.timdb.exceptions import TimDbException
+from timApp.timdb.dbaccess import get_files_path
+from timApp.timdb.machine_id import is_official
 from timApp.timdb.sqa import db, run_sql
 from timApp.user.user import User
 from timApp.user.usergroup import UserGroup
 from timApp.util.flask.requesthelper import RouteException
+from timApp.item.zip_adopt import Adoption, AdoptionError, adopt_ids
 from timApp.item.zip_ids import (
     KeptIds,
     apply_moves,
@@ -1236,6 +1239,7 @@ def import_zip(folder_id: int) -> Response:
         "sync_deletions",
         "allow_deletions",
         "copy",
+        "adopt",
     ):
         value = request.form.get(name, "false")
         if value not in ("true", "false"):
@@ -1251,6 +1255,7 @@ def import_zip(folder_id: int) -> Response:
         options["sync_deletions"],
         options["allow_deletions"],
         options["copy"],
+        options["adopt"],
     )
 
 
@@ -1706,6 +1711,7 @@ def import_zip_stream(
     sync_deletions: bool = False,
     allow_deletions: bool = False,
     as_copy: bool = False,
+    adopt: bool = False,
 ) -> Response:
     """Import a seekable ZIP stream and return the result as a JSON response.
 
@@ -1718,6 +1724,7 @@ def import_zip_stream(
     :param sync_deletions: As in import_zip_result.
     :param allow_deletions: As in import_zip_result.
     :param as_copy: As in import_zip_result.
+    :param adopt: As in import_zip_result.
     :return: JSON response with import results and source owners.
     """
     result = import_zip_result(
@@ -1731,6 +1738,7 @@ def import_zip_stream(
         allow_deletions=allow_deletions,
         as_copy=as_copy,
         offers_copy=True,
+        adopt=adopt,
     )
     return json_response(result)
 
@@ -1814,6 +1822,39 @@ def _ids_in(
     return ids
 
 
+def _adopt(root_path: str, adoptions: list[Adoption]) -> list[str]:
+    """Give documents here the ids of the ZIP and refer to the new ids.
+
+    The references are changed in every document of the imported folder,
+    so that the texts here agree with the ZIP, which refers to its own ids.
+    Both are committed.
+
+    :param root_path: TIM path of the imported folder.
+    :param adoptions: The documents and their ids in the ZIP.
+    :return: Paths of the documents that got the ids of the ZIP.
+    :raises RouteException: If the ids cannot be adopted; nothing was changed.
+    """
+    if not adoptions:
+        return []
+    try:
+        adopt_ids(adoptions, get_files_path())
+    except AdoptionError as e:
+        raise RouteException(str(e)) from e
+    ids = {a.old: a.new for a in adoptions}
+    for doc in run_sql(
+        select(DocEntry).filter(
+            DocEntry.name.startswith(root_path + "/", autoescape=True)
+        )
+    ).scalars():
+        document = doc.document_as_current_user
+        text = document.export_markdown()
+        new_text = replace_ids(text, ids, set(ids))
+        if new_text != text:
+            document.update(new_text, text, True)
+    db.session.commit()
+    return [a.path for a in adoptions]
+
+
 def _refer_to_new_ids(
     root_path: str,
     docs: list[ZipEntry],
@@ -1894,6 +1935,7 @@ def import_zip_result(
     edits_since: datetime | None = None,
     as_copy: bool = False,
     offers_copy: bool = False,
+    adopt: bool = False,
 ) -> dict[str, Any]:
     """Import a seekable ZIP stream using the current user's permissions.
 
@@ -1941,6 +1983,9 @@ def import_zip_result(
         references between the imported items are changed to the new ids.
     :param offers_copy: Whether the import was asked with the ZIP upload form,
         which has the option as_copy; the advice of an id collision depends on it.
+    :param adopt: Give a document here the id of the same path in the ZIP,
+        when they differ, instead of stopping (see zip_adopt). An official
+        TIM refuses, as its ids are the right ones.
     :return: Import results and source owners, the earliest export time in
         the ZIP metadata as exported_at (or None), and the time when the
         import ended as imported_at, both as ISO 8601 text. edited_meanwhile
@@ -1999,6 +2044,14 @@ def import_zip_result(
     owner = user.get_personal_group()
     if owner is None:
         raise AccessDenied("A personal group is required to import documents.")
+    if adopt and is_official(current_app.config.get("TIM_MACHINE_ID", -1)):
+        raise RouteException(
+            _(
+                "This TIM is official, so its ids are the right ones: it does not "
+                "take the ids of another TIM. Pull the folder from here into the "
+                "other TIM with the option Use the ids of the other TIM."
+            )
+        )
     dirs: dict[str, ZipEntry | None] = {}
     docs: list[ZipEntry] = []
     attachments: list[Attachment] = []
@@ -2089,10 +2142,15 @@ def import_zip_result(
             upload_index.document,
             tim_path_of,
             offers_copy,
+            (lambda d: user.has_manage_access(d) is not None) if adopt else None,
         )
         if keeps_ids(zip_source, as_copy)
         else KeptIds()
     )
+    adopted_documents = _adopt(root.path, kept_ids.adoptions)
+    if adopted_documents:
+        # The index has the documents with their old ids.
+        upload_index = UploadIndex(root.path)
     for path in sorted(dirs, key=lambda p: (p.count("/"), p)):
         if any(path.startswith(p + "/") for p in blocked):
             skipped.append({"path": path, "reason": _("Parent folder was skipped.")})
@@ -2612,6 +2670,7 @@ def import_zip_result(
         "unchanged_documents": unchanged_documents,
         "created_folders": created_folders,
         "moved_documents": moved_documents,
+        "adopted_documents": adopted_documents,
         "remapped_documents": remapped_documents,
         "added_aliases": added_aliases,
         "attached_files": files["attached"],

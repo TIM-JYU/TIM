@@ -452,8 +452,29 @@ msgid "Nothing was imported."
 msgstr "Mitään ei tuotu."
 
 #, python-format
-msgid "%(count)s documents are in both TIMs at the same path, but they are not the same documents: each TIM made its own, for example when the folder was copied before the TIMs had machine ids. Rename or delete the folder in one of the TIMs and transfer again."
-msgstr "%(count)s dokumenttia on kummassakin TIMissä samassa polussa, mutta ne eivät ole samoja dokumentteja: kumpikin TIM on tehnyt omansa, esimerkiksi kun kansio kopioitiin ennen kuin TIMeillä oli konetunnukset. Nimeä kansio uudelleen tai poista se toisesta TIMistä ja siirrä uudelleen."
+msgid "%(count)s documents are in both TIMs at the same path, but they are not the same documents: each TIM made its own, for example when the folder was copied before the TIMs had machine ids."
+msgstr "%(count)s dokumenttia on kummassakin TIMissä samassa polussa, mutta ne eivät ole samoja dokumentteja: kumpikin TIM on tehnyt omansa, esimerkiksi kun kansio kopioitiin ennen kuin TIMeillä oli konetunnukset."
+
+msgid "In the other TIM, pull the folder from this TIM with the option Use the ids of the other TIM: the documents there keep their answers and get the ids of this TIM, and transfers work both ways after that. Or rename or delete the folder in one of the TIMs."
+msgstr "Hae toisessa TIMissä kansio tästä TIMistä valinnalla Käytä toisen TIMin id:itä: siellä dokumentit säilyttävät vastauksensa ja saavat tämän TIMin id:t, ja sen jälkeen siirrot toimivat kumpaankin suuntaan. Tai nimeä kansio uudelleen tai poista se toisesta TIMistä."
+
+msgid "To give the documents here the ids of the other TIM, so that they keep their answers, pull the folder from the other TIM or import its ZIP with the option Use the ids of the other TIM. Or rename or delete the folder in one of the TIMs."
+msgstr "Jos haluat antaa täkäläisille dokumenteille toisen TIMin id:t niin, että ne säilyttävät vastauksensa, hae kansio toisesta TIMistä tai tuo sen ZIP valinnalla Käytä toisen TIMin id:itä. Tai nimeä kansio uudelleen tai poista se toisesta TIMistä."
+
+#, python-format
+msgid "%(count)s documents here cannot get the ids of the other TIM:"
+msgstr "%(count)s täkäläistä dokumenttia ei voi saada toisen TIMin id:itä:"
+
+#, python-format
+msgid "%(path)s: its id in the ZIP is used here by %(other)s."
+msgstr "%(path)s: sen ZIPissä oleva id on täällä käytössä kohteella %(other)s."
+
+#, python-format
+msgid "%(path)s: you do not have the right to manage it here."
+msgstr "%(path)s: sinulla ei ole täällä siihen omistajan oikeutta."
+
+msgid "This TIM is official, so its ids are the right ones: it does not take the ids of another TIM. Pull the folder from here into the other TIM with the option Use the ids of the other TIM."
+msgstr "Tämä TIM on virallinen, joten sen id:t ovat oikeat: se ei ota toisen TIMin id:itä. Hae kansio täältä toiseen TIMiin valinnalla Käytä toisen TIMin id:itä."
 
 #, python-format
 msgid "Documents: %(paths)s"

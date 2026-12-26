@@ -24,6 +24,7 @@ interface ImportResult {
     // Older TIM versions do not return these.
     moved_documents?: string[];
     remapped_documents?: string[];
+    adopted_documents?: string[];
     // Older remote TIM versions do not return deleted and summary.
     deleted?: string[];
     not_recreated?: string[];
@@ -184,6 +185,13 @@ interface RemoteConnection {
                    [(ngModel)]="asCopy" [disabled]="importing">
             <ng-container i18n="@@zipImportAsCopy">Import as a copy (new ids)</ng-container>
         </label>
+        <label style="margin-right: 1em;"
+               title="A document here at the path of a document of the ZIP with another id gets the id of the ZIP and keeps its answers. For folders that were copied between the TIMs before they had machine ids."
+               i18n-title="@@zipImportAdoptTitle">
+            <input type="checkbox" style="margin-right: 0.5em;"
+                   [(ngModel)]="adopt" [disabled]="importing || asCopy">
+            <ng-container i18n="@@zipImportAdopt">Use the ids of the other TIM</ng-container>
+        </label>
         <button type="button" class="timButton" [disabled]="!file || importing"
                 (click)="upload()" i18n>Import ZIP</button>
         <span *ngIf="importing" i18n>Importing...</span>
@@ -221,6 +229,8 @@ interface RemoteConnection {
                 <ul><li *ngFor="let path of result.moved_documents">{{ path }}</li></ul>
                 <p *ngIf="result.remapped_documents?.length" i18n="@@zipRemappedDocuments">Documents whose id references were changed to the new ids:</p>
                 <ul><li *ngFor="let path of result.remapped_documents">{{ path }}</li></ul>
+                <p *ngIf="result.adopted_documents?.length" i18n="@@zipAdoptedDocuments">Documents that got the ids of the other TIM:</p>
+                <ul><li *ngFor="let path of result.adopted_documents">{{ path }}</li></ul>
             </details>
             <div *ngIf="result.partial.length">
                 <p i18n>Partially imported documents:</p>
@@ -366,6 +376,14 @@ interface RemoteConnection {
                 </label>
                 <span id="remote-tim-allow-deletions-help" class="help-block" i18n="@@zipTransferAllowDeletionsHelp">Without this, a transfer that would move more than a quarter of the documents of a folder (and more than 10) to the trash deletes nothing and lists them in the result. Check the list, and transfer again with this if the deletions are meant. Force always deletes.</span>
             </div>
+            <div class="checkbox">
+                <label>
+                    <input type="checkbox" [(ngModel)]="remoteAdopt" [disabled]="pushing"
+                           aria-describedby="remote-tim-adopt-help">
+                    <ng-container i18n="@@zipTransferAdopt">Use the ids of the other TIM (pull)</ng-container>
+                </label>
+                <span id="remote-tim-adopt-help" class="help-block" i18n="@@zipTransferAdoptHelp">For a folder that was copied between the TIMs before they had machine ids: a pull gives the documents here the ids of the documents at the same paths in the other TIM. The documents keep their answers and other data, and transfers work both ways after that. An official TIM, such as tim.jyu.fi, keeps its ids, so pull into the other TIM.</span>
+            </div>
             <p *ngIf="remoteUrls().length > 1" role="status" i18n="@@zipPushSeveralHelp">This connection has {{remoteUrls().length}} addresses, so only a force push to each of them is possible: the files would share a common base with at most one of them. To sync or pull, use one address.</p>
             <div class="transfer-buttons">
             <button type="button" class="timButton" (click)="saveRemote()" i18n>Save connection</button>
@@ -405,6 +423,10 @@ interface RemoteConnection {
                             <a [href]="transferUrl(t, path)" target="_blank" rel="noopener">{{path}}</a>
                         </li>
                     </ul>
+                </details>
+                <details *ngIf="t.result.adopted_documents?.length">
+                    <summary i18n="@@zipAdoptedDocumentsCount">Documents that got the ids of the other TIM: {{t.result.adopted_documents?.length}}</summary>
+                    <ul><li *ngFor="let path of t.result.adopted_documents">{{path}}</li></ul>
                 </details>
                 <p *ngIf="t.result.attached_files?.length || t.result.unchanged_files?.length" i18n="@@zipTransferFilesResult">Files attached: {{t.result.attached_files?.length ?? 0}}; unchanged: {{t.result.unchanged_files?.length ?? 0}}.</p>
                 <details *ngIf="t.result.attached_files?.length">
@@ -552,6 +574,7 @@ export class ImportFolderComponent {
     importing = false;
     deleteMissing = false;
     asCopy = false;
+    adopt = false;
     result?: ImportResult;
     remote: RemoteConnection = {
         url: "",
@@ -566,6 +589,7 @@ export class ImportFolderComponent {
     remoteForce = false;
     remoteLargeFiles = false;
     remoteAllowDeletions = false;
+    remoteAdopt = false;
     pushing = false;
     // What the server tells that the running transfer is doing, and for
     // how long it has run.
@@ -1082,6 +1106,7 @@ export class ImportFolderComponent {
                     force: force,
                     large_files: this.remoteLargeFiles,
                     allow_deletions: this.remoteAllowDeletions,
+                    adopt: this.remoteAdopt,
                     progress: progress,
                 }
             )
@@ -1187,6 +1212,7 @@ export class ImportFolderComponent {
         data.append("file", this.file);
         data.append("delete_missing", String(this.deleteMissing));
         data.append("copy", String(this.asCopy));
+        data.append("adopt", String(this.adopt && !this.asCopy));
         const response = await toPromise<ImportResult, AngularError>(
             this.http.post<ImportResult>(
                 `/unzip/${itemglobals().curr_item.id}`,
