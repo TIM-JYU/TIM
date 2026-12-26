@@ -1,0 +1,191 @@
+"""Global ids in a ZIP import: which ids the imported items keep.
+
+With machine ids, the ids of documents and folders are global, so an import
+from another machine gives them the ids that they have there. Then id
+references in the text, such as rd="..." and /view/<id>, work in both TIMs.
+
+A document is identified by its id: one at the same path with another id,
+or one whose id is elsewhere here, is a collision, and the import stops
+before it changes anything. The same id at another path inside the imported
+folder is a move. A folder is identified by its path, as TIM finds folders
+by path: an existing folder is used whatever its id, and a new one gets the
+id of the ZIP if it is free.
+"""
+
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+from flask import current_app
+from sqlalchemy import select
+
+from timApp.document.docentry import DocEntry
+from timApp.document.docinfo import DocInfo
+from timApp.folder.folder import Folder
+from timApp.item.block import Block, BlockType
+from timApp.timdb.sqa import db, run_sql
+from timApp.util.flask.requesthelper import RouteException
+
+try:
+    from flask_babel import gettext as _
+except ImportError:  # pragma: no cover
+    from gettext import gettext as _
+
+
+@dataclass
+class KeptIds:
+    """The ids that the imported documents and folders get."""
+
+    documents: dict[str, int] = field(default_factory=dict)
+    """Ids of the new documents, by path in the ZIP."""
+
+    folders: dict[str, int] = field(default_factory=dict)
+    """Ids of the new folders, by path in the ZIP."""
+
+    moves: dict[str, DocEntry] = field(default_factory=dict)
+    """Documents of the imported folder that move to another path, by their
+    new path in the ZIP."""
+
+
+def keeps_ids(source: dict[str, Any]) -> bool:
+    """Tell whether an import keeps the ids of the ZIP.
+
+    The ids are kept when both TIMs have a machine id and they differ. A ZIP
+    of this machine, such as a copy of a folder, gets new ids, as before.
+
+    :param source: The source of the ZIP metadata, as read_zip gives it.
+    :return: True if the ids are kept.
+    """
+    own = current_app.config.get("TIM_MACHINE_ID", -1)
+    other = source.get("machine_id")
+    return (
+        isinstance(own, int)
+        and own >= 0
+        and type(other) is int
+        and other >= 0
+        and other != own
+    )
+
+
+def _given_id(meta: dict[str, Any] | None, key: str) -> int | None:
+    """Return a positive id from ZIP metadata.
+
+    :param meta: The metadata of an item, or None.
+    :param key: The key of the id, such as doc_id.
+    :return: The id, or None if the metadata has none.
+    """
+    value = (meta or {}).get(key)
+    return value if type(value) is int and value > 0 else None
+
+
+def plan_kept_ids(
+    root_path: str,
+    doc_paths: list[str],
+    dir_paths: list[str],
+    metadata: dict[str, dict[str, Any]],
+    find_document: Callable[[str], DocInfo | None],
+    item_path: Callable[[str], str],
+) -> KeptIds:
+    """Decide the ids of the imported documents and folders before importing.
+
+    :param root_path: TIM path of the imported folder.
+    :param doc_paths: Paths of the documents in the ZIP, without translations.
+    :param dir_paths: Paths of the folders in the ZIP.
+    :param metadata: The metadata of the ZIP by path.
+    :param find_document: Finds a document by its TIM path.
+    :param item_path: Gives the TIM path of a ZIP path.
+    :return: The ids and moves.
+    :raises RouteException: If documents collide; nothing is changed then.
+    """
+    kept = KeptIds()
+    collisions: list[str] = []
+    zip_path_of: dict[int, str] = {}
+    in_zip = set(doc_paths)
+    for path in doc_paths:
+        doc_id = _given_id(metadata.get(path), "doc_id")
+        if doc_id is None:
+            continue
+        other = zip_path_of.setdefault(doc_id, path)
+        if other != path:
+            collisions.append(
+                _("%(path)s: the ZIP has the same id %(id)s also at %(other)s.")
+                % {"path": path, "id": doc_id, "other": other}
+            )
+            continue
+        target = item_path(path)
+        here = find_document(target)
+        if here is not None:
+            if here.id != doc_id:
+                collisions.append(
+                    _(
+                        "%(path)s: the document here has the id %(here)s, the one "
+                        "in the ZIP %(id)s."
+                    )
+                    % {"path": path, "here": here.id, "id": doc_id}
+                )
+            continue
+        block = db.session.get(Block, doc_id)
+        if block is None:
+            kept.documents[path] = doc_id
+            continue
+        if block.type_id != BlockType.Document.value:
+            collisions.append(
+                _("%(path)s: the id %(id)s is not a document here.")
+                % {"path": path, "id": doc_id}
+            )
+            continue
+        inside = (
+            run_sql(
+                select(DocEntry)
+                .filter(
+                    DocEntry.id == doc_id,
+                    DocEntry.name.startswith(root_path + "/", autoescape=True),
+                )
+                .limit(1)
+            )
+            .scalars()
+            .first()
+        )
+        old_path = inside.name[len(root_path) + 1 :] if inside is not None else None
+        if inside is None or old_path in in_zip:
+            elsewhere = DocEntry.find_by_id(doc_id)
+            collisions.append(
+                _("%(path)s: the document %(id)s is here at %(other)s.")
+                % {
+                    "path": path,
+                    "id": doc_id,
+                    "other": elsewhere.path if elsewhere else doc_id,
+                }
+            )
+            continue
+        kept.moves[path] = inside
+    if collisions:
+        raise RouteException(
+            _(
+                "The ids of the ZIP collide with documents here, so nothing was "
+                "imported:"
+            )
+            + "\n"
+            + "\n".join(collisions)
+        )
+    for path in dir_paths:
+        folder_id = _given_id(metadata.get(path), "folder_id")
+        if (
+            folder_id is not None
+            and Folder.find_by_path(item_path(path)) is None
+            and db.session.get(Block, folder_id) is None
+        ):
+            kept.folders[path] = folder_id
+    return kept
+
+
+def apply_moves(kept: KeptIds, item_path: Callable[[str], str]) -> list[str]:
+    """Move the documents that have another path in the ZIP.
+
+    :param kept: The plan of plan_kept_ids.
+    :param item_path: Gives the TIM path of a ZIP path.
+    :return: The new paths in the ZIP of the moved documents.
+    """
+    for path, entry in kept.moves.items():
+        entry.name = item_path(path)
+    db.session.flush()
+    return sorted(kept.moves)

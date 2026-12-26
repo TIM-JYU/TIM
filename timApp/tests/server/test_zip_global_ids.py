@@ -131,3 +131,174 @@ class CreateWithIdTest(TimRouteTest):
         for block_id in (existing.id, 0, -5):
             with self.assertRaises(ValueError):
                 insert_block(BlockType.Folder, "x", None, block_id)
+
+
+def other_machine_zip(
+    files: dict[str, str], ids: dict[str, int], folder_ids: dict[str, int] | None = None
+) -> BytesIO:
+    """Make a ZIP as an export of machine 7 makes it.
+
+    :param files: Text of each document by path.
+    :param ids: The doc_id of each document by path.
+    :param folder_ids: The folder_id of each folder by path.
+    :return: The ZIP.
+    """
+    items: list[dict] = [{"path": "", "type": "folder", "title": "root"}]
+    for path, folder_id in (folder_ids or {}).items():
+        items.append(
+            {"path": path, "type": "folder", "title": path, "folder_id": folder_id}
+        )
+    for path in files:
+        items.append(
+            {"path": path, "type": "document", "title": path, "doc_id": ids[path]}
+        )
+    metadata = {
+        "version": 1,
+        "source": {
+            "url": "https://other.example",
+            "folder": "elsewhere",
+            "user": "someone",
+            "machine_id": 7,
+        },
+        "items": items,
+    }
+    return make_zip({**files, ZIP_METADATA_NAME: json.dumps(metadata)})
+
+
+class ZipImportKeepsIdsTest(TimRouteTest):
+    """An import from another machine keeps the ids of documents and folders."""
+
+    def try_import(self, folder_id: int, zip_file: BytesIO, **kwargs) -> dict:
+        """Import a ZIP as machine 100.
+
+        :param folder_id: The folder to import into.
+        :param zip_file: The ZIP.
+        :param kwargs: Passed to post, such as expect_status.
+        :return: The result of the import.
+        """
+        with self.temp_config({"TIM_MACHINE_ID": 100}):
+            return self.post(
+                f"/unzip/{folder_id}", data={"file": (zip_file, "t.zip")}, **kwargs
+            )
+
+    def test_new_items_get_the_ids_of_the_zip(self):
+        """New documents and folders get the ids that they have on machine 7."""
+        self.login_test1()
+        path = self.get_personal_item_path("zip-keep-new")
+        root = self.create_folder(path)
+        result = self.try_import(
+            root["id"],
+            other_machine_zip(
+                {"a": "A\n", "sub/b": "B\n"},
+                {"a": OTHER_MACHINE_ID + 11, "sub/b": OTHER_MACHINE_ID + 13},
+                {"sub": OTHER_MACHINE_ID + 12},
+            ),
+        )
+        self.assertEqual(["a", "sub/b"], sorted(result["created_documents"]))
+        a = DocEntry.find_by_path(f"{path}/a")
+        b = DocEntry.find_by_path(f"{path}/sub/b")
+        sub = Folder.find_by_path(f"{path}/sub")
+        assert a is not None and b is not None and sub is not None
+        self.assertEqual(
+            (OTHER_MACHINE_ID + 11, OTHER_MACHINE_ID + 12, OTHER_MACHINE_ID + 13),
+            (a.id, sub.id, b.id),
+        )
+        # A second import of the same ZIP updates the same documents.
+        result = self.try_import(
+            root["id"],
+            other_machine_zip(
+                {"a": "A2\n", "sub/b": "B\n"},
+                {"a": OTHER_MACHINE_ID + 11, "sub/b": OTHER_MACHINE_ID + 13},
+                {"sub": OTHER_MACHINE_ID + 12},
+            ),
+        )
+        self.assertEqual([], result["created_documents"])
+        a = DocEntry.find_by_path(f"{path}/a")
+        assert a is not None
+        self.assertEqual(OTHER_MACHINE_ID + 11, a.id)
+        self.assertIn("A2", a.document.export_markdown())
+
+    def test_ids_are_not_kept_from_this_machine_or_without_machine_ids(self):
+        """A ZIP of this machine, or an import without a machine id, gives new ids."""
+        self.login_test1()
+        path = self.get_personal_item_path("zip-keep-not")
+        root = self.create_folder(path)
+        zip_file = other_machine_zip({"a": "A\n"}, {"a": OTHER_MACHINE_ID + 21})
+        # Without TIM_MACHINE_ID here.
+        self.post(f"/unzip/{root['id']}", data={"file": (zip_file, "t.zip")})
+        a = DocEntry.find_by_path(f"{path}/a")
+        assert a is not None
+        self.assertNotEqual(OTHER_MACHINE_ID + 21, a.id)
+        # A ZIP of this machine, as a copy of a folder of this TIM.
+        with self.temp_config({"TIM_MACHINE_ID": 7}):
+            self.post(
+                f"/unzip/{root['id']}",
+                data={
+                    "file": (
+                        other_machine_zip({"b": "B\n"}, {"b": OTHER_MACHINE_ID + 22}),
+                        "t.zip",
+                    )
+                },
+            )
+        b = DocEntry.find_by_path(f"{path}/b")
+        assert b is not None
+        self.assertNotEqual(OTHER_MACHINE_ID + 22, b.id)
+
+    def test_collisions_stop_the_import(self):
+        """Another id at the path, or the id elsewhere, stops the import
+        before anything is changed."""
+        self.login_test1()
+        path = self.get_personal_item_path("zip-keep-collide")
+        root = self.create_folder(path)
+        here = self.try_create_doc(f"{path}/a", initial_par="here")
+        outside = self.try_create_doc(self.get_personal_item_path("zip-keep-outside"))
+        for ids in (
+            {"a": OTHER_MACHINE_ID + 31, "new": OTHER_MACHINE_ID + 32},
+            {"a": here.id, "new": outside.id},
+        ):
+            result = self.try_import(
+                root["id"],
+                other_machine_zip({"a": "A\n", "new": "N\n"}, ids),
+                expect_status=400,
+            )
+            self.assertIn("nothing was imported", result["error"])
+            self.assertIsNone(DocEntry.find_by_path(f"{path}/new"))
+        a = DocEntry.find_by_path(f"{path}/a")
+        assert a is not None
+        self.assertIn("here", a.document.export_markdown())
+
+    def test_same_id_at_another_path_is_a_move(self):
+        """A document of the folder at another path in the ZIP is moved there."""
+        self.login_test1()
+        path = self.get_personal_item_path("zip-keep-move")
+        root = self.create_folder(path)
+        doc = self.try_create_doc(f"{path}/old", initial_par="moving")
+        doc_id = doc.id
+        result = self.try_import(
+            root["id"], other_machine_zip({"sub/new": "moving\n"}, {"sub/new": doc_id})
+        )
+        self.assertEqual(["sub/new"], result["moved_documents"])
+        self.assertIsNone(DocEntry.find_by_path(f"{path}/old"))
+        moved = DocEntry.find_by_path(f"{path}/sub/new")
+        assert moved is not None
+        self.assertEqual(doc_id, moved.id)
+
+    def test_existing_folder_is_used_whatever_its_id(self):
+        """A folder at the path is used, though it has another id than in the ZIP."""
+        self.login_test1()
+        path = self.get_personal_item_path("zip-keep-folder")
+        root = self.create_folder(path)
+        sub = self.create_folder(f"{path}/sub")
+        self.try_import(
+            root["id"],
+            other_machine_zip(
+                {"sub/b": "B\n"},
+                {"sub/b": OTHER_MACHINE_ID + 41},
+                {"sub": OTHER_MACHINE_ID + 42},
+            ),
+        )
+        folder = Folder.find_by_path(f"{path}/sub")
+        b = DocEntry.find_by_path(f"{path}/sub/b")
+        assert folder is not None and b is not None
+        self.assertEqual(sub["id"], folder.id)
+        self.assertEqual(OTHER_MACHINE_ID + 41, b.id)

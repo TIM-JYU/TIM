@@ -65,6 +65,7 @@ from timApp.timdb.sqa import db, run_sql
 from timApp.user.user import User
 from timApp.user.usergroup import UserGroup
 from timApp.util.flask.requesthelper import RouteException
+from timApp.item.zip_ids import KeptIds, apply_moves, keeps_ids, plan_kept_ids
 from timApp.util.flask.responsehelper import json_response
 from timApp.util.utils import get_current_time, join_location, local_timezone
 
@@ -1817,6 +1818,29 @@ def import_zip_result(
     rights_issues: list[dict[str, str]] = []
     not_recreated: list[str] = []
     blocked: set[str] = set()
+
+    def tim_path_of(zip_path: str) -> str:
+        """Give the TIM path of an item of the ZIP.
+
+        :param zip_path: Path in the ZIP.
+        :return: The TIM path.
+        """
+        return tim_item_path(root.path, zip_path)
+
+    # With global ids, the items keep the ids of the other machine. The
+    # collisions are found before anything is changed.
+    kept_ids = (
+        plan_kept_ids(
+            root.path,
+            [d.path for d in docs if translation_parts(d.path) is None],
+            list(dirs),
+            metadata,
+            upload_index.document,
+            tim_path_of,
+        )
+        if keeps_ids(zip_source)
+        else KeptIds()
+    )
     for path in sorted(dirs, key=lambda p: (p.count("/"), p)):
         if any(path.startswith(p + "/") for p in blocked):
             skipped.append({"path": path, "reason": _("Parent folder was skipped.")})
@@ -1854,6 +1878,7 @@ def import_zip_result(
                 creation_opts=FolderCreationOptions(
                     get_templates_rights_from_parent=False
                 ),
+                block_id=kept_ids.folders.get(path),
             )
             db.session.flush()
             directory_entry = dirs[path]
@@ -1872,6 +1897,10 @@ def import_zip_result(
         and zip_source["folder"].strip("/") == root.path
     )
     timer.step(f"imported {len(dirs)} folders")
+    moved_documents = apply_moves(kept_ids, tim_path_of)
+    if moved_documents:
+        # The index has the documents at their old paths.
+        upload_index = UploadIndex(root.path)
     # The ZIP path that each document of this TIM was imported from.
     imported_from: dict[int, str] = {}
     for number, entry in enumerate(docs, 1):
@@ -2020,6 +2049,7 @@ def import_zip_result(
                     owner,
                     title=metadata.get(path, {}).get("title")
                     or path.rsplit("/", 1)[-1],
+                    block_id=kept_ids.documents.get(path),
                 )
                 db.session.flush()
                 rights_issues.extend(restore_zip_rights(doc, path, metadata, user))
@@ -2281,6 +2311,7 @@ def import_zip_result(
         "updated_documents": updated_documents,
         "unchanged_documents": unchanged_documents,
         "created_folders": created_folders,
+        "moved_documents": moved_documents,
         "added_aliases": added_aliases,
         "attached_files": files["attached"],
         "unchanged_files": files["unchanged"],
