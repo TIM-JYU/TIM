@@ -13,6 +13,7 @@ from selenium.webdriver.common.keys import Keys
 from timApp.answer.answers import save_answer
 from timApp.plugin.taskid import TaskId
 from timApp.tests.browser.browsertest import BrowserTest
+from timApp.timdb.sqa import db
 from time import sleep
 
 
@@ -226,6 +227,8 @@ autosave: true
             content={"usercode": "0987654321"},
             points=None,
         )
+        # The server has its own database connection and sees only committed answers.
+        db.session.commit()
         self.goto_document(d)
         self.wait_until_text_present("#cshighlight", "Highlight")
         highlight_parent = self.find_element("#cshighlight")
@@ -294,4 +297,5 @@ autosave: true
             self.assertEqual("09876$A$321", check.text)
         for i in ["textfield", "cstiny", "csnormal", "cshighlight"]:
             answers = self.get_task_answers(f"{d.id}.{i}", self.test_user_1)
-            self.assertEqual(len(answers), 1)
+            # The answer saved at the start and one autosave.
+            self.assertEqual(2, len(answers), i)
