@@ -342,7 +342,7 @@ class DocParagraph:
             pars.append(par)
         return pars
 
-    def no_macros(self):
+    def no_macros(self) -> bool:
         nm = self.attrs.get("nomacros", None)
         if nm is not None:
             nm = nm.lower()
