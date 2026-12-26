@@ -495,3 +495,6 @@ msgstr "Jos haluat kopion uusilla id:illä, lataa ZIP ja tuo se kansioon valinna
 
 msgid "Imported, but the document has errors in its structure, as it has where it came from. Fix them there."
 msgstr "Tuotu, mutta dokumentin rakenteessa on virheitä, samat kuin siellä, mistä se tuli. Korjaa ne siellä."
+
+msgid "The document of the file was skipped."
+msgstr "Tiedoston dokumenttia ei tuotu."
