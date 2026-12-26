@@ -497,3 +497,80 @@ urlmacros:
         r = self.ask("%%r1[0]+r2[0]%%", text[: -len("%%r1[0]+r2[0]%%")])
         self.check(r, "11", ("r1", "value", "[5]", 0), ("r2", "value", "[6]", 0))
         self.assertEqual(["11"], self.expand(text))
+
+    def test_expanded_attributes(self):
+        """The macros of attributes are expanded in those that TIM expands."""
+
+        def expand(text: str, view: str) -> list[tuple[str, str | None]]:
+            """
+            Expands the attributes of one block.
+
+            :param text: The text of the block.
+            :param view: The name of the view of the page.
+            :return: The names of the attributes that have macros and the values.
+            """
+            (b,) = self.json_post(
+                f"/expandedSource/{self.d.id}",
+                {"before": text, "selected": "", "after": "", "view": view},
+            )
+            self.assertEqual([None], list({a["error"] for a in b["attributes"]}))
+            return [(a["name"], a["value"]) for a in b["attributes"]]
+
+        text = (
+            '``` {#t plugin="csPlugin" rnd="[[1,5]]" x="%%a%%" '
+            'visible="%% False | isview%%" nocache="true"}\ntype: text\n```'
+        )
+        for view, value in ("view", "False"), ("teacher", "True"):
+            self.assertEqual([("x", None), ("visible", value)], expand(text, view))
+            r = self.json_post(
+                f"/macroSource/{self.d.id}",
+                {
+                    "before": "",
+                    "selected": "%% False | isview%%",
+                    "after": "",
+                    "view": view,
+                },
+            )
+            self.assertEqual(value, r["value"])
+        # Only an area can be collapsed.
+        self.assertEqual(
+            [("collapse", "True")],
+            expand('#- {area="x" collapse="%%a > 0%%"}', "view"),
+        )
+        self.assertEqual(
+            [("collapse", None)], expand('#- {collapse="%%a > 0%%"}\nx', "view")
+        )
+        self.assertEqual(
+            [("question", "\n5")],
+            expand('``` {plugin="qst" question="%%a%%"}\nx: 1\n```', "view"),
+        )
+
+    def test_attributes_on_page(self):
+        """The value of visible is the one that the page uses."""
+        d = self.create_doc()
+        for macro, view, shown in (
+            ("False | isview", "view", False),
+            ("False | isview", "teacher", True),
+            ("username[0:4]=='test'", "view", True),
+            ("username[0:5]=='Anony'", "view", False),
+        ):
+            with self.subTest(macro=macro, view=view):
+                text = f'#- {{visible="%%{macro}%%" nocache=true}}\nsometext'
+                d.document.update(text, d.document.export_markdown())
+                page = self.get(f"/{view}/{d.path}")
+                self.assertEqual(shown, "sometext" in page)
+                (b,) = self.json_post(
+                    f"/expandedSource/{d.id}",
+                    {"before": text, "selected": "", "after": "", "view": view},
+                )
+                self.assertEqual(str(shown), b["attributes"][0]["value"])
+
+    def test_attribute_error(self):
+        """An error of an attribute is told, and the text is still shown."""
+        (b,) = self.json_post(
+            f"/expandedSource/{self.d.id}",
+            {"before": '#- {visible="%%a/0%%"}\n%%a%%', "selected": "", "after": ""},
+        )
+        self.assertEqual("5", b["text"].strip())
+        self.assertIsNone(b["attributes"][0]["value"])
+        self.assertIn("division by zero", b["attributes"][0]["error"])

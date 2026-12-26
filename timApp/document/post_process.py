@@ -262,6 +262,25 @@ def post_process_pars(
     )
 
 
+BOOLEAN_MACRO_ATTRS = {"visible": True, "collapse": False}
+"""The attributes that can have macros and are true or false. The value is used
+if the expanded text is neither."""
+
+
+def is_macro_bool_attr(par: DocParagraph, name: str) -> bool:
+    """
+    Tells whether process_areas expands the macros of an attribute.
+
+    :param par: The paragraph.
+    :param name: The name of the attribute.
+    :return: Whether the attribute is expanded to true or false. Only an area
+        can be collapsed.
+    """
+    return name in BOOLEAN_MACRO_ATTRS and (
+        name != "collapse" or par.get_attr("area") is not None
+    )
+
+
 def expand_macro_for_bool_attr(
     maybe_macro: str | None,
     macro_delimiter: str,
@@ -400,7 +419,7 @@ def process_areas(
                         settings=settings,
                         env=env,
                         ignore_errors=True,
-                        default=False,
+                        default=BOOLEAN_MACRO_ATTRS["collapse"],
                     )
                     html_par.areainfo = AreaStart(
                         area_start,
@@ -421,7 +440,7 @@ def process_areas(
                         settings=settings,
                         env=env,
                         ignore_errors=True,
-                        default=True,
+                        default=BOOLEAN_MACRO_ATTRS["visible"],
                     )
                 cur_area.visible = vis
                 if vis:
@@ -463,7 +482,7 @@ def process_areas(
                     vis = expand_macros(
                         vis, macros, settings, env=env, ignore_errors=True
                     )
-                vis = get_boolean(vis, True)
+                vis = get_boolean(vis, BOOLEAN_MACRO_ATTRS["visible"])
                 if not vis:  # TODO: if in preview, put this always True
                     access = False  # TODO: this should be added as some kind of small par that is visible in edit-mode
             if access:

@@ -1,5 +1,5 @@
 import type {SelectionRange} from "tim/editor/BaseParEditor";
-import {getUrlParamsJSON} from "tim/util/utils";
+import {getUrlParamsJSON, getViewName} from "tim/util/utils";
 
 /**
  * What the dialogs about the text of the editor need to know of the editor.
@@ -26,5 +26,6 @@ export function selectionParams(state: IEditorState) {
         area: state.area,
         par: state.parId,
         urlmacros: getUrlParamsJSON(),
+        view: getViewName(),
     };
 }

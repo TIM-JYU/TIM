@@ -11529,6 +11529,10 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
         <source>The block to edit is not on this page.</source>
         <target state="translated">Blocket som ska redigeras finns inte på den här sidan.</target>
       </trans-unit>
+      <trans-unit id="expandedSourceNotExpanded" datatype="html">
+        <source>TIM does not expand macros in this attribute</source>
+        <target state="translated">TIM expanderar inte makron i detta attribut</target>
+      </trans-unit>
       <trans-unit id="7427707969011543133" datatype="html">
         <source>Could not set helper qubits.</source>
         <target state="translated">Det gick inte att ange hjälpkvantbitar.</target>
