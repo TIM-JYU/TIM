@@ -10,6 +10,7 @@ from yaml.parser import ParserError
 from yaml.scanner import ScannerError
 
 from timApp.document.randutils import hashfunc
+from timApp.document.settingsources import SettingSource, SettingSources
 from timApp.util.utils import count_chars_from_beginning
 
 
@@ -54,6 +55,8 @@ class YamlBlock:
         self.settings_hash = ""
         self._recursive_settings = None
         self.has_unresolved_macros = False
+        # Which blocks the values come from; None unless they are asked for.
+        self.sources: SettingSources | None = None
 
     def __eq__(self, o: object) -> bool:
         if isinstance(o, self.__class__):
@@ -88,13 +91,29 @@ class YamlBlock:
 
     def merge_with(self, other: "YamlBlock"):
         new_vals = deepcopy(self.values)
-        merge(new_vals, other.values, other.merge_hints)
+        sources = None
+        if self.sources is not None or other.sources is not None:
+            sources = self.sources.copy() if self.sources else SettingSources()
+        merge(new_vals, other.values, other.merge_hints, sources, other.sources)
         result = YamlBlock(values=new_vals, merge_hints=other.merge_hints)
+        result.sources = sources
         result.settings_hash = hashfunc(f"{self.settings_hash}:{other.settings_hash}")
         result.has_unresolved_macros = (
             self.has_unresolved_macros or other.has_unresolved_macros
         )
         return result
+
+    def set_source(self, source: SettingSource) -> None:
+        """
+        Tells which block all the values of this block come from.
+
+        Recursive settings remember it until their values are known.
+
+        :param source: The source of the values.
+        """
+        self.sources = SettingSources.of_value(self.values, source)
+        if self._recursive_settings:
+            self._recursive_settings["source"] = source
 
     def to_markdown(self):
         return yaml.dump(self.values, default_flow_style=False)
@@ -508,31 +527,62 @@ def parse_yaml(text: str) -> tuple[dict, YamlMergeInfo]:
     return (values or {}), hints
 
 
-def merge(a: dict, b: dict, merge_info: YamlMergeInfo | None = None):
+def merge(
+    a: dict,
+    b: dict,
+    merge_info: YamlMergeInfo | None = None,
+    a_sources: SettingSources | None = None,
+    b_sources: SettingSources | None = None,
+):
     """Merges two dictionaries recursively. Stores the result in the first dictionary.
 
     :param merge_info: The merge hints to use while merging.
     :param a: The first dictionary.
     :param b: The second dictionary.
+    :param a_sources: The sources of the first dictionary, if they are to be merged too.
+    :param b_sources: The sources of the second dictionary.
 
     """
-    __merge_helper(a, b, 0, merge_info=merge_info)
+    __merge_helper(a, b, 0, merge_info, a_sources, b_sources)
 
 
 default_append_keys = {"css", "themes", "ADDFOREVERY", "CADDFOREVERY"}
 
 
 def __merge_helper(
-    a: dict, b: dict, depth: int = 0, merge_info: YamlMergeInfo | None = None
+    a: dict,
+    b: dict,
+    depth: int = 0,
+    merge_info: YamlMergeInfo | None = None,
+    a_sources: SettingSources | None = None,
+    b_sources: SettingSources | None = None,
 ):
+    """Merges the second dictionary to the first one, and their sources if given.
+
+    :param a: The first dictionary.
+    :param b: The second dictionary.
+    :param depth: How deep the dictionaries are in the merged ones.
+    :param merge_info: The merge hints to use while merging.
+    :param a_sources: The sources of the first dictionary.
+    :param b_sources: The sources of the second dictionary.
+    """
     styles: YamlMergeInfo = merge_info or {}
     for key in b:
+        a_src = a_sources.child(key) if a_sources is not None else None
+        b_src = b_sources.children.get(key) if b_sources is not None else None
         if key in a:
             if isinstance(a[key], dict) and isinstance(b[key], dict):
-                __merge_helper(a[key], b[key], depth + 1, merge_info)
+                __merge_helper(a[key], b[key], depth + 1, merge_info, a_src, b_src)
+                if a_src is not None and b_src is not None:
+                    a_src.definitions += b_src.definitions
+                continue
             elif a[key] == b[key]:
-                pass
+                # The value stays, but changing the first one has no effect any more.
+                m = MergeStyle.Replace
+                if styles.get(key) == MergeStyle.ReplaceIfNotExist:
+                    m = MergeStyle.ReplaceIfNotExist
             elif type(a[key]) is not type(b[key]):
+                m = MergeStyle.Replace
                 a[key] = b[key]
             else:
                 m = (
@@ -546,4 +596,12 @@ def __merge_helper(
                 elif m == MergeStyle.Append:
                     a[key] += b[key]
         else:
+            m = MergeStyle.Replace
             a[key] = b[key]
+        if a_src is not None and b_src is not None:
+            if m == MergeStyle.Replace:
+                a_src.replace_with(b_src)
+            elif m == MergeStyle.Append:
+                a_src.add(b_src)
+            else:
+                a_src.add_overridden(b_src)
