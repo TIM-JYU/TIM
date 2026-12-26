@@ -9,7 +9,7 @@ import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
-from typing import IO, Any, Callable
+from typing import IO, Any, Callable, Iterable
 
 from flask import Response, current_app, request
 from sqlalchemy import select
@@ -68,9 +68,12 @@ from timApp.util.flask.requesthelper import RouteException
 from timApp.item.zip_ids import (
     KeptIds,
     apply_moves,
+    changed_ids,
+    given_id,
     keeps_ids,
     kept_files,
     plan_kept_ids,
+    replace_ids,
 )
 from timApp.util.flask.responsehelper import json_response
 from timApp.util.utils import get_current_time, join_location, local_timezone
@@ -1182,7 +1185,13 @@ def import_zip(folder_id: int) -> Response:
     if source_name is not None and len(source_name) > MAX_SOURCE_NAME_LENGTH:
         raise RouteException("Invalid source_name option.")
     options = {}
-    for name in ("delete_missing", "force", "sync_deletions", "allow_deletions"):
+    for name in (
+        "delete_missing",
+        "force",
+        "sync_deletions",
+        "allow_deletions",
+        "copy",
+    ):
         value = request.form.get(name, "false")
         if value not in ("true", "false"):
             raise RouteException(f"Invalid {name} option.")
@@ -1196,6 +1205,7 @@ def import_zip(folder_id: int) -> Response:
         source_name,
         options["sync_deletions"],
         options["allow_deletions"],
+        options["copy"],
     )
 
 
@@ -1650,6 +1660,7 @@ def import_zip_stream(
     source_name: str | None = None,
     sync_deletions: bool = False,
     allow_deletions: bool = False,
+    as_copy: bool = False,
 ) -> Response:
     """Import a seekable ZIP stream and return the result as a JSON response.
 
@@ -1661,6 +1672,7 @@ def import_zip_stream(
     :param source_name: As in import_zip_result.
     :param sync_deletions: As in import_zip_result.
     :param allow_deletions: As in import_zip_result.
+    :param as_copy: As in import_zip_result.
     :return: JSON response with import results and source owners.
     """
     result = import_zip_result(
@@ -1672,6 +1684,7 @@ def import_zip_stream(
         source_name,
         sync_deletions,
         allow_deletions=allow_deletions,
+        as_copy=as_copy,
     )
     return json_response(result)
 
@@ -1682,6 +1695,88 @@ def import_zip_stream(
 FetchLeftOut = Callable[
     [list[dict[str, Any]]], tuple[list[Attachment], list[dict[str, str]]]
 ]
+
+
+def _ids_in(
+    metadata: dict[str, dict[str, Any]], paths: Iterable[str], key: str
+) -> dict[str, int]:
+    """Return the ids that the ZIP metadata gives to paths.
+
+    :param metadata: The metadata by path.
+    :param paths: The paths.
+    :param key: The key of the id, such as doc_id.
+    :return: The id of each path that has one.
+    """
+    ids: dict[str, int] = {}
+    for path in paths:
+        value = given_id(metadata.get(path), key)
+        if value is not None:
+            ids[path] = value
+    return ids
+
+
+def _refer_to_new_ids(
+    root_path: str,
+    docs: list[ZipEntry],
+    dirs: Iterable[str],
+    metadata: dict[str, dict[str, Any]],
+    zip_source: dict[str, Any],
+    imported: set[str],
+    file_ids: dict[str, int],
+) -> list[str]:
+    """Change the id references of the imported documents to the items that
+    got another id here than in the ZIP, as in a copy.
+
+    The caller has committed the import; this commits the changes.
+
+    :param root_path: TIM path of the imported folder.
+    :param docs: The documents of the ZIP.
+    :param dirs: The folders of the ZIP.
+    :param metadata: The metadata of the ZIP by path.
+    :param zip_source: The source of the ZIP metadata, with its attachments.
+    :param imported: Paths of the imported documents.
+    :param file_ids: The id here of each file of the ZIP by path.
+    :return: Paths of the documents whose references were changed.
+    """
+    found_docs: dict[str, DocInfo] = {}
+    for entry in docs:
+        if entry.path in imported:
+            found = DocEntry.find_by_path(tim_item_path(root_path, entry.path))
+            if found is not None:
+                found_docs[entry.path] = found
+    doc_ids = {p: d.id for p, d in found_docs.items()}
+    documents = changed_ids(_ids_in(metadata, doc_ids, "doc_id"), doc_ids)
+    folder_ids: dict[str, int] = {}
+    for path in dirs:
+        folder = Folder.find_by_path(join_location(root_path, path))
+        if folder is not None:
+            folder_ids[path] = folder.id
+    ids = {
+        **changed_ids(_ids_in(metadata, folder_ids, "folder_id"), folder_ids),
+        **documents,
+    }
+    listed = zip_source.get("attachments")
+    if isinstance(listed, list):
+        files_meta = {
+            item["path"]: item
+            for item in listed
+            if isinstance(item, dict) and isinstance(item.get("path"), str)
+        }
+        given_files = _ids_in(files_meta, file_ids, "id")
+        for old, new in changed_ids(given_files, file_ids).items():
+            ids.setdefault(old, new)
+    if not ids:
+        return []
+    remapped: list[str] = []
+    for path, doc in found_docs.items():
+        document = doc.document_as_current_user
+        text = document.export_markdown()
+        new_text = replace_ids(text, ids, set(documents))
+        if new_text != text:
+            document.update(new_text, text, True)
+            remapped.append(path)
+    db.session.commit()
+    return sorted(remapped)
 
 
 @profiled_if_configured("ZIP import", "ZIP_TRANSFER_PROFILE")
@@ -1698,6 +1793,7 @@ def import_zip_result(
     merge_again: set[str] | None = None,
     leave_alone: set[str] | None = None,
     edits_since: datetime | None = None,
+    as_copy: bool = False,
 ) -> dict[str, Any]:
     """Import a seekable ZIP stream using the current user's permissions.
 
@@ -1740,6 +1836,9 @@ def import_zip_result(
     :param edits_since: The time after which a save of a document here was
         not in what the other side got; by default the start of the import.
         In a sync it is the time of the push.
+    :param as_copy: Give all items new ids, also from another machine, so
+        that a ZIP can be imported beside the items it came from; id
+        references between the imported items are changed to the new ids.
     :return: Import results and source owners, the earliest export time in
         the ZIP metadata as exported_at (or None), and the time when the
         import ended as imported_at, both as ISO 8601 text. edited_meanwhile
@@ -1888,7 +1987,7 @@ def import_zip_result(
             upload_index.document,
             tim_path_of,
         )
-        if keeps_ids(zip_source)
+        if keeps_ids(zip_source, as_copy)
         else KeptIds()
     )
     for path in sorted(dirs, key=lambda p: (p.count("/"), p)):
@@ -2292,9 +2391,16 @@ def import_zip_result(
         {(c["path"], c["document"]) for c in conflicts if c.get("document")},
         upload_index,
         exclude_re,
-        kept_files(zip_source.get("attachments")) if keeps_ids(zip_source) else None,
+        (
+            kept_files(zip_source.get("attachments"))
+            if keeps_ids(zip_source, as_copy)
+            else None
+        ),
     )
     db.session.commit()
+    remapped_documents = _refer_to_new_ids(
+        root.path, docs, dirs, metadata, zip_source, set(imported), files["ids"]
+    )
     timer.step(
         f"attached {len(files['attached'])} files of {len(attachments)}, "
         f"{len(files['unchanged'])} unchanged"
@@ -2372,6 +2478,7 @@ def import_zip_result(
         "unchanged_documents": unchanged_documents,
         "created_folders": created_folders,
         "moved_documents": moved_documents,
+        "remapped_documents": remapped_documents,
         "added_aliases": added_aliases,
         "attached_files": files["attached"],
         "unchanged_files": files["unchanged"],

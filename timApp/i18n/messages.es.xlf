@@ -12186,6 +12186,38 @@ Separate multiple addresses with commas or write each address on a new line.</so
           <context context-type="linenumber">139</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="zipImportAsCopy" datatype="html">
+        <source>Import as a copy (new ids)</source>
+        <target state="translated">Importar como copia (nuevos id)</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipImportAsCopyTitle" datatype="html">
+        <source>New ids for all items, also from another TIM, so that the ZIP can be imported beside the originals</source>
+        <target state="translated">Nuevos id para todos los elementos, también desde otro TIM, para poder importar el ZIP junto a los originales</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipMovedDocuments" datatype="html">
+        <source>Moved documents:</source>
+        <target state="translated">Documentos movidos:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipRemappedDocuments" datatype="html">
+        <source>Documents whose id references were changed to the new ids:</source>
+        <target state="translated">Documentos cuyas referencias por id se cambiaron a los nuevos id:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
       <trans-unit id="zipTransferAttachedFiles" datatype="html">
         <source>Attached files</source>
         <target state="new">Attached files</target>

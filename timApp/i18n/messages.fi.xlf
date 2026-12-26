@@ -12178,6 +12178,38 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
           <context context-type="linenumber">139</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="zipImportAsCopy" datatype="html">
+        <source>Import as a copy (new ids)</source>
+        <target state="translated">Tuo kopiona (uudet id:t)</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipImportAsCopyTitle" datatype="html">
+        <source>New ids for all items, also from another TIM, so that the ZIP can be imported beside the originals</source>
+        <target state="translated">Kaikki kohteet saavat uudet id:t, myös toisesta TIMistä tuotaessa, jotta ZIPin voi tuoda alkuperäisten rinnalle</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipMovedDocuments" datatype="html">
+        <source>Moved documents:</source>
+        <target state="translated">Siirretyt dokumentit:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipRemappedDocuments" datatype="html">
+        <source>Documents whose id references were changed to the new ids:</source>
+        <target state="translated">Dokumentit, joiden id-viittaukset muutettiin uusiin id:ihin:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
       <trans-unit id="zipTransferAttachedFiles" datatype="html">
         <source>Attached files</source>
         <target state="translated">Liitetyt tiedostot</target>

@@ -302,3 +302,123 @@ class ZipImportKeepsIdsTest(TimRouteTest):
         assert folder is not None and b is not None
         self.assertEqual(sub["id"], folder.id)
         self.assertEqual(OTHER_MACHINE_ID + 41, b.id)
+
+
+class ZipCopyTest(TimRouteTest):
+    """A copy gets new ids, and its documents refer to each other."""
+
+    @staticmethod
+    def text_of(path: str) -> str:
+        """Return the text of a document.
+
+        :param path: TIM path of the document.
+        :return: The text.
+        """
+        doc = DocEntry.find_by_path(path)
+        assert doc is not None
+        return doc.document.export_markdown()
+
+    def test_copy_in_this_tim_refers_to_the_copy(self):
+        """A ZIP of this machine imported elsewhere refers to the copies of
+        the documents and files, not to the originals."""
+        self.login_test1()
+        source = self.get_personal_item_path("zip-copy-source")
+        target = self.get_personal_item_path("zip-copy-target")
+        root = self.create_folder(source)
+        dest = self.create_folder(target)
+        self.post(
+            f"/unzip/{root['id']}",
+            data={
+                "file": (
+                    make_zip(
+                        {"b": "![k](/images/%%docpath%%/kuva.png)\n", "kuva.png": PNG}
+                    ),
+                    "t.zip",
+                )
+            },
+        )
+        b = DocEntry.find_by_path(f"{source}/b")
+        assert b is not None
+        b_id = b.id
+        image_id = uploads(f"{source}/b")[0].id
+        a_text = (
+            f"[b](/view/{b_id}) ![k](/images/{image_id}/kuva.png)\n\n"
+            "``` {plugin=csPlugin}\nfields:\n"
+            f" - {b_id}.t1\n```\n"
+        )
+        self.post(
+            f"/unzip/{root['id']}",
+            data={"file": (make_zip({"a": a_text}), "t.zip")},
+        )
+        with self.temp_config({"TIM_MACHINE_ID": 100}):
+            exported = self.json_post(f"/zip/{root['id']}", {"exclude": ""})
+            result = self.post(
+                f"/unzip/{dest['id']}", data={"file": (BytesIO(exported), "t.zip")}
+            )
+        self.assertIn("a", result["remapped_documents"])
+        copy_b = DocEntry.find_by_path(f"{target}/b")
+        assert copy_b is not None
+        copy_image = uploads(f"{target}/b")[0].id
+        self.assertNotEqual(b_id, copy_b.id)
+        self.assertNotEqual(image_id, copy_image)
+        text = self.text_of(f"{target}/a")
+        self.assertIn(f"/view/{copy_b.id})", text)
+        self.assertIn(f"/images/{copy_image}/kuva.png", text)
+        self.assertIn(f"- {copy_b.id}.t1", text)
+        self.assertNotIn(f"/view/{b_id})", text)
+        self.assertNotIn(f"- {b_id}.t1", text)
+        # The originals are not changed.
+        self.assertIn(f"/view/{b_id})", self.text_of(f"{source}/a"))
+
+    def test_copy_of_a_zip_of_another_machine(self):
+        """A ZIP whose ids are here already stops, and as a copy gets new ids."""
+        self.login_test1()
+        first = self.create_folder(self.get_personal_item_path("zip-copy-first"))
+        path = self.get_personal_item_path("zip-copy-second")
+        second = self.create_folder(path)
+        b_id = OTHER_MACHINE_ID + 51
+        files = {"a": f"[b](/view/{b_id})\n", "b": "B\n"}
+        ids = {"a": OTHER_MACHINE_ID + 50, "b": b_id}
+        with self.temp_config({"TIM_MACHINE_ID": 100}):
+            self.post(
+                f"/unzip/{first['id']}",
+                data={"file": (other_machine_zip(files, ids), "t.zip")},
+            )
+            result = self.post(
+                f"/unzip/{second['id']}",
+                data={"file": (other_machine_zip(files, ids), "t.zip")},
+                expect_status=400,
+            )
+            self.assertIn("Import as a copy", result["error"])
+            result = self.post(
+                f"/unzip/{second['id']}",
+                data={"file": (other_machine_zip(files, ids), "t.zip"), "copy": "true"},
+            )
+        self.assertEqual(["a"], result["remapped_documents"])
+        b = DocEntry.find_by_path(f"{path}/b")
+        assert b is not None
+        self.assertNotEqual(b_id, b.id)
+        self.assertIn(f"/view/{b.id})", self.text_of(f"{path}/a"))
+
+    def test_sync_back_changes_no_references(self):
+        """A ZIP imported back to where it came from keeps the references."""
+        self.login_test1()
+        path = self.get_personal_item_path("zip-copy-back")
+        root = self.create_folder(path)
+        self.post(
+            f"/unzip/{root['id']}",
+            data={"file": (make_zip({"b": "B\n"}), "t.zip")},
+        )
+        b = DocEntry.find_by_path(f"{path}/b")
+        assert b is not None
+        self.post(
+            f"/unzip/{root['id']}",
+            data={"file": (make_zip({"a": f"[b](/view/{b.id})\n"}), "t.zip")},
+        )
+        with self.temp_config({"TIM_MACHINE_ID": 100}):
+            exported = self.json_post(f"/zip/{root['id']}", {"exclude": ""})
+            result = self.post(
+                f"/unzip/{root['id']}", data={"file": (BytesIO(exported), "t.zip")}
+            )
+        self.assertEqual([], result["remapped_documents"])
+        self.assertIn(f"/view/{b.id})", self.text_of(f"{path}/a"))

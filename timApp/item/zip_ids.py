@@ -11,10 +11,15 @@ folder is a move. A folder is identified by its path, as TIM finds folders
 by path: an existing folder is used whatever its id, and a new one gets the
 id of the ZIP if it is free. A file keeps its id too and belongs to the same
 documents as in the other TIM, so that references to it by id work.
+
+An item that gets another id than it has in the ZIP, as in a copy, has its
+id references in the imported documents changed to the new id, so that the
+documents of a copy refer to each other and not to the originals.
 """
 
+import re
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from flask import current_app
 from sqlalchemy import select
@@ -23,6 +28,13 @@ from timApp.document.docentry import DocEntry
 from timApp.document.docinfo import DocInfo
 from timApp.folder.folder import Folder
 from timApp.item.block import Block, BlockType
+from timApp.timdb.machine_id_convert import (
+    BLOCK_URL,
+    FIELD_LINE,
+    RD_ATTRIBUTE,
+    TALLY_FIELD,
+    TASK_ID_IN_TEXT,
+)
 from timApp.timdb.sqa import db, run_sql
 from timApp.util.flask.requesthelper import RouteException
 
@@ -47,15 +59,19 @@ class KeptIds:
     new path in the ZIP."""
 
 
-def keeps_ids(source: dict[str, Any]) -> bool:
+def keeps_ids(source: dict[str, Any], as_copy: bool = False) -> bool:
     """Tell whether an import keeps the ids of the ZIP.
 
     The ids are kept when both TIMs have a machine id and they differ. A ZIP
-    of this machine, such as a copy of a folder, gets new ids, as before.
+    of this machine, such as a copy of a folder, gets new ids, as before, and
+    so does an import as a copy.
 
     :param source: The source of the ZIP metadata, as read_zip gives it.
+    :param as_copy: The user asked for a copy with new ids.
     :return: True if the ids are kept.
     """
+    if as_copy:
+        return False
     own = current_app.config.get("TIM_MACHINE_ID", -1)
     other = source.get("machine_id")
     return (
@@ -67,7 +83,7 @@ def keeps_ids(source: dict[str, Any]) -> bool:
     )
 
 
-def _given_id(meta: dict[str, Any] | None, key: str) -> int | None:
+def given_id(meta: dict[str, Any] | None, key: str) -> int | None:
     """Return a positive id from ZIP metadata.
 
     :param meta: The metadata of an item, or None.
@@ -102,7 +118,7 @@ def plan_kept_ids(
     zip_path_of: dict[int, str] = {}
     in_zip = set(doc_paths)
     for path in doc_paths:
-        doc_id = _given_id(metadata.get(path), "doc_id")
+        doc_id = given_id(metadata.get(path), "doc_id")
         if doc_id is None:
             continue
         other = zip_path_of.setdefault(doc_id, path)
@@ -167,9 +183,11 @@ def plan_kept_ids(
             )
             + "\n"
             + "\n".join(collisions)
+            + "\n"
+            + _("To import the ZIP as a copy with new ids, choose Import as a copy.")
         )
     for path in dir_paths:
-        folder_id = _given_id(metadata.get(path), "folder_id")
+        folder_id = given_id(metadata.get(path), "folder_id")
         if (
             folder_id is not None
             and Folder.find_by_path(item_path(path)) is None
@@ -215,7 +233,7 @@ def kept_files(value: Any) -> dict[str, KeptFile]:
     for item in value:
         if not isinstance(item, dict) or not isinstance(item.get("path"), str):
             continue
-        file_id = _given_id(item, "id")
+        file_id = given_id(item, "id")
         documents = item.get("documents")
         if file_id is None or not isinstance(documents, list):
             continue
@@ -223,3 +241,74 @@ def kept_files(value: Any) -> dict[str, KeptFile]:
         if paths:
             files[item["path"]] = KeptFile(file_id, paths)
     return files
+
+
+def changed_ids(given: Mapping[str, int], found: Mapping[str, int]) -> dict[int, int]:
+    """Pair the ids of the ZIP with the ids that the items got here.
+
+    :param given: The id in the ZIP metadata of each path that has one.
+    :param found: The id here of each path that is here.
+    :return: The new id of each id of the ZIP that is not kept; the first
+        path of an id wins.
+    """
+    changed: dict[int, int] = {}
+    for path, old in given.items():
+        if path not in found or old in changed:
+            continue
+        new = found[path]
+        if new != old:
+            changed[old] = new
+    return changed
+
+
+def replace_ids(text: str, ids: dict[int, int], documents: set[int]) -> str:
+    """Change id references in a document text to new ids.
+
+    Links such as /view/<id> and /images/<id>/a.png and rd attributes get
+    the new id of any item. Task ids <id>.name, as in plugin fields, get the
+    new id of a document.
+
+    :param text: The text, as export_markdown gives it.
+    :param ids: The new id of each old id.
+    :param documents: The old ids that are documents.
+    :return: The text with the new ids.
+    """
+    if not ids:
+        return text
+
+    def by(known: set[int] | None) -> Callable[[re.Match[str]], str]:
+        """Make a replacement of the id in the second group of a match.
+
+        :param known: The old ids that may be changed; None for all of ids.
+        :return: The replacement function.
+        """
+
+        def replace(m: re.Match[str]) -> str:
+            """Replace one match.
+
+            :param m: The match: the route, attribute or task start, and the id.
+            :return: The match with the new id.
+            """
+            old = int(m.group(2))
+            if old not in ids or (known is not None and old not in known):
+                return m.group(0)
+            return m.group(0)[: m.start(2) - m.start(0)] + str(ids[old])
+
+        return replace
+
+    def task(m: re.Match[str]) -> str:
+        """Replace the document id of one task id.
+
+        :param m: The match: the document id and the task name.
+        :return: The task id with the new document id.
+        """
+        old = int(m.group(1))
+        if old not in documents or old not in ids:
+            return m.group(0)
+        return f"{ids[old]}.{m.group(2)}"
+
+    new = BLOCK_URL.sub(by(None), text)
+    new = RD_ATTRIBUTE.sub(by(None), new)
+    new = FIELD_LINE.sub(by(documents), new)
+    new = TALLY_FIELD.sub(by(documents), new)
+    return TASK_ID_IN_TEXT.sub(task, new)

@@ -21,6 +21,9 @@ interface ImportResult {
     updated_documents: string[];
     unchanged_documents: string[];
     created_folders: string[];
+    // Older TIM versions do not return these.
+    moved_documents?: string[];
+    remapped_documents?: string[];
     // Older remote TIM versions do not return deleted and summary.
     deleted?: string[];
     not_recreated?: string[];
@@ -158,6 +161,13 @@ interface RemoteConnection {
                    [(ngModel)]="deleteMissing" [disabled]="importing">
             <ng-container i18n>Delete paragraphs missing from the ZIP</ng-container>
         </label>
+        <label style="margin-right: 1em;"
+               title="New ids for all items, also from another TIM, so that the ZIP can be imported beside the originals"
+               i18n-title="@@zipImportAsCopyTitle">
+            <input type="checkbox" style="margin-right: 0.5em;"
+                   [(ngModel)]="asCopy" [disabled]="importing">
+            <ng-container i18n="@@zipImportAsCopy">Import as a copy (new ids)</ng-container>
+        </label>
         <button type="button" class="timButton" [disabled]="!file || importing"
                 (click)="upload()" i18n>Import ZIP</button>
         <span *ngIf="importing" i18n>Importing...</span>
@@ -191,6 +201,10 @@ interface RemoteConnection {
                 </li></ul>
                 <p *ngIf="result.created_folders.length" i18n>Created folders:</p>
                 <ul><li *ngFor="let path of result.created_folders">{{ path }}</li></ul>
+                <p *ngIf="result.moved_documents?.length" i18n="@@zipMovedDocuments">Moved documents:</p>
+                <ul><li *ngFor="let path of result.moved_documents">{{ path }}</li></ul>
+                <p *ngIf="result.remapped_documents?.length" i18n="@@zipRemappedDocuments">Documents whose id references were changed to the new ids:</p>
+                <ul><li *ngFor="let path of result.remapped_documents">{{ path }}</li></ul>
             </details>
             <div *ngIf="result.partial.length">
                 <p i18n>Partially imported documents:</p>
@@ -518,6 +532,7 @@ export class ImportFolderComponent {
     file?: File;
     importing = false;
     deleteMissing = false;
+    asCopy = false;
     result?: ImportResult;
     remote: RemoteConnection = {
         url: "",
@@ -1152,6 +1167,7 @@ export class ImportFolderComponent {
         const data = new FormData();
         data.append("file", this.file);
         data.append("delete_missing", String(this.deleteMissing));
+        data.append("copy", String(this.asCopy));
         const response = await toPromise<ImportResult, AngularError>(
             this.http.post<ImportResult>(
                 `/unzip/${itemglobals().curr_item.id}`,

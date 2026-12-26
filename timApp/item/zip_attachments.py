@@ -772,7 +772,8 @@ def attach_files(
         as a list of {path, reason}, missing as a list of {document, path}
         of files that changed documents refer to but that are nowhere, and
         documents as the paths of the documents that got files, which an
-        import must not delete.
+        import must not delete, and ids as the id here of each file of the
+        ZIP that is in a document.
     """
     index = index or UploadIndex(root_path)
     attached: list[dict[str, str]] = []
@@ -780,6 +781,7 @@ def attach_files(
     skipped: list[dict[str, str]] = []
     used_documents: set[str] = set()
     uploads: dict[tuple[str, str], Block] = {}
+    file_ids: dict[str, int] = {}
     if kept:
         attachments = _attach_kept_files(
             root_path,
@@ -792,6 +794,7 @@ def attach_files(
             index,
             {"attached": attached, "unchanged": unchanged, "skipped": skipped},
             used_documents,
+            file_ids,
         )
     attachments = [
         attachment
@@ -869,6 +872,7 @@ def attach_files(
             newest = index.newest(doc.block, attachment.name)
             if newest is not None and newest.sha1_digest == sha1:
                 uploads.setdefault(key, newest.block)
+                file_ids.setdefault(attachment.path, newest.block.id)
                 unchanged.append(result)
                 continue
             block = uploads.get(key)
@@ -895,6 +899,7 @@ def attach_files(
                 uploads[key] = block
             doc.block.children.append(block)
             index.forget(doc.block)
+            file_ids.setdefault(attachment.path, block.id)
             attached.append(result)
     return {
         "attached": attached,
@@ -902,6 +907,7 @@ def attach_files(
         "skipped": skipped,
         "missing": missing_files(root_path, by_document, changed, attachments, index),
         "documents": used_documents,
+        "ids": file_ids,
     }
 
 
@@ -916,6 +922,7 @@ def _attach_kept_files(
     index: UploadIndex,
     results: dict[str, list[dict[str, str]]],
     used_documents: set[str],
+    file_ids: dict[str, int],
 ) -> list[Attachment]:
     """Attach the files that keep their ids to the documents they belong to.
 
@@ -934,6 +941,7 @@ def _attach_kept_files(
     :param results: Gets {path, document} in its lists attached and unchanged,
         and {path, reason} in skipped.
     :param used_documents: Gets the paths of the documents that got files.
+    :param file_ids: Gets the id of each file by path in the ZIP.
     :return: The attachments that do not keep their ids, to be attached by name.
     """
     rest: list[Attachment] = []
@@ -948,6 +956,7 @@ def _attach_kept_files(
         block = blocks[file.id]
         if block is None:
             continue
+        file_ids[attachment.path] = block.id
         for doc_path in file.documents:
             result = {"path": attachment.path, "document": doc_path}
             if doc_path in documents and doc_path not in imported:
