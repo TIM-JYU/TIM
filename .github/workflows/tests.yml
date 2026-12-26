@@ -94,7 +94,14 @@ jobs:
         # by GitHub's outbound-proxy on 127.0.0.2.
         run: ./tim setup --no-interactive --no-install --profile test --https-port 8443
       - name: Download images
-        run: ./tim dc pull --quiet
+        # The registry sometimes closes the connection in the middle of an image.
+        run: |
+          for attempt in 1 2 3; do
+            ./tim dc pull --quiet && exit 0
+            echo "Downloading the images failed (attempt $attempt of 3)"
+            sleep $((attempt * 10))
+          done
+          exit 1
       - name: Install dependencies
         if: "${{ matrix.test_module == 'browser' || matrix.test_module == 'server'  }}"
         run: ./tim npmi
