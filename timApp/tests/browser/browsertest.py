@@ -24,6 +24,7 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.remote.webelement import WebElement
 from selenium.webdriver.support import expected_conditions as ec
 from selenium.webdriver.support.wait import WebDriverWait
+from sqlalchemy.orm import close_all_sessions
 from wand.exceptions import BaseError
 from wand.image import Image
 
@@ -66,6 +67,19 @@ class BrowserTest(LiveServerTestCase, TimRouteTestBase):
         from timApp.tim_app import app
 
         return app
+
+    def _spawn_live_server(self) -> None:
+        """
+        Start the server process without sharing database connections with it.
+
+        The server is forked from this process and would inherit the open
+        connections of the pool. Two processes that use the same connection
+        read each other's results, which fails with errors such as
+        "error with status PGRES_TUPLES_OK and no message from the libpq".
+        """
+        close_all_sessions()
+        db.engine.dispose()
+        super()._spawn_live_server()
 
     def _init_client(self) -> FlaskClient:
         return self.app.test_client()
