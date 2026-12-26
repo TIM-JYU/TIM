@@ -2253,8 +2253,11 @@ def import_zip_result(
                 doc = DocEntry.create(
                     target,
                     owner,
+                    # Without a title in the metadata, the title is the file name.
+                    # The extension .md is left out of the title only: the name
+                    # keeps it, and URLs work without it (find_by_url_path).
                     title=metadata.get(path, {}).get("title")
-                    or path.rsplit("/", 1)[-1],
+                    or path.rsplit("/", 1)[-1].removesuffix(".md"),
                     block_id=kept_ids.documents.get(path),
                 )
                 created = given_time(metadata.get(path))

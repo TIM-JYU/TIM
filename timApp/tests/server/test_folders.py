@@ -390,7 +390,7 @@ class FolderCopyTest(TimRouteTest):
         result = upload(plain.getvalue())
         self.assertEqual([], result["skipped"])
         imported_plain = DocEntry.try_find_by_path(f"{dest_path}/plain.md")
-        self.assertEqual("plain.md", imported_plain.title)
+        self.assertEqual("plain", imported_plain.title)
         self.assertIn("plain text", imported_plain.document.export_markdown())
         self.assertEqual(
             datetime(2024, 7, 1, 9, 0, tzinfo=timezone.utc),

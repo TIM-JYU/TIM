@@ -196,6 +196,36 @@ class ZipAttachmentTest(TimRouteTest):
             self.assertEqual([], result["deleted"])
         self.assertIsNotNone(DocEntry.find_by_path(f"{root_path}/files"))
 
+    def test_md_documents(self):
+        """A new document x.md gets the title x, and a file x is not mixed with it."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-md")
+        root = self.create_folder(root_path)
+        items = [{"path": "b.md", "type": "document", "title": "Oma.md"}]
+        metadata = {"version": 1, "items": items}
+        archive = {
+            "a.md": "eka\n",
+            "b.md": "toka\n",
+            "c.tex": "kolmas\n",
+            ".tim-metadata.json": json.dumps(metadata),
+        }
+        self.post(f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")})
+        for name, title in {"a.md": "a", "b.md": "Oma.md", "c.tex": "c.tex"}.items():
+            with self.subTest(name=name):
+                doc = DocEntry.find_by_path(f"{root_path}/{name}")
+                assert doc is not None
+                self.assertEqual(title, doc.title)
+        # The file a is a new document, although the URL a has meant a.md.
+        self.post(
+            f"/unzip/{root['id']}", data={"file": (make_zip({"a": "uusi\n"}), "t.zip")}
+        )
+        md = DocEntry.find_by_path(f"{root_path}/a.md")
+        new = DocEntry.find_by_path(f"{root_path}/a")
+        assert md is not None and new is not None
+        self.assertNotEqual(md.id, new.id)
+        self.assertIn("eka", md.document.export_markdown())
+        self.assertIn("uusi", new.document.export_markdown())
+
     def test_documents_of_a_folder_with_other_preambles(self):
         """The preambles found for a document are shared only with the
         documents of the same folder and preamble setting."""
