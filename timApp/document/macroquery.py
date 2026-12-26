@@ -10,6 +10,7 @@ from jinja2.meta import find_undeclared_variables
 
 from timApp.auth.sessioninfo import user_context_with_logged_in
 from timApp.document.docinfo import DocInfo
+from timApp.document.docparagraph import DocParagraph
 from timApp.document.docsettings import DocSettings
 from timApp.document.documentparser import DocumentParser
 from timApp.document.documentparseroptions import DocumentParserOptions
@@ -25,7 +26,10 @@ from timApp.document.settingsources import SettingSources
 from timApp.document.viewcontext import ViewContext, ViewRoute
 from timApp.document.yamlblock import YamlBlock
 from timApp.markdown.markdownconverter import expand_macros
+from timApp.plugin.plugin import get_simple_hash_from_par_and_user
 from timApp.user.user import User
+from timApp.util.rndutils import get_rands_as_dict
+from timApp.util.utils import get_error_html
 
 MAX_MACROS = 50
 """How many macros of the selection are explained at most."""
@@ -76,20 +80,32 @@ class MacroQueryResult:
 class _Evaluator:
     """Calculates values of texts as in the block that is being edited."""
 
-    def __init__(self, settings: DocSettings, macro_info: MacroInfo, block: str):
+    def __init__(self, settings: DocSettings, macro_info: MacroInfo, par: DocParagraph):
         """
         Collects the definitions of the block.
 
         :param settings: The settings of the document.
         :param macro_info: The macros of the document.
-        :param block: The text of the block.
+        :param par: The block.
         """
         self.settings = settings
-        self.macro_info = macro_info
+        self.block = par.get_markdown()
+        self.random_numbers: dict[str, object] = {}
+        self.random_error: str | None = None
+        try:
+            self.random_numbers = _random_numbers(par, macro_info)
+        except Exception as e:
+            self.random_error = str(e)
+        self.random_names = [
+            n.strip()
+            for n in str(par.get_attr("rndnames", "rnd")).split(",")
+            if par.get_attr(n.strip())
+        ]
+        self.macros = {**macro_info.get_macros(), **self.random_numbers}
         self.env = macro_info.jinja_env
-        local = _LOCAL_MACROS.search(block)
+        local = _LOCAL_MACROS.search(self.block)
         self.prelude = (local.group(0) if local else "") + "".join(
-            m.group(0) for m in _BLOCK_DEFINITIONS.finditer(block)
+            m.group(0) for m in _BLOCK_DEFINITIONS.finditer(self.block)
         )
 
     def evaluate(self, text: str) -> tuple[str | None, str | None]:
@@ -117,9 +133,7 @@ class _Evaluator:
         :param text: The text.
         :return: The expanded text, or the error as HTML.
         """
-        return expand_macros(
-            text, self.macro_info.get_macros(), self.settings, self.env
-        )
+        return expand_macros(text, self.macros, self.settings, self.env)
 
 
 def _macro_at_cursor(before: str, after: str, delimiter: str) -> str:
@@ -259,18 +273,54 @@ def _block_index(text: str, position: int, area: bool) -> int:
     return max(len(blocks) - 1, 0)
 
 
-def _block_at(text: str, position: int, area: bool) -> str:
+def _get_pars(
+    d: DocInfo, text: str, area: bool, par_id: str | None
+) -> list[DocParagraph]:
     """
-    Gets the text of the block at a position.
+    Gets the blocks of the text of the editor.
 
+    The random numbers of a block depend on its id. The blocks get their saved
+    ids, so that the numbers are those of the page, and new blocks get ids
+    that stay the same from one call to another.
+
+    :param d: The document that is being edited.
     :param text: The text of the editor.
-    :param position: The position in the text.
     :param area: Whether an area is being edited, instead of one block.
-    :return: The text of the block without its attributes.
+    :param par_id: The id of the block being edited, if it is saved already.
+    :return: The blocks.
     """
-    blocks = DocumentParser(text, _parser_options(area)).get_blocks()
-    index = _block_index(text, position, area)
-    return blocks[index]["md"] if index < len(blocks) else ""
+    pars, _ = d.document.text_to_paragraphs(text, area)
+    parsed = DocumentParser(text, _parser_options(area)).get_blocks()
+    return [
+        p
+        if b.get("id")
+        else DocParagraph.create(
+            doc=d.document,
+            par_id=par_id if par_id and i == 0 else f"new{i}",
+            md=p.get_markdown(),
+            attrs=p.get_attrs(),
+        )
+        for i, (p, b) in enumerate(zip(pars, parsed))
+    ]
+
+
+def _random_numbers(par: DocParagraph, macro_info: MacroInfo) -> dict[str, object]:
+    """
+    Gets the random numbers of the rnd attribute of a block.
+
+    :param par: The block.
+    :param macro_info: The macros of the document.
+    :return: The macros, those of the first attempt for the current user. Empty
+        if the block has no random numbers.
+    :raises Exception: If the attribute has errors.
+    """
+    if par.is_plugin():
+        seed: int | str = get_simple_hash_from_par_and_user(par, macro_info.user_ctx)
+    else:
+        # As in DocParagraph.get_expanded_markdown.
+        seed = par.get_markdown() + str(macro_info.get_macros().get("username", ""))
+    numbers, _, _ = get_rands_as_dict(par.get_attrs(), seed)
+    return numbers or {}
 
 
 def _macro_info(settings: DocSettings, url_macros: dict[str, str]) -> MacroInfo:
@@ -306,12 +356,39 @@ class ExpandedBlock:
     error: str | None = None
 
 
+def _expand_plugin(par: DocParagraph, macro_info: MacroInfo) -> str:
+    """
+    Expands the macros of a plugin as showing the plugin does.
+
+    :param par: The block of the plugin.
+    :param macro_info: The macros of the document.
+    :return: The text of the block, or the error as HTML.
+    """
+    if par.no_macros():
+        return par.get_markdown()
+    try:
+        random_numbers = _random_numbers(par, macro_info)
+    except Exception as e:
+        return get_error_html(e)
+    env = macro_info.jinja_env
+    if env.counters:
+        env.counters.task_id = par.get_attr("taskId")
+        env.counters.is_plugin = True
+    return expand_macros(
+        par.get_markdown(),
+        {**macro_info.get_macros(), **random_numbers},
+        par.doc.get_settings(),
+        env,
+    )
+
+
 def expand_selected_blocks(
     d: DocInfo,
     before: str,
     selected: str,
     after: str,
     area: bool,
+    par_id: str | None,
     url_macros: dict[str, str],
 ) -> list[ExpandedBlock]:
     """
@@ -322,11 +399,12 @@ def expand_selected_blocks(
     :param selected: The selected text; if empty, the block at the cursor is used.
     :param after: The text of the editor after the selection.
     :param area: Whether an area is being edited, instead of one block.
+    :param par_id: The id of the block being edited, if it is saved already.
     :param url_macros: The parameters of the URL of the document.
     :return: The blocks. The text of a settings block is not changed.
     """
     text = before + selected + after
-    pars, _ = d.document.text_to_paragraphs(text, area)
+    pars = _get_pars(d, text, area, par_id)
     first = _block_index(text, len(before), area)
     # A selection of whole lines ends at the beginning of the next line.
     end = len(before) + len(selected.rstrip("\n"))
@@ -337,7 +415,10 @@ def expand_selected_blocks(
         if p.is_setting():
             result.append(ExpandedBlock(p.get_markdown()))
             continue
-        expanded = p.get_expanded_markdown(macro_info)
+        if p.is_plugin():
+            expanded = _expand_plugin(p, macro_info)
+        else:
+            expanded = p.get_expanded_markdown(macro_info)
         if expanded.startswith('<span class="error"'):
             result.append(ExpandedBlock("", _error_text(expanded)))
         else:
@@ -351,6 +432,7 @@ def explain_macros(
     selected: str,
     after: str,
     area: bool,
+    par_id: str | None,
     url_macros: dict[str, str],
     user: User,
 ) -> MacroQueryResult:
@@ -363,6 +445,7 @@ def explain_macros(
         has macros. If empty, the macro at the cursor is explained.
     :param after: The text of the editor after the selection.
     :param area: Whether an area is being edited, instead of one block.
+    :param par_id: The id of the block being edited, if it is saved already.
     :param url_macros: The parameters of the URL of the document.
     :param user: The user who asks.
     :return: The explanation.
@@ -375,8 +458,10 @@ def explain_macros(
         return result
 
     macro_info = _macro_info(settings, url_macros)
-    block = _block_at(before + selected + after, len(before), area)
-    evaluator = _Evaluator(settings, macro_info, block)
+    whole_text = before + selected + after
+    pars = _get_pars(d, whole_text, area, par_id)
+    par = pars[_block_index(whole_text, len(before), area)]
+    evaluator = _Evaluator(settings, macro_info, par)
     sources = get_setting_sources(d)
     char_macros = settings.get_yaml_block().get(DocSettings.charmacros_key)
     if not isinstance(char_macros, dict):
@@ -408,7 +493,7 @@ def explain_macros(
     result.macros = result.macros[:MAX_MACROS]
 
     for m in result.macros:
-        _explain_use(m, d, block, evaluator, sources, user, m.name in text_macros)
+        _explain_use(m, d, evaluator, sources, user, m.name in text_macros)
 
     only_name = len(result.macros) == 1 and template in (
         result.macros[0].name,
@@ -422,7 +507,6 @@ def explain_macros(
 def _explain_use(
     m: MacroUse,
     d: DocInfo,
-    block: str,
     evaluator: _Evaluator,
     sources: SettingSources,
     user: User,
@@ -433,8 +517,7 @@ def _explain_use(
 
     :param m: The macro.
     :param d: The document that is being edited.
-    :param block: The text of the block that has the macro.
-    :param evaluator: Calculates the value.
+    :param evaluator: Calculates the value in the block that has the macro.
     :param sources: The sources of the settings of the document.
     :param user: The user who asks.
     :param is_text: Whether the macro is a char macro or a global macro, which
@@ -448,7 +531,12 @@ def _explain_use(
                 m.status, m.value = "error", error
         return
     first_name = m.name.split(".")[0]
-    m.local = _is_local(first_name, block)
+    m.local = first_name in evaluator.random_numbers or _is_local(
+        first_name, evaluator.block
+    )
+    if evaluator.random_error and first_name in evaluator.random_names:
+        m.local, m.status, m.value = True, "error", evaluator.random_error
+        return
     m.builtin = is_builtin_macro(first_name) or (
         first_name in evaluator.env.globals and not m.sources and not m.local
     )

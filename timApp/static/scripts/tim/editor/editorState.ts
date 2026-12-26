@@ -24,6 +24,7 @@ export function selectionParams(state: IEditorState) {
         selected: state.text.substring(start, end),
         after: state.text.substring(end),
         area: state.area,
+        par: state.parId,
         urlmacros: getUrlParamsJSON(),
     };
 }
