@@ -2,6 +2,7 @@
 
 import json
 import zipfile
+from collections.abc import Mapping
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -27,7 +28,9 @@ class PlainFileTest(TimRouteTest):
         """
         return self.create_folder(self.get_personal_item_path(name))
 
-    def send(self, root: dict, files: dict[str, bytes | str], **options: str) -> dict:
+    def send(
+        self, root: dict, files: Mapping[str, bytes | str], **options: str
+    ) -> dict:
         """Import files as a ZIP.
 
         :param root: The folder.
@@ -290,6 +293,54 @@ class PlainFileTest(TimRouteTest):
                     self.assertEqual("text/plain", resp.mimetype)
                     self.assertEqual(text, resp.get_data(as_text=True))
 
+    def test_tex_as_print_template(self):
+        """A pure .tex file is a LaTeX print template once its block is marked in TIM."""
+        self.login_test1()
+        root = self.make_root("plain-template")
+        tex = (
+            "\\documentclass{article}\n\\begin{document}\n"
+            "Alku %%x%%\n\n$body$\n\\end{document}\n"
+        )
+        printed = '``` {settings=""}\nmacros:\n  x: ARVO\n```\n\nRunko\n'
+        self.send(root, {"pohja.tex": tex, "tuloste": printed})
+        template = self.doc(root, "pohja.tex")
+
+        def print_latex() -> str:
+            """Print the document with the template.
+
+            :return: The LaTeX source.
+            """
+            return self.get(
+                f"/print/{root['path']}/tuloste",
+                query_string={
+                    "file_type": "latex",
+                    "template_doc_id": template.id,
+                    "force": True,
+                },
+            )
+
+        # Like any template, it needs the attribute; without it the print is empty.
+        self.assertEqual("", print_latex())
+
+        mark = 'printing_template=""'
+        self.edit_in_tim(
+            root, "pohja.tex", 'nomacros="true"', f'nomacros="true" {mark}'
+        )
+        expected = tex.replace("$body$", "Runko").strip()
+        self.assertEqual(expected, print_latex())
+
+        self.edit_in_tim(root, "pohja.tex", 'nomacros="true"', 'nomacros="false"')
+        self.assertEqual(expected.replace("%%x%%", "ARVO"), print_latex())
+
+        # The attributes are not in the file, and they survive a change made there.
+        exported = self.fetch(root)
+        self.assertEqual(tex, exported["pohja.tex"].decode())
+        exported["pohja.tex"] = tex.replace("Alku", "Uusi").encode()
+        result = self.send(root, exported)
+        self.assertEqual(["pohja.tex"], result["updated_documents"])
+        self.assertEqual(expected.replace("Alku %%x%%", "Uusi ARVO"), print_latex())
+        self.assertEqual(exported["pohja.tex"], self.fetch(root)["pohja.tex"])
+
     def test_tim_sync(self):
         """The files of a folder that tim_sync pushes and pulls stay the same."""
         self.login_test1()
@@ -306,11 +357,11 @@ class PlainFileTest(TimRouteTest):
                 :return: The result of the push and the files that the pull wrote.
                 """
                 archive = build_push_zip(local, manifest=local_files(local))
-                result = self.post(
+                pushed = self.post(
                     f"/unzip/{root['id']}", data={"file": (BytesIO(archive), "t.zip")}
                 )
                 exported = self.json_post(f"/zip/{root['id']}", {"exclude": ""})
-                return result, extract_pull_zip(local, exported)[0]
+                return pushed, extract_pull_zip(local, exported)[0]
 
             result, written = sync()
             self.assertEqual(set(files), set(result["created_documents"]))
