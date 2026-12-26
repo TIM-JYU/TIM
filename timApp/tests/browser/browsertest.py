@@ -368,6 +368,9 @@ class BrowserTest(LiveServerTestCase, TimRouteTestBase):
         #   ephemeral. The proper fix is likely update to the LiveServerTestCase.
         if self._process:
             self._process.kill()
+            # The next test starts its server on the same port. If this one still
+            # holds the port, the new server exits and the test has no server.
+            self._process.join(10)
 
     def goto_document(self, d: DocInfo, view="view", query=None):
         params = ""
