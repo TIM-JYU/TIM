@@ -649,42 +649,61 @@ class FolderCopyTest(TimRouteTest):
         self.assertIn("Kana", b.document.export_markdown())
         self.assertEqual("Uusi otsikko", b.title)
 
-    def test_zip_document_with_structure_errors_is_skipped(self):
-        """The errors are listed as plain text with a link to the source."""
+    def test_zip_document_with_structure_errors(self):
+        """Errors that the save of TIM lets through are imported with a
+        warning, as the document is where it came from; critical ones are
+        refused. The errors are listed as plain text with a link to the
+        source."""
         self.login_test1()
         root = self.create_folder(self.get_personal_item_path("zip-structure"))
         metadata = {
             "version": 1,
             "source": {"url": "https://other.tim/", "folder": "kurssit/k"},
-            "items": [{"path": "rikki", "type": "document"}],
+            "items": [
+                {"path": "rikki", "type": "document"},
+                {"path": "kahdesti", "type": "document"},
+            ],
         }
         archive = BytesIO()
         with zipfile.ZipFile(archive, "w") as zf:
             zf.writestr("rikki", '#- {area="a&b"}\nTeksti\n')
+            zf.writestr(
+                "kahdesti",
+                '#- {id="aaaaaaaaaaaa"}\nYksi\n\n#- {id="aaaaaaaaaaaa"}\nKaksi\n',
+            )
             zf.writestr(ZIP_METADATA_NAME, json.dumps(metadata))
         result = self.post(
             f"/unzip/{root['id']}",
             data={"file": (BytesIO(archive.getvalue()), "t.zip")},
         )
-        self.assertEqual([], result["created_documents"])
-        [skip] = [s for s in result["skipped"] if s["path"] == "rikki"]
+        self.assertEqual(["rikki"], result["created_documents"])
+        [warning] = result["structure_warnings"]
         self.assertEqual(
             (
                 "rikki",
-                "The document has errors in its structure. Fix them where it "
-                "came from, and transfer again.",
+                "Imported, but the document has errors in its structure, as it "
+                "has where it came from. Fix them there.",
                 "https://other.tim/view/kurssit/k/rikki",
             ),
-            (skip["path"], skip["reason"], skip["source_url"]),
+            (warning["path"], warning["reason"], warning["source_url"]),
         )
         # Each error on its own as plain text: not HTML, the name not escaped.
-        self.assertEqual(2, len(skip["issues"]), skip["issues"])
-        self.assertEqual("Illegal chars in area name 'a&b'", skip["issues"][0])
+        self.assertEqual(2, len(warning["issues"]), warning["issues"])
+        self.assertEqual("Illegal chars in area name 'a&b'", warning["issues"][0])
         self.assertTrue(
-            skip["issues"][1].startswith(
+            warning["issues"][1].startswith(
                 "Area without end noticed for area 'a&b' in paragraph"
             ),
-            skip["issues"],
+            warning["issues"],
+        )
+        [skip] = [s for s in result["skipped"] if s["path"] == "kahdesti"]
+        self.assertEqual(
+            "The document has errors in its structure. Fix them where it "
+            "came from, and transfer again.",
+            skip["reason"],
+        )
+        self.assertIsNone(
+            DocEntry.find_by_path(self.get_personal_item_path("zip-structure/kahdesti"))
         )
 
     def test_zip_force_import_keeps_documents_with_other_paths(self):

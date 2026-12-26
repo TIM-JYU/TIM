@@ -542,7 +542,8 @@ class ZipPushTest(TimRouteTest):
         remote = self.get_personal_item_path("skip-remote")
         self.try_create_doc(f"{local}/doc", initial_par="ok")
         broken = self.try_create_doc(f"{local}/broken")
-        broken.document.add_paragraph("alku", attrs={"area": "x"})
+        # An invalid paragraph id is a critical error of the structure.
+        broken.document.add_paragraph("alku", par_id="notvalid1234")
         self.create_folder(remote)
         folder_id = self.folder_at(local).id
         created = self.json_post(
@@ -608,7 +609,8 @@ class ZipPushTest(TimRouteTest):
             ):
                 self.json_post(f"/manage/zip-push/{folder_id}", {**data, "force": True})
                 broken = self.try_create_doc(f"{remote}/broken")
-                broken.document.add_paragraph("alku", attrs={"area": "x"})
+                # An invalid paragraph id is a critical error of the structure.
+                broken.document.add_paragraph("alku", par_id="notvalid1234")
                 first = self.json_post(f"/manage/zip-push/{folder_id}/sync", data)
                 self.assertEqual(
                     ["broken"], [s["path"] for s in first["pull"]["skipped"]]
@@ -662,13 +664,13 @@ class ZipPushTest(TimRouteTest):
                 }
             ):
                 self.json_post(f"/manage/zip-push/{folder_id}", {**data, "force": True})
-                # Local: a new document and an edit, both with an unclosed
-                # area, which the push skips. Remote: another edit of x.
+                # Local: a new document and an edit, both with an invalid
+                # paragraph id, which the push skips. Remote: another edit of x.
                 new = self.try_create_doc(f"{local}/uusi")
-                new.document.add_paragraph("alku", attrs={"area": "a"})
+                new.document.add_paragraph("alku", par_id="notvalid1234")
                 x = DocEntry.find_by_path(f"{local}/x")
                 assert x is not None
-                x.document.add_paragraph("paikallinen", attrs={"area": "b"})
+                x.document.add_paragraph("paikallinen", par_id="notvalid1234")
                 remote_x = DocEntry.find_by_path(f"{remote}/x")
                 assert remote_x is not None
                 remote_x.document.add_paragraph("etä")
@@ -690,6 +692,33 @@ class ZipPushTest(TimRouteTest):
             state = find_sync_state(folder_id, data["url"], data["folder"])
             assert state is not None
             self.assertEqual({"uusi", "x"}, state.skipped_paths)
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
+    def test_sync_gives_the_language_of_an_unchanged_document(self):
+        """The language is not in the text, so a sync gives it to the other
+        side also when the text has not changed since the last sync."""
+        local, remote, folder_id, key = self.sync_setup("sync-lang")
+        self.try_create_doc(f"{local}/d", initial_par="d")
+        server, thread, data = self.start_remote(remote, key)
+        try:
+            with self.temp_config(
+                {
+                    "ZIP_PUSH_ALLOW_HTTP": True,
+                    "ZIP_PUSH_ALLOWED_NETWORKS": ["127.0.0.1"],
+                }
+            ):
+                self.json_post(f"/manage/zip-push/{folder_id}", {**data, "force": True})
+                remote_d = DocEntry.find_by_path(f"{remote}/d")
+                assert remote_d is not None
+                remote_d.lang_id = "fi"
+                db.session.commit()
+                self.json_post(f"/manage/zip-push/{folder_id}/pull", data)
+            local_d = DocEntry.find_by_path(f"{local}/d")
+            assert local_d is not None
+            self.assertEqual("fi", local_d.lang_id)
         finally:
             server.shutdown()
             thread.join()

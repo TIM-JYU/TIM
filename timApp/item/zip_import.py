@@ -9,7 +9,7 @@ import zipfile
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
-from typing import IO, Any, Callable, Iterable
+from typing import IO, Any, Callable, Collection, Iterable
 
 from flask import Response, current_app, request
 from sqlalchemy import select
@@ -170,19 +170,53 @@ class StructureIssues(ValidationException):
         self.merged = merged
 
 
-def check_structure(parser: DocumentParser, merged: bool = False) -> None:
-    """Refuse a document text whose structure has any errors.
+def check_structure(
+    parser: DocumentParser, merged: bool = False, allowed: Collection[str] = ()
+) -> list[str]:
+    """Refuse a document text whose structure has errors that TIM would refuse.
+
+    A document as it came has passed the save of the TIM it came from, which
+    refuses only the critical errors, such as duplicate paragraph ids. Other
+    errors, such as an area end without a start, are left for its author to
+    fix there. A merge must not add any error to those of the document as
+    it came.
 
     :param parser: The parsed text.
     :param merged: Whether the text is the result of a merge.
-    :raises StructureIssues: If the structure has errors.
+    :param allowed: For a merge, the errors of the document as it came.
+    :return: The errors that are let through.
+    :raises StructureIssues: If the structure has errors that are refused.
     """
     result = parser.validate_structure()
-    if result.issues:
-        # The texts escape the ids for HTML.
-        raise StructureIssues(
-            [html.unescape(issue) for issue in result.get_issue_list()], merged
-        )
+    # The texts escape the ids for HTML.
+    issues = [html.unescape(issue) for issue in result.get_issue_list()]
+    if merged:
+        refused = [issue for issue in issues if issue not in allowed]
+    else:
+        refused = issues if result.has_critical_issues else []
+    if refused:
+        raise StructureIssues(refused, merged)
+    return issues
+
+
+def structure_warning(
+    path: str, issues: list[str], url: str, zip_source: dict[str, Any]
+) -> dict[str, Any]:
+    """Tell that a document was imported with the errors of its structure.
+
+    :param path: The path of the document in the ZIP.
+    :param issues: Its errors.
+    :param url: The URL of the document here.
+    :param zip_source: The source of the ZIP, as in structure_skip.
+    :return: The entry: path, reason, issues, url and maybe source_url.
+    """
+    item = structure_skip(path, StructureIssues(issues, False), zip_source)
+    item["reason"] = _(
+        "Imported, but the document has errors in its structure, as it has "
+        "where it came from. Fix them there."
+    )
+    item["url"] = url
+    return item
 
 
 def structure_skip(
@@ -283,20 +317,24 @@ def create_zip_translation(
     return tr
 
 
-def keep_zip_language(doc: DocEntry, lang: Any) -> None:
+def keep_zip_language(doc: DocEntry, lang: Any) -> bool:
     """Give a document the language of the original in the ZIP.
 
     A ZIP without a language, or with an unknown one, leaves it as it is.
 
     :param doc: The imported document.
     :param lang: The language in the metadata of the ZIP, if any.
+    :return: Whether the language changed.
     """
     # The translation routes import much of TIM, so only when needed.
     from timApp.document.translation.routes import is_valid_language_id
 
-    if isinstance(lang, str) and lang and doc.lang_id != lang:
-        if is_valid_language_id(lang):
-            doc.lang_id = lang
+    if not isinstance(lang, str) or not lang or doc.lang_id == lang:
+        return False
+    if not is_valid_language_id(lang):
+        return False
+    doc.lang_id = lang
+    return True
 
 
 def keep_reference_forms(content: str, document: Document, folder: str) -> str:
@@ -2148,6 +2186,8 @@ def import_zip_result(
     marked: list[str] = []
     summary: dict[str, dict[str, int]] = {}
     partial: list[dict[str, str]] = []
+    # Documents imported with the errors of their structure.
+    structure_warnings: list[dict[str, Any]] = []
     rights_issues: list[dict[str, str]] = []
     not_recreated: list[str] = []
     blocked: set[str] = set()
@@ -2383,12 +2423,20 @@ def import_zip_result(
             if _modified_utc(doc) > edits_since:
                 saved_before.add(doc.id)
             title = item_meta.get("title")
-            if (
+            # The language is not in the text, so it is kept here too.
+            language_changed = (
+                translation_parts(path) is None
+                and isinstance(doc, DocEntry)
+                and keep_zip_language(doc, item_meta.get("lang"))
+            )
+            title_changed = (
                 title is not None
                 and doc.title != title
                 and entry.modified > _modified_utc(doc)
-            ):
+            )
+            if title_changed:
                 doc.title = title
+            if title_changed or language_changed:
                 db.session.commit()
                 updated_documents.append(path)
             else:
@@ -2400,7 +2448,7 @@ def import_zip_result(
             blocks = parser.get_blocks()
             without_id = [i for i, p in enumerate(blocks) if not p.get("id")]
             parser.add_missing_attributes()  # type: ignore[no-untyped-call]
-            check_structure(parser)
+            source_issues = check_structure(parser)
             is_new = doc is None
             if is_new and tr_parts is not None:
                 doc = create_zip_translation(
@@ -2527,7 +2575,9 @@ def import_zip_result(
                         blocks, old_pars, delete_missing, sides
                     )
                 merged_parser = DocumentParser(content)
-                check_structure(merged_parser, merged=True)
+                content_issues = check_structure(
+                    merged_parser, merged=True, allowed=source_issues
+                )
                 # Without the conflict class, conflict lines are text.
                 broken = broken_notes_error(
                     [
@@ -2551,7 +2601,10 @@ def import_zip_result(
             else:
                 skipped.append({"path": path, "reason": str(e)})
             continue
-        _old, _new, result = document.update(content, original, True)
+        # The errors that came with the document are not refused here either.
+        _old, _new, result = document.update(
+            content, original, strict_validation=not content_issues
+        )
         drop_resolved_conflict_classes(document)
         check_and_rename_pluginnamehere(pars, document)
         synchronize_translations(doc, result)
@@ -2572,6 +2625,10 @@ def import_zip_result(
         if doc.block.modified is not None:
             written[doc.id] = doc.block.modified
         imported.append(path)
+        if content_issues:
+            structure_warnings.append(
+                structure_warning(path, content_issues, doc.url_relative, zip_source)
+            )
         if older:
             partial.append(
                 {
@@ -2726,6 +2783,7 @@ def import_zip_result(
         "marked": marked,
         "summary": summary,
         "partial": partial,
+        "structure_warnings": structure_warnings,
         "rights_issues": rights_issues,
         "source_owners": owners,
         "exported_at": _earliest_export_time(metadata),

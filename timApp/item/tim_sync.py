@@ -2007,6 +2007,7 @@ def print_push_result(
     for label, key in (
         ("Skipped", "skipped"),
         ("Partial", "partial"),
+        ("Structure", "structure_warnings"),
         ("Rights", "rights_issues"),
     ):
         _print_issues(label, _result_list(data, key))

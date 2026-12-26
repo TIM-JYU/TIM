@@ -45,6 +45,15 @@ interface ImportResult {
     marked: string[];
     summary?: Record<string, MergeSummary>;
     partial: {path: string; reason: string; url: string}[];
+    // Documents imported with the errors of their structure; older TIM
+    // versions do not return this.
+    structure_warnings?: {
+        path: string;
+        reason: string;
+        url: string;
+        issues: string[];
+        source_url?: string;
+    }[];
     rights_issues: {path: string; reason: string}[];
     // Files by their path and the document they were attached to.
     attached_files?: {path: string; document: string}[];
@@ -237,6 +246,16 @@ interface RemoteConnection {
                 <ul><li *ngFor="let item of result.partial">
                     <a [href]="item.url" target="_blank" rel="noopener">{{ item.path }}</a>: {{ item.reason }}
                 </li></ul>
+            </div>
+            <div *ngIf="result.structure_warnings?.length">
+                <p>{{ result.structure_warnings![0].reason }}</p>
+                <details *ngFor="let item of result.structure_warnings">
+                    <summary>
+                        <a [href]="item.url" target="_blank" rel="noopener">{{ item.path }}</a>
+                        ({{ item.issues.length }})
+                    </summary>
+                    <ul><li *ngFor="let issue of item.issues">{{ issue }}</li></ul>
+                </details>
             </div>
             <div *ngIf="result.rights_issues.length">
                 <p i18n>Rights not restored:</p>
@@ -455,7 +474,7 @@ interface RemoteConnection {
                     <p i18n="@@zipTransferNotRecreated">Not created again, because they were deleted here after the last sync:</p>
                     <ul><li *ngFor="let path of t.result.not_recreated">{{path}}</li></ul>
                 </div>
-                <p *ngIf="t.result.skipped.length || t.result.partial.length || t.result.marked.length || t.result.rights_issues.length" i18n="@@zipTransferIssues">Review these import warnings in the destination folder:</p>
+                <p *ngIf="t.result.skipped.length || t.result.partial.length || t.result.structure_warnings?.length || t.result.marked.length || t.result.rights_issues.length" i18n="@@zipTransferIssues">Review these import warnings in the destination folder:</p>
                 <ul>
                     <ng-container *ngIf="skipGroups(t.result.skipped) as groups">
                     <li *ngFor="let item of groups.plain">
@@ -488,6 +507,17 @@ interface RemoteConnection {
                     </ng-container>
                     <li *ngFor="let item of t.result.partial">
                         <a [href]="transferUrl(t, item.path, item.url)" target="_blank" rel="noopener">{{item.path}}</a>: {{item.reason}}
+                    </li>
+                    <li *ngIf="t.result.structure_warnings?.length">{{t.result.structure_warnings![0].reason}}
+                        <details *ngFor="let item of t.result.structure_warnings">
+                            <summary>
+                                <a [href]="transferUrl(t, item.path, item.url)" target="_blank" rel="noopener">{{item.path}}</a>
+                                ({{item.issues.length}})
+                                <a *ngIf="item.source_url" [href]="item.source_url" target="_blank" rel="noopener"
+                                   i18n="@@zipTransferOpenSource">Open where it came from</a>
+                            </summary>
+                            <ul><li *ngFor="let issue of item.issues">{{issue}}</li></ul>
+                        </details>
                     </li>
                     <li *ngFor="let path of t.result.marked">
                         <a [href]="transferUrl(t, path)" target="_blank" rel="noopener">{{path}}</a>:
