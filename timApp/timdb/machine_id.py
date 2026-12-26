@@ -1,11 +1,14 @@
 """Machine ids: each TIM instance gives global ids from its own range.
 
-A global id is ``machine * 2^37 + number``, so every TIM instance (machine)
-has its own range of about 137 billion ids, and ids do not collide
+A global id is ``machine * 10^11 + number``, so every TIM instance (machine)
+has its own range of 100 billion ids, and ids do not collide
 when data is transferred between machines. Production is machine 0,
 so its existing ids stay as they are.
 
-Temporary users have negative ids: ``-(machine * 2^37 + number)``,
+The base is decimal so that people can read the machine from a raw id:
+it is all but the last 11 digits, such as 100 in 10000000000073.
+
+Temporary users have negative ids: ``-(machine * 10^11 + number)``,
 where number is at least 1.
 
 The machine is set with the setting ``TIM_MACHINE_ID``. The database remembers
@@ -19,14 +22,12 @@ from sqlalchemy import Connection, Sequence, text
 
 from timApp.timdb.sqa import db
 
-NUMBER_BITS = 37
-"""Bits of the local number in a global id."""
-
-NUMBERS_PER_MACHINE = 2**NUMBER_BITS
+NUMBERS_PER_MACHINE = 10**11
 """How many ids one machine id gives in each table."""
 
-MAX_MACHINE_ID = 2**16 - 1
-"""The largest machine id. With it, ids stay within 2^53, exact in JavaScript."""
+MAX_MACHINE_ID = 2**53 // NUMBERS_PER_MACHINE - 1
+"""The largest machine id (90070). With it, ids stay within 2^53, exact in
+JavaScript. If more machines are needed, ids must go to JavaScript as strings."""
 
 NO_MACHINE_ID = -1
 """The value of TIM_MACHINE_ID when the ids are not global yet."""
@@ -49,8 +50,20 @@ GLOBAL_ID_TABLES = [
     "velp",
     "velplabel",
     "velpversion",
+    "readparagraph",
+    "annotationcomment",
+    "usernotes",
+    "lectureanswer",
+    "message",
+    "answertag",
 ]
-"""Tables whose own id is global. Same list as in the bigint migration 7c41b0e5d9f2."""
+"""Tables whose own id is global: the rows are transferred between machines
+and have no natural key. The first 14 are those of the bigint migration
+7c41b0e5d9f2, the rest those of migration 9b3d5f7a1c08.
+
+Other tables keep ids of their own machine: their rows are not transferred,
+or they are transferred by a natural key (useranswer: answer and user).
+The machine where a row was made is read from the nearest global id."""
 
 TEMP_USER_TABLE = "useraccount"
 """The table of the temporary users."""
@@ -144,7 +157,7 @@ def id_range(machine: int) -> IdRange:
     group "Logged-in users").
 
     :param machine: The machine id.
-    :return: The range machine * 2^37 ... (machine + 1) * 2^37 - 1.
+    :return: The range machine * 10^11 ... (machine + 1) * 10^11 - 1.
     :raises ValueError: If the machine id is not valid.
     """
     check_machine_id(machine)
@@ -156,7 +169,7 @@ def temp_user_id_range(machine: int) -> IdRange:
     """Returns the range of the negative ids of temporary users of a machine.
 
     :param machine: The machine id.
-    :return: The range -(machine * 2^37 + 1) ... -(machine * 2^37 + 2^37 - 1).
+    :return: The range -(machine * 10^11 + 1) ... -(machine * 10^11 + 10^11 - 1).
     :raises ValueError: If the machine id is not valid.
     """
     positive = id_range(machine)

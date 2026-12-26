@@ -4,7 +4,7 @@ Temporary users have negative ids. They were given as min(useraccount.id) - 1,
 which would continue from the range of another machine after a transfer,
 and two logins at the same time could get the same id.
 
-The sequence is created in the range of machine 0 (-1 ... -(2^37 - 1)) and
+The sequence is created in the range of machine 0 (-1 ... -(10^11 - 1)) and
 continues below the smallest id there. ``flask machine-id set`` moves it to
 the range of another machine.
 
@@ -14,14 +14,14 @@ Create Date: 2026-12-25 23:00:00
 
 """
 
+from alembic import op
+
 # revision identifiers, used by Alembic.
 revision = "5e1a7c3b9d24"
 down_revision = "a6c2e41f9d07"
 
-from alembic import op
-
 # The smallest id of temporary users of machine 0.
-MIN_ID = -(2**37 - 1)
+MIN_ID = -(10**11 - 1)
 
 
 def upgrade() -> None:

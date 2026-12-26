@@ -9,7 +9,7 @@ from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.timdb.sqa import db, run_sql
 from timApp.user.user import User, UserInfo
 
-FIRST_ID = 2**37
+FIRST_ID = 10**11
 """First id of machine 1. Does not fit in 32 bits."""
 
 GLOBAL_SEQUENCES = [

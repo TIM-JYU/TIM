@@ -10,6 +10,8 @@ from timApp.document.docentry import DocEntry
 from timApp.document.document import Document
 from timApp.item.block import Block, BlockType
 from timApp.plugin.taskid import TaskId
+from timApp.readmark.readings import mark_read
+from timApp.readmark.readparagraph import ReadParagraph
 from timApp.tests.db.timdbtest import TimDbTest
 from timApp.timdb.dbaccess import get_files_path
 from timApp.timdb.machine_id import (
@@ -41,7 +43,8 @@ class ConvertTest(TimDbTest):
     """Converts a small TIM with documents, references, an image, an answer
     and a temporary user, and checks that everything moved together."""
 
-    def make_converter(self) -> Converter:
+    @staticmethod
+    def make_converter() -> Converter:
         """Creates a converter for the test database.
 
         :return: A converter that leaves /cache and Redis alone.
@@ -87,11 +90,16 @@ class ConvertTest(TimDbTest):
         )
         assert answer is not None
         temp_user = create_anonymous_user("convtest", "Conversion test")
+        reader = self.test_user_1.get_personal_group().id
+        mark_read(reader, source.document, source.document.get_paragraphs()[0])
         prefs = self.test_user_1.get_prefs()
         prefs.style_doc_ids = [s]
         self.test_user_1.set_prefs(prefs)
         db.session.commit()
         image_id, answer_id, temp_id = image.id, answer.id, temp_user.id
+        read_id = db.session.scalars(
+            select(ReadParagraph.id).where(ReadParagraph.usergroup_id == reader)
+        ).one()
         user_id = self.test_user_1.id
         group_id = self.test_user_1.get_personal_group().id
         image_dir = get_files_path() / "blocks" / "images" / str(image_id)
@@ -112,8 +120,12 @@ class ConvertTest(TimDbTest):
 
         new_t, new_s = t + OFFSET, s + OFFSET
         self.assertIsNone(db.session.get(Block, t))
-        self.assertEqual(new_t, DocEntry.find_by_path("convert/target").id)
-        self.assertEqual(new_s, DocEntry.find_by_path("convert/source").id)
+        found_target = DocEntry.find_by_path("convert/target")
+        assert found_target is not None
+        self.assertEqual(new_t, found_target.id)
+        found_source = DocEntry.find_by_path("convert/source")
+        assert found_source is not None
+        self.assertEqual(new_s, found_source.id)
         pars = Document(new_s).get_paragraphs()
         self.assertIn(f"/view/{new_t}", pars[0].get_markdown())
         self.assertIn(f"task {new_t}.t1,", pars[0].get_markdown())
@@ -130,6 +142,11 @@ class ConvertTest(TimDbTest):
         self.assertFalse(image_dir.exists())
 
         a = db.session.get(Answer, answer_id + OFFSET)
+        read = db.session.get(ReadParagraph, read_id + OFFSET)
+        assert read is not None
+        self.assertEqual(
+            (reader + OFFSET, s + OFFSET), (read.usergroup_id, read.doc_id)
+        )
         assert a is not None
         self.assertEqual(f"{new_t}.t1", a.task_id)
         self.assertIn(f"/uploads/{new_t}/", a.content)

@@ -13,6 +13,7 @@ from timApp.tests.db.timdbtest import TimDbTest
 from timApp.timdb.machine_id import (
     GLOBAL_ID_TABLES,
     NO_MACHINE_ID,
+    MAX_MACHINE_ID,
     NUMBERS_PER_MACHINE,
     SequenceState,
     TEMP_USER_SEQUENCE_NAME,
@@ -36,7 +37,7 @@ TEMP_SEQUENCE = "machine_id_test_temp_seq"
 """A scratch descending sequence for the negative ids."""
 
 K = NUMBERS_PER_MACHINE
-"""Shorter name for 2^37."""
+"""Shorter name for 10^11."""
 
 
 class MachineRangeTest(unittest.TestCase):
@@ -53,9 +54,11 @@ class MachineRangeTest(unittest.TestCase):
         self.assertTrue(r.descending)
         r = temp_user_id_range(100)
         self.assertEqual((-(100 * K + 1), -(101 * K - 1)), (r.first, r.last))
-        self.assertEqual(2**53 - 1, id_range(2**16 - 1).last)
+        self.assertEqual(90070, MAX_MACHINE_ID)
+        self.assertLessEqual(id_range(MAX_MACHINE_ID).last, 2**53 - 1)
+        self.assertGreater(id_range(MAX_MACHINE_ID).last + K, 2**53 - 1)
         with self.assertRaises(ValueError):
-            id_range(2**16)
+            id_range(MAX_MACHINE_ID + 1)
         with self.assertRaises(ValueError):
             id_range(-1)
 

@@ -2,7 +2,7 @@
 
 Before machine ids, every TIM gave ids from 1 on, so the ids of a developer's
 machine are in the range of machine 0 (production) and collide with it.
-The conversion adds ``machine * 2^37`` to every global id (and subtracts it from
+The conversion adds ``machine * 10^11`` to every global id (and subtracts it from
 the negative ids of temporary users), and fixes the references:
 
 * the id columns of the database and the columns that refer to them,
@@ -254,7 +254,7 @@ def shift_id(value: int, offset: int) -> int:
     0 stays 0, because it is reserved (anonymous user, group "Logged-in users").
 
     :param value: The id.
-    :param offset: machine * 2^37.
+    :param offset: machine * 10^11.
     :return: The id in the new range: positive ids grow, negative ones decrease.
     """
     if 0 < value <= LOW_MAX:
@@ -269,7 +269,7 @@ def shift_if_known(match_text: str, known: set[int], offset: int) -> str:
 
     :param match_text: The digits of the id.
     :param known: The old ids that may be moved.
-    :param offset: machine * 2^37.
+    :param offset: machine * 10^11.
     :return: The new id as text, or the text as it was.
     """
     value = int(match_text)

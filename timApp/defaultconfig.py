@@ -100,7 +100,7 @@ ZIP_TRANSFER_PROFILE = False
 # The largest file that a push may send alone, streamed to disk
 # (tim_sync --large-files). None: no limit.
 ZIP_TRANSFER_MAX_UPLOAD_SIZE: int | None = 2 * 1024 * 1024 * 1024
-# The machine id of this TIM in global ids: id = machine * 2^37 + number
+# The machine id of this TIM in global ids: id = machine * 10^11 + number
 # (timApp/timdb/machine_id.py). Production is 0. Set it in tim.conf
 # ([tim] machine_id), which is not in Git, so that each machine has its own.
 # TIM refuses to start if the id sequences are not in the range of the
