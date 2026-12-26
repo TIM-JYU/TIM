@@ -31,6 +31,10 @@ MAX_FILES_RESPONSE = 16 * 1024 * 1024
 # Bodies are sent and received in parts of this size. The time limit of sending
 # is for each part, so a part must be small enough for a slow connection.
 CHUNK_SIZE = 64 * 1024
+# Of a refused request, only the start of the body is read for the reason.
+MAX_ERROR_BODY = 64 * 1024
+# A longer reason is shortened, so that the message stays readable.
+MAX_ERROR_TEXT = 4000
 TRANSITION_NETWORKS = tuple(
     ipaddress.ip_network(network)
     for network in ("64:ff9b::/96", "64:ff9b:1::/48", "2002::/16", "2001::/32")
@@ -53,6 +57,29 @@ def is_public_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) ->
         if any(address in network for network in TRANSITION_NETWORKS):
             return False
     return address.is_global
+
+
+def remote_error(response: Any) -> str | None:
+    """Read the reason that the other TIM gave for refusing a request.
+
+    TIM tells the reason as JSON ``{"error": "..."}``. Only the start of the
+    body is read, so that a big error page cannot fill the memory.
+
+    :param response: The response of the other TIM, not read yet.
+    :return: The reason, shortened to MAX_ERROR_TEXT characters, or None if
+        the body is not such JSON.
+    """
+    try:
+        body = response.read(MAX_ERROR_BODY)
+        error = json.loads(body).get("error")
+    except (HTTPError, OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(error, str) or not error.strip():
+        return None
+    error = error.strip()
+    if len(error) > MAX_ERROR_TEXT:
+        error = error[:MAX_ERROR_TEXT] + "…"
+    return error
 
 
 def valid_import_result(result: object) -> bool:
@@ -361,9 +388,15 @@ class RemoteTim:
             )
             try:
                 if response.status != 200:
+                    reason = remote_error(response)
+                    if reason is None:
+                        raise RouteException(
+                            _("Remote TIM returned HTTP %(status)s.")
+                            % {"status": response.status}
+                        )
                     raise RouteException(
-                        _("Remote TIM returned HTTP %(status)s.")
-                        % {"status": response.status}
+                        _("Remote TIM returned HTTP %(status)s: %(reason)s")
+                        % {"status": response.status, "reason": reason}
                     )
                 received = 0
                 while chunk := response.read(CHUNK_SIZE):

@@ -162,6 +162,35 @@ class ZipPushNetworkTest(unittest.TestCase):
         self.assertIn("30 seconds", str(caught.exception))
         self.assertEqual(30, pool.call_args.kwargs["timeout"].read_timeout)
 
+    def test_refusal_tells_the_reason_of_the_other_tim(self):
+        """The reason in the JSON body of a refusal is shown, an HTML page is not."""
+        collision = "These documents have another id here: a/koti"
+        cases = (
+            (json.dumps({"error": collision}).encode(), f"HTTP 400: {collision}"),
+            (b"<html>Bad request</html>", "HTTP 400."),
+            (json.dumps({"error": "x" * 5000}).encode(), "x" * 4000 + "…"),
+        )
+        for body, expected in cases:
+            with (
+                self.subTest(body=body[:30]),
+                patch(
+                    "timApp.item.zip_push_network.resolve_push_target",
+                    return_value=("https", "example.com", 443, "8.8.8.8"),
+                ),
+                patch(
+                    "timApp.item.zip_push_network.urllib3.HTTPSConnectionPool"
+                ) as pool,
+                RemoteTim(
+                    "https://example.com", "u", "k", "p", "folder", False, []
+                ) as remote,
+            ):
+                response = pool.return_value.urlopen.return_value
+                response.status = 400
+                response.read.side_effect = [body, b""]
+                with self.assertRaises(RouteException) as caught:
+                    remote.push(BytesIO(b"zip"))
+                self.assertIn(expected, str(caught.exception.description))
+
     def test_pull_limits_response_and_rejects_redirects(self):
         with (
             patch(
@@ -195,6 +224,7 @@ class ZipPushNetworkTest(unittest.TestCase):
                         with self.assertRaises(RouteException):
                             remote.fetch_file(1, BytesIO(), 3)
             response.status = 302
+            response.read.side_effect = [b""]
             with self.assertRaises(RouteException):
                 remote.pull(BytesIO(), 3, 5, "[]")
             # The address is checked once, so every request goes to it.

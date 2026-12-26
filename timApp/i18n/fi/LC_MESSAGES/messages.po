@@ -358,6 +358,10 @@ msgstr "Tiedostoa ei voitu hakea lähde-TIMistä: %(error)s"
 msgid "Remote TIM returned HTTP %(status)s."
 msgstr "Etä-TIM vastasi HTTP-virheellä %(status)s."
 
+#, python-format
+msgid "Remote TIM returned HTTP %(status)s: %(reason)s"
+msgstr "Etä-TIM vastasi HTTP-virheellä %(status)s: %(reason)s"
+
 msgid "Remote TIM response is too large."
 msgstr "Etä-TIMin vastaus on liian suuri."
 
