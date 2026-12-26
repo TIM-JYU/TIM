@@ -452,29 +452,32 @@ msgid "Nothing was imported."
 msgstr "Mitään ei tuotu."
 
 #, python-format
-msgid "%(count)s documents are in both TIMs at the same path, but they are not the same documents: each TIM made its own, for example when the folder was copied before the TIMs had machine ids."
-msgstr "%(count)s dokumenttia on kummassakin TIMissä samassa polussa, mutta ne eivät ole samoja dokumentteja: kumpikin TIM on tehnyt omansa, esimerkiksi kun kansio kopioitiin ennen kuin TIMeillä oli konetunnukset."
+msgid "%(count)s documents are on both machines at the same path, but they are not the same documents: each machine made its own, for example when the folder was copied before the machines had machine ids."
+msgstr "%(count)s dokumenttia on kummallakin koneella samassa polussa, mutta ne eivät ole samoja dokumentteja: kumpikin kone on tehnyt omansa, esimerkiksi kun kansio kopioitiin ennen kuin koneilla oli konetunnukset."
 
-msgid "In the other TIM, pull the folder from this TIM with the option Use the ids of the other TIM: the documents there keep their answers and get the ids of this TIM, and transfers work both ways after that. Or rename or delete the folder in one of the TIMs."
-msgstr "Hae toisessa TIMissä kansio tästä TIMistä valinnalla Käytä toisen TIMin id:itä: siellä dokumentit säilyttävät vastauksensa ja saavat tämän TIMin id:t, ja sen jälkeen siirrot toimivat kumpaankin suuntaan. Tai nimeä kansio uudelleen tai poista se toisesta TIMistä."
+msgid "On the other machine, pull the folder from this machine with the option Use the ids of the other machine (pull): the documents there keep their answers and get the ids of this machine, and transfers work both ways after that. Or rename or delete the folder on one of the machines."
+msgstr "Hae toisella koneella kansio tältä koneelta valinnalla Käytä toisen koneen ID:tä (haku): siellä dokumentit säilyttävät vastauksensa ja saavat tämän koneen ID:t, ja sen jälkeen siirrot toimivat kumpaankin suuntaan. Tai nimeä kansio uudelleen tai poista se toiselta koneelta."
 
-msgid "To give the documents here the ids of the other TIM, so that they keep their answers, pull the folder from the other TIM or import its ZIP with the option Use the ids of the other TIM. Or rename or delete the folder in one of the TIMs."
-msgstr "Jos haluat antaa täkäläisille dokumenteille toisen TIMin id:t niin, että ne säilyttävät vastauksensa, hae kansio toisesta TIMistä tai tuo sen ZIP valinnalla Käytä toisen TIMin id:itä. Tai nimeä kansio uudelleen tai poista se toisesta TIMistä."
+msgid "To give the documents here the ids of the other machine, so that they keep their answers, pull the folder from the other machine or import its ZIP with the option Use the ids of the other machine. Or rename or delete the folder on one of the machines."
+msgstr "Jos haluat antaa täkäläisille dokumenteille toisen koneen ID:t niin, että ne säilyttävät vastauksensa, hae kansio toiselta koneelta tai tuo sen ZIP valinnalla Käytä toisen koneen ID:tä. Tai nimeä kansio uudelleen tai poista se toiselta koneelta."
 
 #, python-format
-msgid "%(count)s documents here cannot get the ids of the other TIM:"
-msgstr "%(count)s täkäläistä dokumenttia ei voi saada toisen TIMin id:itä:"
+msgid "%(count)s documents here cannot get the ids of the other machine:"
+msgstr "%(count)s täkäläistä dokumenttia ei voi saada toisen koneen ID:itä:"
 
 #, python-format
 msgid "%(path)s: its id in the ZIP is used here by %(other)s."
-msgstr "%(path)s: sen ZIPissä oleva id on täällä käytössä kohteella %(other)s."
+msgstr "%(path)s: sen ZIPissä oleva ID on täällä käytössä kohteella %(other)s."
 
 #, python-format
 msgid "%(path)s: you do not have the right to manage it here."
 msgstr "%(path)s: sinulla ei ole täällä siihen omistajan oikeutta."
 
-msgid "This TIM is official, so its ids are the right ones: it does not take the ids of another TIM. Pull the folder from here into the other TIM with the option Use the ids of the other TIM."
-msgstr "Tämä TIM on virallinen, joten sen id:t ovat oikeat: se ei ota toisen TIMin id:itä. Hae kansio täältä toiseen TIMiin valinnalla Käytä toisen TIMin id:itä."
+msgid "This machine is an official TIM, so its ids are the right ones: it does not take the ids of another machine. Pull the folder from here to the other machine with the option Use the ids of the other machine (pull)."
+msgstr "Tämä kone on virallinen TIM, joten sen ID:t ovat oikeat: se ei ota toisen koneen ID:itä. Hae kansio täältä toiselle koneelle valinnalla Käytä toisen koneen ID:tä (haku)."
+
+msgid "The option Use the ids of the other machine works only in a pull: a sync or a push sends the documents to the other machine first, and it refuses them. Pull first, then sync."
+msgstr "Valinta Käytä toisen koneen ID:tä toimii vain haussa: synkronointi ja lähetys vievät dokumentit ensin toiselle koneelle, joka hylkää ne. Hae ensin, synkronoi sitten."
 
 #, python-format
 msgid "Documents: %(paths)s"

@@ -303,11 +303,11 @@ class ZipImportKeepsIdsTest(TimRouteTest):
             expect_status=400,
         )
         error = result["error"]
-        self.assertIn("13 documents are in both TIMs", error)
+        self.assertIn("13 documents are on both machines", error)
         self.assertIn("d09, …and 3 more.", error)
         self.assertNotIn("d10", error)
         # The same paths have other ids: a copy would not help.
-        self.assertIn("each TIM made its own", error)
+        self.assertIn("each machine made its own", error)
         self.assertNotIn("Import as a copy", error)
 
     def test_advice_tells_the_copy_option_where_it_is(self):
@@ -323,7 +323,7 @@ class ZipImportKeepsIdsTest(TimRouteTest):
             expect_status=400,
         )["error"]
         self.assertTrue(error.endswith("choose Import as a copy."))
-        self.assertNotIn("each TIM made its own", error)
+        self.assertNotIn("each machine made its own", error)
         with (
             self.temp_config({"TIM_MACHINE_ID": 100}),
             self.assertRaises(RouteException) as caught,

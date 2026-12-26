@@ -167,6 +167,14 @@ def read_transfer_request(name: str) -> TransferRequest:
     adopt = data.get("adopt", False)
     if not isinstance(adopt, bool):
         raise RouteException("Invalid adopt option.")
+    if adopt and name != "pull":
+        raise RouteException(
+            _(
+                "The option Use the ids of the other machine works only in a "
+                "pull: a sync or a push sends the documents to the other machine "
+                "first, and it refuses them. Pull first, then sync."
+            )
+        )
     return TransferRequest(
         url=required_text(data.get("url"), "address", 2048),
         folder=folder_path(data.get("folder")),

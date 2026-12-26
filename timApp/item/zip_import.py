@@ -2047,9 +2047,10 @@ def import_zip_result(
     if adopt and is_official(current_app.config.get("TIM_MACHINE_ID", -1)):
         raise RouteException(
             _(
-                "This TIM is official, so its ids are the right ones: it does not "
-                "take the ids of another TIM. Pull the folder from here into the "
-                "other TIM with the option Use the ids of the other TIM."
+                "This machine is an official TIM, so its ids are the right ones: "
+                "it does not take the ids of another machine. Pull the folder from "
+                "here to the other machine with the option Use the ids of the "
+                "other machine (pull)."
             )
         )
     dirs: dict[str, ZipEntry | None] = {}

@@ -12219,48 +12219,48 @@ Separate multiple addresses with commas or write each address on a new line.</so
         </context-group>
       </trans-unit>
       <trans-unit id="zipImportAdoptTitle" datatype="html">
-        <source>A document here at the path of a document of the ZIP with another id gets the id of the ZIP and keeps its answers. For folders that were copied between the TIMs before they had machine ids.</source>
-        <target state="translated">Un documento de aquí en la ruta de un documento del ZIP con otro id recibe el id del ZIP y conserva sus respuestas. Para carpetas copiadas entre los TIM antes de que tuvieran id de máquina.</target>
+        <source>A document here at the path of a document of the ZIP with another id gets the id of the ZIP and keeps its answers. For folders that were copied between machines before they had machine ids.</source>
+        <target state="translated">Un documento de aquí en la ruta de un documento del ZIP con otro id recibe el id del ZIP y conserva sus respuestas. Para carpetas copiadas entre máquinas antes de que tuvieran id de máquina.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">1</context>
         </context-group>
       </trans-unit>
       <trans-unit id="zipImportAdopt" datatype="html">
-        <source>Use the ids of the other TIM</source>
-        <target state="translated">Usar los id del otro TIM</target>
+        <source>Use the ids of the other machine</source>
+        <target state="translated">Usar los id de la otra máquina</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">1</context>
         </context-group>
       </trans-unit>
       <trans-unit id="zipTransferAdopt" datatype="html">
-        <source>Use the ids of the other TIM (pull)</source>
-        <target state="translated">Usar los id del otro TIM (descarga)</target>
+        <source>Use the ids of the other machine (pull)</source>
+        <target state="translated">Usar los id de la otra máquina (descarga)</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">1</context>
         </context-group>
       </trans-unit>
       <trans-unit id="zipTransferAdoptHelp" datatype="html">
-        <source>For a folder that was copied between the TIMs before they had machine ids: a pull gives the documents here the ids of the documents at the same paths in the other TIM. The documents keep their answers and other data, and transfers work both ways after that. An official TIM, such as tim.jyu.fi, keeps its ids, so pull into the other TIM.</source>
-        <target state="translated">Para una carpeta copiada entre los TIM antes de que tuvieran id de máquina: una descarga da a los documentos de aquí los id de los documentos en las mismas rutas del otro TIM. Los documentos conservan sus respuestas y demás datos, y después las transferencias funcionan en ambos sentidos. Un TIM oficial, como tim.jyu.fi, conserva sus id, así que descarga en el otro TIM.</target>
+        <source>For a folder that was copied between machines before they had machine ids: a pull gives the documents here the ids of the documents at the same paths on the other machine. The documents keep their answers and other data, and transfers work both ways after that. Sync and push are not possible with this option. An official TIM, such as tim.jyu.fi, keeps its ids, so pull to the other machine.</source>
+        <target state="translated">Para una carpeta copiada entre máquinas antes de que tuvieran id de máquina: una descarga da a los documentos de aquí los id de los documentos en las mismas rutas de la otra máquina. Los documentos conservan sus respuestas y demás datos, y después las transferencias funcionan en ambos sentidos. La sincronización y el envío no son posibles con esta opción. Un TIM oficial, como tim.jyu.fi, conserva sus id, así que descarga en la otra máquina.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">1</context>
         </context-group>
       </trans-unit>
       <trans-unit id="zipAdoptedDocuments" datatype="html">
-        <source>Documents that got the ids of the other TIM:</source>
-        <target state="translated">Documentos que recibieron los id del otro TIM:</target>
+        <source>Documents that got the ids of the other machine:</source>
+        <target state="translated">Documentos que recibieron los id de la otra máquina:</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">1</context>
         </context-group>
       </trans-unit>
       <trans-unit id="zipAdoptedDocumentsCount" datatype="html">
-        <source>Documents that got the ids of the other TIM: <x id="INTERPOLATION" equiv-text="{{t.result.adopted_documents?.length}}"/></source>
-        <target state="translated">Documentos que recibieron los id del otro TIM: <x id="INTERPOLATION" equiv-text="{{t.result.adopted_documents?.length}}"/></target>
+        <source>Documents that got the ids of the other machine: <x id="INTERPOLATION" equiv-text="{{t.result.adopted_documents?.length}}"/></source>
+        <target state="translated">Documentos que recibieron los id de la otra máquina: <x id="INTERPOLATION" equiv-text="{{t.result.adopted_documents?.length}}"/></target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">1</context>

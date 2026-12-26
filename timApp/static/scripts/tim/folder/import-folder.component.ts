@@ -186,11 +186,11 @@ interface RemoteConnection {
             <ng-container i18n="@@zipImportAsCopy">Import as a copy (new ids)</ng-container>
         </label>
         <label style="margin-right: 1em;"
-               title="A document here at the path of a document of the ZIP with another id gets the id of the ZIP and keeps its answers. For folders that were copied between the TIMs before they had machine ids."
+               title="A document here at the path of a document of the ZIP with another id gets the id of the ZIP and keeps its answers. For folders that were copied between machines before they had machine ids."
                i18n-title="@@zipImportAdoptTitle">
             <input type="checkbox" style="margin-right: 0.5em;"
                    [(ngModel)]="adopt" [disabled]="importing || asCopy">
-            <ng-container i18n="@@zipImportAdopt">Use the ids of the other TIM</ng-container>
+            <ng-container i18n="@@zipImportAdopt">Use the ids of the other machine</ng-container>
         </label>
         <button type="button" class="timButton" [disabled]="!file || importing"
                 (click)="upload()" i18n>Import ZIP</button>
@@ -229,7 +229,7 @@ interface RemoteConnection {
                 <ul><li *ngFor="let path of result.moved_documents">{{ path }}</li></ul>
                 <p *ngIf="result.remapped_documents?.length" i18n="@@zipRemappedDocuments">Documents whose id references were changed to the new ids:</p>
                 <ul><li *ngFor="let path of result.remapped_documents">{{ path }}</li></ul>
-                <p *ngIf="result.adopted_documents?.length" i18n="@@zipAdoptedDocuments">Documents that got the ids of the other TIM:</p>
+                <p *ngIf="result.adopted_documents?.length" i18n="@@zipAdoptedDocuments">Documents that got the ids of the other machine:</p>
                 <ul><li *ngFor="let path of result.adopted_documents">{{ path }}</li></ul>
             </details>
             <div *ngIf="result.partial.length">
@@ -380,18 +380,18 @@ interface RemoteConnection {
                 <label>
                     <input type="checkbox" [(ngModel)]="remoteAdopt" [disabled]="pushing"
                            aria-describedby="remote-tim-adopt-help">
-                    <ng-container i18n="@@zipTransferAdopt">Use the ids of the other TIM (pull)</ng-container>
+                    <ng-container i18n="@@zipTransferAdopt">Use the ids of the other machine (pull)</ng-container>
                 </label>
-                <span id="remote-tim-adopt-help" class="help-block" i18n="@@zipTransferAdoptHelp">For a folder that was copied between the TIMs before they had machine ids: a pull gives the documents here the ids of the documents at the same paths in the other TIM. The documents keep their answers and other data, and transfers work both ways after that. An official TIM, such as tim.jyu.fi, keeps its ids, so pull into the other TIM.</span>
+                <span id="remote-tim-adopt-help" class="help-block" i18n="@@zipTransferAdoptHelp">For a folder that was copied between machines before they had machine ids: a pull gives the documents here the ids of the documents at the same paths on the other machine. The documents keep their answers and other data, and transfers work both ways after that. Sync and push are not possible with this option. An official TIM, such as tim.jyu.fi, keeps its ids, so pull to the other machine.</span>
             </div>
             <p *ngIf="remoteUrls().length > 1" role="status" i18n="@@zipPushSeveralHelp">This connection has {{remoteUrls().length}} addresses, so only a force push to each of them is possible: the files would share a common base with at most one of them. To sync or pull, use one address.</p>
             <div class="transfer-buttons">
             <button type="button" class="timButton" (click)="saveRemote()" i18n>Save connection</button>
             <button type="button" class="timButton" (click)="transferRemote('sync')"
-                    [disabled]="!canTransfer() || remoteForce || remoteUrls().length > 1"
+                    [disabled]="!canTransfer() || remoteForce || remoteAdopt || remoteUrls().length > 1"
                     i18n="@@zipSyncButton">Sync with remote TIM</button>
             <button type="button" class="timButton" (click)="transferRemote('push')"
-                    [disabled]="!canTransfer()"
+                    [disabled]="!canTransfer() || remoteAdopt"
                     i18n="@@zipPushButton">Push to remote TIM</button>
             <button type="button" class="timButton" (click)="transferRemote('pull')"
                     [disabled]="!canTransfer() || remoteUrls().length > 1"
@@ -425,7 +425,7 @@ interface RemoteConnection {
                     </ul>
                 </details>
                 <details *ngIf="t.result.adopted_documents?.length">
-                    <summary i18n="@@zipAdoptedDocumentsCount">Documents that got the ids of the other TIM: {{t.result.adopted_documents?.length}}</summary>
+                    <summary i18n="@@zipAdoptedDocumentsCount">Documents that got the ids of the other machine: {{t.result.adopted_documents?.length}}</summary>
                     <ul><li *ngFor="let path of t.result.adopted_documents">{{path}}</li></ul>
                 </details>
                 <p *ngIf="t.result.attached_files?.length || t.result.unchanged_files?.length" i18n="@@zipTransferFilesResult">Files attached: {{t.result.attached_files?.length ?? 0}}; unchanged: {{t.result.unchanged_files?.length ?? 0}}.</p>

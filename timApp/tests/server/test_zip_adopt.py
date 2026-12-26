@@ -115,7 +115,7 @@ class ZipAdoptTest(TimRouteTest):
             adopt=False,
             expect_status=400,
         )["error"]
-        self.assertIn("Use the ids of the other TIM", error)
+        self.assertIn("Use the ids of the other machine", error)
         a = DocEntry.find_by_path(self.get_personal_item_path("zip-adopt-advice/a"))
         assert a is not None
         self.assertEqual(a_id, a.id)
@@ -131,7 +131,7 @@ class ZipAdoptTest(TimRouteTest):
             machine=0,
             expect_status=400,
         )["error"]
-        self.assertIn("This TIM is official", error)
+        self.assertIn("This machine is an official TIM", error)
         without = self.try_import(
             root["id"],
             other_machine_zip({"a": "Here\n"}, {"a": OTHER_MACHINE_ID + 83}),
@@ -139,7 +139,7 @@ class ZipAdoptTest(TimRouteTest):
             machine=0,
             expect_status=400,
         )["error"]
-        self.assertIn("pull the folder from this TIM", without)
+        self.assertIn("pull the folder from this machine", without)
         self.assertIsNotNone(db.session.get(Block, a_id))
 
     def test_id_used_here_is_not_adopted(self):
@@ -153,7 +153,7 @@ class ZipAdoptTest(TimRouteTest):
             adopt=True,
             expect_status=400,
         )["error"]
-        self.assertIn("cannot get the ids of the other TIM", error)
+        self.assertIn("cannot get the ids of the other machine", error)
         self.assertIn(other.path, error)
         self.assertIsNotNone(db.session.get(Block, a_id))
 
@@ -188,3 +188,22 @@ class ZipAdoptTest(TimRouteTest):
             .all()
         )
         self.assertTrue(in_doc)
+
+    def test_sync_and_push_refuse_the_option(self):
+        """The option works only in a pull, as a sync and a push send first."""
+        self.login_test1()
+        root = self.create_folder(self.get_personal_item_path("zip-adopt-sync"))
+        data = {
+            "url": "https://other.example",
+            "folder": "elsewhere",
+            "username": "someone",
+            "key": "key",
+            "pin": "1234",
+            "adopt": True,
+        }
+        for suffix in ("/sync", ""):
+            with self.subTest(suffix=suffix):
+                result = self.json_post(
+                    f"/manage/zip-push/{root['id']}{suffix}", data, expect_status=400
+                )
+                self.assertIn("works only in a pull", result["error"])

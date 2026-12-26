@@ -159,23 +159,25 @@ def collision_message(
     if separate:
         if is_official(current_app.config.get("TIM_MACHINE_ID", -1)):
             advice = _(
-                "In the other TIM, pull the folder from this TIM with the option "
-                "Use the ids of the other TIM: the documents there keep their "
-                "answers and get the ids of this TIM, and transfers work both ways "
-                "after that. Or rename or delete the folder in one of the TIMs."
+                "On the other machine, pull the folder from this machine with the "
+                "option Use the ids of the other machine (pull): the documents "
+                "there keep their answers and get the ids of this machine, and "
+                "transfers work both ways after that. Or rename or delete the "
+                "folder on one of the machines."
             )
         else:
             advice = _(
-                "To give the documents here the ids of the other TIM, so that "
-                "they keep their answers, pull the folder from the other TIM or "
-                "import its ZIP with the option Use the ids of the other TIM. Or "
-                "rename or delete the folder in one of the TIMs."
+                "To give the documents here the ids of the other machine, so that "
+                "they keep their answers, pull the folder from the other machine "
+                "or import its ZIP with the option Use the ids of the other "
+                "machine. Or rename or delete the folder on one of the machines."
             )
         parts.append(
             _(
-                "%(count)s documents are in both TIMs at the same path, but they "
-                "are not the same documents: each TIM made its own, for example "
-                "when the folder was copied before the TIMs had machine ids."
+                "%(count)s documents are on both machines at the same path, but "
+                "they are not the same documents: each machine made its own, for "
+                "example when the folder was copied before the machines had "
+                "machine ids."
             )
             % {"count": len(separate)}
             + " "
@@ -185,7 +187,7 @@ def collision_message(
         )
     if not_adopted:
         parts.append(
-            _("%(count)s documents here cannot get the ids of the other TIM:")
+            _("%(count)s documents here cannot get the ids of the other machine:")
             % {"count": len(not_adopted)}
             + "\n"
             + listed(not_adopted, "\n")
