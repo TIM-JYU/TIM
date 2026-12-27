@@ -10,7 +10,7 @@ and everything that refers to it is changed:
 * the group ids in the changelogs of the documents.
 
 Run it only while TIM is stopped, after a backup of the database and the files.
-Never on an official TIM (machines 0–99), whose ids are the right ones.
+Never on production (machine 0), because the other machines use its ids.
 """
 
 import json
@@ -19,7 +19,7 @@ from pathlib import Path
 
 from sqlalchemy import Connection, text
 
-from timApp.timdb.machine_id import NO_MACHINE_ID, id_range, is_official
+from timApp.timdb.machine_id import NO_MACHINE_ID, id_range
 from timApp.timdb.machine_id_convert import (
     ConversionError,
     IdColumn,
@@ -69,7 +69,7 @@ class IdGiver:
         :param files_path: The root of the TIM files (FILES_PATH).
         :param users: The users and the ids for them and their personal groups.
         :param groups: The groups and their ids.
-        :raises ConversionError: If this TIM has no machine id or is an official TIM,
+        :raises ConversionError: If this TIM has no machine id or is production,
             or no users or groups are given.
         """
         if machine == NO_MACHINE_ID:
@@ -77,9 +77,10 @@ class IdGiver:
                 "This TIM has no machine id. Use machine-id convert, "
                 "which has the same options --user and --group."
             )
-        if is_official(machine):
+        if machine == 0:
             raise ConversionError(
-                f"Machine {machine} is an official TIM; its ids are never changed."
+                "Machine 0 is production; other machines use its ids, "
+                "so they are never changed."
             )
         if not users and not groups:
             raise ConversionError("Give at least one --user or --group.")

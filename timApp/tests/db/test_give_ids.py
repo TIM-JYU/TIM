@@ -139,13 +139,19 @@ class GiveIdsTest(TimDbTest):
         giver.restore_files()
         self.assertEqual(old, log.read_text())
 
+    def test_other_official_machine(self) -> None:
+        """An official TIM other than production can give the ids of production."""
+        report = make_giver(["testuser3=4000001:4000002"], [], 2).run(dry_run=True)
+        self.assertEqual(2, len(report.given))
+        db.session.rollback()
+
     def test_refused(self) -> None:
         """Wrong machines, unknown names and ids that cannot be given stop the change."""
         other = self.test_user_2
         own = MACHINE * NUMBERS_PER_MACHINE + 5
         free = "3000001:3000002"
         for users, groups, machine, message in (
-            ([f"testuser3={free}"], [], 0, "official"),
+            ([f"testuser3={free}"], [], 0, "production"),
             ([f"testuser3={free}"], [], NO_MACHINE_ID, "convert"),
             ([], [], MACHINE, "at least one"),
             ([f"nobody={free}"], [], MACHINE, "log in"),
