@@ -1,7 +1,10 @@
 """Browser tests for the list of the items of a folder."""
 from selenium.webdriver.common.by import By
 
+from timApp.auth.accesstype import AccessType
+from timApp.folder.folder import Folder
 from timApp.tests.browser.browsertest import BrowserTest
+from timApp.timdb.sqa import db
 
 
 class DirectoryListTest(BrowserTest):
@@ -56,3 +59,32 @@ class DirectoryListTest(BrowserTest):
         self.wait_until_present("tim-index th.minimized")
         self.goto(f"/view/{folder}")
         self.wait_until_present("tim-index th.minimized")
+
+    def test_id_column(self):
+        """Everybody has the id column, but it is narrow if one has only view access."""
+        id_header = "tim-index thead tr:first-child th:last-child"
+        id_cell = "tim-index tbody tr:last-child td:last-child"
+        self.login_browser_quick_test1()
+        self.login_test1()
+        d = self.create_doc(self.get_personal_item_path("idlist/doc"), title="doc")
+        folder = Folder.find_by_path(d.location)
+        self.test_user_2.grant_access(folder, AccessType.view)
+        self.test_user_2.grant_access(d, AccessType.view)
+        db.session.commit()
+        doc_id = str(d.id)
+
+        self.goto(f"/view/{folder.path}")
+        self.wait_until_present(f"{id_header}:not(.minimized)")
+        self.assertEqual(doc_id, self.find_element(id_cell).text)
+
+        self.login_browser_quick_test2()
+        self.goto(f"/view/{folder.path}")
+        self.wait_until_present(f"{id_header}.minimized")
+        self.assertEqual("", self.find_element(id_cell).text)
+        self.find_element(id_header).click()
+        self.wait_until_present(f"{id_header}:not(.minimized)")
+        self.assertEqual(doc_id, self.find_element(id_cell).text)
+
+        # The choice is remembered.
+        self.goto(f"/view/{folder.path}")
+        self.wait_until_present(f"{id_header}:not(.minimized)")

@@ -3,8 +3,9 @@ import type {DocumentOrFolder, IFolder, IItem, ITag} from "tim/item/IItem";
 import {TagType} from "tim/item/IItem";
 import {isAdmin, Users} from "tim/user/userService";
 import {folderglobals, genericglobals} from "tim/util/globals";
-import {toPromise} from "tim/util/utils";
+import {TimStorage, toPromise} from "tim/util/utils";
 import {HttpClient} from "@angular/common/http";
+import * as t from "io-ts";
 import {TEACHERS_GROUPNAME} from "tim/user/IUser";
 import {computeHiddenRowsFromFilters} from "tim/plugin/timTable/filtering";
 
@@ -21,7 +22,7 @@ import {computeHiddenRowsFromFilters} from "tim/plugin/timTable/filtering";
  */
 const MESSAGE_LIST_ARCHIVE_FOLDER_PREFIX = "archives/";
 const TIM_MESSAGES_FOLDER_PREFIX = "messages/tim-messages";
-const DIRECTORY_COLUMN_STATE_STORAGE_KEY = "directoryColumns:v1";
+const DIRECTORY_COLUMN_STATE_STORAGE_KEY = "directoryColumns:v2";
 
 function formatLocalDateTime(date: Date) {
     const pad = (value: number) => value.toString().padStart(2, "0");
@@ -53,12 +54,11 @@ const AccessLevelBadgeInfo: Record<AccessLevelBadge, string> = {
 type DirectoryColumnKey = string;
 
 type SortDirection = "asc" | "desc";
-type MinimizeMode = "no" | "open" | "closed";
+// "managers" is open for those who manage the folder and for teachers, and
+// closed for the others.
+type MinimizeMode = "no" | "open" | "closed" | "managers";
 type DirectoryHeaderControl = "itemTypeFilter";
-type ColumnVisibilityKey =
-    | "displayAccessBadges"
-    | "displayDocumentTags"
-    | "showId";
+type ColumnVisibilityKey = "displayAccessBadges" | "displayDocumentTags";
 
 interface DirectoryColumn {
     /** Stable internal identifier used for filtering, sorting, and rendering. */
@@ -184,8 +184,7 @@ const DIRECTORY_COLUMNS: DirectoryColumn[] = [
         value: (item) => item.id,
         sortValue: (item) => item.id,
         initialOrder: "asc",
-        show: "showId",
-        minimize: "open",
+        minimize: "managers",
         minimizeKey: "i",
         minimizedText: $localize`:column abbreviation|Short label shown when the ID column is minimized@@dirIdShort:Id`,
         width: "4em",
@@ -377,7 +376,8 @@ export class DirectoryListComponent {
     itemTags: Record<number, ITag[]>;
     item: IFolder;
     canCreate: boolean;
-    showId = false;
+    // Whether the columns meant for managers are open by default.
+    private isManager = false;
     displayAccessBadges: boolean;
     displayDocumentTags: boolean;
     activeTab: number = -1;
@@ -434,15 +434,18 @@ export class DirectoryListComponent {
             this.item.rights.manage ||
             this.item.rights.owner
         ) {
-            this.showId = true;
+            this.isManager = true;
         }
 
+        const savedColumns = this.columnStorage.get() ?? {};
         for (const column of this.columns) {
-            if (column.minimize === "closed") {
+            const saved = column.minimizeKey
+                ? savedColumns[column.minimizeKey]
+                : undefined;
+            if (saved ?? this.isMinimizedByDefault(column)) {
                 this.minimizedColumns.add(column.key);
             }
         }
-        this.restoreMinimizedColumns();
         this.applyFilters();
     }
 
@@ -480,44 +483,27 @@ export class DirectoryListComponent {
 
     private minimizedColumns = new Set<DirectoryColumnKey>();
 
-    private restoreMinimizedColumns() {
-        const savedKeys = window.localStorage.getItem(
-            DIRECTORY_COLUMN_STATE_STORAGE_KEY
-        );
-        if (savedKeys === null) {
-            return;
-        }
+    // The columns that the user has narrowed (true) or expanded (false). Only
+    // these are saved, because the defaults depend on the folder.
+    private columnStorage = new TimStorage(
+        DIRECTORY_COLUMN_STATE_STORAGE_KEY,
+        t.record(t.string, t.boolean)
+    );
 
-        for (const column of this.columns) {
-            if (
-                this.isMinimizable(column) &&
-                column.minimizeKey &&
-                savedKeys.includes(column.minimizeKey)
-            ) {
-                if (this.minimizedColumns.has(column.key)) {
-                    this.minimizedColumns.delete(column.key);
-                } else {
-                    this.minimizedColumns.add(column.key);
-                }
-            }
-        }
+    private isMinimizedByDefault(column: DirectoryColumn) {
+        return (
+            column.minimize === "closed" ||
+            (column.minimize === "managers" && !this.isManager)
+        );
     }
 
-    private saveMinimizedColumns() {
-        const changedKeys = this.columns
-            .filter((column) => {
-                const defaultMinimized = column.minimize === "closed";
-                return (
-                    this.isMinimizable(column) &&
-                    this.isMinimized(column) !== defaultMinimized
-                );
-            })
-            .map((column) => column.minimizeKey)
-            .filter((key): key is string => key !== undefined);
-        window.localStorage.setItem(
-            DIRECTORY_COLUMN_STATE_STORAGE_KEY,
-            changedKeys.join("")
-        );
+    private saveMinimized(column: DirectoryColumn) {
+        if (column.minimizeKey) {
+            this.columnStorage.set({
+                ...this.columnStorage.get(),
+                [column.minimizeKey]: this.isMinimized(column),
+            });
+        }
     }
 
     minimizedLabel(column: DirectoryColumn) {
@@ -541,7 +527,7 @@ export class DirectoryListComponent {
             this.filterValues[column.key] = "";
             this.applyFilters();
         }
-        this.saveMinimizedColumns();
+        this.saveMinimized(column);
     }
 
     clearFilters() {
