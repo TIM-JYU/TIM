@@ -9,10 +9,11 @@ from tempfile import TemporaryDirectory
 
 from timApp.document.docentry import DocEntry
 from timApp.document.docinfo import DocInfo
-from timApp.item.plain_files import new_plain_source
+from timApp.item.plain_files import LANGUAGES, new_plain_source
 from timApp.item.tim_sync import build_push_zip, extract_pull_zip, local_files
 from timApp.tests.server.test_zip_attachments import make_zip, uploads
 from timApp.tests.server.timroutetest import TimRouteTest
+from tim_common.dumboclient import call_dumbo
 
 SCRIPT = "#!/bin/bash\n# otsikko\n\nN=1\necho a\n\necho b\necho %%x%% §\n"
 
@@ -319,6 +320,13 @@ class PlainFileTest(TimRouteTest):
                 },
             )
 
+        # The language of the code block is not a part of the text.
+        source = self.get(
+            f"/print/{root['path']}/pohja.tex",
+            query_string={"file_type": "latex", "template_doc_id": template.id},
+        )
+        self.assertEqual(tex.strip(), source.strip())
+
         # Like any template, it needs the attribute; without it the print is empty.
         self.assertEqual("", print_latex())
 
@@ -379,6 +387,48 @@ class PlainFileTest(TimRouteTest):
             self.assertEqual(
                 SCRIPT.replace("N=1", "N=2").encode(), (local / "a.sh").read_bytes()
             )
+
+    def test_language(self):
+        """The text has colours on the page, and the language can be changed in TIM."""
+        self.login_test1()
+        root = self.make_root("plain-language")
+        text = '{"a": 1}\n'
+        self.send(root, {"a.json": text, "b.log": text})
+        for name, coloured in (("a.json", True), ("b.log", False)):
+            page = self.get(self.doc(root, name).url, as_tree=True)
+            found = page.cssselect(".parContent pre.sourceCode.json")
+            self.assertEqual(coloured, bool(found))
+        self.edit_in_tim(root, "a.json", "```json ", "```javascript ")
+        exported = self.fetch(root)
+        self.assertEqual(text, exported["a.json"].decode())
+        exported["a.json"] = b'{"a": 2}\n'
+        self.assertEqual([], self.send(root, exported)["marked"])
+        source = self.doc(root, "a.json").document.export_markdown()
+        self.assertIn("```javascript {", source)
+        self.assertIn('{"a": 2}', source)
+
+    def test_languages_are_known(self):
+        """TIM can colour every language that a new document may get."""
+        languages = sorted(set(LANGUAGES.values()))
+        blocks = [f"```{language}\na = 1\n```" for language in languages]
+        for language, html in zip(languages, call_dumbo(blocks)):
+            with self.subTest(language=language):
+                self.assertIn("sourceCode", html)
+
+    def test_source_language(self):
+        """The language comes from the extension, except for a large file."""
+        large = b"a = 1\n" * 10_000
+        for name, data, fence in (
+            ("a.py", b"a = 1\n", "```python {"),
+            ("A.JSON", b"{}", "```json {"),
+            ("a.tex", b"a\n", "```latex {"),
+            ("a.py", b"a = '```'\n", "````python {"),
+            ("a.log", b"a\n", "``` {"),
+            ("a.py", large, "``` {"),
+        ):
+            with self.subTest(name=name, size=len(data)):
+                source = new_plain_source(name, data) or ""
+                self.assertIn(f'\n{fence}nomacros="true"}}\n', source)
 
     def test_source(self):
         """The source of a new document has the settings and one longer fence."""

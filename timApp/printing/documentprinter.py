@@ -34,7 +34,7 @@ from timApp.document.viewcontext import (
     default_view_ctx,
     ViewContext,
 )
-from timApp.document.yamlblock import strip_code_block
+from timApp.document.yamlblock import get_code_block_str, strip_code_block
 from timApp.folder.folder import Folder
 from timApp.item.partitioning import get_area_range, RequestedViewRange
 from timApp.item.routes import get_document
@@ -77,6 +77,23 @@ class LaTeXError(Exception):
 
     def __str__(self):
         return repr(self.value)
+
+
+def strip_code_fence(md: str) -> str:
+    """Take the fence away from a code block, but keep the line ends beside it.
+
+    The first line may also have a language that colours the text on the page.
+
+    :param md: Markdown of a block.
+    :return: The content of the code block, or the same text for other blocks.
+    """
+    if not md.startswith("```"):
+        return md
+    first_line, line_end, _ = md.partition("\n")
+    fence = get_code_block_str(md)
+    if not line_end or not md.endswith("\n" + fence):
+        return md[3:-3]
+    return md[len(first_line) : -len(fence)]
 
 
 def add_nonumber(md: str) -> str:
@@ -451,8 +468,7 @@ class DocumentPrinter:
                     md = beginraw + md + endraw
 
                 if self.texplain or self.textplain:
-                    if md.startswith("```"):
-                        md = md[3:-3]
+                    md = strip_code_fence(md)
                 if (
                     not pdoc_macros.get("texautonumber")
                     and settings.auto_number_headings()

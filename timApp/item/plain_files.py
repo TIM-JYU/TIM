@@ -9,9 +9,12 @@ block and one code block, whose content is the file:
     plainfile: true
     ```
 
-    ``` {nomacros="true" id="..."}
+    ```json {nomacros="true" id="..."}
     the content of the file
     ```
+
+The language after the fence colours the text on the page. A new document gets
+it from the extension of the file; it can be changed or removed in TIM.
 
 The setting plainfile affects only ZIP files, and through them tim_sync and
 the transfers between TIMs: the ZIP has only the content of the code block.
@@ -25,6 +28,7 @@ ordinary document also in a ZIP, so nothing is lost.
 """
 
 import re
+from pathlib import PurePosixPath
 from typing import Any
 
 from timApp.document.documentparser import DocumentParser
@@ -38,6 +42,56 @@ CRLF_VALUE = "crlf"
 PLAIN_TEMPLATE_KEY = "plain_template"
 # A larger new file is an attachment, because it would be slow as one block.
 MAX_PLAIN_FILE_SIZE = 200_000
+# A larger new file gets no language: with colours, the HTML of a page is about
+# ten times as large, and 200 kB of JSON would be 70 000 elements.
+MAX_COLOURED_FILE_SIZE = 50_000
+# The language of a code block by the extension of the file, as Pandoc knows
+# it. Texts without a syntax, such as logs, are not here.
+LANGUAGES = {
+    "bash": "bash",
+    "c": "c",
+    "cpp": "cpp",
+    "cs": "cs",
+    "css": "css",
+    "diff": "diff",
+    "f90": "fortranfree",
+    "go": "go",
+    "h": "cpp",
+    "hpp": "cpp",
+    "hs": "haskell",
+    "htm": "html",
+    "html": "html",
+    "ini": "ini",
+    "java": "java",
+    "jl": "julia",
+    "js": "javascript",
+    "json": "json",
+    "jsx": "javascriptreact",
+    "kt": "kotlin",
+    "lua": "lua",
+    "m": "matlab",
+    "mjs": "javascript",
+    "patch": "diff",
+    "php": "php",
+    "pl": "perl",
+    "ps1": "powershell",
+    "py": "python",
+    "r": "r",
+    "rb": "ruby",
+    "rs": "rust",
+    "scala": "scala",
+    "scss": "scss",
+    "sh": "bash",
+    "sql": "sql",
+    "svg": "xml",
+    "swift": "swift",
+    "tex": "latex",
+    "toml": "toml",
+    "ts": "typescript",
+    "xml": "xml",
+    "yaml": "yaml",
+    "yml": "yaml",
+}
 
 _FENCE_RE = re.compile(r"`{3,}")
 _TICKS_RE = re.compile(r"`+")
@@ -163,18 +217,22 @@ def new_plain_source(name: str, data: bytes) -> str | None:
 
     :param name: Name of the file. A .tex file gets the setting texplain, so
         that /print makes a PDF of it; for others textplain makes /print
-        choose the format by the extension.
+        choose the format by the extension. The extension also gives the
+        language that colours the text.
     :param data: Content of the file.
     :return: Source of the document without ids, or None if an export would
         not give exactly the same bytes, or if the file is too large.
     """
     if len(data) > MAX_PLAIN_FILE_SIZE:
         return None
-    mode = "texplain" if name.lower().endswith(".tex") else "textplain"
+    extension = PurePosixPath(name).suffix[1:].lower()
+    mode = "texplain" if extension == "tex" else "textplain"
+    coloured = len(data) <= MAX_COLOURED_FILE_SIZE
+    language = LANGUAGES.get(extension, "") if coloured else ""
     value = CRLF_VALUE if b"\r\n" in data else "true"
     template = (
         f'``` {{settings=""}}\n{mode}: true\n{PLAIN_FILE_KEY}: {value}\n```\n\n'
-        '``` {nomacros="true"}\n\n```\n'
+        f'```{language} {{nomacros="true"}}\n\n```\n'
     )
     source = fill_plain_template(template, data)
     if source is None or plain_content(DocumentParser(source).get_blocks()) != data:
