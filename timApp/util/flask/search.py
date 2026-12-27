@@ -1223,21 +1223,14 @@ def search_content(
                 except KeyError:
                     pass
 
-                # Tries to get plugin and settings key values from dict;
-                # if par isn't either, gives KeyError and does nothing.
-                try:
-                    # plugin = par["attrs"]["plugin"]
-                    # If ignore_plugins or no edit access, leave out plugin and setting results.
-                    if ignore_plugins or not check_edit_acc():
-                        continue
-                except KeyError:
-                    pass
-                try:
-                    # settings = par["attrs"]["settings"]
-                    if ignore_plugins or not check_edit_acc():
-                        continue
-                except KeyError:
-                    pass
+                # Plugins and settings are searched only with edit access, because
+                # others do not see their source. Ordinary text is for everyone
+                # who can view the document.
+                attrs = par.get("attrs", {})
+                if ("plugin" in attrs or "settings" in attrs) and (
+                    ignore_plugins or not check_edit_acc()
+                ):
+                    continue
                 if search_attrs and check_edit_acc() and not ignore_plugins:
                     try:
                         rd = str(par["attrs"])
