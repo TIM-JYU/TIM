@@ -60,6 +60,8 @@ from timApp.item.zip_attachments import (
     is_plain_file,
     read_files_manifest,
     referred_file_names,
+    translation_parts,
+    translation_zip_path,
 )
 from timApp.item.plain_files import (
     PLAIN_TEMPLATE_KEY,
@@ -130,16 +132,6 @@ MAX_MERGE_ATTEMPTS = 3
 # The kind of a skip that only refused to delete an item: the item is
 # still as it was, so the other side may import it.
 NOT_DELETED = "not_deleted"
-
-
-def translation_parts(path: str) -> tuple[str, str] | None:
-    """Tell the document and language of a translation path of a ZIP.
-
-    :param path: Path in the ZIP, such as kissat[en-GB].
-    :return: Such as ("kissat", "en-GB"), or None for other paths.
-    """
-    match = TRANSLATION_PATH.fullmatch(path)
-    return (match["doc"], match["lang"]) if match else None
 
 
 def tim_item_path(root_path: str, path: str) -> str:
@@ -824,16 +816,21 @@ def _suggested_name(name: str, directory: bool) -> str:
     :return: Such as kissa-istuu.txt for "Kissa istuu.txt", or an empty text
         if nothing is left of the name.
     """
-    # A translation, such as kissa istuu[en], keeps its language.
-    base, bracket, language = name, "", ""
-    if not directory and translation_parts(name):
-        base, bracket, language = name.rpartition("[")
+    # A translation, such as kissa istuu[en], keeps its language. The name of
+    # its document is changed only if it is not valid.
+    match = TRANSLATION_PATH.fullmatch(name)
+    if match is not None and not directory:
+        document = match["doc"] + (match["md"] or "")
+        if not _valid_item_path(document, False):
+            document = _suggested_name(document, False)
+        return translation_zip_path(document, match["lang"]) if document else ""
+    base = name
     # The function slugify would change also the underscores, which are valid.
     base = "_".join(slugify(part) for part in base.split("_"))
     if directory:
         base = base.replace(".", "-")
     base = base.strip(".")
-    return base + bracket + language if base.strip("-_") else ""
+    return base if base.strip("-_") else ""
 
 
 def _bad_name_skip(path: str, directory: bool) -> dict[str, str]:
@@ -1806,7 +1803,7 @@ def modified_since(root: Folder, since: datetime) -> list[tuple[str, int, dateti
         ).all()
     ]
     found += [
-        (f"{name[len(prefix) :]}[{lang}]", doc_id, modified)
+        (translation_zip_path(name[len(prefix) :], lang), doc_id, modified)
         for name, lang, doc_id, modified in run_sql(
             select(DocEntry.name, Translation.lang_id, Block.id, Block.modified)
             .join(Translation, Translation.src_docid == DocEntry.id)

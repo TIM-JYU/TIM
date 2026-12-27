@@ -868,10 +868,24 @@ class FolderCopyTest(TimRouteTest):
         self.assertIn("Cats sit", tr.document.export_markdown())
 
     def test_zip_translations(self):
-        """A translation is <document>[<language>] in a ZIP, both ways."""
+        """A translation is <document>[<language>] in a ZIP, both ways, and the
+        extension .md is last."""
         self.login_test1()
-        root_path = self.get_personal_item_path("zip-tr")
-        doc = self.try_create_doc(f"{root_path}/kissat", initial_par="Kissa")
+        for number, (name, tr_name) in enumerate(
+            (("kissat", "kissat[en]"), ("kissat.md", "kissat[en].md"))
+        ):
+            with self.subTest(name=name):
+                self.check_zip_translation(number, name, tr_name)
+
+    def check_zip_translation(self, number: int, name: str, tr_name: str) -> None:
+        """Export, change and import a document with a translation.
+
+        :param number: A number for the names of the folders.
+        :param name: Name of the document.
+        :param tr_name: Name of the translation in a ZIP.
+        """
+        root_path = self.get_personal_item_path(f"zip-tr-{number}")
+        doc = self.try_create_doc(f"{root_path}/{name}", initial_par="Kissa")
         tr = self.try_create_translation(doc, doc_title="Cats", lang="en")
         tr_par = tr.document.get_paragraphs()[0]
         tr_par.set_markdown("Cat")
@@ -881,13 +895,13 @@ class FolderCopyTest(TimRouteTest):
         data = self.json_post(f"/zip/{root.id}", {"exclude": ""})
         assert isinstance(data, bytes)
         with zipfile.ZipFile(BytesIO(data)) as archive:
-            text = archive.read("kissat[en]").decode()
+            text = archive.read(tr_name).decode()
             metadata = json.loads(archive.read(ZIP_METADATA_NAME))
         self.assertIn("Cat", text)
         self.assertIn('r="tr"', text)
-        meta = next(i for i in metadata["items"] if i["path"] == "kissat[en]")
+        meta = next(i for i in metadata["items"] if i["path"] == tr_name)
         self.assertEqual(
-            ("kissat", "en", "Cats"),
+            (name, "en", "Cats"),
             (meta["translation_of"], meta["lang"], meta["title"]),
         )
 
@@ -898,7 +912,7 @@ class FolderCopyTest(TimRouteTest):
         ) as out:
             for info in source.infolist():
                 content = source.read(info)
-                if info.filename == "kissat[en]":
+                if info.filename == tr_name:
                     content = content.replace(b"Cat", b"Cats sit")
                 out.writestr(info, content)
         result = self.post(
@@ -906,19 +920,19 @@ class FolderCopyTest(TimRouteTest):
             data={"file": (BytesIO(changed.getvalue()), "t.zip")},
         )
         self.assertEqual([], result["skipped"])
-        self.assertEqual(["kissat[en]"], result["updated_documents"])
+        self.assertEqual([tr_name], result["updated_documents"])
         tr.document.clear_mem_cache()
         self.assertIn("Cats sit", tr.document.export_markdown())
 
         # In another folder, the translation is made for the new document.
-        copy = self.create_folder(self.get_personal_item_path("zip-tr-copy"))
+        copy = self.create_folder(self.get_personal_item_path(f"zip-tr-copy-{number}"))
         result = self.post(
             f"/unzip/{copy['id']}", data={"file": (BytesIO(data), "t.zip")}
         )
         self.assertEqual([], result["skipped"])
-        self.assertEqual(["kissat", "kissat[en]"], result["created_documents"])
-        new_doc = DocEntry.find_by_path(f"{copy['path']}/kissat")
-        new_tr = DocEntry.find_by_path(f"{copy['path']}/kissat/en")
+        self.assertEqual([name, tr_name], result["created_documents"])
+        new_doc = DocEntry.find_by_path(f"{copy['path']}/{name}")
+        new_tr = DocEntry.find_by_path(f"{copy['path']}/{name}/en")
         assert new_doc is not None and new_tr is not None
         self.assertEqual(new_doc.id, new_tr.src_docid)
         self.assertNotEqual(new_doc.id, new_tr.id)

@@ -29,6 +29,7 @@ from timApp.item.zip_attachments import (
     same_content,
     files_manifest_json,
     files_to_export,
+    translation_zip_path,
 )
 from timApp.item.plain_files import (
     PLAIN_TEMPLATE_KEY,
@@ -596,20 +597,6 @@ def references_by_path(
             # A copy, as the dict is the paragraph's own.
             block["attrs"] = {**attrs, "rd": paths[ref]}
     return blocks
-
-
-def translation_zip_path(zip_path: str, lang_id: str) -> str:
-    """Return the path in a ZIP of a translation of a document.
-
-    In TIM a translation is at <document>/<language>, but in a ZIP the
-    document is a file, so the translation is <document>[<language>]
-    beside it. TIM names cannot have brackets, so the name is unambiguous.
-
-    :param zip_path: Path of the document in the ZIP.
-    :param lang_id: Language of the translation, such as en-GB.
-    :return: Such as kissat[en-GB].
-    """
-    return f"{zip_path}[{lang_id}]"
 
 
 def add_translations_to_zip(

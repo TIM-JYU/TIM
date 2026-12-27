@@ -86,8 +86,8 @@ ID_REFERENCE = re.compile(
 FILE_REFERENCE_NAME = re.compile(r"/(?:images|files)/[^\s\"'()<>]*/([\w.-]+)")
 # The start of a TIM block with attributes, which only a document has.
 TIM_BLOCK = re.compile(r"^(?:#-\s*\{|(?:`{3,}|~{3,})\s*\{)", re.MULTILINE)
-# The path of a translation in a ZIP, such as kissat[en-GB].
-TRANSLATION_PATH = re.compile(r"(?P<doc>.+)\[(?P<lang>[A-Za-z0-9-]+)]")
+# The path of a translation in a ZIP; see translation_zip_path.
+TRANSLATION_PATH = re.compile(r"(?P<doc>.+)\[(?P<lang>[A-Za-z0-9-]+)](?P<md>\.md)?")
 # The name of an upload referred to by its id, as a file of a ZIP.
 ID_FILE_NAME = re.compile(r"(\d+)_([\w.-]+)")
 
@@ -347,6 +347,38 @@ def referred_file_names(texts: Iterable[str]) -> set[str]:
     return {name for text in texts for name in FILE_REFERENCE_NAME.findall(text)}
 
 
+def translation_zip_path(zip_path: str, lang_id: str) -> str:
+    """Return the path in a ZIP of a translation of a document.
+
+    In TIM a translation is at <document>/<language>, but in a ZIP the
+    document is a file, so the translation is <document>[<language>]
+    beside it. The extension .md stays last, so that an editor knows the
+    type of the file. TIM names cannot have brackets, so the name is
+    unambiguous.
+
+    :param zip_path: Path of the document in the ZIP.
+    :param lang_id: Language of the translation, such as en-GB.
+    :return: Such as kissat[en-GB], or kissat[en-GB].md for kissat.md.
+    """
+    name = zip_path.removesuffix(".md")
+    return f"{name}[{lang_id}]{zip_path[len(name):]}"
+
+
+def translation_parts(path: str) -> tuple[str, str] | None:
+    """Tell the document and language of a translation path of a ZIP.
+
+    :param path: Path in the ZIP, such as kissat[en-GB].md.
+    :return: Such as ("kissat.md", "en-GB"), or None for other paths, also
+        for kissat.md[en-GB], so that a translation has only one path.
+    """
+    match = TRANSLATION_PATH.fullmatch(path)
+    if match is None:
+        return None
+    document, language = match["doc"] + (match["md"] or ""), match["lang"]
+    is_same = translation_zip_path(document, language) == path
+    return (document, language) if is_same else None
+
+
 def is_attachment(
     path: str,
     data: bytes,
@@ -382,7 +414,7 @@ def is_attachment(
     if text is None:
         return True
     name = path.rsplit("/", 1)[-1]
-    if "." not in name or TRANSLATION_PATH.fullmatch(path):
+    if "." not in name or translation_parts(path):
         return False
     if TIM_BLOCK.search(text):
         return False
@@ -413,7 +445,7 @@ def is_plain_file(path: str, data: bytes, metadata: dict[str, dict[str, Any]]) -
     return (
         text is not None
         and "." in name
-        and TRANSLATION_PATH.fullmatch(path) is None
+        and translation_parts(path) is None
         and not name.lower().endswith(".md")
         and TIM_BLOCK.search(text) is None
     )

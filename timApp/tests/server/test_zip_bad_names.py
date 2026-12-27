@@ -45,6 +45,8 @@ class ZipBadNamesTest(TimRouteTest):
             "ei_näin.md": "c\n",
             "kuva 1.png": PNG,
             "uusi ohje[en]": "d\n",
+            "Hyva.md[en-US]": "d\n",
+            "uusi ohje[en].md": "d\n",
             "???": "e\n",
             "oma kansio/x": "f\n",
             "oma kansio/ali/y y": "g\n",
@@ -63,6 +65,8 @@ class ZipBadNamesTest(TimRouteTest):
                 "ei_näin.md": "ei_nain.md",
                 "kuva 1.png": "kuva-1.png",
                 "uusi ohje[en]": "uusi-ohje[en]",
+                "Hyva.md[en-US]": "Hyva[en-US].md",
+                "uusi ohje[en].md": "uusi-ohje[en].md",
                 "???": "",
                 "oma kansio/": "oma-kansio",
                 "v1.2/": "v1-2",
@@ -71,6 +75,19 @@ class ZipBadNamesTest(TimRouteTest):
             names,
         )
         self.assertEqual(len(names), len(result["skipped"]))
+
+    def test_new_translation(self):
+        """A new local file kissat[en].md is a translation of kissat.md."""
+        self.login_test1()
+        root = self.create_folder(self.get_personal_item_path("bad-new-tr"))
+        files = {"Kissat.md": "Kissa\n", "Kissat[en-US].md": "Cat\n"}
+        result = self.send(root, make_zip(files))
+        self.assertEqual([], result["skipped"])
+        self.assertEqual(sorted(files), sorted(result["created_documents"]))
+        tr = DocEntry.find_by_path(f"{root['path']}/Kissat.md/en-US")
+        assert tr is not None
+        self.assertEqual("en-US", tr.lang_id)
+        self.assertIn("Cat", tr.document.export_markdown())
 
     def test_unsafe_path(self):
         """A path that no file of a folder can have still refuses the ZIP."""

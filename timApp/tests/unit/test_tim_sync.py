@@ -1825,6 +1825,8 @@ class TimSyncMainTest(unittest.TestCase):
                 ("sub/x1.md", False, True),
                 ("sub/x12.md", False, False),
                 ("kissat[en-GB]", False, True),
+                ("sub/x1[en-GB].md", False, True),
+                ("sub/x12[en-GB].md", False, False),
                 ("kissa", False, False),
             ]
             for path, is_dir, expected in cases:

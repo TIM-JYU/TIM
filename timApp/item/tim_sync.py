@@ -31,7 +31,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 37
+SCRIPT_VERSION = 38
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -53,8 +53,9 @@ IGNORE_FILE = ".timignore"
 # Files that Windows writes into folders. "!desktop.ini" in .timignore
 # synchronizes them after all.
 DEFAULT_IGNORES = ("Thumbs.db", "desktop.ini")
-# A translation is name[lang] locally and name/lang in TIM.
-TRANSLATION_NAME = re.compile(r"\[([\w-]+)]$")
+# A translation is name[lang] or name[lang].md locally, and name/lang or
+# name.md/lang in TIM.
+TRANSLATION_NAME = re.compile(r"\[([\w-]+)](\.md)?$")
 # TIM versions of documents that a push skipped, and previous local versions
 # of documents that a push imported only partially. Hidden, so
 # build_push_zip never sends them.
@@ -196,7 +197,7 @@ def set_work_documents(root: Path, names: list[str]) -> list[str]:
         work.append(rel)
     _outside_work.clear()
     _outside_work.update(
-        path for path in known if TRANSLATION_NAME.sub("", path) not in work
+        path for path in known if TRANSLATION_NAME.sub(r"\2", path) not in work
     )
     return work
 
@@ -236,7 +237,7 @@ def is_ignored_by_rules(root: Path, rel_path: str, is_dir: bool = False) -> bool
                     whole = True
         return whole and not kept
 
-    parts = TRANSLATION_NAME.sub(r"/\1", rel_path).split("/")
+    parts = TRANSLATION_NAME.sub(r"\2/\1", rel_path).split("/")
     return any(
         matches("/".join(parts[:i]), i < len(parts) or is_dir)
         for i in range(1, len(parts) + 1)
@@ -259,7 +260,8 @@ def ignore_pattern(root: Path, folder: str) -> str | None:
     """
     prefix = re.escape(folder.strip("/")) + "/"
     outside = "|".join(
-        re.escape(TRANSLATION_NAME.sub(r"/\1", path)) for path in sorted(_outside_work)
+        re.escape(TRANSLATION_NAME.sub(r"\2/\1", path))
+        for path in sorted(_outside_work)
     )
     patterns = [
         p
