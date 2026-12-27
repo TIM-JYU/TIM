@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import zipfile
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -165,12 +166,47 @@ class ZipByHandTest(TimRouteTest):
                 copy.assert_called_once_with(Path("../to.zip"))
                 self.run_script("--to-zip", "../to", "--yes")
                 copy.assert_called_once()
-        for args in (("--clip",), ("--from-zip", "../to.zip", "--clip")):
-            _, error = self.run_script(*args)
-            self.assertIn("only with --to-zip", error or "")
+        _, error = self.run_script("--from-zip", "../to.zip", "--clip")
+        self.assertIn("without documents", error or "")
         with mock.patch.object(tim_sync.sys, "platform", "linux"):
             reason = tim_sync.copy_file_to_clipboard(Path("a"))
         self.assertIn("only in Windows", reason or "")
+
+    def test_default_names(self):
+        """The ZIP gets the name of the folder, and --clip needs no file."""
+        self.write("a", "a\n")
+        beside = self.outside / "rec.zip"
+        temp = self.outside / "temp"
+        temp.mkdir()
+        with (
+            mock.patch.object(
+                tim_sync, "copy_file_to_clipboard", return_value=None
+            ) as copy,
+            mock.patch.object(tim_sync.tempfile, "gettempdir", return_value=str(temp)),
+        ):
+            for _ in range(2):
+                # The second time replaces the file without asking.
+                self.assertIsNone(self.run_script("--clip")[1])
+                copy.assert_called_with(temp / "tim_sync" / "rec.zip")
+            self.assertFalse(beside.exists())
+            self.assertIsNone(self.run_script("--clip", "--to-zip")[1])
+            copy.assert_called_with(beside)
+            self.assertTrue(beside.is_file())
+            self.assertIn("Cancelled", self.run_script("--to-zip")[1] or "")
+            self.assertIsNone(self.run_script("--to-zip", "--yes")[1])
+            self.assertEqual(3, copy.call_count)
+
+    def test_from_subfolder(self):
+        """In a subfolder, the whole synchronized folder is packed."""
+        self.write("a", "a\n")
+        self.write("sub/b", "b\n")
+        self.write(".tim-metadata.json", '{"version": 1, "items": []}')
+        root, self.local = self.local, self.local / "sub"
+        out, error = self.run_script("--to-zip", "../../to.zip")
+        self.assertIsNone(error)
+        self.assertIn(f"Folder: {root.resolve()}", out)
+        with zipfile.ZipFile(self.outside / "to.zip") as zf:
+            self.assertLessEqual({"a", "sub/b"}, set(zf.namelist()))
 
     def test_too_large(self):
         """A ZIP that TIM would refuse is written, but with a warning."""

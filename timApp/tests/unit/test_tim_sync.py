@@ -1636,6 +1636,89 @@ class TimSyncCredentialsTest(unittest.TestCase):
             prompt.assert_not_called()
 
 
+class FindRootTest(unittest.TestCase):
+    """The script may be started in a subfolder, as Git."""
+
+    def run_in(self, folder, *args, answer="n"):
+        """Run the script with a stubbed sync in a folder.
+
+        :param folder: The current folder.
+        :param args: The arguments of the command line.
+        :param answer: The answer to a question.
+        :return: The mocks of the sync and the setup, and the output with the
+            error.
+        """
+        out = io.StringIO()
+        with (
+            contextlib.chdir(folder),
+            mock.patch("sys.argv", ["tim_sync.py", *args]),
+            mock.patch.object(tim_sync, "update_script", return_value=False),
+            mock.patch.object(tim_sync, "get_credentials", return_value=("k", "p")),
+            mock.patch.object(tim_sync, "do_sync", return_value=True) as sync,
+            mock.patch.object(tim_sync, "do_push") as push,
+            mock.patch.object(
+                tim_sync, "setup_sync", side_effect=SystemExit("setup")
+            ) as setup,
+            mock.patch("builtins.input", return_value=answer),
+            contextlib.redirect_stdout(out),
+        ):
+            try:
+                tim_sync.main()
+            except SystemExit as e:
+                out.write(str(e))
+        push.assert_not_called()
+        return sync, setup, out.getvalue()
+
+    def test_subfolder(self):
+        """The nearest folder with metadata is used, and names are relative."""
+        with tempfile.TemporaryDirectory() as temp:
+            top = Path(temp).resolve()
+            root = top / "rec"
+            sub = root / "sub" / "deep"
+            sub.mkdir(parents=True)
+            (sub / "a").write_text("a\n", encoding="utf-8")
+            (root / "b").write_text("b\n", encoding="utf-8")
+            source = {"url": "https://a.example", "folder": "f", "user": "u"}
+            items = [{"type": "document", "path": p} for p in ("sub/gone", "b")]
+            text = json.dumps({"version": 1, "source": source, "items": items})
+            (root / tim_sync.METADATA_FILE).write_text(text, encoding="utf-8")
+            self.addCleanup(tim_sync._outside_work.clear)
+
+            sync, _, out = self.run_in(sub)
+            self.assertEqual(root, sync.call_args.args[0])
+            self.assertIn(f"Folder: {root}\n", out)
+            sync, _, out = self.run_in(root)
+            self.assertEqual(root, sync.call_args.args[0])
+            self.assertNotIn("Folder:", out)
+
+            _, _, out = self.run_in(sub, "a", "../gone", "../../b")
+            self.assertIn("Only: sub/deep/a, sub/gone, b\n", out)
+            sync, _, out = self.run_in(sub, "b")
+            sync.assert_not_called()
+            self.assertIn("Not a document of this folder", out)
+
+            sync, _, out = self.run_in(sub, "--force")
+            sync.assert_not_called()
+            self.assertIn(f"like the local folder {root} on:", out)
+
+            # A setup is for the current folder, but asks first.
+            _, setup, out = self.run_in(sub, "--setup")
+            setup.assert_not_called()
+            self.assertIn(f"inside the synchronized folder {root}.", out)
+            _, setup, _ = self.run_in(sub, "--setup", answer="y")
+            self.assertEqual(sub, setup.call_args.args[0])
+            _, setup, out = self.run_in(root, "--setup")
+            self.assertEqual(root, setup.call_args.args[0])
+            self.assertNotIn("inside", out)
+            _, setup, _ = self.run_in(top)
+            self.assertEqual(top, setup.call_args.args[0])
+
+            # The nearest one, not the topmost.
+            (sub.parent / tim_sync.METADATA_FILE).write_text(text, encoding="utf-8")
+            sync, _, _ = self.run_in(sub)
+            self.assertEqual(sub.parent, sync.call_args.args[0])
+
+
 class TimSyncMainTest(unittest.TestCase):
     """Tests for the rules of main: which targets are pushed and when to pull."""
 

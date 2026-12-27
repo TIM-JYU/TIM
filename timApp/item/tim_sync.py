@@ -14,6 +14,7 @@ import re
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -31,7 +32,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 41
+SCRIPT_VERSION = 42
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -158,6 +159,19 @@ def ignore_rules(root: Path) -> list[tuple[str, bool, bool]]:
 # The documents that this run leaves alone, as if .timignore named them,
 # because documents to work on were named on the command line.
 _outside_work: set[str] = set()
+
+
+def find_root(start: Path) -> Path:
+    """Find the synchronized folder that a folder is in, as Git does.
+
+    :param start: The folder where the script was started.
+    :return: The nearest folder with TIM metadata, start itself or one above
+        it; start if there is none, so that a new folder can be set up.
+    """
+    for folder in (start, *start.parents):
+        if (folder / METADATA_FILE).is_file():
+            return folder
+    return start
 
 
 def set_work_documents(root: Path, names: list[str]) -> list[str]:
@@ -2719,9 +2733,12 @@ def select_url(urls: list[str], wanted: str) -> str:
     raise SystemExit(f"--url {wanted} matches several of: {', '.join(matches)}")
 
 
-def confirm_force(config: dict[str, str], urls: list[str], pull: bool = False) -> bool:
+def confirm_force(
+    root: Path, config: dict[str, str], urls: list[str], pull: bool = False
+) -> bool:
     """Ask before a force push or pull, which overwrites and deletes items.
 
+    :param root: Root directory of the local TIM folder.
     :param config: Sync configuration dictionary.
     :param urls: TIM servers involved.
     :param pull: Whether the local folder is changed instead of TIM.
@@ -2729,14 +2746,14 @@ def confirm_force(config: dict[str, str], urls: list[str], pull: bool = False) -
     """
     if pull:
         print(
-            f"Force pull makes this local folder exactly like {config['folder']} on "
+            f"Force pull makes the local folder {root} exactly like {config['folder']} on "
             f"{urls[0]}. Local changes and files that are not in TIM are moved "
             f"to {LOCAL_BACKUP_DIR}/."
         )
     else:
         print(
-            f"Force push makes the folder {config['folder']} exactly like this "
-            "local folder on:"
+            f"Force push makes the folder {config['folder']} exactly like the "
+            f"local folder {root} on:"
         )
         for url in urls:
             print(f"  {url}")
@@ -2809,6 +2826,23 @@ def copy_file_to_clipboard(path: Path) -> str | None:
     if done.returncode:
         return done.stderr.strip() or "PowerShell failed"
     return None
+
+
+def default_zip(root: Path, temporary: bool) -> str:
+    """Return the ZIP file of a folder when the command does not name it.
+
+    :param root: Root directory of the local TIM folder.
+    :param temporary: Whether the file is only for the clipboard, so that it
+        goes to the folder of temporary files and not beside root.
+    :return: Path of the file, named after root.
+    """
+    if not root.name:
+        raise SystemExit("Give the name of the ZIP file: --to-zip FILE")
+    folder = root.parent
+    if temporary:
+        folder = Path(tempfile.gettempdir()) / "tim_sync"
+        folder.mkdir(exist_ok=True)
+    return str(folder / f"{root.name}.zip")
 
 
 def write_zip(root: Path, name: str, overwrite: bool, clip: bool = False) -> None:
@@ -2995,14 +3029,18 @@ def main() -> None:
     parser.add_argument(
         "--to-zip",
         metavar="FILE",
+        nargs="?",
+        const="",
         help="Only write the local folder to a ZIP file, to be imported to TIM "
-        "by hand; needs no API key",
+        "by hand; needs no API key. Without FILE, the ZIP goes beside the "
+        "folder and gets its name",
     )
     parser.add_argument(
         "--clip",
         action="store_true",
-        help="With --to-zip: copy the ZIP file also to the clipboard, to be "
-        "pasted on the Manage page of the folder in TIM (only in Windows)",
+        help="As --to-zip, but copy the ZIP file also to the clipboard, to be "
+        "pasted on the Manage page of the folder in TIM (only in Windows). "
+        "Without --to-zip, the ZIP goes to the folder of temporary files",
     )
     parser.add_argument(
         "--from-zip",
@@ -3021,9 +3059,6 @@ def main() -> None:
         version=f"%(prog)s {SCRIPT_VERSION}",
     )
     try:
-        root = Path.cwd()
-        metadata = read_metadata(root)
-        found = get_source_config(metadata)
         # Before anything else, so that the whole run, also a pull of
         # metadata in a newer form, is done by the newest script. Only the
         # options of the update are read before it: an option that only a
@@ -3032,7 +3067,13 @@ def main() -> None:
         early, _ = parser.parse_known_args(
             [arg for arg in sys.argv[1:] if arg not in ("-h", "--help", "--version")]
         )
-        offline = early.status or early.to_zip or early.from_zip
+        start = Path.cwd()
+        # A setup is for the folder where it was asked.
+        root = start if early.setup else find_root(start)
+        metadata = read_metadata(root)
+        found = get_source_config(metadata)
+        to_zip = early.clip or early.to_zip is not None
+        offline = early.status or to_zip or early.from_zip
         if found is not None and not early.no_self_update and not offline:
             check_url = split_urls(found["url"])[0]
             if early.url:
@@ -3042,20 +3083,24 @@ def main() -> None:
 
         args = parser.parse_args()
 
-        if args.clip and not args.to_zip:
-            raise SystemExit("--clip works only with --to-zip.")
-        if args.to_zip or args.from_zip:
+        if root != start:
+            print(f"Folder: {root}")
+        if to_zip or args.from_zip:
             others = ("status", "setup", "push", "pull", "force", "url", "fast")
             if (
-                (args.to_zip and args.from_zip)
+                (to_zip and args.from_zip)
                 or args.documents
                 or any(getattr(args, name) for name in others)
             ):
                 raise SystemExit(
-                    "Use --to-zip or --from-zip without documents and other options."
+                    "Use --to-zip, --clip or --from-zip without documents and "
+                    "other options."
                 )
-            if args.to_zip:
-                write_zip(root, args.to_zip, args.yes, args.clip)
+            if to_zip:
+                # A file only for the clipboard is replaced without asking.
+                temporary = args.to_zip is None
+                name = args.to_zip or default_zip(root, temporary)
+                write_zip(root, name, args.yes or temporary, args.clip)
             else:
                 read_zip_file(root, args.from_zip)
             return
@@ -3075,7 +3120,11 @@ def main() -> None:
                 raise SystemExit(
                     "Documents cannot be named with --force, --setup or --status."
                 )
-            work = set_work_documents(root, args.documents)
+            names = args.documents
+            if root != start:
+                # As in Git, the names are relative to the current folder.
+                names = [os.path.abspath(start / name) for name in names]
+            work = set_work_documents(root, names)
             print(f"Only: {', '.join(work)}")
 
         if args.status:
@@ -3083,6 +3132,12 @@ def main() -> None:
             return
 
         creds: dict[str, tuple[str, str]] = {}
+
+        if args.setup and find_root(start) != start:
+            print(f"This folder is inside the synchronized folder {find_root(start)}.")
+            answer = input("Set up a separate folder here? [y/N]: ")
+            if answer.strip().lower() != "y":
+                raise SystemExit("Cancelled.")
 
         if found is None or args.setup:
             config, creds = setup_sync(root, metadata)
@@ -3118,7 +3173,7 @@ def main() -> None:
         if (
             args.force
             and not args.yes
-            and not confirm_force(config, urls, pull=args.pull)
+            and not confirm_force(root, config, urls, pull=args.pull)
         ):
             raise SystemExit("Cancelled.")
 
