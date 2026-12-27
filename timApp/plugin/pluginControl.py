@@ -23,6 +23,7 @@ from timApp.document.randutils import hashfunc
 from timApp.document.usercontext import UserContext
 from timApp.document.viewcontext import ViewContext
 from timApp.document.yamlblock import YamlBlock
+from timApp.markdown.markdownconverter import fill_empty_links
 from timApp.plugin.containerLink import plugin_reqs, get_plugin
 from timApp.plugin.containerLink import render_plugin_multi, render_plugin, get_plugins
 from timApp.plugin.plugin import (
@@ -582,7 +583,7 @@ def pluginify(
                     ),
                 )
                 html_pars[idx].output = sanitize_html(
-                    htmls[0]
+                    fill_empty_links(htmls[0])
                 )  # to collect all together before dumbo
 
                 # taketime("answ", "markup", len(plugins))
@@ -776,6 +777,7 @@ def pluginify(
             dumbo_opts.items(),
         ):
             par = html_pars[idx]
+            h = fill_empty_links(h)
             for plugin_key, plugin_html in par.plugin_htmls.items():
                 h = h.replace(plugin_key, plugin_html)
             par.plugin_htmls = None

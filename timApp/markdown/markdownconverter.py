@@ -6,6 +6,7 @@ import random
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from html import escape, unescape
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import isodate.duration
@@ -1070,10 +1071,11 @@ def md_to_html(
         ignore_errors=ignore_errors,
     )
     raw = call_dumbo([text], options=dumbo_options)
+    result = fill_empty_links(str(raw[0]))
     if sanitize:
-        return sanitize_html(str(raw[0]))
+        return sanitize_html(result)
     else:
-        return raw[0]
+        return result
 
 
 def par_list_to_html_list(
@@ -1166,12 +1168,43 @@ def par_list_to_html_list(
     return raw
 
 
+# A link without an address or any attributes, such as a class or an id, whose
+# text is plain or code.
+EMPTY_LINK_RE = re.compile(
+    r'<a href="">((<code>)?([^<>]*[^<>\s][^<>]*)(?(2)</code>))</a>'
+)
+
+
+def fill_empty_links(html_text: str) -> str:
+    """Give the links without an address their text as the address.
+
+    So [script.sh]() is the same as [script.sh](script.sh). It is not checked
+    that the target exists, as it is not for other links either. Code is safe:
+    in it, Pandoc has not made a link of the brackets. A link with attributes,
+    such as [x](){.button}, may have a script for the click, so it is kept.
+
+    :param html_text: HTML from Dumbo, before it is sanitized.
+    :return: The HTML with the addresses.
+    """
+
+    def fill(match: re.Match[str]) -> str:
+        """Make one link.
+
+        :param match: A match of EMPTY_LINK_RE.
+        :return: The link with the address.
+        """
+        address = "%20".join(unescape(match.group(3)).split())
+        return f'<a href="{escape(address)}">{match.group(1)}</a>'
+
+    return EMPTY_LINK_RE.sub(fill, html_text)
+
+
 # Does changes to html after Dumbo and returns edited html
 def edit_html_with_own_syntax(raw: list) -> list:
     index = 0
     while index < len(raw):
         html_text = raw[index]
-        raw[index] = make_slide_fragments(html_text)
+        raw[index] = make_slide_fragments(fill_empty_links(html_text))
         # raw[index] = check_and_edit_html_if_surrounded_with(text, fragment_string, change_classes_to_fragment)
         index += 1
     return raw

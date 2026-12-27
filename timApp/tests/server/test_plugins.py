@@ -54,6 +54,23 @@ class PluginTest(TimRouteTest):
         super().tearDown()
         set_test_datetime(None)
 
+    def test_empty_link_with_inline_plugin(self):
+        """A link without an address works also in a block with an inline plugin."""
+        self.login_test1()
+        d = self.create_doc(
+            initial_par="""
+#- {defaultplugin=pali}
+{#t#} [a.sh]()
+
+#- {nocache=true}
+[b.sh]()"""
+        )
+        page = self.get(d.url, as_tree=True)
+        for name in ("a.sh", "b.sh"):
+            with self.subTest(name=name):
+                found = page.cssselect(f'.parContent a[href="{name}"]')
+                self.assertEqual(1, len(found))
+
     def test_plugin(self):
         self.login_test1()
         doc = self.create_doc(from_file=static_tim_doc("mmcq_example.md"))
