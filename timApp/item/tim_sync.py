@@ -31,7 +31,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 38
+SCRIPT_VERSION = 39
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -2751,6 +2751,109 @@ def confirm_force(config: dict[str, str], urls: list[str], pull: bool = False) -
     return answer == "y"
 
 
+def write_zip(root: Path, name: str, overwrite: bool) -> None:
+    """Write the ZIP of a push to a file, to be imported to TIM by hand.
+
+    It needs no key and no connection. The folder may also be one that has
+    never been in TIM.
+
+    :param root: Root directory of the local TIM folder.
+    :param name: Name of the ZIP file; .zip is added if it is missing.
+    :param overwrite: Whether to replace an existing file without asking.
+    """
+    target = Path(name)
+    if target.suffix.lower() != ".zip":
+        target = target.with_name(target.name + ".zip")
+    if target.is_dir() or not target.absolute().parent.is_dir():
+        raise SystemExit(f"Cannot write a file here: {target}")
+    if target.exists() and not overwrite:
+        answer = input(f"{target} exists. Replace it? [y/N]: ")
+        if answer.strip().lower() != "y":
+            raise SystemExit("Cancelled.")
+    source = read_metadata(root).get("source")
+    folder = source.get("folder") if isinstance(source, dict) else None
+    exclude = push_exclude(root, folder) if isinstance(folder, str) else None
+    data = build_push_zip(root, exclude=exclude)
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        names = [n for n in zf.namelist() if n != METADATA_FILE and n[-1] != "/"]
+    if not names:
+        raise SystemExit("There are no files to pack in this folder.")
+    target.write_bytes(data)
+    print(f"Wrote {len(names)} files to {target} ({megabytes(len(data))}).")
+    print(
+        "Import it to the folder in TIM. Then make a new ZIP in TIM and take it "
+        "here with --from-zip before you edit more."
+    )
+
+
+def read_zip_file(root: Path, name: str) -> None:
+    """Update the local folder from a ZIP that was made in TIM by hand.
+
+    A local file that was edited is replaced too, as TIM should have the
+    edits already, but it is first copied under LOCAL_BACKUP_DIR.
+
+    :param root: Root directory of the local TIM folder.
+    :param name: Name of the ZIP file.
+    """
+    try:
+        body = Path(name).read_bytes()
+        with zipfile.ZipFile(io.BytesIO(body)) as zf:
+            names = set(zf.namelist())
+            if METADATA_FILE not in names:
+                raise SystemExit(f"Not a ZIP made in TIM, no {METADATA_FILE}: {name}")
+            new = json.loads(zf.read(METADATA_FILE))
+    except (OSError, ValueError, zipfile.BadZipFile) as e:
+        raise SystemExit(f"Cannot read the ZIP {name}: {e}") from e
+    old = read_metadata(root)
+    folders = [
+        m["source"].get("folder")
+        for m in (old, new)
+        if isinstance(m, dict) and isinstance(m.get("source"), dict)
+    ]
+    if len(folders) == 2 and folders[0] != folders[1]:
+        raise SystemExit(
+            f"The ZIP is of the TIM folder {folders[1]}, but this is {folders[0]}."
+        )
+    documents = {
+        item["path"]: item.get("sha1")
+        for item in old.get("items", [])
+        if isinstance(item, dict)
+        and item.get("type") == "document"
+        and isinstance(item.get("path"), str)
+    }
+    edited = {
+        path
+        for path in names
+        if (root / path).is_file() and documents.get(path) != file_sha1(root / path)
+    }
+    updated, backed_up = extract_pull_zip(root, body, backup=edited)
+    print(f"Updated from the ZIP: {len(updated)}")
+    for path in updated:
+        print(f"  {path}")
+    if backed_up:
+        print(
+            "Of these, the previous versions of the files edited locally are in "
+            f"{LOCAL_BACKUP_DIR}/. Check them, if you edited after --to-zip or if "
+            "the import skipped some:"
+        )
+        for path in backed_up:
+            print(f"  {path}")
+    gone = [
+        path
+        for path in documents
+        if path not in names
+        and (root / path).is_file()
+        and not is_ignored_by_rules(root, path)
+    ]
+    if gone:
+        print(
+            "Not in the ZIP. Delete these here if they were deleted in TIM; "
+            "otherwise the next push creates them again:"
+        )
+        for path in sorted(gone):
+            print(f"  {path}")
+
+
 def main() -> None:
     """Run local TIM folder synchronization.
 
@@ -2821,6 +2924,18 @@ def main() -> None:
         "pull, one at a time",
     )
     parser.add_argument(
+        "--to-zip",
+        metavar="FILE",
+        help="Only write the local folder to a ZIP file, to be imported to TIM "
+        "by hand; needs no API key",
+    )
+    parser.add_argument(
+        "--from-zip",
+        metavar="FILE",
+        help="Only update the local folder from a ZIP file made in TIM; needs "
+        f"no API key. Edited files are first copied to {LOCAL_BACKUP_DIR}/",
+    )
+    parser.add_argument(
         "--no-self-update",
         action="store_true",
         help="Do not replace this script with a newer version from TIM",
@@ -2842,7 +2957,8 @@ def main() -> None:
         early, _ = parser.parse_known_args(
             [arg for arg in sys.argv[1:] if arg not in ("-h", "--help", "--version")]
         )
-        if found is not None and not early.no_self_update and not early.status:
+        offline = early.status or early.to_zip or early.from_zip
+        if found is not None and not early.no_self_update and not offline:
             check_url = split_urls(found["url"])[0]
             if early.url:
                 check_url = select_url(split_urls(found["url"]), early.url)
@@ -2850,6 +2966,22 @@ def main() -> None:
                 rerun_updated_script()
 
         args = parser.parse_args()
+
+        if args.to_zip or args.from_zip:
+            others = ("status", "setup", "push", "pull", "force", "url", "fast")
+            if (
+                (args.to_zip and args.from_zip)
+                or args.documents
+                or any(getattr(args, name) for name in others)
+            ):
+                raise SystemExit(
+                    "Use --to-zip or --from-zip without documents and other options."
+                )
+            if args.to_zip:
+                write_zip(root, args.to_zip, args.yes)
+            else:
+                read_zip_file(root, args.from_zip)
+            return
 
         if args.push and args.pull:
             raise SystemExit(
