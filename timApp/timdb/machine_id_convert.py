@@ -27,7 +27,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Protocol
 
 from sqlalchemy import Connection, text
 
@@ -276,6 +276,146 @@ def shift_if_known(match_text: str, known: set[int], offset: int) -> str:
     return str(shift_id(value, offset)) if value in known else match_text
 
 
+class IdColumn(Protocol):
+    """A column that contains global ids, as a row of FIND_COLUMNS."""
+
+    rel: int
+    """The oid of the table."""
+
+    table_name: str
+    """The table, quoted if needed."""
+
+    attnum: int
+    """The number of the column in the table."""
+
+    column_name: str
+    """The column, quoted if needed."""
+
+
+def check_no_other_connections(conn: Connection) -> None:
+    """Checks that no other program uses the database.
+
+    :param conn: The database connection.
+    :raises ConversionError: If there are other connections, so TIM seems to be running.
+    """
+    others = conn.execute(
+        text(
+            "SELECT count(*) FROM pg_stat_activity "
+            "WHERE datname = current_database() AND pid <> pg_backend_pid() "
+            "AND backend_type = 'client backend'"
+        )
+    ).scalar_one()
+    if others:
+        raise ConversionError(
+            f"{others} other connections to the database: stop TIM first "
+            "(also the containers run from PyCharm)."
+        )
+
+
+def find_id_columns(
+    conn: Connection, tables: list[str], extra: list[tuple[str, str]]
+) -> list[Any]:
+    """Finds the primary keys of tables and every column that refers to them.
+
+    :param conn: The database connection.
+    :param tables: The tables.
+    :param extra: Columns without a foreign key that refer to the tables,
+        as pairs of table and column. Missing ones are skipped.
+    :return: Rows with the fields of IdColumn.
+    """
+    return list(
+        conn.execute(
+            FIND_COLUMNS,
+            {
+                "tables": tables,
+                "extra_tables": [t for t, _ in extra],
+                "extra_columns": [c for _, c in extra],
+            },
+        ).all()
+    )
+
+
+def find_group_columns(conn: Connection) -> list[Any]:
+    """Finds the id column of user groups and every column that refers to it.
+
+    :param conn: The database connection.
+    :return: Rows with the fields of IdColumn.
+    """
+    return find_id_columns(
+        conn,
+        ["usergroup"],
+        [tc for tc in COLUMNS_WITHOUT_FOREIGN_KEY if tc[1] == "usergroup_id"],
+    )
+
+
+def drop_foreign_keys(conn: Connection, columns: list[Any]) -> list[Any]:
+    """Drops the foreign keys from or to columns, so that the columns
+    can be changed one table at a time.
+
+    :param conn: The database connection.
+    :param columns: The columns, from find_id_columns.
+    :return: The dropped foreign keys for restore_foreign_keys.
+    """
+    changed = {(c.rel, c.attnum) for c in columns}
+    foreign_keys = [
+        fk
+        for fk in conn.execute(FIND_FOREIGN_KEYS).all()
+        if any((fk.rel, k) in changed for k in fk.conkey)
+        or any((fk.ref_rel, k) in changed for k in fk.confkey)
+    ]
+    for fk in foreign_keys:
+        conn.exec_driver_sql(f"ALTER TABLE {fk.table_name} DROP CONSTRAINT {fk.name}")
+    return foreign_keys
+
+
+def restore_foreign_keys(conn: Connection, foreign_keys: list[Any]) -> None:
+    """Creates the dropped foreign keys again. The database checks every row.
+
+    :param conn: The database connection.
+    :param foreign_keys: The foreign keys from drop_foreign_keys.
+    """
+    for fk in foreign_keys:
+        definition = fk.definition.removesuffix(" NOT VALID")
+        conn.exec_driver_sql(
+            f"ALTER TABLE {fk.table_name} ADD CONSTRAINT {fk.name} {definition}"
+        )
+
+
+def change_log_groups(content: str, new_ids: dict[int, int]) -> str:
+    """Changes the group ids of a changelog, one JSON object on each line.
+
+    :param content: The changelog.
+    :param new_ids: Old group id -> new group id. Other groups stay.
+    :return: The changelog with the new group ids.
+    """
+    lines = []
+    for line in content.splitlines(keepends=True):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            lines.append(line)
+            continue
+        gid = entry.get("group_id") if isinstance(entry, dict) else None
+        if isinstance(gid, int) and gid in new_ids:
+            entry["group_id"] = new_ids[gid]
+            end = "\n" if line.endswith("\n") else ""
+            lines.append(json.dumps(entry) + end)
+        else:
+            lines.append(line)
+    return "".join(lines)
+
+
+def replace_file(path: Path, content: str) -> None:
+    """Writes a file so that it has either the old or the new content, never a part.
+
+    :param path: The file.
+    :param content: The new content.
+    """
+    tmp = path.with_name(path.name + ".convert-tmp")
+    tmp.write_text(content, encoding="utf-8")
+    os.replace(tmp, path)
+
+
 class Converter:
     """Converts one database and its files to a machine. See the module docstring."""
 
@@ -334,18 +474,7 @@ class Converter:
             limited to a machine or the range of the machine already has rows.
         """
         if not allow_other_connections:
-            others = self.conn.execute(
-                text(
-                    "SELECT count(*) FROM pg_stat_activity "
-                    "WHERE datname = current_database() AND pid <> pg_backend_pid() "
-                    "AND backend_type = 'client backend'"
-                )
-            ).scalar_one()
-            if others:
-                raise ConversionError(
-                    f"{others} other connections to the database: stop TIM first "
-                    "(also the containers run from PyCharm)."
-                )
+            check_no_other_connections(self.conn)
         for s in sequence_states(self.conn):
             if s.machine not in (None, 0):
                 raise ConversionError(
@@ -549,27 +678,16 @@ class Converter:
         The foreign keys are dropped first and recreated afterwards,
         so that the columns can be changed one table at a time.
         """
-        columns = self.find_columns(GLOBAL_ID_TABLES, COLUMNS_WITHOUT_FOREIGN_KEY)
-        # Found before the foreign keys are dropped, because they are found through them.
-        user_columns = self.find_columns(["useraccount"], [])
-        group_columns = self.find_columns(
-            ["usergroup"],
-            [(t, c) for t, c in COLUMNS_WITHOUT_FOREIGN_KEY if c == "usergroup_id"],
+        columns = find_id_columns(
+            self.conn, GLOBAL_ID_TABLES, COLUMNS_WITHOUT_FOREIGN_KEY
         )
-        changed = {(c.rel, c.attnum) for c in columns}
+        # Found before the foreign keys are dropped, because they are found through them.
+        user_columns = find_id_columns(self.conn, ["useraccount"], [])
+        group_columns = find_group_columns(self.conn)
         by_table: dict[str, list[str]] = defaultdict(list)
         for c in columns:
             by_table[c.table_name].append(c.column_name)
-        foreign_keys = [
-            fk
-            for fk in self.conn.execute(FIND_FOREIGN_KEYS).all()
-            if any((fk.rel, k) in changed for k in fk.conkey)
-            or any((fk.ref_rel, k) in changed for k in fk.confkey)
-        ]
-        for fk in foreign_keys:
-            self.conn.exec_driver_sql(
-                f"ALTER TABLE {fk.table_name} DROP CONSTRAINT {fk.name}"
-            )
+        foreign_keys = drop_foreign_keys(self.conn, columns)
         params = {"low": LOW_MAX, "offset": self.offset}
         for table, names in by_table.items():
             sets = ", ".join(
@@ -587,32 +705,7 @@ class Converter:
                 self.report.rows[table] = result.rowcount
         self.give_kept_ids(user_columns, self.user_map)
         self.give_kept_ids(group_columns, self.group_map)
-        for fk in foreign_keys:
-            definition = fk.definition.removesuffix(" NOT VALID")
-            self.conn.exec_driver_sql(
-                f"ALTER TABLE {fk.table_name} ADD CONSTRAINT {fk.name} {definition}"
-            )
-
-    def find_columns(
-        self, tables: list[str], extra: list[tuple[str, str]]
-    ) -> list[Any]:
-        """Finds the primary keys of tables and every column that refers to them.
-
-        :param tables: The tables.
-        :param extra: Columns without a foreign key that refer to the tables,
-            as pairs of table and column. Missing ones are skipped.
-        :return: Rows with rel, table_name, attnum and column_name.
-        """
-        return list(
-            self.conn.execute(
-                FIND_COLUMNS,
-                {
-                    "tables": tables,
-                    "extra_tables": [t for t, _ in extra],
-                    "extra_columns": [c for _, c in extra],
-                },
-            ).all()
-        )
+        restore_foreign_keys(self.conn, foreign_keys)
 
     def give_kept_ids(self, columns: list[Any], mapping: dict[int, int]) -> None:
         """Gives the kept users or groups their given ids, after the shift.
@@ -620,7 +713,7 @@ class Converter:
         Called while the foreign keys are dropped.
 
         :param columns: The id column of the users or groups and the columns
-            that refer to it, from find_columns.
+            that refer to it, from find_id_columns.
         :param mapping: Old id -> given id.
         """
         for c in columns:
@@ -901,10 +994,14 @@ class Converter:
         :param dry_run: Whether to only count the changes. Then the folders still
             have their old names.
         """
+        changelog = partial(
+            change_log_groups,
+            new_ids={g: self.new_group_id(g) for g in self.old.groups},
+        )
         for doc_dir in self.doc_dirs("docs"):
             log = doc_dir / "changelog"
             if log.is_file():
-                self.rewrite(log, self.changelog, dry_run)
+                self.rewrite(log, changelog, dry_run)
         pars = self.files_path / "pars"
         for doc_name, par_name, file_name, content in self.paragraph_texts:
             doc_id = int(doc_name)
@@ -956,31 +1053,7 @@ class Converter:
             return
         self.report.changed_files += 1
         if not dry_run:
-            tmp = path.with_name(path.name + ".convert-tmp")
-            tmp.write_text(new, encoding="utf-8")
-            os.replace(tmp, path)
-
-    def changelog(self, content: str) -> str:
-        """Moves the group ids of a changelog, one JSON object on each line.
-
-        :param content: The changelog.
-        :return: The changelog with the new group ids.
-        """
-        lines = []
-        for line in content.splitlines(keepends=True):
-            try:
-                entry = json.loads(line)
-            except ValueError:
-                lines.append(line)
-                continue
-            gid = entry.get("group_id") if isinstance(entry, dict) else None
-            if isinstance(gid, int) and gid in self.old.groups:
-                entry["group_id"] = self.new_group_id(gid)
-                end = "\n" if line.endswith("\n") else ""
-                lines.append(json.dumps(entry) + end)
-            else:
-                lines.append(line)
-        return "".join(lines)
+            replace_file(path, new)
 
     def paragraph(self, content: str, where: str) -> str:
         """Moves the ids in one paragraph file: rd attributes and links in the text.

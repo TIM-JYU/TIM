@@ -1,4 +1,5 @@
-"""Commands for the machine id of this TIM: ``flask machine-id show``, ``set`` and ``convert``.
+"""Commands for the machine id of this TIM: ``flask machine-id show``, ``set``,
+``convert`` and ``give-ids``.
 
 Run them with ``./tim run flask machine-id ...``.
 """
@@ -9,6 +10,7 @@ from flask.cli import AppGroup
 from timApp.document.caching import rclient
 from timApp.tim_app import app
 from timApp.timdb.dbaccess import get_files_path
+from timApp.timdb.give_ids import IdGiver, describe_given_ids
 from timApp.timdb.machine_id import (
     NO_MACHINE_ID,
     SequenceChange,
@@ -24,6 +26,7 @@ from timApp.timdb.machine_id_convert import (
     Converter,
     KeepGroup,
     KeepUser,
+    check_no_other_connections,
     describe,
 )
 from timApp.timdb.sqa import db
@@ -209,3 +212,74 @@ def convert(
         f"Done. Now set machine_id = {machine} in the [tim] section of tim.conf "
         "and start TIM (./tim up)."
     )
+
+
+@machine_id_cli.command("give-ids")
+@click.option("--dry-run", is_flag=True, help="Only show what would change.")
+@click.option("--yes", is_flag=True, help="Do not ask for confirmation.")
+@click.option(
+    "--user",
+    "users",
+    multiple=True,
+    metavar="NAME=USER_ID:GROUP_ID",
+    help="Give this user and its personal group these ids, such as the ids "
+    "in production. Can be repeated.",
+)
+@click.option(
+    "--group",
+    "groups",
+    multiple=True,
+    metavar="NAME=GROUP_ID",
+    help="Give this group this id, such as the id in production. Can be repeated.",
+)
+def give_ids(
+    dry_run: bool, yes: bool, users: tuple[str, ...], groups: tuple[str, ...]
+) -> None:
+    """Gives users and groups here the ids that they have in production.
+
+    For a TIM that has been converted to its own machine range already.
+    The users must exist here with the same name. Stop TIM first, and take
+    a backup of the database and the files. --dry-run works while TIM is running.
+
+    :param dry_run: Whether to only show what would change.
+    :param yes: Whether to skip the confirmation.
+    :param users: The users, as name=user_id:group_id.
+    :param groups: The groups, as name=group_id.
+    :raises click.ClickException: If the ids cannot be given.
+    """
+    conn = db.session.connection()
+    try:
+        giver = IdGiver(
+            conn,
+            app.config["TIM_MACHINE_ID"],
+            get_files_path(),
+            [KeepUser.parse(u) for u in users],
+            [KeepGroup.parse(g) for g in groups],
+        )
+        if not dry_run:
+            check_no_other_connections(conn)
+            if not yes and not click.confirm(
+                "Take a backup of the database and the files first. Change the ids?"
+            ):
+                db.session.rollback()
+                click.echo("Nothing was changed.")
+                return
+        report = giver.run(dry_run)
+    except ConversionError as e:
+        db.session.rollback()
+        raise click.ClickException(str(e))
+    if dry_run:
+        db.session.rollback()
+    else:
+        try:
+            db.session.commit()
+        except BaseException:
+            giver.restore_files()
+            raise
+    for line in describe_given_ids(report, dry_run):
+        click.echo(line)
+    if dry_run:
+        click.echo("Dry run: nothing was changed.")
+    elif report.given:
+        rclient.flushdb()
+        click.echo("Done. Start TIM (./tim up). These users must log in again.")
