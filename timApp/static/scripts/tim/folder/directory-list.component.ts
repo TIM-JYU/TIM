@@ -101,49 +101,49 @@ interface DirectoryColumn {
 const DIRECTORY_COLUMNS: DirectoryColumn[] = [
     {
         key: "name",
-        text: $localize`Name`,
-        title: $localize`Item name`,
+        text: $localize`:@@dirName:Name`,
+        title: $localize`:@@dirNameTitle:Item name`,
         value: (item) => item.title,
         initialOrder: "asc",
         headerControl: "itemTypeFilter",
     },
     {
         key: "time",
-        text: $localize`Last modified`,
-        title: $localize`Date the item was last modified`,
+        text: $localize`:@@dirTime:Last modified`,
+        title: $localize`:@@dirTimeTitle:Date the item was last modified`,
         value: (item) => formatLocalDateTime(new Date(item.modifiedTimeFull)),
         sortValue: (item) => new Date(item.modifiedTimeFull).getTime(),
         initialOrder: "desc",
         minimize: "open",
         minimizeKey: "t",
-        minimizedText: $localize`:column abbreviation|Clock symbol shown when the Last modified column is minimized:◷`,
-        filterPlaceholder: $localize`Local date/time`,
-        filterTitle: $localize`Local time: YYYY-MM-DD HH:mm:ss (e.g. 2026-10-29 15:00); partial values such as 2026-10-29 15 match that hour`,
+        minimizedText: $localize`:column abbreviation|Clock symbol shown when the Last modified column is minimized@@dirTimeShort:◷`,
+        filterPlaceholder: $localize`:@@dirTimePlaceholder:Local date/time`,
+        filterTitle: $localize`:@@dirTimeFilter:Local time: YYYY-MM-DD HH:mm:ss (e.g. 2026-10-29 15:00); partial values such as 2026-10-29 15 match that hour`,
     },
     {
         key: "access",
-        text: $localize`Access`,
-        title: $localize`Access status for item`,
+        text: $localize`:@@dirAccess:Access`,
+        title: $localize`:@@dirAccessTitle:Access status for item`,
         value: (item, component) => component.getItemBadgeName(item.id),
         show: "displayAccessBadges",
         minimize: "open",
         minimizeKey: "a",
-        minimizedText: $localize`:column abbreviation|Short label shown when the Access column is minimized:A`,
+        minimizedText: $localize`:column abbreviation|Short label shown when the Access column is minimized@@dirAccessShort:A`,
         width: "7em",
     },
     {
         key: "owners",
-        text: $localize`Owners`,
-        title: $localize`Owners of item`,
+        text: $localize`:@@dirOwners:Owners`,
+        title: $localize`:@@dirOwnersTitle:Owners of item`,
         minimize: "open",
         minimizeKey: "o",
-        minimizedText: $localize`:column abbreviation|Short label shown when the Owners column is minimized:O`,
+        minimizedText: $localize`:column abbreviation|Short label shown when the Owners column is minimized@@dirOwnersShort:O`,
         value: (item) => item.owners.map((owner) => owner.name).join(", "),
     },
     {
         key: "rights",
-        text: $localize`Rights`,
-        title: $localize`Available item rights`,
+        text: $localize`:@@dirRights:Rights`,
+        title: $localize`:@@dirRightsTitle:Available item rights`,
         value: (item) => {
             const rights = [];
             if (item.rights.editable && !item.isFolder) {
@@ -160,14 +160,14 @@ const DIRECTORY_COLUMNS: DirectoryColumn[] = [
         width: "5em",
         minimize: "open",
         minimizeKey: "r",
-        minimizedText: $localize`:column abbreviation|Short label shown when the Rights column is minimized:R`,
+        minimizedText: $localize`:column abbreviation|Short label shown when the Rights column is minimized@@dirRightsShort:R`,
         filterPlaceholder: "edit / manage / teacher",
-        filterTitle: $localize`Filter by edit, manage, or teacher`,
+        filterTitle: $localize`:@@dirRightsFilter:Filter by edit, manage, or teacher`,
     },
     {
         key: "tags",
-        text: $localize`Tags`,
-        title: $localize`Tags on item`,
+        text: $localize`:@@dirTags:Tags`,
+        title: $localize`:@@dirTagsTitle:Tags on item`,
         value: (item, component) =>
             (component.getItemTags(item) ?? [])
                 .map((tag) => tag.name)
@@ -175,25 +175,25 @@ const DIRECTORY_COLUMNS: DirectoryColumn[] = [
         show: "displayDocumentTags",
         minimize: "open",
         minimizeKey: "g",
-        minimizedText: $localize`:column abbreviation|Short label shown when the Tags column is minimized:T`,
+        minimizedText: $localize`:column abbreviation|Short label shown when the Tags column is minimized@@dirTagsShort:T`,
     },
     {
         key: "id",
-        text: $localize`Id`,
-        title: $localize`Item ID`,
+        text: $localize`:@@dirId:Id`,
+        title: $localize`:@@dirIdTitle:Item ID`,
         value: (item) => item.id,
         sortValue: (item) => item.id,
         initialOrder: "asc",
         show: "showId",
         minimize: "open",
         minimizeKey: "i",
-        minimizedText: $localize`:column abbreviation|Short label shown when the ID column is minimized:Id`,
+        minimizedText: $localize`:column abbreviation|Short label shown when the ID column is minimized@@dirIdShort:Id`,
         width: "4em",
     },
 ];
 
-const DEFAULT_FILTER_PLACEHOLDER = $localize`Filter`;
-const DEFAULT_FILTER_TITLE = $localize`Regex filter (case-insensitive) or <, >, <=, >= to compare`;
+const DEFAULT_FILTER_PLACEHOLDER = $localize`:@@dirFilter:Filter`;
+const DEFAULT_FILTER_TITLE = $localize`:@@dirFilterTitle:Regex filter (case-insensitive) or <, >, <=, >= to compare`;
 
 @Component({
     selector: "tim-index",
@@ -202,7 +202,7 @@ const DEFAULT_FILTER_TITLE = $localize`Regex filter (case-insensitive) or <, >, 
             <thead>
             <tr>
                 <th class="count-cell pointer" (click)="clearFilters()" 
-                    title="Total number of items in this folder. Click to clear all filters.">
+                    title="Total number of items in this folder. Click to clear all filters." i18n-title="@@dirTotal">
                     <span class="filter-count">
                         {{ itemList.length }}
                     </span>
@@ -227,12 +227,12 @@ const DEFAULT_FILTER_TITLE = $localize`Regex filter (case-insensitive) or <, >, 
                         (click)="$event.stopPropagation()"
                         title="Show all items, docs, or folders"
                         aria-label="Show all items, docs, or folders"
-                        i18n-title
-                        i18n-aria-label
+                        i18n-title="@@dirItemType"
+                        i18n-aria-label="@@dirItemType"
                     >
-                        <option value="all" i18n>All</option>
-                        <option value="docs" i18n>Docs</option>
-                        <option value="folders" i18n>Folders</option>
+                        <option value="all" i18n="@@dirAll">All</option>
+                        <option value="docs" i18n="@@dirDocs">Docs</option>
+                        <option value="folders" i18n="@@dirFolders">Folders</option>
                     </select>
                     <span *ngIf="sortState?.key === column.key" aria-hidden="true">
                         <span
@@ -245,14 +245,14 @@ const DEFAULT_FILTER_TITLE = $localize`Regex filter (case-insensitive) or <, >, 
                         *ngIf="isMinimizable(column)"
                         type="button"
                         class="minimize-toggle"
-                        [attr.aria-label]="isMinimized(column) ? 'Expand column' : 'Narrow column'"
-                        [title]="isMinimized(column) ? 'Expand column' : 'Narrow column'"
+                        [attr.aria-label]="minimizeTitle(column)"
+                        [title]="minimizeTitle(column)"
                         (click)="toggleMinimized($event, column)"
                     >{{ isMinimized(column) ? "›" : "‹" }}</button>
                 </th>
             </tr>
             <tr class="filters-row">
-                <th class="count-cell" title="Number of items matching the filters">
+                <th class="count-cell" title="Number of items matching the filters" i18n-title="@@dirMatching">
                     <span class="filter-count" *ngIf="filteredItemList.length < itemList.length">
                         {{ filteredItemList.length }}
                     </span>
@@ -277,6 +277,8 @@ const DEFAULT_FILTER_TITLE = $localize`Regex filter (case-insensitive) or <, >, 
                             class="clear-filter"
                             title="Clear this filter"
                             aria-label="Clear this filter"
+                            i18n-title="@@dirClearFilter"
+                            i18n-aria-label="@@dirClearFilter"
                             (click)="clearFilter(column.key)"
                         >×</button>
                     </div>
@@ -296,7 +298,7 @@ const DEFAULT_FILTER_TITLE = $localize`Regex filter (case-insensitive) or <, >, 
                     [style.width]="columnWidth(column)"
                     [class.date-column]="column.key === 'time'"
                 >
-                    <a *ngIf="column.key === 'name'" href="/view/{{ item.location }}" i18n>Go to parent folder</a>
+                    <a *ngIf="column.key === 'name'" href="/view/{{ item.location }}" i18n="@@dirParent">Go to parent folder</a>
                 </td>
             </tr>
             <tr *ngFor="let item of filteredItemList">
@@ -462,6 +464,12 @@ export class DirectoryListComponent {
 
     isMinimized(column: DirectoryColumn) {
         return this.minimizedColumns.has(column.key);
+    }
+
+    minimizeTitle(column: DirectoryColumn) {
+        return this.isMinimized(column)
+            ? $localize`:@@dirExpand:Expand column`
+            : $localize`:@@dirNarrow:Narrow column`;
     }
 
     columnWidth(column: DirectoryColumn) {

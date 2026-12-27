@@ -10485,6 +10485,146 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
           <context context-type="linenumber">48,50</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="dirName" datatype="html">
+        <source>Name</source>
+        <target state="translated">Namn</target>
+      </trans-unit>
+      <trans-unit id="dirNameTitle" datatype="html">
+        <source>Item name</source>
+        <target state="translated">Objektets namn</target>
+      </trans-unit>
+      <trans-unit id="dirTime" datatype="html">
+        <source>Last modified</source>
+        <target state="translated">Senast ändrad</target>
+      </trans-unit>
+      <trans-unit id="dirTimeTitle" datatype="html">
+        <source>Date the item was last modified</source>
+        <target state="translated">När objektet senast ändrades</target>
+      </trans-unit>
+      <trans-unit id="dirTimePlaceholder" datatype="html">
+        <source>Local date/time</source>
+        <target state="translated">Lokal tid</target>
+      </trans-unit>
+      <trans-unit id="dirTimeFilter" datatype="html">
+        <source>Local time: YYYY-MM-DD HH:mm:ss (e.g. 2026-10-29 15:00); partial values such as 2026-10-29 15 match that hour</source>
+        <target state="translated">Lokal tid: ÅÅÅÅ-MM-DD TT:mm:ss (t.ex. 2026-10-29 15:00); även en del räcker, t.ex. 2026-10-29 15 ger hela timmen</target>
+      </trans-unit>
+      <trans-unit id="dirAccess" datatype="html">
+        <source>Access</source>
+        <target state="translated">Åtkomst</target>
+      </trans-unit>
+      <trans-unit id="dirAccessTitle" datatype="html">
+        <source>Access status for item</source>
+        <target state="translated">Vem som kan se objektet</target>
+      </trans-unit>
+      <trans-unit id="dirOwners" datatype="html">
+        <source>Owners</source>
+        <target state="translated">Ägare</target>
+      </trans-unit>
+      <trans-unit id="dirOwnersTitle" datatype="html">
+        <source>Owners of item</source>
+        <target state="translated">Objektets ägare</target>
+      </trans-unit>
+      <trans-unit id="dirRights" datatype="html">
+        <source>Rights</source>
+        <target state="translated">Rättigheter</target>
+      </trans-unit>
+      <trans-unit id="dirRightsTitle" datatype="html">
+        <source>Available item rights</source>
+        <target state="translated">Dina rättigheter till objektet</target>
+      </trans-unit>
+      <trans-unit id="dirRightsFilter" datatype="html">
+        <source>Filter by edit, manage, or teacher</source>
+        <target state="translated">Filtrera med edit, manage eller teacher</target>
+      </trans-unit>
+      <trans-unit id="dirTags" datatype="html">
+        <source>Tags</source>
+        <target state="translated">Taggar</target>
+      </trans-unit>
+      <trans-unit id="dirTagsTitle" datatype="html">
+        <source>Tags on item</source>
+        <target state="translated">Objektets taggar</target>
+      </trans-unit>
+      <trans-unit id="dirId" datatype="html">
+        <source>Id</source>
+        <target state="translated">Id</target>
+      </trans-unit>
+      <trans-unit id="dirIdTitle" datatype="html">
+        <source>Item ID</source>
+        <target state="translated">Objektets id</target>
+      </trans-unit>
+      <trans-unit id="dirTimeShort" datatype="html">
+        <source>◷</source>
+        <target state="translated">◷</target>
+      </trans-unit>
+      <trans-unit id="dirAccessShort" datatype="html">
+        <source>A</source>
+        <target state="translated">Å</target>
+      </trans-unit>
+      <trans-unit id="dirOwnersShort" datatype="html">
+        <source>O</source>
+        <target state="translated">Ä</target>
+      </trans-unit>
+      <trans-unit id="dirRightsShort" datatype="html">
+        <source>R</source>
+        <target state="translated">R</target>
+      </trans-unit>
+      <trans-unit id="dirTagsShort" datatype="html">
+        <source>T</source>
+        <target state="translated">T</target>
+      </trans-unit>
+      <trans-unit id="dirIdShort" datatype="html">
+        <source>Id</source>
+        <target state="translated">Id</target>
+      </trans-unit>
+      <trans-unit id="dirFilter" datatype="html">
+        <source>Filter</source>
+        <target state="translated">Filtrera</target>
+      </trans-unit>
+      <trans-unit id="dirFilterTitle" datatype="html">
+        <source>Regex filter (case-insensitive) or &lt;, &gt;, &lt;=, &gt;= to compare</source>
+        <target state="translated">Filtrera med reguljärt uttryck (oberoende av skiftläge) eller jämför med &lt;, &gt;, &lt;=, &gt;=</target>
+      </trans-unit>
+      <trans-unit id="dirItemType" datatype="html">
+        <source>Show all items, docs, or folders</source>
+        <target state="translated">Visa alla, dokument eller mappar</target>
+      </trans-unit>
+      <trans-unit id="dirAll" datatype="html">
+        <source>All</source>
+        <target state="translated">Alla</target>
+      </trans-unit>
+      <trans-unit id="dirDocs" datatype="html">
+        <source>Docs</source>
+        <target state="translated">Dokument</target>
+      </trans-unit>
+      <trans-unit id="dirFolders" datatype="html">
+        <source>Folders</source>
+        <target state="translated">Mappar</target>
+      </trans-unit>
+      <trans-unit id="dirParent" datatype="html">
+        <source>Go to parent folder</source>
+        <target state="translated">Gå till överordnad mapp</target>
+      </trans-unit>
+      <trans-unit id="dirTotal" datatype="html">
+        <source>Total number of items in this folder. Click to clear all filters.</source>
+        <target state="translated">Antal objekt i mappen. Klicka för att rensa alla filter.</target>
+      </trans-unit>
+      <trans-unit id="dirMatching" datatype="html">
+        <source>Number of items matching the filters</source>
+        <target state="translated">Antal objekt som matchar filtren</target>
+      </trans-unit>
+      <trans-unit id="dirClearFilter" datatype="html">
+        <source>Clear this filter</source>
+        <target state="translated">Rensa detta filter</target>
+      </trans-unit>
+      <trans-unit id="dirExpand" datatype="html">
+        <source>Expand column</source>
+        <target state="translated">Bredda kolumnen</target>
+      </trans-unit>
+      <trans-unit id="dirNarrow" datatype="html">
+        <source>Narrow column</source>
+        <target state="translated">Gör kolumnen smalare</target>
+      </trans-unit>
       <trans-unit id="4343307932975048814" datatype="html">
         <source>Item is visible publicly (ie. to everyone), including anonymous users.</source>
         <target state="translated">Objektet är synligt offentligt (dvs. för alla), inklusive anonyma användare.</target>

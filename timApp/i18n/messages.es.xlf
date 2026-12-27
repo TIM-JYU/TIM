@@ -2333,6 +2333,146 @@
           <context context-type="linenumber">117,118</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="dirName" datatype="html">
+        <source>Name</source>
+        <target state="translated">Nombre</target>
+      </trans-unit>
+      <trans-unit id="dirNameTitle" datatype="html">
+        <source>Item name</source>
+        <target state="translated">Nombre del elemento</target>
+      </trans-unit>
+      <trans-unit id="dirTime" datatype="html">
+        <source>Last modified</source>
+        <target state="translated">Última modificación</target>
+      </trans-unit>
+      <trans-unit id="dirTimeTitle" datatype="html">
+        <source>Date the item was last modified</source>
+        <target state="translated">Fecha de la última modificación del elemento</target>
+      </trans-unit>
+      <trans-unit id="dirTimePlaceholder" datatype="html">
+        <source>Local date/time</source>
+        <target state="translated">Fecha y hora local</target>
+      </trans-unit>
+      <trans-unit id="dirTimeFilter" datatype="html">
+        <source>Local time: YYYY-MM-DD HH:mm:ss (e.g. 2026-10-29 15:00); partial values such as 2026-10-29 15 match that hour</source>
+        <target state="translated">Hora local: AAAA-MM-DD HH:mm:ss (p. ej. 2026-10-29 15:00); también vale una parte, p. ej. 2026-10-29 15 busca esa hora</target>
+      </trans-unit>
+      <trans-unit id="dirAccess" datatype="html">
+        <source>Access</source>
+        <target state="translated">Acceso</target>
+      </trans-unit>
+      <trans-unit id="dirAccessTitle" datatype="html">
+        <source>Access status for item</source>
+        <target state="translated">Quién puede ver el elemento</target>
+      </trans-unit>
+      <trans-unit id="dirOwners" datatype="html">
+        <source>Owners</source>
+        <target state="translated">Propietarios</target>
+      </trans-unit>
+      <trans-unit id="dirOwnersTitle" datatype="html">
+        <source>Owners of item</source>
+        <target state="translated">Propietarios del elemento</target>
+      </trans-unit>
+      <trans-unit id="dirRights" datatype="html">
+        <source>Rights</source>
+        <target state="translated">Permisos</target>
+      </trans-unit>
+      <trans-unit id="dirRightsTitle" datatype="html">
+        <source>Available item rights</source>
+        <target state="translated">Sus permisos para el elemento</target>
+      </trans-unit>
+      <trans-unit id="dirRightsFilter" datatype="html">
+        <source>Filter by edit, manage, or teacher</source>
+        <target state="translated">Filtrar por edit, manage o teacher</target>
+      </trans-unit>
+      <trans-unit id="dirTags" datatype="html">
+        <source>Tags</source>
+        <target state="translated">Etiquetas</target>
+      </trans-unit>
+      <trans-unit id="dirTagsTitle" datatype="html">
+        <source>Tags on item</source>
+        <target state="translated">Etiquetas del elemento</target>
+      </trans-unit>
+      <trans-unit id="dirId" datatype="html">
+        <source>Id</source>
+        <target state="translated">Id</target>
+      </trans-unit>
+      <trans-unit id="dirIdTitle" datatype="html">
+        <source>Item ID</source>
+        <target state="translated">Id del elemento</target>
+      </trans-unit>
+      <trans-unit id="dirTimeShort" datatype="html">
+        <source>◷</source>
+        <target state="translated">◷</target>
+      </trans-unit>
+      <trans-unit id="dirAccessShort" datatype="html">
+        <source>A</source>
+        <target state="translated">A</target>
+      </trans-unit>
+      <trans-unit id="dirOwnersShort" datatype="html">
+        <source>O</source>
+        <target state="translated">P</target>
+      </trans-unit>
+      <trans-unit id="dirRightsShort" datatype="html">
+        <source>R</source>
+        <target state="translated">P</target>
+      </trans-unit>
+      <trans-unit id="dirTagsShort" datatype="html">
+        <source>T</source>
+        <target state="translated">E</target>
+      </trans-unit>
+      <trans-unit id="dirIdShort" datatype="html">
+        <source>Id</source>
+        <target state="translated">Id</target>
+      </trans-unit>
+      <trans-unit id="dirFilter" datatype="html">
+        <source>Filter</source>
+        <target state="translated">Filtrar</target>
+      </trans-unit>
+      <trans-unit id="dirFilterTitle" datatype="html">
+        <source>Regex filter (case-insensitive) or &lt;, &gt;, &lt;=, &gt;= to compare</source>
+        <target state="translated">Filtrar con expresión regular (sin distinguir mayúsculas) o comparar con &lt;, &gt;, &lt;=, &gt;=</target>
+      </trans-unit>
+      <trans-unit id="dirItemType" datatype="html">
+        <source>Show all items, docs, or folders</source>
+        <target state="translated">Mostrar todo, documentos o carpetas</target>
+      </trans-unit>
+      <trans-unit id="dirAll" datatype="html">
+        <source>All</source>
+        <target state="translated">Todo</target>
+      </trans-unit>
+      <trans-unit id="dirDocs" datatype="html">
+        <source>Docs</source>
+        <target state="translated">Documentos</target>
+      </trans-unit>
+      <trans-unit id="dirFolders" datatype="html">
+        <source>Folders</source>
+        <target state="translated">Carpetas</target>
+      </trans-unit>
+      <trans-unit id="dirParent" datatype="html">
+        <source>Go to parent folder</source>
+        <target state="translated">Ir a la carpeta superior</target>
+      </trans-unit>
+      <trans-unit id="dirTotal" datatype="html">
+        <source>Total number of items in this folder. Click to clear all filters.</source>
+        <target state="translated">Número de elementos de la carpeta. Haga clic para borrar todos los filtros.</target>
+      </trans-unit>
+      <trans-unit id="dirMatching" datatype="html">
+        <source>Number of items matching the filters</source>
+        <target state="translated">Número de elementos que cumplen los filtros</target>
+      </trans-unit>
+      <trans-unit id="dirClearFilter" datatype="html">
+        <source>Clear this filter</source>
+        <target state="translated">Borrar este filtro</target>
+      </trans-unit>
+      <trans-unit id="dirExpand" datatype="html">
+        <source>Expand column</source>
+        <target state="translated">Ampliar la columna</target>
+      </trans-unit>
+      <trans-unit id="dirNarrow" datatype="html">
+        <source>Narrow column</source>
+        <target state="translated">Estrechar la columna</target>
+      </trans-unit>
       <trans-unit id="4343307932975048814" datatype="html">
         <source>Item is visible publicly (ie. to everyone), including anonymous users.</source>
         <target state="translated">El elemento es visible públicamente (es decir, para todo el mundo), incluidos los usuarios anónimos.</target>

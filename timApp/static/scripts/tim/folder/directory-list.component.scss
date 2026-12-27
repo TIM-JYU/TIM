@@ -40,8 +40,8 @@
 }
 
 .filters-row input::placeholder {
-    color: #aaa;
-    opacity: 1;
+    color: inherit;
+    opacity: 0.5;
 }
 
 .pointer {
@@ -103,17 +103,10 @@
     padding: 0;
     border: 0;
     background: transparent;
-    color: #888;
+    color: inherit;
+    opacity: 0.6;
     font-size: 12px;
     line-height: 1;
-    cursor: pointer;
-}
-
-.clear-all-filters {
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: inherit;
     cursor: pointer;
 }
 
@@ -130,7 +123,8 @@
     padding: 0;
     border: 0;
     background: transparent;
-    color: #888;
+    color: inherit;
+    opacity: 0.6;
     font-size: 0.85em;
     line-height: 1;
     cursor: pointer;
