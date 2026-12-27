@@ -2550,6 +2550,11 @@ def import_zip_result(
             not_recreated.append(path)
             continue
         if doc is not None and not user.has_edit_access(doc):
+            if not force and metadata.get(path, {}).get("unchanged_since_base") is True:
+                # Nothing to import, so the missing access does not matter,
+                # and a pull after this may update the file.
+                unchanged_documents.append(path)
+                continue
             skipped.append(
                 {"path": path, "reason": _("Missing edit access to document.")}
             )

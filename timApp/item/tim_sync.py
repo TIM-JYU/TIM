@@ -32,7 +32,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 44
+SCRIPT_VERSION = 45
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -2585,6 +2585,25 @@ def fetch_large_files(
         print(f"  {path} ({megabytes(target.stat().st_size)})")
 
 
+def remove_remote_copies(root: Path, paths: set[str]) -> None:
+    """Remove the copies of TIM versions that a pull made earlier.
+
+    :param root: Root directory of the local TIM folder.
+    :param paths: Relative paths of files that are now the same as in TIM.
+    """
+    copies = root / REMOTE_COPY_DIR
+    if not copies.is_dir():
+        return
+    for path in paths:
+        copy = copies / path
+        if copy.is_file():
+            copy.unlink()
+    for current, _dirs, _files in os.walk(copies, topdown=False):
+        folder = Path(current)
+        if not any(folder.iterdir()):
+            folder.rmdir()
+
+
 def is_incomplete(zf: zipfile.ZipFile) -> bool:
     """Tell whether TIM left something out of a pulled ZIP for missing rights.
 
@@ -2622,10 +2641,21 @@ def apply_pull(
     # TIM kept these, so the local folder shows them again.
     missing = {path for path in protected or set() if not (root / path).exists()}
     protected = (protected or set()) - missing
+    with zipfile.ZipFile(io.BytesIO(body), "r") as zf:
+        in_zip = set(zf.namelist())
+        # Skipped by the push, but the same in TIM: nothing to keep apart.
+        protected = {
+            path
+            for path in protected
+            if path not in in_zip
+            or not (root / path).is_file()
+            or (root / path).read_bytes() != zf.read(path)
+        }
     left_out: list[dict] | None = [] if fetch is not None else None
     updated, backed_up = extract_pull_zip(
         root, body, protected, backup, force, left_out, without_files
     )
+    remove_remote_copies(root, in_zip - protected)
     if fetch is not None and left_out:
         fetch(left_out)
     restored = sorted(path for path in missing if (root / path).exists())

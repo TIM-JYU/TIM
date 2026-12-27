@@ -583,6 +583,39 @@ class TimSyncTest(unittest.TestCase):
             self.assertTrue((root / "1901_kuva").exists())
             self.assertFalse((root / "vanha").exists())
 
+    def test_skipped_file_is_copied_only_if_it_differs(self):
+        """A skipped file that is the same in TIM gets no copy of the TIM version."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            copies = root / tim_sync.REMOTE_COPY_DIR
+            (copies / "sub").mkdir(parents=True)
+            (root / "sub").mkdir()
+            for name in ("same", "sub/same", "changed"):
+                (root / name).write_text("local", encoding="utf-8")
+                (copies / name).write_text("old copy", encoding="utf-8")
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr(".tim-metadata.json", '{"version": 1, "items": []}')
+                zf.writestr("same", "local")
+                zf.writestr("sub/same", "local")
+                zf.writestr("changed", "TIM")
+            skipped = {"same", "sub/same", "changed", "new"}
+            (root / "new").write_text("not in TIM", encoding="utf-8")
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                tim_sync.apply_pull(root, buf.getvalue(), skipped)
+            self.assertEqual(["changed"], [p.name for p in copies.iterdir()])
+            self.assertEqual("TIM", (copies / "changed").read_text(encoding="utf-8"))
+            self.assertEqual("local", (root / "changed").read_text(encoding="utf-8"))
+            self.assertNotIn("same", output.getvalue())
+            self.assertIn("changed", output.getvalue())
+            self.assertIn("that are not in TIM:\n  new", output.getvalue())
+            # Once the file is as in TIM, its copy goes too.
+            (root / "changed").write_text("TIM", encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                tim_sync.apply_pull(root, buf.getvalue(), {"changed"})
+            self.assertFalse(copies.exists())
+
     def test_forced_pull_of_an_incomplete_zip_removes_nothing(self):
         """A file missing from an incomplete ZIP may still be in TIM."""
         with tempfile.TemporaryDirectory() as tmp:

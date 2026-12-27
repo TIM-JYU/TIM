@@ -516,6 +516,30 @@ class ZipPushTest(TimRouteTest):
                         self.assertIsNotNone(DocEntry.find_by_path(f"{path}/{name}"))
         self.assertIsNotNone(DocEntry.find_by_id(secret.id))
 
+    def test_unchanged_document_needs_no_edit_access(self):
+        """Only a changed document is skipped for missing edit access."""
+        _, folder_id = self.reader_setup("reader-unchanged")
+        archive = self.json_post(f"/zip/{folder_id}", {"exclude": ""})
+        for unchanged in (True, False):
+            changed = BytesIO()
+            with zipfile.ZipFile(BytesIO(archive)) as zf:
+                metadata = json.loads(zf.read(".tim-metadata.json"))
+                for item in metadata["items"]:
+                    if item["path"] == "open" and unchanged:
+                        item["unchanged_since_base"] = True
+                with zipfile.ZipFile(changed, "w") as out:
+                    out.writestr(".tim-metadata.json", json.dumps(metadata))
+                    out.writestr("open", zf.read("open"))
+            with self.subTest(unchanged=unchanged):
+                result = import_zip_result(folder_id, changed)
+                self.assertEqual(
+                    ["open"] if unchanged else [], result["unchanged_documents"]
+                )
+                self.assertEqual(
+                    [] if unchanged else ["open"],
+                    [s["path"] for s in result["skipped"]],
+                )
+
     def test_pull_checks_local_access_before_remote_request(self):
         self.login_test1()
         self.create_folder(self.get_personal_item_path("private-pull"))
