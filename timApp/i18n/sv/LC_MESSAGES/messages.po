@@ -233,6 +233,12 @@ msgstr ""
 msgid "Not deleted: the sync would have moved %(count)s of the %(total)s documents of the folder to the trash. If that is meant, delete them in TIM, or transfer again allowing large deletions (tim_sync --allow-deletions, or the option of the manage page)."
 msgstr ""
 
+msgid "Not deleted: the other side left out items that its user may not copy, so this may still be there."
+msgstr "Inte raderat: den andra sidan utelämnade objekt som dess användare inte får kopiera, så detta kan fortfarande finnas där."
+
+msgid "You can read this folder, but synchronizing needs manage access to it. Get its content with tim_sync --pull."
+msgstr "Du kan läsa den här mappen, men synkronisering kräver hanteringsrätt till den. Hämta innehållet med tim_sync --pull."
+
 msgid "Missing owner access; not deleted."
 msgstr ""
 
@@ -291,15 +297,15 @@ msgstr "ZIP-synkronisering"
 msgid "Folder"
 msgstr "Mapp"
 
-msgid "The key works only in these folders and their subfolders. Separate several folders with commas. You need manage access to each folder. You can also paste the address of a folder."
-msgstr "Nyckeln fungerar bara i dessa mappar och deras undermappar. Skilj flera mappar åt med kommatecken. Du behöver hanteringsrätt till varje mapp. Du kan också klistra in adressen till en mapp."
+msgid "The key works only in these folders and their subfolders. Separate several folders with commas. The key gives no more rights than you have in them. You can also paste the address of a folder."
+msgstr "Nyckeln fungerar bara i dessa mappar och deras undermappar. Skilj flera mappar åt med kommatecken. Nyckeln ger inte mer rättigheter än du har i dem. Du kan också klistra in adressen till en mapp."
 
 msgid "Invalid folder for the API key."
 msgstr "Ogiltig mapp för API-nyckeln."
 
 #, python-format
-msgid "Folder %(folder)s not found, or you do not have manage access to it."
-msgstr "Mappen %(folder)s hittades inte, eller så har du inte hanteringsrätt till den."
+msgid "Folder %(folder)s not found, or you do not have access to it."
+msgstr "Mappen %(folder)s hittades inte, eller så har du inte tillgång till den."
 
 #, python-format
 msgid "%(folder)s is a document, not a folder. Give the folder that contains it, or move the document into a folder of its own."

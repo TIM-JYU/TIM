@@ -32,7 +32,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 42
+SCRIPT_VERSION = 43
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -2534,6 +2534,19 @@ def fetch_large_files(
         print(f"  {path} ({megabytes(target.stat().st_size)})")
 
 
+def is_incomplete(zf: zipfile.ZipFile) -> bool:
+    """Tell whether TIM left something out of a pulled ZIP for missing rights.
+
+    :param zf: The pulled ZIP.
+    :return: True if a file missing from the ZIP may still be in TIM.
+    """
+    try:
+        metadata = json.loads(zf.read(METADATA_FILE).decode("utf-8"))
+    except (KeyError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    return isinstance(metadata, dict) and metadata.get("incomplete") is True
+
+
 def apply_pull(
     root: Path,
     body: bytes,
@@ -2569,7 +2582,13 @@ def apply_pull(
     removed: list[str] = []
     with zipfile.ZipFile(io.BytesIO(body), "r") as zf:
         keep = {name.rstrip("/") for name in zf.namelist()}
-    if force:
+        incomplete = is_incomplete(zf)
+    if force and incomplete:
+        print(
+            "TIM left out items that you may not copy, so local files that are "
+            "not in TIM were not removed."
+        )
+    elif force:
         removed = remove_local_only_files(root, keep)
     elif deleted_in_tim:
         removed = remove_local_files(root, deleted_in_tim - keep)

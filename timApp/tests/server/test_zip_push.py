@@ -13,6 +13,7 @@ from timApp.auth.api_key import PersonalApiKey
 from timApp.document.conflict_notes import strip_conflict_notes
 from timApp.auth.accesstype import AccessType
 from timApp.document.docentry import DocEntry
+from timApp.folder.folder import Folder
 from timApp.item.zip_import import MISSING_PAR_ATTR, import_zip_result
 from timApp.item.zip_push import skipped_items
 from timApp.item.zip_sync_state import find_sync_state
@@ -22,6 +23,8 @@ from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.timdb.sqa import db
 from timApp.tim_app import app
 from timApp.upload.uploadedfile import UploadedFile
+from timApp.user.usergroup import UserGroup
+from timApp.user.userutils import grant_access
 from timApp.util.flask.requesthelper import RouteException
 from timApp.util.utils import get_current_time
 
@@ -272,7 +275,7 @@ class ZipPushTest(TimRouteTest):
             with client.session_transaction() as browser_session:
                 self.assertFalse(browser_session.get("user_id"))
 
-    def test_pull_requires_remote_manage_and_valid_credentials(self):
+    def test_pull_requires_remote_access_and_valid_credentials(self):
         self.login_test1()
         source = self.get_personal_item_path("pull-source")
         self.try_create_doc(f"{source}/doc", initial_par="Private")
@@ -322,6 +325,159 @@ class ZipPushTest(TimRouteTest):
             self.assertEqual(b"PK", result.get_data()[:2])
             with client.session_transaction() as browser_session:
                 self.assertFalse(browser_session.get("user_id"))
+
+    def reader_setup(self, name: str) -> tuple[str, int]:
+        """Make a folder of user 1 that user 2 can partly copy, and log in user 2.
+
+        User 2 can view the folder and copy the document open, but only view
+        the document closed, and cannot see the folder hidden.
+
+        :param name: Name of the folder.
+        :return: Path and ID of the folder.
+        """
+        self.login_test1()
+        path = self.get_personal_item_path(name)
+        copied = self.try_create_doc(f"{path}/open", initial_par="Copy me")
+        closed = self.try_create_doc(f"{path}/closed", initial_par="Only view me")
+        hidden = self.try_create_doc(f"{path}/hidden/doc", initial_par="Hidden")
+        shared = self.try_create_doc(f"{path}/hidden/shared", initial_par="Shared")
+        shared.add_alias(f"{path}/visible", is_public=True)
+        folder = self.folder_at(path)
+        self.test_user_2.grant_access(folder, AccessType.view)
+        self.test_user_2.grant_access(copied, AccessType.copy)
+        self.test_user_2.grant_access(closed, AccessType.view)
+        self.test_user_2.grant_access(hidden, AccessType.copy)
+        self.test_user_2.grant_access(shared, AccessType.copy)
+        db.session.commit()
+        folder_id = folder.id
+        self.login_test2()
+        return path, folder_id
+
+    def check_reader_zip(self, archive: bytes) -> None:
+        """Check that a ZIP of reader_setup has only what user 2 may copy.
+
+        :param archive: The ZIP.
+        """
+        with zipfile.ZipFile(BytesIO(archive)) as zf:
+            self.assertEqual(
+                {".tim-metadata.json", "open", "visible"}, set(zf.namelist())
+            )
+            text = zf.read(".tim-metadata.json").decode("utf-8")
+        metadata = json.loads(text)
+        self.assertIs(True, metadata["incomplete"])
+        for secret in ("closed", "hidden"):
+            self.assertNotIn(secret, text)
+        for item in metadata["items"]:
+            self.assertIsNone(item["rights"])
+
+    def test_reader_gets_a_zip_of_what_can_be_copied(self):
+        """View access to a folder and copy access to a document are enough."""
+        _, folder_id = self.reader_setup("reader-zip")
+        self.check_reader_zip(self.json_post(f"/zip/{folder_id}", {"exclude": ""}))
+        preview = self.json_post(f"/zip/{folder_id}/preview", {"exclude": ""})
+        self.assertEqual(
+            ["zip: open", "zip: visible"], sorted(p["to"] for p in preview["preview"])
+        )
+        for route in (f"/zip/{folder_id}", f"/zip/{folder_id}/preview"):
+            with self.subTest(route=route):
+                self.login_test3()
+                self.json_post(route, {"exclude": ""}, expect_status=403)
+                self.logout()
+                self.json_post(route, {"exclude": ""}, expect_status=403)
+        self.login_test1()
+        archive = self.json_post(f"/zip/{folder_id}", {"exclude": ""})
+        with zipfile.ZipFile(BytesIO(archive)) as zf:
+            self.assertNotIn("incomplete", json.loads(zf.read(".tim-metadata.json")))
+
+    def test_anonymous_gets_no_zip(self):
+        """A ZIP needs a login also of a folder that everyone can see."""
+        _, folder_id = self.reader_setup("anonymous-zip")
+        folder = Folder.get_by_id(folder_id)
+        assert folder is not None
+        grant_access(UserGroup.get_anonymous_group(), folder, AccessType.view)
+        db.session.commit()
+        self.logout()
+        self.json_post(f"/zip/{folder_id}", {"exclude": ""}, expect_status=403)
+
+    def test_reader_pulls_with_a_key_but_does_not_sync(self):
+        """A key can be made for a visible folder; it pulls but does not sync."""
+        path, _ = self.reader_setup("reader-pull")
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {"name": "reader", "pin": "test", "target": path},
+        )
+        self.assertEqual(path, created["target"])
+        fields = {
+            "username": "testuser2",
+            "key": created["key"],
+            "pin": "test",
+            "folder": path,
+        }
+        client = app.test_client()
+        pulled = client.post("/api/zip-transfer/pull", data=fields)
+        self.assertEqual(200, pulled.status_code)
+        self.check_reader_zip(pulled.get_data())
+        synced = client.post(
+            "/api/zip-transfer/sync",
+            data={**fields, "file": (BytesIO(pulled.get_data()), "transfer.zip")},
+        )
+        self.assertEqual(403, synced.status_code)
+        self.assertIn("tim_sync --pull", synced.get_data(as_text=True))
+        # A push does not change what the reader may not edit.
+        with zipfile.ZipFile(BytesIO(pulled.get_data())) as zf:
+            changed = BytesIO()
+            with zipfile.ZipFile(changed, "w") as out:
+                out.writestr(".tim-metadata.json", zf.read(".tim-metadata.json"))
+                out.writestr("open", "changed")
+        changed.seek(0)
+        pushed = client.post(
+            "/api/zip-transfer/push",
+            data={**fields, "file": (changed, "transfer.zip")},
+        ).get_json()
+        self.assertEqual([], pushed["updated_documents"])
+        self.assertEqual(["open"], [s["path"] for s in pushed["skipped"]])
+
+    def test_incomplete_zip_does_not_delete(self):
+        """What the exporter may not copy is not taken for deleted."""
+        _, folder_id = self.reader_setup("reader-incomplete")
+        archive = self.json_post(f"/zip/{folder_id}", {"exclude": ""})
+        dest = self.get_personal_item_path("reader-destination")
+        self.try_create_doc(f"{dest}/closed", initial_par="My own copy")
+        dest_id = self.folder_at(dest).id
+        base_time = get_current_time() + timedelta(seconds=1)
+        for options in ({"force": True}, {"base_time": base_time}):
+            with self.subTest(options=options):
+                result = import_zip_result(dest_id, BytesIO(archive), **options)
+                self.assertEqual([], result["deleted"])
+                self.assertEqual(
+                    [("closed", "braked")],
+                    [(s["path"], s["kind"]) for s in result["skipped"]],
+                )
+                self.assertEqual(set(), skipped_items(result))
+                self.assertIsNotNone(DocEntry.find_by_path(f"{dest}/closed"))
+
+    def test_own_incomplete_zip_deletes(self):
+        """A ZIP that comes back to its folder from its own user deletes as before."""
+        path, folder_id = self.reader_setup("reader-own")
+        self.login_test1()
+        folder = self.folder_at(path)
+        mine = self.try_create_doc(f"{path}/mine", initial_par="Mine")
+        self.test_user_2.grant_access(folder, AccessType.manage)
+        self.test_user_2.grant_access(mine, AccessType.owner)
+        db.session.commit()
+        self.login_test2()
+        archive = self.json_post(f"/zip/{folder_id}", {"exclude": ""})
+        changed = BytesIO()
+        with zipfile.ZipFile(BytesIO(archive)) as zf:
+            self.assertIs(True, json.loads(zf.read(".tim-metadata.json"))["incomplete"])
+            with zipfile.ZipFile(changed, "w") as out:
+                for name in zf.namelist():
+                    if name != "mine":
+                        out.writestr(name, zf.read(name))
+        changed.seek(0)
+        result = import_zip_result(folder_id, changed, force=True)
+        self.assertEqual(["mine"], result["deleted"])
+        self.assertIsNotNone(DocEntry.find_by_path(f"{path}/closed"))
 
     def test_pull_checks_local_access_before_remote_request(self):
         self.login_test1()

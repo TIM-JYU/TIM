@@ -286,6 +286,9 @@
         </div>
     </div>
 
+    <!-- One closed line to those who only read; the editors see the panels as such. -->
+    <details class="manage-more-actions" ng-if="$ctrl.loggedIn()" ng-open="$ctrl.showMoreActions">
+        <summary ng-hide="$ctrl.item.rights.editable">{{ $ctrl.moreActionsLabel }}</summary>
     <bootstrap-panel ng-if="$ctrl.item.rights.copy" title="Copy this document" show-heading-anchors="true" anchor-id="copy">
         <create-item item-type="document"
                      [item-location]="$ctrl.item.location"
@@ -396,6 +399,7 @@
             <span ng-show="$ctrl.readUpdating">Marking document as read...</span>
         </div>
     </div>
+    </details>
     <div ng-if="$ctrl.item.rights.editable" class="panel panel-default">
         <div class="panel-heading" id="history">Document version history
             <span class="headerlink">
@@ -486,9 +490,14 @@
             </form>
         </div>
     </div>
-    <bootstrap-panel title="Copy contents" ng-if="$ctrl.item.rights.copy" show-heading-anchors="true" anchor-id="copy">
+    <!-- One closed line to those who only read; the editors see the panels as such. -->
+    <details class="manage-more-actions" ng-if="$ctrl.loggedIn()" ng-open="$ctrl.showMoreActions">
+        <summary ng-hide="$ctrl.item.rights.editable">{{ $ctrl.moreActionsLabel }}</summary>
+    <!-- Seeing the folder is enough: the rights of each document decide what is copied. -->
+    <bootstrap-panel title="Copy contents" show-heading-anchors="true" anchor-id="copy">
         <tim-copy-folder></tim-copy-folder>
     </bootstrap-panel>
+    </details>
     <tim-import-folder ng-if="$ctrl.item.rights.editable"></tim-import-folder>
     <div ng-if="$ctrl.item.rights.manage" class="panel panel-default">
         <div class="panel-heading" id="misc">Other actions

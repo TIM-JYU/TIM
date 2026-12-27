@@ -121,9 +121,9 @@ class PersonalApiKeyTest(TimRouteTest):
                     "title": "ZIP synchronization",
                     "targetLabel": "Folder",
                     "targetHelp": "The key works only in these folders and their "
-                    "subfolders. Separate several folders with commas. You need "
-                    "manage access to each folder. You can also paste the "
-                    "address of a folder.",
+                    "subfolders. Separate several folders with commas. The key "
+                    "gives no more rights than you have in them. You can also "
+                    "paste the address of a folder.",
                 }
             ],
             data["scopes"],
@@ -382,7 +382,7 @@ class PersonalApiKeyTest(TimRouteTest):
         for bad in ("a,,b", "a,", ",a"):
             with self.assertRaises(ValueError):
                 parse(bad)
-        # Each folder needs manage access.
+        # Each folder must be visible to the user.
         self.json_post(
             "/settings/personalApiKeys",
             {"name": "k", "pin": "kissa", "target": f"{base}/a,users/test-user-2"},
@@ -408,7 +408,7 @@ class PersonalApiKeyTest(TimRouteTest):
             "/settings/personalApiKeys",
             {"name": "k", "pin": "kissa", "target": hidden.path},
             expect_status=400,
-            expect_contains="not found, or you do not have manage access",
+            expect_contains="not found, or you do not have access",
         )
         created = self.json_post(
             "/settings/personalApiKeys",

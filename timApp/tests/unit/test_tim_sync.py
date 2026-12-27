@@ -583,6 +583,23 @@ class TimSyncTest(unittest.TestCase):
             self.assertTrue((root / "1901_kuva").exists())
             self.assertFalse((root / "vanha").exists())
 
+    def test_forced_pull_of_an_incomplete_zip_removes_nothing(self):
+        """A file missing from an incomplete ZIP may still be in TIM."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "vanha").write_text("old doc", encoding="utf-8")
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr(
+                    ".tim-metadata.json",
+                    '{"version": 1, "items": [], "incomplete": true}',
+                )
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                tim_sync.apply_pull(root, buf.getvalue(), force=True)
+            self.assertTrue((root / "vanha").exists())
+            self.assertIn("were not removed", output.getvalue())
+
     def test_do_sync_pushes_and_pulls_in_one_request(self):
         config = {"url": "https://a.example", "folder": "f", "username": "u"}
         with tempfile.TemporaryDirectory() as tmp:

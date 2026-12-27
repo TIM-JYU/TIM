@@ -16,6 +16,7 @@ from timApp.auth.accesshelper import (
     verify_manage_access,
     verify_ownership,
     verify_view_access,
+    verify_logged_in,
     has_ownership,
     verify_edit_access,
     get_doc_or_abort,
@@ -1157,8 +1158,9 @@ def zip_folder_preview(
     :param exclude: Exclude regex pattern.
     :return: JSON response with preview rows.
     """
+    verify_logged_in()
     f = get_folder_or_abort(folder_id)
-    verify_manage_access(f, message=f"Missing manage access to folder {f.path}")
+    verify_view_access(f, message=f"Missing view access to folder {f.path}")
     compiled = get_pattern(exclude)
 
     preview_list = []
@@ -1189,8 +1191,10 @@ def zip_folder(
     :param include_script: Whether to include the local sync script in the archive.
     :return: ZIP file response as attachment.
     """
+    # Building a ZIP is heavy, so it is not offered to anonymous users.
+    verify_logged_in()
     f = get_folder_or_abort(folder_id)
-    verify_manage_access(f, message=f"Missing manage access to folder {f.path}")
+    verify_view_access(f, message=f"Missing view access to folder {f.path}")
     archive = build_folder_zip(f, exclude, include_script=include_script)
     return send_zip(archive, f"{f.short_name}.zip")
 

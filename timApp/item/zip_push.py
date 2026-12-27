@@ -880,7 +880,14 @@ def sync_with_local_folder() -> Response:
     authenticate_transfer()
     folder = get_remote_folder()
     # Checked before the push, so that a sync is not left half done.
-    verify_manage_access(folder)
+    verify_view_access(folder)
+    verify_manage_access(
+        folder,
+        message=_(
+            "You can read this folder, but synchronizing needs manage access to "
+            "it. Get its content with tim_sync --pull."
+        ),
+    )
     start_request_progress()
     file = request.files.get("file")
     if not file or not file.filename:
@@ -948,7 +955,7 @@ def export_file() -> Response:
 
     The form has the id of the upload, from left_out_files of the pulled
     metadata. The file must belong to a document that has a path in the
-    folder and that the user can view, and the user must manage the
+    folder and that the user can view, and the user must see the
     folder, as for a pull. A translation has the paths of its source.
 
     :return: The file.
@@ -959,7 +966,7 @@ def export_file() -> Response:
     """
     authenticate_transfer()
     folder = get_remote_folder()
-    verify_manage_access(folder)
+    verify_view_access(folder)
     try:
         upload = UploadedFile.find_by_id(int(request.form.get("id") or ""))
     except ValueError as e:
@@ -1109,7 +1116,9 @@ def size_field(name: str) -> int | None:
 @zip_push.post("/api/zip-transfer/pull")
 @csrf.exempt
 def export_folder() -> Response:
-    """Authenticate and export a remote folder if the key owner can manage it.
+    """Authenticate and export a remote folder if the key owner can see it.
+
+    Only the documents that the key owner may copy are exported.
 
     The form may have the files of the importing side as files (see
     known_files), list_known to get a manifest of those that are left out
@@ -1122,7 +1131,7 @@ def export_folder() -> Response:
     """
     authenticate_transfer()
     folder = get_remote_folder()
-    verify_manage_access(folder)
+    verify_view_access(folder)
     start_request_progress()
     try:
         local = read_files_manifest(json.loads(request.form.get("files") or "[]"))

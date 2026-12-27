@@ -129,6 +129,10 @@ export class PermCtrl implements IController {
     private mergeCaption = $localize`:@@parEditorMergeDiffCaption:Changes saved by others meanwhile`;
     private conflictCaption = $localize`:@@parEditorConflictDiffCaption:Unresolved conflict`;
     readonly closeLabel = $localize`:@@manageMergeReviewClose:Close`;
+    readonly moreActionsLabel = $localize`:@@manageMoreActions:More actions`;
+    // Whether the panels of moreActionsLabel are open at first: always for
+    // an editor, and for a link to them, such as a saved ZIP link.
+    readonly showMoreActions: boolean;
 
     constructor() {
         this.newTranslation = {
@@ -139,6 +143,17 @@ export class PermCtrl implements IController {
         this.accessTypes = manageglobals().accessTypes;
         this.orgs = manageglobals().orgs;
         this.item = manageglobals().curr_item;
+        const params = new URLSearchParams(window.location.search);
+        this.showMoreActions =
+            this.item.rights.editable ||
+            ["#copy", "#misc"].includes(window.location.hash) ||
+            [
+                "destination",
+                "excludeRe",
+                "excludeItems",
+                "preview",
+                "autozip",
+            ].some((name) => params.has(name));
         this.objName = capitalizeFirstLetter(getItemTypeName(this.item));
         this.newFolderName = this.item.location;
         this.newAlias = {location: this.newFolderName};

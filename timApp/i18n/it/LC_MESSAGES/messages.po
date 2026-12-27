@@ -232,6 +232,12 @@ msgstr ""
 msgid "Not deleted: the sync would have moved %(count)s of the %(total)s documents of the folder to the trash. If that is meant, delete them in TIM, or transfer again allowing large deletions (tim_sync --allow-deletions, or the option of the manage page)."
 msgstr ""
 
+msgid "Not deleted: the other side left out items that its user may not copy, so this may still be there."
+msgstr "Non eliminato: l'altro lato ha omesso elementi che il suo utente non può copiare, quindi questo potrebbe essere ancora lì."
+
+msgid "You can read this folder, but synchronizing needs manage access to it. Get its content with tim_sync --pull."
+msgstr "Puoi leggere questa cartella, ma la sincronizzazione richiede il permesso di gestione su di essa. Ottieni il contenuto con tim_sync --pull."
+
 msgid "Missing owner access; not deleted."
 msgstr ""
 
@@ -290,15 +296,15 @@ msgstr "Sincronizzazione ZIP"
 msgid "Folder"
 msgstr "Cartella"
 
-msgid "The key works only in these folders and their subfolders. Separate several folders with commas. You need manage access to each folder. You can also paste the address of a folder."
-msgstr "La chiave funziona solo in queste cartelle e nelle loro sottocartelle. Separa più cartelle con virgole. Ti serve il permesso di gestione su ogni cartella. Puoi anche incollare l'indirizzo di una cartella."
+msgid "The key works only in these folders and their subfolders. Separate several folders with commas. The key gives no more rights than you have in them. You can also paste the address of a folder."
+msgstr "La chiave funziona solo in queste cartelle e nelle loro sottocartelle. Separa più cartelle con virgole. La chiave non dà più permessi di quelli che hai su di esse. Puoi anche incollare l'indirizzo di una cartella."
 
 msgid "Invalid folder for the API key."
 msgstr "Cartella non valida per la chiave API."
 
 #, python-format
-msgid "Folder %(folder)s not found, or you do not have manage access to it."
-msgstr "Cartella %(folder)s non trovata, oppure non hai il permesso di gestione su di essa."
+msgid "Folder %(folder)s not found, or you do not have access to it."
+msgstr "Cartella %(folder)s non trovata, oppure non hai accesso ad essa."
 
 #, python-format
 msgid "%(folder)s is a document, not a folder. Give the folder that contains it, or move the document into a folder of its own."

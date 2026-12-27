@@ -235,6 +235,12 @@ msgstr ""
 msgid "Not deleted: the sync would have moved %(count)s of the %(total)s documents of the folder to the trash. If that is meant, delete them in TIM, or transfer again allowing large deletions (tim_sync --allow-deletions, or the option of the manage page)."
 msgstr ""
 
+msgid "Not deleted: the other side left out items that its user may not copy, so this may still be there."
+msgstr "No eliminado: el otro lado omitió elementos que su usuario no puede copiar, así que esto aún puede estar allí."
+
+msgid "You can read this folder, but synchronizing needs manage access to it. Get its content with tim_sync --pull."
+msgstr "Puedes leer esta carpeta, pero sincronizar requiere permiso de gestión en ella. Obtén su contenido con tim_sync --pull."
+
 msgid "Missing owner access; not deleted."
 msgstr ""
 
@@ -293,15 +299,15 @@ msgstr "Sincronización ZIP"
 msgid "Folder"
 msgstr "Carpeta"
 
-msgid "The key works only in these folders and their subfolders. Separate several folders with commas. You need manage access to each folder. You can also paste the address of a folder."
-msgstr "La clave funciona solo en estas carpetas y sus subcarpetas. Separa varias carpetas con comas. Necesitas permiso de gestión en cada carpeta. También puedes pegar la dirección de una carpeta."
+msgid "The key works only in these folders and their subfolders. Separate several folders with commas. The key gives no more rights than you have in them. You can also paste the address of a folder."
+msgstr "La clave funciona solo en estas carpetas y sus subcarpetas. Separa varias carpetas con comas. La clave no da más permisos de los que tienes en ellas. También puedes pegar la dirección de una carpeta."
 
 msgid "Invalid folder for the API key."
 msgstr "Carpeta no válida para la clave API."
 
 #, python-format
-msgid "Folder %(folder)s not found, or you do not have manage access to it."
-msgstr "No se encontró la carpeta %(folder)s o no tienes permiso de gestión en ella."
+msgid "Folder %(folder)s not found, or you do not have access to it."
+msgstr "No se encontró la carpeta %(folder)s o no tienes acceso a ella."
 
 #, python-format
 msgid "%(folder)s is a document, not a folder. Give the folder that contains it, or move the document into a folder of its own."

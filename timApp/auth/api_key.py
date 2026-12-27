@@ -134,10 +134,13 @@ def _one_folder(path: str) -> str:
 
 
 def _check_folder_target(user: User, target: str) -> None:
-    """Require existing folders that the user can manage.
+    """Require existing folders that the user can see.
+
+    More is not needed, as a key gives no rights that its owner does not have:
+    pushing checks them for each document.
 
     :raises ValueError: If a folder is missing, is a document, or is not
-        managed by the user.
+        visible to the user.
     """
     from timApp.document.docentry import DocEntry
     from timApp.folder.folder import Folder
@@ -156,12 +159,9 @@ def _check_folder_target(user: User, target: str) -> None:
                     )
                     % {"folder": path}
                 )
-        if folder is None or not user.has_manage_access(folder):
+        if folder is None or not user.has_view_access(folder):
             raise ValueError(
-                _(
-                    "Folder %(folder)s not found, or you do not have manage "
-                    "access to it."
-                )
+                _("Folder %(folder)s not found, or you do not have access to it.")
                 % {"folder": path}
             )
 
@@ -186,8 +186,8 @@ ZIP_PUSH = ApiKeyScope(
     target_label=lazy_gettext("Folder"),
     target_help=lazy_gettext(
         "The key works only in these folders and their subfolders. Separate "
-        "several folders with commas. You need manage access to each folder. "
-        "You can also paste the address of a folder."
+        "several folders with commas. The key gives no more rights than you have "
+        "in them. You can also paste the address of a folder."
     ),
     parse_target=_folder_target,
     check_target=_check_folder_target,

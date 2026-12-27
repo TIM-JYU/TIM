@@ -12965,6 +12965,14 @@ Separate multiple addresses with commas or write each address on a new line.</so
           <context context-type="linenumber">154</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="manageMoreActions" datatype="html">
+        <source>More actions</source>
+        <target state="new">More actions</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/item/manageCtrl.ts</context>
+          <context context-type="linenumber">132</context>
+        </context-group>
+      </trans-unit>
       <trans-unit id="manageMergeReviewClose" datatype="html">
         <source>Close</source>
         <target state="new">Close</target>

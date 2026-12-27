@@ -976,7 +976,8 @@ def read_zip(
         and user of the export, if the ZIP has them, and the exclusion
         pattern of the export under "exclude", and the paths that the last
         sync skipped under "merge_again", and the files of the export
-        with their ids under "attachments".
+        with their ids under "attachments", and whether the export left out
+        items that its user may not copy under "incomplete".
     :param bad_names: Filled with the skip by path of the files and folders
         whose name TIM does not accept, such as one with a space. They are
         left out of the entries; without this they are an error.
@@ -1038,6 +1039,7 @@ def read_zip(
                 if source is not None and isinstance(again, list):
                     source["merge_again"] = [p for p in again if isinstance(p, str)]
                 if source is not None:
+                    source["incomplete"] = value.get("incomplete") is True
                     source["left_out_files"] = _left_out_files(
                         value.get("left_out_files")
                     )
@@ -1738,6 +1740,37 @@ def _delete_items_missing_from_zip(
         db.session.commit()
         deleted.append(rel)
     return deleted
+
+
+def may_lack_documents(source: dict[str, Any], root_path: str, user: User) -> bool:
+    """Tell whether documents missing from a ZIP may exist where it was made.
+
+    The export leaves out what its user may not copy or see, and tells only
+    that something was left out. A ZIP that the same user made of this same
+    folder lacks nothing that the import could delete: only documents that
+    the user owns are deleted, and an owner may copy them.
+
+    :param source: The source of the ZIP metadata, as read_zip fills it.
+    :param root_path: TIM path of the folder imported to.
+    :param user: Importing user.
+    :return: True if a missing document does not mean a deleted one.
+    """
+    if not source.get("incomplete"):
+        return False
+    folder = source.get("folder")
+    # tim_sync may have several URLs there.
+    urls = {
+        url.strip().rstrip("/").lower()
+        for url in str(source.get("url") or "").split(",")
+    }
+    from_here = (
+        isinstance(folder, str)
+        and folder.strip("/") == root_path
+        and get_tim_origin() in urls
+    )
+    return not (
+        (from_here or comes_back(source, root_path)) and source.get("user") == user.name
+    )
 
 
 def deletion_brake(
@@ -2800,7 +2833,33 @@ def import_zip_result(
     in_zip = {entry.path for entry in docs}
     braked = False
     report_progress(_("Checking what was deleted on the other side"))
-    if not force and not allow_deletions and (base_time or sync_deletions):
+    if (force or base_time is not None) and may_lack_documents(
+        zip_source, root.path, user
+    ):
+        braked = True
+        reason = _(
+            "Not deleted: the other side left out items that its user may not "
+            "copy, so this may still be there."
+        )
+        # As by deletion_brake, not saved as skipped in the sync state.
+        skipped.extend(
+            {"path": path, "reason": reason, "kind": "braked"}
+            for path in _delete_items_missing_from_zip(
+                root,
+                keep,
+                user,
+                [],
+                None if force else base_time,
+                exclude_re,
+                dry_run=True,
+            )
+        )
+    if (
+        not braked
+        and not force
+        and not allow_deletions
+        and (base_time or sync_deletions)
+    ):
         # Skips of the trial run would be reported twice.
         planned: set[str] = set()
         if base_time is not None:

@@ -214,8 +214,10 @@ def build_folder_zip(
 ) -> IO[bytes]:
     """Build a folder ZIP with item metadata and permitted content.
 
-    The caller must check manage access to the root folder. Nested items are
-    filtered by the current user's copy and view permissions.
+    The caller must check view access to the root folder. Only the documents
+    that the current user may copy, in the folders that the user can see, are
+    written; if some are left out, the metadata has incomplete, so that the
+    importing side does not take them for deleted.
 
     :param f: Source folder.
     :param exclude: Optional regular expression for excluded paths.
@@ -315,7 +317,7 @@ def _write_folder_zip(
         user = get_current_user_object()
         metadata_items = [zip_item_metadata(f, "", user)]
         exported: dict[str, DocInfo] = {}
-        add_folder_to_zip(
+        incomplete = add_folder_to_zip(
             zf,
             f,
             compiled,
@@ -323,7 +325,7 @@ def _write_folder_zip(
             metadata_items,
             base_time=base_time,
             exported=exported,
-            aliases=plan_aliases(f, compiled),
+            aliases=plan_aliases(f, compiled, user),
         )
         for meta in metadata_items:
             if meta.get("path") in merge_again:
@@ -435,6 +437,9 @@ def _write_folder_zip(
             metadata["source"]["machine_id"] = machine_id
         if attachments:
             metadata["attachments"] = attachments
+        if incomplete:
+            # Without the paths, which the user may not see.
+            metadata["incomplete"] = True
         if exclude:
             # A synced folder leaves the same items out of later pulls.
             metadata["exclude"] = exclude
@@ -607,7 +612,7 @@ def add_translations_to_zip(
     user: User,
     metadata_items: list[dict],
     base_time: datetime | None,
-) -> None:
+) -> bool:
     """Add the translations of a document that the user may copy.
 
     :param zf: The ZIP.
@@ -617,17 +622,23 @@ def add_translations_to_zip(
     :param user: Exporting user.
     :param metadata_items: Metadata list to which the translations are added.
     :param base_time: Time of the last sync with the importing side, if any.
+    :return: True if a translation was left out for missing copy access.
     """
+    left_out = False
     for tr in doc.translations:
         if tr.id == doc.id or not tr.lang_id:
             continue
-        if exclude_re.search(tr.path) or not user.has_copy_access(tr):
+        if exclude_re.search(tr.path):
+            continue
+        if not user.has_copy_access(tr):
+            left_out = True
             continue
         tr_path = translation_zip_path(zip_path, tr.lang_id)
         meta = write_document_to_zip(zf, tr, tr_path, user, base_time)
         meta["translation_of"] = zip_path
         meta["lang"] = tr.lang_id
         metadata_items.append(meta)
+    return left_out
 
 
 def zip_info_at(
@@ -815,24 +826,45 @@ class AliasPlan:
     """TIM paths of the documents that are not written."""
 
 
-def plan_aliases(root: Folder, exclude_re: Pattern[str]) -> AliasPlan:
+def plan_aliases(root: Folder, exclude_re: Pattern[str], user: User) -> AliasPlan:
     """Choose the path at which each document of several paths is written.
 
     TIM has no main path for a document, so a public one is chosen before
     others, and of those the first in path order. Paths that the exclusion
-    pattern matches do not count. Paths outside the folder are not listed:
-    the document is written at each of its paths in the folder as before.
+    pattern matches, or that are in a folder that the user cannot see, do not
+    count. Paths outside the folder are not listed: the document is written at
+    each of its paths in the folder as before.
 
     :param root: Exported folder.
     :param exclude_re: Compiled regex for excluded item paths.
+    :param user: Exporting user.
     :return: The plan.
     """
     prefix = root.path + "/"
+    visible: dict[str, bool] = {root.path: True}
+
+    def is_visible(folder_path: str) -> bool:
+        """Tell whether the export goes into a folder.
+
+        :param folder_path: TIM path of root or a folder under it.
+        :return: True if the user can see it and the folders above it.
+        """
+        if folder_path not in visible:
+            folder = Folder.find_by_path(folder_path)
+            visible[folder_path] = (
+                folder is not None
+                and user.has_view_access(folder) is not None
+                and is_visible(folder_path.rpartition("/")[0])
+            )
+        return visible[folder_path]
+
     by_id: dict[int, list[DocEntry]] = {}
     for entry in run_sql(
         select(DocEntry).filter(DocEntry.name.startswith(prefix, autoescape=True))
     ).scalars():
-        if not exclude_re.search(entry.path):
+        if not exclude_re.search(entry.path) and is_visible(
+            entry.path.rpartition("/")[0]
+        ):
             by_id.setdefault(entry.id, []).append(entry)
     plan = AliasPlan()
     for entries in by_id.values():
@@ -856,7 +888,7 @@ def add_folder_to_zip(
     base_time: datetime | None = None,
     exported: dict[str, DocInfo] | None = None,
     aliases: AliasPlan | None = None,
-) -> None:
+) -> bool:
     """Add folder contents recursively to ZIP while preserving folder structure.
 
     :param zf: Open ZIP file handle.
@@ -869,10 +901,12 @@ def add_folder_to_zip(
     :param exported: Exported documents by their ZIP path, filled here.
     :param aliases: Documents of several paths in the exported folder; each
         is written at one of them, see plan_aliases.
-    :return: None
+    :return: True if something was left out because the user may not copy a
+        document or see a folder.
     """
     import posixpath
 
+    left_out = False
     if base_path:
         zf.writestr(zip_item_info(folder, f"{base_path}/"), b"")
         metadata_items.append(zip_item_metadata(folder, base_path, user))
@@ -881,6 +915,7 @@ def add_folder_to_zip(
         if exclude_re.search(doc.path):
             continue
         if not user.has_copy_access(doc):
+            left_out = True
             continue
         if aliases is not None and doc.path in aliases.left_out:
             continue
@@ -903,14 +938,16 @@ def add_folder_to_zip(
         metadata_items.append(meta)
         if exported is not None:
             exported[zip_path] = doc
-        add_translations_to_zip(
+        if add_translations_to_zip(
             zf, doc, zip_path, exclude_re, user, metadata_items, base_time
-        )
+        ):
+            left_out = True
 
     for subfolder in folder.get_all_folders():
         if exclude_re.search(subfolder.path):
             continue
         if not user.has_view_access(subfolder):
+            left_out = True
             continue
         sub_path = (
             posixpath.join(base_path, subfolder.short_name)
@@ -919,7 +956,7 @@ def add_folder_to_zip(
         )
         if sub_path == ZIP_METADATA_NAME:
             raise RouteException(f"ZIP metadata name conflicts with {subfolder.path}")
-        add_folder_to_zip(
+        if add_folder_to_zip(
             zf,
             subfolder,
             exclude_re,
@@ -929,7 +966,9 @@ def add_folder_to_zip(
             base_time,
             exported,
             aliases,
-        )
+        ):
+            left_out = True
+    return left_out
 
 
 def add_files_to_zip(
