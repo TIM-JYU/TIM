@@ -138,35 +138,40 @@ class BrowserTest(LiveServerTestCase, TimRouteTestBase):
         res = requests.get(f"{self.get_browser_url()}/testing/sentEmails")
         return res.json()
 
-    def login_browser_quick_test1(self):
-        """Logs testuser 1 in quickly by directly adding the session cookie to the browser."""
-        self.goto("/empty")
-        self.drv.delete_all_cookies()
-        self.drv.add_cookie(
+    def set_session_cookie(self, value: str) -> None:
+        """Replaces all cookies of the browser with a session cookie.
+
+        The cookie is set without opening a page of TIM first. The browser would
+        fetch /favicon.ico for the page, and if the response came after
+        the cookie was set, its new session would replace the cookie.
+
+        :param value: The value of the session cookie.
+        """
+        # Stops also the requests of the page that is open.
+        self.drv.get("about:blank")
+        self.drv.execute_cdp_cmd("Network.clearBrowserCookies", {})
+        result = self.drv.execute_cdp_cmd(
+            "Network.setCookie",
             {
-                "expiry": 7544144177,
-                "hCode": 1984987798,
-                "httpOnly": True,
                 "name": "session",
+                "value": value,
+                "url": self.get_browser_url(),
                 "path": "/",
-                "secure": False,
-                "value": "eyJfcGVybWFuZW50Ijp0cnVlLCJhbmNob3IiOiIiLCJjYW1lX2Zyb20iOiIvIiwidXNlcl9pZCI6Mn0.DowETw.cyvyDZcvHWr2aKC5agfIW5sUVrU",
-            }
+                "httpOnly": True,
+            },
+        )
+        self.assertTrue(result["success"], "The session cookie was not set.")
+
+    def login_browser_quick_test1(self) -> None:
+        """Logs testuser 1 in quickly by directly adding the session cookie to the browser."""
+        self.set_session_cookie(
+            "eyJfcGVybWFuZW50Ijp0cnVlLCJhbmNob3IiOiIiLCJjYW1lX2Zyb20iOiIvIiwidXNlcl9pZCI6Mn0.DowETw.cyvyDZcvHWr2aKC5agfIW5sUVrU"
         )
 
-    def login_browser_quick_test2(self):
+    def login_browser_quick_test2(self) -> None:
         """Logs testuser 2 in quickly by directly adding the session cookie to the browser."""
-        self.goto("/empty")
-        self.drv.delete_all_cookies()
-        self.drv.add_cookie(
-            {
-                "expiry": 7648167488,
-                "httpOnly": True,
-                "name": "session",
-                "path": "/",
-                "secure": False,
-                "value": ".eJwVy0EOhCAMQNG7dG0yahGFy5BaS2ZigEnFlfHu4vL95F8Q_qKJsuQKvuopHVDmb1HwAB0wJQlRS2r8vD40hlp2yS2YwTGamceerWXkaR0nIiTroiFaNtsPy-oitu88RMNvA4_3A1Q0I10.X2nYwA.BJgc6wYpvsB9yFWybREPHUKbCeU",
-            }
+        self.set_session_cookie(
+            ".eJwVy0EOhCAMQNG7dG0yahGFy5BaS2ZigEnFlfHu4vL95F8Q_qKJsuQKvuopHVDmb1HwAB0wJQlRS2r8vD40hlp2yS2YwTGamceerWXkaR0nIiTroiFaNtsPy-oitu88RMNvA4_3A1Q0I10.X2nYwA.BJgc6wYpvsB9yFWybREPHUKbCeU"
         )
 
     def login_browser_test1(self):
