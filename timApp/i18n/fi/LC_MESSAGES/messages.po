@@ -240,6 +240,9 @@ msgstr "Ei poistettu: toinen puoli jätti pois kohteita, joita sen käyttäjä e
 msgid "You can read this folder, but synchronizing needs manage access to it. Get its content with tim_sync --pull."
 msgstr "Voit lukea tätä hakemistoa, mutta synkronointi vaatii siihen hallintaoikeuden. Hae sisältö komennolla tim_sync --pull."
 
+msgid "The folder has items that you may not copy; not deleted."
+msgstr "Hakemistossa on kohteita, joita et saa kopioida; ei poistettu."
+
 msgid "Missing owner access; not deleted."
 msgstr "Ei omistajan oikeutta; ei poistettu."
 

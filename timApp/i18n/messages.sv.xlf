@@ -12850,7 +12850,7 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
       </trans-unit>
       <trans-unit id="manageMoreActions" datatype="html">
         <source>More actions</source>
-        <target state="new">More actions</target>
+        <target state="translated">Fler åtgärder</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/item/manageCtrl.ts</context>
           <context context-type="linenumber">132</context>

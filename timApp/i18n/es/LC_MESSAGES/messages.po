@@ -241,6 +241,9 @@ msgstr "No eliminado: el otro lado omitió elementos que su usuario no puede cop
 msgid "You can read this folder, but synchronizing needs manage access to it. Get its content with tim_sync --pull."
 msgstr "Puedes leer esta carpeta, pero sincronizar requiere permiso de gestión en ella. Obtén su contenido con tim_sync --pull."
 
+msgid "The folder has items that you may not copy; not deleted."
+msgstr "La carpeta tiene elementos que no puedes copiar; no eliminada."
+
 msgid "Missing owner access; not deleted."
 msgstr ""
 

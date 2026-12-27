@@ -2044,3 +2044,24 @@ tim-rights-editor {
     /* white-space: nowrap; */
     margin-left: 0;
 }
+
+/* The arrow of HTML5 tells that the actions open and close; Bootstrap's
+   display: block would hide it. */
+.manage-more-actions {
+    margin-bottom: 20px;
+
+    > summary {
+        display: list-item;
+        list-style: inside disclosure-closed;
+        cursor: pointer;
+        padding: 10px 15px;
+
+        &:hover {
+            text-decoration: underline;
+        }
+    }
+
+    &[open] > summary {
+        list-style-type: disclosure-open;
+    }
+}

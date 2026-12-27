@@ -36,7 +36,11 @@ from timApp.item.plain_files import (
     plain_content,
     plain_template,
 )
-from timApp.item.zip_import import ZIP_METADATA_NAME, get_tim_origin
+from timApp.item.zip_import import (
+    ZIP_METADATA_NAME,
+    folder_visibility,
+    get_tim_origin,
+)
 from timApp.item.zip_progress import report_progress
 from timApp.upload.uploadedfile import UploadedFile, get_storage_path
 from timApp.user.user import User
@@ -841,23 +845,7 @@ def plan_aliases(root: Folder, exclude_re: Pattern[str], user: User) -> AliasPla
     :return: The plan.
     """
     prefix = root.path + "/"
-    visible: dict[str, bool] = {root.path: True}
-
-    def is_visible(folder_path: str) -> bool:
-        """Tell whether the export goes into a folder.
-
-        :param folder_path: TIM path of root or a folder under it.
-        :return: True if the user can see it and the folders above it.
-        """
-        if folder_path not in visible:
-            folder = Folder.find_by_path(folder_path)
-            visible[folder_path] = (
-                folder is not None
-                and user.has_view_access(folder) is not None
-                and is_visible(folder_path.rpartition("/")[0])
-            )
-        return visible[folder_path]
-
+    is_visible = folder_visibility(root, user)
     by_id: dict[int, list[DocEntry]] = {}
     for entry in run_sql(
         select(DocEntry).filter(DocEntry.name.startswith(prefix, autoescape=True))

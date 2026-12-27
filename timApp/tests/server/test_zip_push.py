@@ -479,6 +479,43 @@ class ZipPushTest(TimRouteTest):
         self.assertEqual(["mine"], result["deleted"])
         self.assertIsNotNone(DocEntry.find_by_path(f"{path}/closed"))
 
+    def test_manager_does_not_delete_what_others_have(self):
+        """A ZIP that a manager brings back deletes nothing that it could not have.
+
+        Not even with force: the documents of others stay, also those in the
+        manager's own folder, and so do the manager's own documents in a
+        folder that the manager cannot see.
+        """
+        path, folder_id = self.reader_setup("manager-back")
+        self.login_test1()
+        unseen = self.try_create_doc(f"{path}/hidden/mine", initial_par="Mine")
+        secret = self.try_create_doc(f"{path}/own/secret", initial_par="Not yours")
+        self.try_create_doc(f"{path}/later/doc", initial_par="Not yours")
+        self.test_user_2.grant_access(self.folder_at(path), AccessType.manage)
+        self.test_user_2.grant_access(self.folder_at(f"{path}/own"), AccessType.owner)
+        self.test_user_2.grant_access(unseen, AccessType.owner)
+        db.session.commit()
+        names = ("open", "closed", "hidden/doc", "hidden/mine", "own/secret")
+        self.login_test2()
+        archive = self.json_post(f"/zip/{folder_id}", {"exclude": ""})
+        only_metadata = BytesIO()
+        with zipfile.ZipFile(BytesIO(archive)) as zf:
+            self.assertEqual(
+                {".tim-metadata.json", "open", "visible", "own/"}, set(zf.namelist())
+            )
+            with zipfile.ZipFile(only_metadata, "w") as out:
+                out.writestr(".tim-metadata.json", zf.read(".tim-metadata.json"))
+        for data in (archive, only_metadata.getvalue()):
+            for options in ({}, {"sync_deletions": True}, {"force": True}):
+                with self.subTest(size=len(data), options=options):
+                    result = import_zip_result(folder_id, BytesIO(data), **options)
+                    self.assertEqual([], result["deleted"])
+                    # What the user cannot see is not told either.
+                    self.assertNotIn("hidden", json.dumps(result))
+                    for name in (*names, "later/doc"):
+                        self.assertIsNotNone(DocEntry.find_by_path(f"{path}/{name}"))
+        self.assertIsNotNone(DocEntry.find_by_id(secret.id))
+
     def test_pull_checks_local_access_before_remote_request(self):
         self.login_test1()
         self.create_folder(self.get_personal_item_path("private-pull"))

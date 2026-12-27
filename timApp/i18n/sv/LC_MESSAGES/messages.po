@@ -239,6 +239,9 @@ msgstr "Inte raderat: den andra sidan utelämnade objekt som dess användare int
 msgid "You can read this folder, but synchronizing needs manage access to it. Get its content with tim_sync --pull."
 msgstr "Du kan läsa den här mappen, men synkronisering kräver hanteringsrätt till den. Hämta innehållet med tim_sync --pull."
 
+msgid "The folder has items that you may not copy; not deleted."
+msgstr "Mappen har objekt som du inte får kopiera; inte raderad."
+
 msgid "Missing owner access; not deleted."
 msgstr ""
 

@@ -238,6 +238,9 @@ msgstr "Non eliminato: l'altro lato ha omesso elementi che il suo utente non pu√
 msgid "You can read this folder, but synchronizing needs manage access to it. Get its content with tim_sync --pull."
 msgstr "Puoi leggere questa cartella, ma la sincronizzazione richiede il permesso di gestione su di essa. Ottieni il contenuto con tim_sync --pull."
 
+msgid "The folder has items that you may not copy; not deleted."
+msgstr "La cartella ha elementi che non puoi copiare; non eliminata."
+
 msgid "Missing owner access; not deleted."
 msgstr ""
 

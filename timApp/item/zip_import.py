@@ -1606,6 +1606,34 @@ def compile_exclude(exclude: Any) -> re.Pattern[str] | None:
         raise RouteException(f"Invalid exclusion pattern in ZIP metadata: {e}") from e
 
 
+def folder_visibility(root: Folder, user: User) -> Callable[[str], bool]:
+    """Return a function that tells whether an export goes into a folder.
+
+    :param root: The exported folder, which the user can see.
+    :param user: The user.
+    :return: Function from the TIM path of root or a folder under it to
+        whether the user can see it and the folders between it and root.
+    """
+    visible: dict[str, bool] = {root.path: True}
+
+    def is_visible(folder_path: str) -> bool:
+        """Tell whether the user can see a folder and those above it.
+
+        :param folder_path: TIM path of root or a folder under it.
+        :return: True if the export goes into the folder.
+        """
+        if folder_path not in visible:
+            folder = Folder.find_by_path(folder_path)
+            visible[folder_path] = (
+                folder is not None
+                and user.has_view_access(folder) is not None
+                and is_visible(folder_path.rpartition("/")[0])
+            )
+        return visible[folder_path]
+
+    return is_visible
+
+
 def _delete_items_missing_from_zip(
     root: Folder,
     keep: set[str],
@@ -1623,7 +1651,10 @@ def _delete_items_missing_from_zip(
     base_time are moved. A document changed since then is kept and reported
     as a conflict, one created since then is a new document of this side and
     is kept silently. Folders are not moved, because they have no versions.
-    Items the user does not own are kept and reported in skipped. With
+    Items the user does not own are kept and reported in skipped, and so is a
+    folder that has something that the user may not copy or see, as the user
+    does not know that it would go too. Items in a folder that the user cannot
+    see are kept silently: an export does not have them. With
     base_time, a document with files that no other document has is kept too,
     see kept_with_files: the other side may never have had them.
 
@@ -1649,6 +1680,21 @@ def _delete_items_missing_from_zip(
     prefix = root.path + "/"
     deleted: list[str] = []
     deleted_folders: list[str] = []
+    is_visible = folder_visibility(root, user)
+
+    def has_hidden_items(folder: Folder) -> bool:
+        """Tell whether a folder has something that the user may not copy or see.
+
+        :param folder: Folder under root.
+        :return: True if an export by the user would not have all of it.
+        """
+        return any(
+            not is_visible(f.path)
+            for f in Folder.get_all_in_path(folder.path, recurse=True)
+        ) or any(
+            not user.has_copy_access(d)
+            for d in folder.get_all_documents(include_subdirs=True)
+        )
 
     def inside_deleted(item_path: str) -> bool:
         """Tell whether an item was in a folder that was moved to the trash.
@@ -1667,11 +1713,24 @@ def _delete_items_missing_from_zip(
             continue
         if exclude_re is not None and exclude_re.search(folder.path):
             continue
+        if not is_visible(folder.path):
+            continue
         if not user.has_ownership(folder):
             skipped.append(
                 {
                     "path": rel + "/",
                     "reason": _("Missing owner access; not deleted."),
+                    "kind": NOT_DELETED,
+                }
+            )
+            continue
+        if has_hidden_items(folder):
+            skipped.append(
+                {
+                    "path": rel + "/",
+                    "reason": _(
+                        "The folder has items that you may not copy; not deleted."
+                    ),
                     "kind": NOT_DELETED,
                 }
             )
@@ -1698,6 +1757,8 @@ def _delete_items_missing_from_zip(
         if rel in keep or inside_deleted(rel) or doc.id in kept | trashed:
             continue
         if exclude_re is not None and exclude_re.search(doc.path):
+            continue
+        if not is_visible(doc.path.rpartition("/")[0]):
             continue
         if base_time is not None and not is_unchanged_since(doc.id, base_time):
             if get_base_blocks(doc.id, base_time):
