@@ -24,6 +24,7 @@ from sqlalchemy.orm import load_only, lazyload
 from timApp.document.usercontext import UserContext
 from timApp.document.viewcontext import ViewContext, default_view_ctx
 from timApp.document.yamlblock import YamlBlock
+from timApp.item.plain_files import PLAIN_FILE_KEY, shown_markdown
 from timApp.markdown.autocounters import (
     AutoCounters,
     TimSandboxedEnvironment,
@@ -1131,6 +1132,13 @@ def par_list_to_html_list(
                     texts[i] = wrapped
                 else:
                     item["content"] = wrapped
+
+    if settings.get(PLAIN_FILE_KEY):
+        for i, item in enumerate(texts):
+            if isinstance(item, str):
+                texts[i] = shown_markdown(item)
+            else:
+                item["content"] = shown_markdown(item["content"])
 
     raw = call_dumbo(texts, options=dumbo_opts)
 

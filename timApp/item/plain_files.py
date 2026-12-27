@@ -27,6 +27,7 @@ A document that has anything else, such as another block added in TIM, is an
 ordinary document also in a ZIP, so nothing is lost.
 """
 
+import json
 import re
 from pathlib import PurePosixPath
 from typing import Any
@@ -93,6 +94,10 @@ LANGUAGES = {
     "yml": "yaml",
 }
 
+# JSON on one line that is at most this long is shown as it is, and an array
+# without other arrays or objects is kept on one line.
+_SHORT_JSON = 80
+_JSON_TOKEN_RE = re.compile(r'"(?:[^"\\]|\\.)*"|[][{}:,]|[^][{}:,"\s]+')
 _FENCE_RE = re.compile(r"`{3,}")
 _TICKS_RE = re.compile(r"`+")
 # Attributes that make a block something else than the text in it.
@@ -125,6 +130,68 @@ def _fenced(first_line: str, text: str) -> str:
     longest = max((len(t) for t in _TICKS_RE.findall(text)), default=0)
     ticks = "`" * max(len(fence.group()), longest + 1)
     return f"{ticks}{first_line[fence.end():]}\n{text}\n{ticks}"
+
+
+def _indented_json(text: str) -> str:
+    """Put valid JSON on many lines. Only the white space changes.
+
+    The values are not parsed and written again, because that could change
+    them: a long number would be rounded and a repeated key lost.
+
+    :param text: The JSON.
+    :return: The same tokens with line ends and indentation.
+    """
+    tokens = _JSON_TOKEN_RE.findall(text)
+    out: list[str] = []
+    depth = i = 0
+    while i < len(tokens):
+        token = tokens[i]
+        if token in "[{":
+            end = i + 1
+            while tokens[end] not in ("[", "{", "]", "}"):
+                end += 1
+            values = [t for t in tokens[i + 1 : end] if t != ","]
+            line = token + ", ".join(values) + tokens[end]
+            is_flat = tokens[end] in "]}"
+            if is_flat and (not values or token == "[" and len(line) <= _SHORT_JSON):
+                out.append(line)
+                i = end + 1
+                continue
+            depth += 1
+            out.append(token + "\n" + "  " * depth)
+        elif token in "]}":
+            depth -= 1
+            out.append("\n" + "  " * depth + token)
+        elif token == ",":
+            out.append(",\n" + "  " * depth)
+        else:
+            out.append(": " if token == ":" else token)
+        i += 1
+    return "".join(out)
+
+
+def shown_markdown(md: str) -> str:
+    """Return a code block of a plainfile document as a page shows it.
+
+    Programs often write JSON on one long line, so it is shown indented.
+    The document, the file in a ZIP and /print stay as they are. JSON that
+    already has many lines has the layout that its author chose.
+
+    :param md: Markdown of the block.
+    :return: The Markdown to show; the same if it is not JSON on one long
+        line, for example because of a conflict, or if it is too large.
+    """
+    parts = _code_parts(md)
+    if parts is None or not re.match(r"`+\s*json\b", parts[0]):
+        return md
+    text = parts[1].strip()
+    if "\n" in text or not _SHORT_JSON < len(text) <= MAX_COLOURED_FILE_SIZE:
+        return md
+    try:
+        json.loads(text)
+    except (ValueError, RecursionError):
+        return md
+    return _fenced(parts[0], _indented_json(text))
 
 
 def _plain_setting(blocks: list[dict[str, Any]]) -> Any:

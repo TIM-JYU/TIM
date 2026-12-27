@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 
 from timApp.document.docentry import DocEntry
 from timApp.document.docinfo import DocInfo
-from timApp.item.plain_files import LANGUAGES, new_plain_source
+from timApp.item.plain_files import LANGUAGES, new_plain_source, shown_markdown
 from timApp.item.tim_sync import build_push_zip, extract_pull_zip, local_files
 from timApp.tests.server.test_zip_attachments import make_zip, uploads
 from timApp.tests.server.timroutetest import TimRouteTest
@@ -406,6 +406,61 @@ class PlainFileTest(TimRouteTest):
         source = self.doc(root, "a.json").document.export_markdown()
         self.assertIn("```javascript {", source)
         self.assertIn('{"a": 2}', source)
+
+    def test_json_is_indented_on_page(self):
+        """A page shows JSON indented, but the file and /print do not change."""
+        self.login_test1()
+        root = self.make_root("plain-json")
+        values = '{"nimi": "a", "arvo": 3507.993440027350012345}'
+        text = f'{{"eka": {values}, "toka": {values}}}'
+        self.send(root, {"a.json": text})
+        page = self.get(self.doc(root, "a.json").url, as_tree=True)
+        shown = page.cssselect(".parContent pre.json")[0].text_content()
+        self.assertIn('\n    "arvo": 3507.993440027350012345\n  },\n', shown)
+        self.assertEqual(json.loads(text), json.loads(shown))
+        self.assertEqual(text, self.fetch(root)["a.json"].decode())
+        with self.client.get(f"/print/{root['path']}/a.json") as resp:
+            self.assertEqual(text, resp.get_data(as_text=True))
+        # The same block in an ordinary document has the layout of its author.
+        d = self.create_doc(initial_par=f"```json\n{text}\n```")
+        assert d is not None
+        page = self.get(d.url, as_tree=True)
+        shown = page.cssselect(".parContent pre.json")[0].text_content()
+        self.assertEqual(text, shown.strip())
+
+    def test_shown_json(self):
+        """Only the white space of valid JSON on one long line changes."""
+        long = "x" * 80
+        numbers = "[" + ", ".join(["1234"] * 20) + "]"
+        for text, shown in (
+            (
+                f'{{"a":"{long}","b":[1, 2,3],"c":{{}},"d":[],"a":1.0}}',
+                f'{{\n  "a": "{long}",\n  "b": [1, 2, 3],\n  "c": {{}},\n'
+                '  "d": [],\n  "a": 1.0\n}',
+            ),
+            (
+                f'[{{"a, [b]": "\\"{{:,}}```{long}"}}, null]',
+                f'[\n  {{\n    "a, [b]": "\\"{{:,}}```{long}"\n  }},\n  null\n]',
+            ),
+            (numbers, "[\n  " + ",\n  ".join(["1234"] * 20) + "\n]"),
+            (f'"{long}"', f'"{long}"'),
+        ):
+            with self.subTest(text=text):
+                block = shown_markdown(f"````json\n{text}\n````")
+                self.assertEqual(f"````json\n{shown}\n````", block)
+        for text in (
+            '{"a": 1}',
+            f'{{"a": "{long}",\n"b": 1}}',
+            f'{{"a": "{long}"',
+            f'{{"a": "{long}"}} {{}}',
+            "[" * 20_000 + "]" * 20_000,
+            f'["{long * 1000}"]',
+        ):
+            with self.subTest(kept=text[:100]):
+                block = f"```json\n{text}\n```"
+                self.assertEqual(block, shown_markdown(block))
+        other = f'```python\n["{long}"]\n```'
+        self.assertEqual(other, shown_markdown(other))
 
     def test_languages_are_known(self):
         """TIM can colour every language that a new document may get."""
