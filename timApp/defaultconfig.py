@@ -211,6 +211,13 @@ PROXY_WHITELIST = [
 # Whitelist of /getproxy domains that don't require login.
 PROXY_WHITELIST_NO_LOGIN = {}
 
+PROXY_BLOCKED_NETWORKS: list[str] = []
+"""
+Networks from which TIM does not fetch external PDF files, for example ["192.0.2.0/24"].
+Private addresses are always blocked, except in debug mode. Add here the public addresses of services
+that let the TIM server in but not everybody.
+"""
+
 SISU_ASSESSMENTS_DISABLED_MESSAGE = "Assessments are disabled at the moment"
 SISU_ASSESSMENTS_URL = "https://s2s.apitest.jyu.fi/assessments/"
 SISU_CERT_PATH = "/service/certs/sisu.pem"
