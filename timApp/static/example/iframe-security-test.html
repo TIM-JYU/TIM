@@ -40,6 +40,11 @@ async function runAllTests() {
     report("Origin: " + location.origin);
     report("Href: " + location.href);
 
+    if (window.parent === window) {
+        addSummary("Avaa tämä sivu iframessa. Suoraan avattuna testit eivät kerro mitään, ks. README.md.", "info");
+        return;
+    }
+
     // 0. JavaScriptin ajo
     addSummary("⚠️ JavaScriptin suoritus: SALLITTU", "warn");
 
