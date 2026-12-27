@@ -137,6 +137,7 @@ def explain_selected_macros(
     area: bool = False,
     par: str | None = None,
     urlmacros: dict[str, str] | None = None,
+    view: str = "view",
 ) -> Response:
     """
     Tells the value of a text selected in the editor and where its macros are defined.
@@ -148,6 +149,7 @@ def explain_selected_macros(
     :param area: Whether an area is being edited, instead of one block.
     :param par: The id of the block being edited, if it is saved already.
     :param urlmacros: The parameters of the URL of the document.
+    :param view: The name of the view of the page, such as teacher.
     :return: The value and the macros of the text.
     """
     d = get_doc_or_abort(doc_id)
@@ -161,6 +163,7 @@ def explain_selected_macros(
             area,
             par,
             urlmacros or {},
+            view,
             get_current_user_object(),
         )
     )
@@ -175,6 +178,7 @@ def expanded_source(
     area: bool = False,
     par: str | None = None,
     urlmacros: dict[str, str] | None = None,
+    view: str = "view",
 ) -> Response:
     """
     Shows the blocks selected in the editor as they are after expanding the macros.
@@ -186,12 +190,15 @@ def expanded_source(
     :param area: Whether an area is being edited, instead of one block.
     :param par: The id of the block being edited, if it is saved already.
     :param urlmacros: The parameters of the URL of the document.
+    :param view: The name of the view of the page, such as teacher.
     :return: The blocks.
     """
     d = get_doc_or_abort(doc_id)
     verify_edit_access(d)
     return json_response(
-        expand_selected_blocks(d, before, selected, after, area, par, urlmacros or {})
+        expand_selected_blocks(
+            d, before, selected, after, area, par, urlmacros or {}, view
+        )
     )
 
 

@@ -11619,6 +11619,10 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
         <source>The block to edit is not on this page.</source>
         <target state="translated">Muokattava lohko ei ole tällä sivulla.</target>
       </trans-unit>
+      <trans-unit id="expandedSourceNotExpanded" datatype="html">
+        <source>TIM does not expand macros in this attribute</source>
+        <target state="translated">TIM ei laajenna makroja tässä attribuutissa</target>
+      </trans-unit>
       <trans-unit id="7427707969011543133" datatype="html">
         <source>Could not set helper qubits.</source>
         <target state="translated">Apukubittien asettaminen epäonnistui.</target>

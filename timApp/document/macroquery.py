@@ -22,14 +22,18 @@ from timApp.document.macrosource import (
     get_setting_sources,
     is_builtin_macro,
 )
+from timApp.document.post_process import BOOLEAN_MACRO_ATTRS, is_macro_bool_attr
 from timApp.document.settingsources import SettingSources
-from timApp.document.viewcontext import ViewContext, ViewRoute
+from timApp.document.viewcontext import ViewContext, ViewRoute, viewroute_from_str
 from timApp.document.yamlblock import YamlBlock
 from timApp.markdown.markdownconverter import expand_macros
-from timApp.plugin.plugin import get_simple_hash_from_par_and_user
+from timApp.plugin.plugin import (
+    get_simple_hash_from_par_and_user,
+    is_macro_plugin_attr,
+)
 from timApp.user.user import User
 from timApp.util.rndutils import get_rands_as_dict
-from timApp.util.utils import get_error_html
+from timApp.util.utils import get_boolean, get_error_html
 
 MAX_MACROS = 50
 """How many macros of the selection are explained at most."""
@@ -323,16 +327,21 @@ def _random_numbers(par: DocParagraph, macro_info: MacroInfo) -> dict[str, objec
     return numbers or {}
 
 
-def _macro_info(settings: DocSettings, url_macros: dict[str, str]) -> MacroInfo:
+def _macro_info(
+    settings: DocSettings, url_macros: dict[str, str], view: str
+) -> MacroInfo:
     """
-    Gets the macros of a document as the current user sees them in a preview.
+    Gets the macros of a document as the current user sees them on a page.
 
     :param settings: The settings of the document.
     :param url_macros: The parameters of the URL of the document.
+    :param view: The name of the view of the page, such as teacher.
     :return: The macros.
     """
+    # This is not a preview, because isview is always true in one.
+    route = viewroute_from_str(view) or ViewRoute.View
     return settings.get_macroinfo(
-        ViewContext(ViewRoute.View, True, urlmacros=tuple(url_macros.items())),
+        ViewContext(route, False, urlmacros=tuple(url_macros.items())),
         user_context_with_logged_in(None),
     )
 
@@ -348,12 +357,68 @@ def _error_text(error_html: str) -> str:
 
 
 @dataclass
+class ExpandedAttribute:
+    """An attribute of a block that has macros."""
+
+    name: str
+    source: str
+    """The attribute as it is written."""
+    value: str | None = None
+    """The value that TIM uses. None if there is an error, or if TIM does not
+    expand the macros of the attribute."""
+    error: str | None = None
+
+
+@dataclass
 class ExpandedBlock:
     """A block as it is after its macros are expanded."""
 
     text: str
     """The Markdown that is converted to HTML, or the YAML of a plugin."""
     error: str | None = None
+    attributes: list[ExpandedAttribute] = field(default_factory=list)
+    """The attributes that have macros."""
+
+
+def _expand_attributes(
+    par: DocParagraph, macro_info: MacroInfo
+) -> list[ExpandedAttribute]:
+    """
+    Expands the macros of the attributes of a block as showing the page does.
+
+    :param par: The block.
+    :param macro_info: The macros of the document.
+    :return: The attributes that have macros.
+    """
+    result = []
+    for name, source in (par.attrs or {}).items():
+        if (
+            not isinstance(source, str)
+            or macro_info.get_macro_delimiter() not in source
+        ):
+            continue
+        attribute = ExpandedAttribute(name, source)
+        result.append(attribute)
+        macros = macro_info.get_macros()
+        is_boolean = is_macro_bool_attr(par, name)
+        if not is_boolean:
+            if not is_macro_plugin_attr(par, name):
+                continue
+            try:
+                macros = {**macros, **_random_numbers(par, macro_info)}
+            except Exception as e:
+                attribute.error = str(e)
+                continue
+        value = expand_macros(
+            source, macros, par.doc.get_settings(), macro_info.jinja_env
+        )
+        if '<span class="error"' in value:
+            attribute.error = _error_text(value)
+        elif is_boolean:
+            attribute.value = str(get_boolean(value, BOOLEAN_MACRO_ATTRS[name]))
+        else:
+            attribute.value = value
+    return result
 
 
 def _expand_plugin(par: DocParagraph, macro_info: MacroInfo) -> str:
@@ -390,6 +455,7 @@ def expand_selected_blocks(
     area: bool,
     par_id: str | None,
     url_macros: dict[str, str],
+    view: str,
 ) -> list[ExpandedBlock]:
     """
     Expands the macros of the blocks that are selected in the editor.
@@ -401,6 +467,7 @@ def expand_selected_blocks(
     :param area: Whether an area is being edited, instead of one block.
     :param par_id: The id of the block being edited, if it is saved already.
     :param url_macros: The parameters of the URL of the document.
+    :param view: The name of the view of the page, such as teacher.
     :return: The blocks. The text of a settings block is not changed.
     """
     text = before + selected + after
@@ -409,20 +476,21 @@ def expand_selected_blocks(
     # A selection of whole lines ends at the beginning of the next line.
     end = len(before) + len(selected.rstrip("\n"))
     last = _block_index(text, end, area)
-    macro_info = _macro_info(d.document.get_settings(), url_macros)
+    macro_info = _macro_info(d.document.get_settings(), url_macros, view)
     result = []
     for p in pars[first : last + 1]:
+        attributes = _expand_attributes(p, macro_info)
         if p.is_setting():
-            result.append(ExpandedBlock(p.get_markdown()))
+            result.append(ExpandedBlock(p.get_markdown(), attributes=attributes))
             continue
         if p.is_plugin():
             expanded = _expand_plugin(p, macro_info)
         else:
             expanded = p.get_expanded_markdown(macro_info)
         if expanded.startswith('<span class="error"'):
-            result.append(ExpandedBlock("", _error_text(expanded)))
+            result.append(ExpandedBlock("", _error_text(expanded), attributes))
         else:
-            result.append(ExpandedBlock(expanded))
+            result.append(ExpandedBlock(expanded, attributes=attributes))
     return result
 
 
@@ -434,6 +502,7 @@ def explain_macros(
     area: bool,
     par_id: str | None,
     url_macros: dict[str, str],
+    view: str,
     user: User,
 ) -> MacroQueryResult:
     """
@@ -447,6 +516,7 @@ def explain_macros(
     :param area: Whether an area is being edited, instead of one block.
     :param par_id: The id of the block being edited, if it is saved already.
     :param url_macros: The parameters of the URL of the document.
+    :param view: The name of the view of the page, such as teacher.
     :param user: The user who asks.
     :return: The explanation.
     """
@@ -457,7 +527,7 @@ def explain_macros(
     if not text:
         return result
 
-    macro_info = _macro_info(settings, url_macros)
+    macro_info = _macro_info(settings, url_macros, view)
     whole_text = before + selected + after
     pars = _get_pars(d, whole_text, area, par_id)
     par = pars[_block_index(whole_text, len(before), area)]

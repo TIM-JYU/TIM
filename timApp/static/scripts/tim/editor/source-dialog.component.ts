@@ -16,14 +16,24 @@ export interface ISourceDialogParams {
     getState: () => IEditorState | undefined;
 }
 
+interface IExpandedAttribute {
+    name: string;
+    source: string;
+    // Null if there is an error or TIM does not expand the attribute.
+    value: string | null;
+    error: string | null;
+}
+
 interface IExpandedBlock {
     text: string;
     error: string | null;
+    attributes: IExpandedAttribute[];
 }
 
 interface IShownBlock {
     lines: string[];
     error: string | null;
+    attributes: IExpandedAttribute[];
 }
 
 // How often to look for changes in the editor, in milliseconds.
@@ -48,6 +58,12 @@ const CHECK_INTERVAL = 1000;
                 </div>
                 <tim-alert *ngIf="error" severity="danger">{{ error }}</tim-alert>
                 <ng-container *ngFor="let b of blocks">
+                    <div *ngFor="let a of b.attributes" class="attribute">
+                        <code>{{ a.name }}="{{ a.source }}"</code> →
+                        <strong *ngIf="a.value != null">{{ a.value }}</strong>
+                        <span *ngIf="a.error" class="text-danger">{{ a.error }}</span>
+                        <em *ngIf="a.value == null && !a.error" i18n="@@expandedSourceNotExpanded">TIM does not expand macros in this attribute</em>
+                    </div>
                     <tim-alert *ngIf="b.error; else source" severity="warning">{{ b.error }}</tim-alert>
                     <ng-template #source>
                         <div class="source"><div class="line" *ngFor="let line of b.lines">{{ whitespace ? showWhitespace(line) : line }}</div></div>
@@ -71,6 +87,10 @@ const CHECK_INTERVAL = 1000;
                 gap: 0.4em;
                 font-weight: normal;
                 margin: 0;
+            }
+            .attribute {
+                margin-bottom: 0.3em;
+                overflow-wrap: anywhere;
             }
             .source {
                 counter-reset: line;
@@ -191,6 +211,7 @@ export class SourceDialogComponent
         this.blocks = r.result.map((b) => ({
             lines: b.text.split("\n"),
             error: b.error,
+            attributes: b.attributes,
         }));
     }
 }

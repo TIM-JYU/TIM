@@ -11642,6 +11642,10 @@ Separate multiple addresses with commas or write each address on a new line.</so
         <source>The block to edit is not on this page.</source>
         <target state="translated">Il blocco da modificare non è in questa pagina.</target>
       </trans-unit>
+      <trans-unit id="expandedSourceNotExpanded" datatype="html">
+        <source>TIM does not expand macros in this attribute</source>
+        <target state="translated">TIM non espande le macro in questo attributo</target>
+      </trans-unit>
       <trans-unit id="7427707969011543133" datatype="html">
         <source>Could not set helper qubits.</source>
         <target state="translated">Impossibile impostare i qubit ausiliari.</target>

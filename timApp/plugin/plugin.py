@@ -833,6 +833,21 @@ def expand_macros_for_plugin(
     return yaml_str
 
 
+def is_macro_plugin_attr(par: DocParagraph, name: str) -> bool:
+    """
+    Tells whether TIM expands the macros of an attribute of a plugin.
+
+    :param par: The plugin paragraph.
+    :param name: The name of the attribute.
+    :return: Whether expand_macros_for_plugin_attrs expands the attribute.
+    """
+    return (
+        name in ALLOWED_MACRO_PLUGIN_ATTRS
+        and par.get_attr("plugin") in ALLOWED_MACRO_PLUGIN_TYPES
+        and not par.no_macros()
+    )
+
+
 def expand_macros_for_plugin_attrs(
     par: DocParagraph, macros, env: TimSandboxedEnvironment
 ) -> None:
@@ -858,7 +873,7 @@ def expand_macros_for_plugin_attrs(
     env.counters.is_plugin = True
 
     for p_attr in [*par_attrs]:
-        if p_attr in ALLOWED_MACRO_PLUGIN_ATTRS:
+        if is_macro_plugin_attr(par, p_attr):
             expanded_val = expand_macros(
                 par.get_attr(p_attr),
                 macros=macros,
