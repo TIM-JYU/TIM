@@ -240,6 +240,24 @@ msgstr "Ei omistajan oikeutta; ei poistettu."
 msgid "Deleted on the other side but changed here after the last sync; not deleted."
 msgstr "Poistettu toisella puolella, mutta muutettu täällä viimeisen synkronoinnin jälkeen; ei poistettu."
 
+msgid ""
+"The name of a folder in TIM can have only letters a-z, numbers and the "
+"characters - and _. The folder and its contents were skipped."
+msgstr ""
+"Kansion nimessä voi TIMissä olla vain kirjaimia a-z, numeroita ja merkkejä - "
+"ja _. Kansio ja sen sisältö ohitettiin."
+
+msgid ""
+"A name in TIM can have only letters a-z, numbers and the characters - _ and "
+". and cannot begin or end with a dot."
+msgstr ""
+"Nimessä voi TIMissä olla vain kirjaimia a-z, numeroita ja merkkejä - _ ja . "
+"eikä se voi alkaa tai loppua pisteeseen."
+
+#, python-format
+msgid "Rename it, for example to %(name)s"
+msgstr "Anna sille uusi nimi, esimerkiksi %(name)s"
+
 msgid "Parent folder was skipped."
 msgstr "Yläkansio ohitettiin."
 

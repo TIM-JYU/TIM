@@ -91,7 +91,7 @@ from timApp.item.zip_ids import (
     replace_ids,
 )
 from timApp.util.flask.responsehelper import json_response
-from timApp.util.utils import get_current_time, join_location, local_timezone
+from timApp.util.utils import get_current_time, join_location, local_timezone, slugify
 
 try:
     from flask_babel import gettext as _
@@ -805,6 +805,70 @@ def _valid_item_path(path: str, directory: bool) -> bool:
     )
 
 
+def _is_unsafe_path(path: str) -> bool:
+    """Tell whether a path is not one that a file of a folder can have.
+
+    Such a path, like ../a, is an error in the ZIP or an attack.
+
+    :param path: Path in the ZIP.
+    :return: True if the whole ZIP must be refused.
+    """
+    return "\\" in path or any(part in ("", ".", "..") for part in path.split("/"))
+
+
+def _suggested_name(name: str, directory: bool) -> str:
+    """Make a name that TIM accepts, like the one it suggests for a title.
+
+    :param name: Name of a file or a folder.
+    :param directory: Whether it is of a folder; its name cannot have dots.
+    :return: Such as kissa-istuu.txt for "Kissa istuu.txt", or an empty text
+        if nothing is left of the name.
+    """
+    # A translation, such as kissa istuu[en], keeps its language.
+    base, bracket, language = name, "", ""
+    if not directory and translation_parts(name):
+        base, bracket, language = name.rpartition("[")
+    # The function slugify would change also the underscores, which are valid.
+    base = "_".join(slugify(part) for part in base.split("_"))
+    if directory:
+        base = base.replace(".", "-")
+    base = base.strip(".")
+    return base + bracket + language if base.strip("-_") else ""
+
+
+def _bad_name_skip(path: str, directory: bool) -> dict[str, str]:
+    """Tell why a file or a folder is skipped because of its name.
+
+    :param path: Path in the ZIP for which _valid_item_path is False.
+    :param directory: Whether it is of a folder.
+    :return: The skip: the topmost folder with a bad name, or the path.
+    """
+    parts = path.split("/")
+    for i, part in enumerate(parts):
+        is_folder = directory or i < len(parts) - 1
+        if not _valid_item_path(part, is_folder):
+            break
+    else:
+        raise ValueError(f"The names of the path are valid: {path}")
+    suggested = _suggested_name(part, is_folder)
+    if is_folder:
+        reason = _(
+            "The name of a folder in TIM can have only letters a-z, numbers and "
+            "the characters - and _. The folder and its contents were skipped."
+        )
+    else:
+        reason = _(
+            "A name in TIM can have only letters a-z, numbers and the characters "
+            "- _ and . and cannot begin or end with a dot."
+        )
+    if suggested:
+        reason += " " + _("Rename it, for example to %(name)s", name=suggested)
+    return {
+        "path": "/".join(parts[: i + 1]) + ("/" if is_folder else ""),
+        "reason": reason,
+    }
+
+
 def listed_aliases(meta: dict[str, Any]) -> list[tuple[str, bool]]:
     """Return the other paths of a document that its ZIP metadata lists.
 
@@ -904,6 +968,7 @@ def read_zip(
     file: IO[bytes],
     files_manifest: dict[str, FileInfo] | None = None,
     source: dict[str, Any] | None = None,
+    bad_names: dict[str, dict[str, str]] | None = None,
 ) -> tuple[list[ZipEntry], dict[str, dict[str, Any]]]:
     """Validate and read an archive without extracting filesystem paths.
 
@@ -915,6 +980,9 @@ def read_zip(
         pattern of the export under "exclude", and the paths that the last
         sync skipped under "merge_again", and the files of the export
         with their ids under "attachments".
+    :param bad_names: Filled with the skip by path of the files and folders
+        whose name TIM does not accept, such as one with a space. They are
+        left out of the entries; without this they are an error.
     :return: Document and folder entries, and metadata indexed by relative path.
     :raises RouteException: If the archive or its contents are invalid.
     """
@@ -1019,7 +1087,10 @@ def read_zip(
                 continue
             path = name[:-1] if info.is_dir() else name
             if not _valid_item_path(path, info.is_dir()):
-                raise RouteException(f"Invalid TIM path in ZIP: {name}")
+                if bad_names is None or _is_unsafe_path(path):
+                    raise RouteException(f"Invalid TIM path in ZIP: {name}")
+                bad_names[path] = _bad_name_skip(path, info.is_dir())
+                continue
             if path in paths:
                 raise RouteException(f"Duplicate ZIP path: {path}")
             paths.add(path)
@@ -2097,7 +2168,8 @@ def import_zip_result(
     try:
         files_manifest: dict[str, FileInfo] = {}
         zip_source: dict[str, Any] = {}
-        entries, metadata = read_zip(stream, files_manifest, zip_source)
+        bad_names: dict[str, dict[str, str]] = {}
+        entries, metadata = read_zip(stream, files_manifest, zip_source, bad_names)
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError) as e:
         raise RouteException(f"Cannot read ZIP archive: {e}") from e
     timer.step(f"read {len(entries)} entries")
@@ -2143,13 +2215,14 @@ def import_zip_result(
     unchanged_documents: list[str] = []
     created_folders: list[str] = []
     skipped: list[dict[str, str]] = []
-    file_skips: list[dict[str, str]] = []
+    # A folder with a bad name is told once, not for each file in it.
+    file_skips = list({skip["path"]: skip for skip in bad_names.values()}.values())
     # Files that the manifest lists but the ZIP leaves out, because TIM has
     # them already.
     in_zip = {entry.path for entry in entries}
     upload_index = UploadIndex(root.path)
     for path, info in sorted(files_manifest.items()):
-        if path in in_zip:
+        if path in in_zip or path in bad_names:
             continue
         known = find_known_upload(root.path, path, info, user, upload_index)
         if known is None:

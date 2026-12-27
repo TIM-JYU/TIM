@@ -31,7 +31,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 36
+SCRIPT_VERSION = 37
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -2567,13 +2567,16 @@ def apply_pull(
         print("Restored from TIM (deleted locally, but kept in TIM):")
         for path in restored:
             print(f"  {path}")
-    if protected:
-        print(
-            "Kept local files that the push skipped; "
-            f"their TIM versions are in {REMOTE_COPY_DIR}/:"
-        )
-        for path in sorted(protected):
-            print(f"  {path}")
+    # A new file, such as one whose name TIM does not accept, is not in TIM.
+    in_tim = {p for p in protected if (root / REMOTE_COPY_DIR / p).is_file()}
+    for kept, where in (
+        (in_tim, f"; their TIM versions are in {REMOTE_COPY_DIR}/"),
+        (protected - in_tim, ", and that are not in TIM"),
+    ):
+        if kept:
+            print(f"Kept local files that the push skipped{where}:")
+            for path in sorted(kept):
+                print(f"  {path}")
     if backed_up:
         reason = (
             "Replaced local changes"
