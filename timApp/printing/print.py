@@ -279,15 +279,15 @@ def get_printed_document(
         textplain = urlparams.textplain
     elif doc_settings.is_textplain():
         textplain = doc_settings.is_textplain()
-    if textplain:
-        if textplain:
-            suffix = Path(doc_path).suffix
-            if suffix:
-                def_file_type = suffix[1:].lower()
-            else:
-                def_file_type = "plain"
-        elif isinstance(textplain, str):
-            def_file_type = textplain.strip().lower()
+    if isinstance(textplain, str) and textplain:
+        # The format itself. For example, "plain" gives an HTML page with its scripts.
+        def_file_type = textplain.strip().lower()
+    elif textplain:
+        suffix = Path(doc_path).suffix
+        if suffix:
+            def_file_type = suffix[1:].lower()
+        else:
+            def_file_type = "plain"
 
     file_type = file_type or def_file_type
     # if doc_path != doc.name and doc_path.rfind('.') >= 0:  # name have been changed because . in name
