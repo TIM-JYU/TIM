@@ -737,11 +737,6 @@ export class JsframeComponent
         c.port1.postMessage(obj);
     }
 
-    private originalSize?: {
-        width: number | string | null;
-        height: number | string | null;
-    };
-
     private sanitizeSize(v: unknown): number | string | undefined {
         if (typeof v === "number" && Number.isFinite(v)) {
             return Math.min(Math.max(Math.round(v), 20), 4000);
