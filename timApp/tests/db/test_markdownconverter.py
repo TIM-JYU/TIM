@@ -43,7 +43,6 @@ class MarkdownConverterTest(TimDbTest):
             ("[ohje]()", "ohje", "ohje"),
             ("[`__init__.py`]()", "__init__.py", "<code>__init__.py</code>"),
             ("[../muu/ohje#kohta]()", "../muu/ohje#kohta", "../muu/ohje#kohta"),
-            ("[Luento 1]()", "Luento%201", "Luento 1"),
             ("[a?b=1&c=2]()", "a?b=1&amp;c=2", "a?b=1&amp;c=2"),
         ):
             with self.subTest(md=md):
@@ -59,6 +58,8 @@ class MarkdownConverterTest(TimDbTest):
             ("[a](){.btn}", '<p><a href="" class="btn">a</a></p>'),
             ("[](){#kohta}", '<p><a href="" id="kohta"></a></p>'),
             ("[]()", '<p><a href=""></a></p>'),
+            ("[Luento 1]()", '<p><a href="">Luento 1</a></p>'),
+            ("[`a b`]()", '<p><a href=""><code>a b</code></a></p>'),
         ):
             with self.subTest(md=md):
                 self.check_conversion(html, md)
@@ -67,8 +68,8 @@ class MarkdownConverterTest(TimDbTest):
         """The text cannot add attributes or a script to the link."""
         script = md_to_html("[javascript:alert(1)]()")
         self.assertNotIn('href="javascript', script)
-        quoted = md_to_html('[a" onclick="b]()')
-        self.assertNotIn('" onclick="b">', quoted)
+        quoted = md_to_html('[a"onclick="b]()')
+        self.assertIn('href="a%22onclick=%22b"', quoted)
 
     def test_empty_link_in_document(self):
         """The blocks of a document get the addresses."""

@@ -1169,10 +1169,8 @@ def par_list_to_html_list(
 
 
 # A link without an address or any attributes, such as a class or an id, whose
-# text is plain or code.
-EMPTY_LINK_RE = re.compile(
-    r'<a href="">((<code>)?([^<>]*[^<>\s][^<>]*)(?(2)</code>))</a>'
-)
+# text is one word, plain or code.
+EMPTY_LINK_RE = re.compile(r'<a href="">((<code>)?([^<>\s]+)(?(2)</code>))</a>')
 
 
 def fill_empty_links(html_text: str) -> str:
@@ -1182,6 +1180,8 @@ def fill_empty_links(html_text: str) -> str:
     that the target exists, as it is not for other links either. Code is safe:
     in it, Pandoc has not made a link of the brackets. A link with attributes,
     such as [x](){.button}, may have a script for the click, so it is kept.
+    So is a text of many words, which is hardly a name: its link still leads
+    to the page itself and not to a page that does not exist.
 
     :param html_text: HTML from Dumbo, before it is sanitized.
     :return: The HTML with the addresses.
@@ -1193,8 +1193,8 @@ def fill_empty_links(html_text: str) -> str:
         :param match: A match of EMPTY_LINK_RE.
         :return: The link with the address.
         """
-        address = "%20".join(unescape(match.group(3)).split())
-        return f'<a href="{escape(address)}">{match.group(1)}</a>'
+        address = escape(unescape(match.group(3)))
+        return f'<a href="{address}">{match.group(1)}</a>'
 
     return EMPTY_LINK_RE.sub(fill, html_text)
 
