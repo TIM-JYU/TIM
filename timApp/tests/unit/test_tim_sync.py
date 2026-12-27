@@ -1169,46 +1169,97 @@ class TimSyncCredentialsTest(unittest.TestCase):
                 ("old", "p"), tim_sync.load_credentials("https://t", "u", "x")
             )
 
-    def test_refused_key_is_replaced_if_the_user_wants(self):
-        config = {"username": "u", "folder": "f"}
-        refused = SystemExit(
-            'Checking files failed (HTTP 403): {"error":"Invalid API '
-            'credentials or attempt rate exceeded."}'
-        )
+    def test_refused_settings_start_the_setup(self):
+        """One URL needs a setup, several only the key of the refusing one."""
 
         # The signature of the replaced function.
         # noinspection PyUnusedParameter
         def action(key, pin):
             if key == "old":
-                raise refused
+                raise SystemExit(f'Sync failed (HTTP 400): {{"error":"{error}"}}')
             return "done"
 
-        for tty, answer, expected in (
-            (True, "y", "done"),
-            (True, "n", None),
-            (False, "y", None),
+        one = {"username": "u", "folder": "f", "url": "https://t"}
+        two = {**one, "url": "https://t,https://o"}
+        for error in (
+            "Invalid API credentials or attempt rate exceeded.",
+            "Invalid key.",
+            "Remote folder not found.",
         ):
+            for tty, config in ((True, one), (True, two), (False, one)):
+                with (
+                    self.subTest(error=error, tty=tty, url=config["url"]),
+                    mock.patch.object(
+                        tim_sync, "get_credentials", return_value=("old", "p")
+                    ),
+                    mock.patch.object(
+                        tim_sync, "prompt_credentials", return_value=("new", "p")
+                    ),
+                    mock.patch.object(tim_sync, "save_credentials", return_value=True),
+                    mock.patch.object(sys, "stdin", mock.Mock(isatty=lambda: tty)),
+                    contextlib.redirect_stdout(io.StringIO()),
+                ):
+                    if config is two:
+                        self.assertEqual(
+                            "done",
+                            tim_sync.run_with_key("https://t", config, {}, action),
+                        )
+                        continue
+                    with self.assertRaises(SystemExit) as raised:
+                        tim_sync.run_with_key("https://t", config, {}, action)
+                    self.assertEqual(
+                        tty, isinstance(raised.exception, tim_sync.SetupNeeded)
+                    )
+
+    def test_setup_is_done_again_and_the_command_rerun(self):
+        """After refused settings, the same command runs without --setup."""
+        source = {"url": "https://t", "folder": "f", "user": "u"}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            tim_sync.save_metadata(root, {"version": 1, "source": source})
             with (
-                self.subTest(tty=tty, answer=answer),
+                contextlib.chdir(root),
                 mock.patch.object(
-                    tim_sync, "get_credentials", return_value=("old", "p")
+                    sys, "argv", ["tim_sync.py", "--pull", "--no-self-update"]
                 ),
                 mock.patch.object(
-                    tim_sync, "prompt_credentials", return_value=("new", "p")
+                    tim_sync, "run_with_key", side_effect=tim_sync.SetupNeeded("x")
                 ),
-                mock.patch.object(tim_sync, "save_credentials", return_value=True),
-                mock.patch.object(sys, "stdin", mock.Mock(isatty=lambda: tty)),
-                mock.patch("builtins.input", return_value=answer),
+                mock.patch.object(tim_sync, "setup_sync") as setup,
+                mock.patch.object(
+                    tim_sync.subprocess, "run", return_value=mock.Mock(returncode=0)
+                ) as run,
                 contextlib.redirect_stdout(io.StringIO()),
             ):
-                if expected is None:
-                    with self.assertRaises(SystemExit):
-                        tim_sync.run_with_key("https://t", config, {}, action)
-                else:
-                    self.assertEqual(
-                        expected,
-                        tim_sync.run_with_key("https://t", config, {}, action),
-                    )
+                with self.assertRaises(SystemExit) as raised:
+                    tim_sync.main()
+            self.assertEqual(0, raised.exception.code)
+            setup.assert_called_once_with(root, {"version": 1, "source": source})
+            self.assertIn("--pull", run.call_args.args[0])
+            self.assertNotIn("--setup", run.call_args.args[0])
+
+    def test_text_copied_with_the_key_is_taken_as_the_key(self):
+        """Also the question of the key takes the text, but not of another user."""
+        key = "18_" + "AB" * 32
+        text = f"tim-transfer http://localhost/a/b {{}} {key}"
+        with (
+            mock.patch(
+                "builtins.input",
+                side_effect=[text.format("other"), "tim-transfer x", text.format("u")],
+            ),
+            mock.patch.object(tim_sync, "prompt_pin", return_value="p"),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            self.assertEqual((key, "p"), tim_sync.prompt_credentials(username="u"))
+        self.assertIn("is of the user other", out.getvalue())
+        self.assertIn("That is not an API key", out.getvalue())
+        self.assertNotIn(key, out.getvalue())
+
+    def test_saved_text_that_is_no_key_is_not_used(self):
+        """What an older script saved as a key does not stop the sync."""
+        with mock.patch.object(tim_sync, "keyring", FakeKeyring()):
+            tim_sync.save_credentials("https://t", "u", "f", "tim-transfer a u k", "p")
+            self.assertIsNone(tim_sync.load_credentials("https://t", "u", "f"))
 
     def test_large_files_are_left_out_of_a_push(self):
         files = {"big.mp4": ("a", 300), "small.png": ("b", 10)}

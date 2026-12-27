@@ -32,7 +32,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 43
+SCRIPT_VERSION = 44
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -446,7 +446,12 @@ def load_credentials(url: str, username: str, folder: str) -> tuple[str, str] | 
             continue
         key = data.get("key")
         pin = data.get("pin")
-        if isinstance(key, str) and isinstance(pin, str) and key and pin:
+        if (
+            isinstance(key, str)
+            and isinstance(pin, str)
+            and is_possible_key(key)
+            and pin
+        ):
             return key, pin
     return None
 
@@ -468,6 +473,9 @@ def save_credentials(url: str, username: str, folder: str, key: str, pin: str) -
     return True
 
 
+# TIM refuses a longer key as invalid.
+MAX_KEY_LENGTH = 80
+
 WRONG_FOLDER_KEY_ERRORS = (
     "This API key works only in the folder",
     "This API key has no folder",
@@ -483,13 +491,36 @@ def is_wrong_folder_key(message: str) -> bool:
     return any(text in message for text in WRONG_FOLDER_KEY_ERRORS)
 
 
-def is_invalid_key(message: str) -> bool:
-    """Tell whether TIM refused the key or PIN, such as a removed key.
+WRONG_SETTINGS_ERRORS = (
+    "Invalid API credentials",
+    "Invalid key.",
+    "Invalid PIN.",
+    "Invalid username.",
+    "Invalid folder",
+    "Remote folder not found",
+)
+
+
+class SetupNeeded(SystemExit):
+    """TIM refused the saved settings, so the setup is to be done again."""
+
+
+def is_wrong_settings(message: str) -> bool:
+    """Tell whether TIM refused the settings, such as a removed key.
 
     :param message: Error message of a failed request.
-    :return: True if TIM did not accept the key and PIN.
+    :return: True if TIM did not accept the key, PIN, username or folder.
     """
-    return "Invalid API credentials" in message
+    return any(text in message for text in WRONG_SETTINGS_ERRORS)
+
+
+def is_possible_key(key: str) -> bool:
+    """Tell whether a text may be an API key, and not another pasted text.
+
+    :param key: Text given as a key.
+    :return: False for a text that TIM would not even look for.
+    """
+    return 0 < len(key) <= MAX_KEY_LENGTH and not any(c.isspace() for c in key)
 
 
 def prompt_value(label: str, default: str = "") -> str:
@@ -539,11 +570,17 @@ def ask_same_key(other_url: str) -> bool:
     return answer.strip().lower() in ("", "y", "yes")
 
 
-def prompt_credentials(default_key: str | None = None) -> tuple[str, str]:
+def prompt_credentials(
+    default_key: str | None = None, username: str | None = None
+) -> tuple[str, str]:
     """Prompt for API key and PIN without echoing PIN.
+
+    The text that TIM copies for a transfer is accepted as the key too.
 
     :param default_key: Optional existing API key used when pressing Enter;
         only its start is shown.
+    :param username: The user of the sync; a pasted text with the key of
+        another user is refused.
     :return: Tuple of (api_key, pin).
     """
     suffix = f" [{mask_key(default_key)}]" if default_key else ""
@@ -552,11 +589,23 @@ def prompt_credentials(default_key: str | None = None) -> tuple[str, str]:
             key = input(f"API key{suffix}: ").strip()
         except KeyboardInterrupt as exc:
             raise SystemExit("\nCancelled.") from exc
-        if key:
-            break
-        if default_key:
+        if not key and default_key:
             key = default_key
             break
+        pasted = parse_transfer_text(key)
+        if pasted is not None:
+            if username and pasted[1] != username:
+                print(
+                    f"That key is of the user {pasted[1]}, but this folder is "
+                    f"synchronized as {username}. To change the user, run with "
+                    "--setup."
+                )
+                continue
+            key = pasted[2]
+        if is_possible_key(key):
+            break
+        if key:
+            print("That is not an API key. A key is like 18_556E61BD... .")
     return key, prompt_pin()
 
 
@@ -629,7 +678,7 @@ def get_credentials(
                     creds = known
                 break
         if creds is None:
-            creds = prompt_credentials()
+            creds = prompt_credentials(username=username)
         if save_credentials(url, username, folder, *creds):
             print("Saved credentials to OS keyring.")
         else:
@@ -651,14 +700,16 @@ def run_with_key(
 
     TIM refuses a key of another folder, and a removed key or a wrong PIN,
     before it changes anything, so the action is run again with the key
-    that the user gives. For a refused key or PIN the user is asked first,
-    and only when the input is a terminal.
+    that the user gives. If TIM refuses the settings otherwise, the setup is
+    done again, but only when the input is a terminal. With several URLs
+    only the key and PIN of the refusing one are asked.
 
     :param url: Base URL of the TIM server.
     :param config: Sync configuration with username and folder.
     :param cache: Credentials already entered in this run, by URL; updated.
     :param action: Called with the API key and PIN.
     :return: What the action returns.
+    :raises SetupNeeded: If the settings are to be asked again.
     """
     username, folder = config["username"], config["folder"]
     others = [u for u in split_urls(config.get("url", "")) if u != url]
@@ -670,18 +721,18 @@ def run_with_key(
         if is_wrong_folder_key(message):
             print(e)
             print(f"Give a key made for the folder {folder} or a folder above it.")
-        elif is_invalid_key(message) and sys.stdin.isatty():
+        elif is_wrong_settings(message) and sys.stdin.isatty():
             print(e)
             print(
-                f"TIM did not accept the saved key and PIN for {url}, folder "
-                f"{folder}: the key may have been removed or the PIN is wrong."
+                f"TIM did not accept the settings for {url}, folder {folder}, "
+                f"user {username}: the key may have been removed, or something "
+                "in them is wrong. Press Ctrl-C to cancel."
             )
-            answer = input("Enter a new key and PIN? [y/N]: ").strip().lower()
-            if answer != "y":
-                raise
+            if not others:
+                raise SetupNeeded(message) from e
         else:
             raise
-        cache[url] = prompt_credentials()
+        cache[url] = prompt_credentials(username=username)
         if save_credentials(url, username, folder, *cache[url]):
             print("Saved credentials to OS keyring.")
         return action(*cache[url])
@@ -818,7 +869,7 @@ def setup_sync(
             default_key = existing_creds[0] if existing_creds else None
             if pasted is not None and not first:
                 default_key = pasted[2]
-            creds[target] = prompt_credentials(default_key=default_key)
+            creds[target] = prompt_credentials(default_key, username)
             first = first or target
         saved = save_credentials(target, username, folder, *creds[target]) and saved
 
@@ -2665,8 +2716,11 @@ def update_script(base_url: str) -> bool:
     return True
 
 
-def rerun_updated_script() -> None:
-    """Run the same command again with the updated script, and exit."""
+def rerun_script() -> None:
+    """Run the same command again, and exit.
+
+    Used after the script was updated or the settings were asked again.
+    """
     command = [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]]
     raise SystemExit(subprocess.run([*command, "--no-self-update"]).returncode)
 
@@ -3098,7 +3152,7 @@ def main() -> None:
             if early.url:
                 check_url = select_url(split_urls(found["url"]), early.url)
             if update_script(check_url):
-                rerun_updated_script()
+                rerun_script()
 
         args = parser.parse_args()
 
@@ -3280,6 +3334,16 @@ def main() -> None:
                 failed.append(url)
         if failed:
             raise SystemExit(f"Push failed for: {', '.join(failed)}")
+    except SetupNeeded:
+        root = find_root(Path.cwd())
+        setup_sync(root, read_metadata(root))
+        # Done now, also if it is given shortened, such as --set.
+        sys.argv = [
+            arg
+            for arg in sys.argv
+            if not (arg.startswith("--se") and "--setup".startswith(arg))
+        ]
+        rerun_script()
     except KeyboardInterrupt as exc:
         raise SystemExit("\nCancelled.") from exc
 
