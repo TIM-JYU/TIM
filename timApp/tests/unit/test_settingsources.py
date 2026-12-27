@@ -85,6 +85,14 @@ class SettingSourcesTest(unittest.TestCase):
         self.assertEqual({"a": "xy"}, r)
         self.check(r, ["a"], [("b0", True), ("b1", True)])
 
+    def test_only_existing(self):
+        """The hint r! has an effect only if there is something to replace."""
+        r = merged("a: 1", "a: 2 #r!\nm:\n  b: 2 #r!\n  c: 3")
+        self.assertEqual({"a": 2, "m": {"c": 3}}, r)
+        self.check(r, ["a"], [("b0", False), ("b1", True)])
+        self.check(r, ["m", "b"], [("b1", False)])
+        self.check(r, ["m", "c"], [("b1", True)])
+
     def test_type_changes(self):
         """A value that replaces a dictionary overrides also the values inside it."""
         r = merged("a:\n  b: 1", "a: 2")

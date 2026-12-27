@@ -2,6 +2,7 @@
 import html
 
 from timApp.auth.accesstype import AccessType
+from timApp.document.docentry import DocEntry
 from timApp.document.specialnames import (
     TEMPLATE_FOLDER_NAME,
     PREAMBLE_FOLDER_NAME,
@@ -364,7 +365,7 @@ css: |!!
                     "verySmallAnimal": "very small Cat",
                     "Cat": "red",
                 },
-                "css": ".red { color: red !important; }",
+                "css": ".red { color: red !important; }\n",
             },
             settings.get_yaml_block(),
         )
@@ -449,3 +450,129 @@ macros:
         texts = res.get("texts", "")
         self.assertIn("Recursive calculation error", texts)
         self.assertIn("Hint: Values starting with '%'", html.unescape(texts))
+
+    def test_recursive_macros_with_globalmacros(self):
+        self.login_test1()
+        d = self.create_doc(
+            title="d1",
+            initial_par=r"""
+``` {settings=""}
+charmacros:
+  §: "4"
+macros:
+  p: Cat
+  color: red
+globalmacros: 
+  g1: "{% macro g1(i) -%} g1%%i%% {%- endmacro %}"
+  ADDFOREVERY: |!!
+{% macro gm1(i) -%}
+%%name%%%%i%%
+{%- endmacro %}
+!!
+```
+
+``` {settings="rec"}
+charmacros:
+  W: t 
+macros:
+  first: §
+  animal: %%p%%
+globalmacros: 
+  g2: "{% macro g2(i) -%} g2%%i%% {%- endmacro %}"
+  ADDFOREVERY: |!!
+{% macro gm2(i) -%}
+%%first%%%%i%%
+{%- endmacro %}
+!!
+```
+
+``` {settings="rec"}
+macros:
+  What: "%%animal%%" 
+  name: "doc: %%doctitle%%"
+  smallAnimal: "small %%What%%"
+  verySmallAnimal: "very %%smallAnimal%%"
+  "%%p%%": "%%color%%"
+globalmacros: 
+  g3: "{% macro g3(i) -%} g3%%i%% {%- endmacro %}"
+  ADDFOREVERY: |!! 
+{% macro gm3(i) -%}
+%%smallAnimal%%%%i%%
+{%- endmacro %}
+!!
+css: |!!
+   .red { color: %%color%% !important; }
+!!  
+```
+
+``` {settings=""}
+globalmacros: 
+  g4: "{% macro g4(i) -%} g4%%i%% {%- endmacro %}"
+  ADDFOREVERY: |!! 
+{% macro gm4(i) -%}
+   gm4:%%i%%
+{%- endmacro %}
+!!
+```
+#-
+```
+%%g1%%
+%%g2%%
+%%g3%%
+%%g4%%
+- gm1: %%gm1(1)%%  %%g1(1)%%
+- gm2: %%gm2(2)%%  %%g2(2)%%
+- gm3: %%gm3(3)%%  %%g3(3)%%
+- gm4: %%gm4(4)%%  %%g4(4)%%
+```
+""",
+        )
+        r = self.get(d.url, as_tree=True)
+        code = r.cssselect("code")[0].text_content()
+        self.assertEqual(
+            """
+- gm1: doc: d11  g11
+- gm2: 42  g22
+- gm3: small Cat3  g33
+- gm4: gm4:4  g44
+""".strip(),
+            code.strip(),
+        )
+
+    def test_merge_hints_with_preamble(self):
+        """The hints work when a document has several settings blocks."""
+        self.login_test1()
+        d = self.create_doc(
+            self.get_personal_item_path("hints/d"),
+            initial_par="""
+``` {settings=""}
+themes: [mine] #r
+macros:
+  old: 2 #r!
+  missing: 2 #r!
+  keep: 2 #r?
+```
+
+``` {settings=""}
+macros:
+  list: [2] #a
+```
+""",
+        )
+        p = self.create_preamble_for(d)
+        p.document.add_text(
+            """
+``` {settings=""}
+themes: [common]
+macros:
+  old: 1
+  keep: 1
+  list: [1]
+```
+"""
+        )
+        d = DocEntry.find_by_id(d.id)
+        d.document.clear_mem_cache()
+        values = d.document.get_settings().get_yaml_block().values
+        self.assertEqual({"old": 2, "keep": 1, "list": [1, 2]}, values["macros"])
+        self.assertEqual(["mine"], values["themes"])
