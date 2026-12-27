@@ -1,6 +1,6 @@
 // noinspection HttpUrlsUsage
 
-import {Component} from "@angular/core";
+import {Component, HostListener} from "@angular/core";
 import {HttpClient} from "@angular/common/http";
 import {itemglobals} from "tim/util/globals";
 import {toPromise} from "tim/util/utils";
@@ -180,7 +180,7 @@ interface RemoteConnection {
                     (click)="zipInput.click()" i18n>Choose ZIP file</button>
             <span *ngIf="file; else noFile"> {{ file.name }}</span>
             <ng-template #noFile><span i18n> No file selected</span></ng-template>
-            <p i18n>Or drop a ZIP file here.</p>
+            <p i18n="@@zipImportDropOrPaste">Or drop a ZIP file here, or copy it in the file manager and press Ctrl+V.</p>
         </div>
         <label style="margin-right: 1em;">
             <input type="checkbox" style="margin-right: 0.5em;"
@@ -1223,6 +1223,26 @@ export class ImportFolderComponent {
         input.value = "";
         this.file = event.dataTransfer?.files[0];
         this.result = undefined;
+    }
+
+    /**
+     * Choose a ZIP file that was copied to the clipboard. The paste may be
+     * anywhere on the page, also when the section is closed; it then opens,
+     * so that the user sees the file. Any other paste works as usual.
+     * @param event The paste.
+     */
+    @HostListener("document:paste", ["$event"])
+    onPaste(event: ClipboardEvent) {
+        const zip = Array.from(event.clipboardData?.files ?? []).find((f) =>
+            f.name.toLowerCase().endsWith(".zip")
+        );
+        if (!zip || this.importing) {
+            return;
+        }
+        event.preventDefault();
+        this.file = zip;
+        this.result = undefined;
+        this.open = true;
     }
 
     documentUrl(path: string) {

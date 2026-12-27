@@ -146,6 +146,32 @@ class ZipByHandTest(TimRouteTest):
         self.assertIn("creates them again:\n  b\n", out)
         self.assertTrue((self.local / "b").is_file())
 
+    def test_clipboard(self):
+        """--clip copies the ZIP file; if it fails, the ZIP is still there."""
+        self.write("a", "a\n")
+        for reason, message in (
+            (None, "The ZIP is on the clipboard"),
+            ("no clipboard", "could not copy the ZIP to the clipboard: no clipboard"),
+        ):
+            with (
+                self.subTest(reason=reason),
+                mock.patch.object(
+                    tim_sync, "copy_file_to_clipboard", return_value=reason
+                ) as copy,
+            ):
+                out, error = self.run_script("--to-zip", "../to", "--yes", "--clip")
+                self.assertIsNone(error)
+                self.assertIn(message, out)
+                copy.assert_called_once_with(Path("../to.zip"))
+                self.run_script("--to-zip", "../to", "--yes")
+                copy.assert_called_once()
+        for args in (("--clip",), ("--from-zip", "../to.zip", "--clip")):
+            _, error = self.run_script(*args)
+            self.assertIn("only with --to-zip", error or "")
+        with mock.patch.object(tim_sync.sys, "platform", "linux"):
+            reason = tim_sync.copy_file_to_clipboard(Path("a"))
+        self.assertIn("only in Windows", reason or "")
+
     def test_too_large(self):
         """A ZIP that TIM would refuse is written, but with a warning."""
         self.write("small", "a\n")

@@ -11673,9 +11673,9 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
           <context context-type="linenumber">77</context>
         </context-group>
       </trans-unit>
-      <trans-unit id="8422472007641667093" datatype="html">
-        <source>Or drop a ZIP file here.</source>
-        <target state="translated">Eller släpp en ZIP-fil här.</target>
+      <trans-unit id="zipImportDropOrPaste" datatype="html">
+        <source>Or drop a ZIP file here, or copy it in the file manager and press Ctrl+V.</source>
+        <target state="translated">Eller släpp en ZIP-fil här, eller kopiera den i filhanteraren och tryck Ctrl+V.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">78,79</context>

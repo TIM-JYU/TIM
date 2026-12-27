@@ -31,7 +31,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 40
+SCRIPT_VERSION = 41
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -2781,7 +2781,37 @@ def warn_large_zip(size: int, infos: list[zipfile.ZipInfo]) -> None:
         print(f"  {megabytes(info.file_size)}  {info.filename}")
 
 
-def write_zip(root: Path, name: str, overwrite: bool) -> None:
+def copy_file_to_clipboard(path: Path) -> str | None:
+    """Copy a file to the clipboard of Windows, as Ctrl+C does in Explorer.
+
+    :param path: The file.
+    :return: None, or the reason why it was not copied.
+    """
+    if sys.platform != "win32":
+        return "it works only in Windows"
+    # The path goes in the environment, so it needs no quoting. Windows
+    # PowerShell does not find its own modules with the PSModulePath of a
+    # newer PowerShell that this script may have been started from.
+    env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}
+    env["TIM_SYNC_CLIP"] = str(path.resolve())
+    command = "Set-Clipboard -LiteralPath $env:TIM_SYNC_CLIP -ErrorAction Stop"
+    try:
+        done = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+            env=env,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return str(e)
+    if done.returncode:
+        return done.stderr.strip() or "PowerShell failed"
+    return None
+
+
+def write_zip(root: Path, name: str, overwrite: bool, clip: bool = False) -> None:
     """Write the ZIP of a push to a file, to be imported to TIM by hand.
 
     It needs no key and no connection. The folder may also be one that has
@@ -2790,6 +2820,7 @@ def write_zip(root: Path, name: str, overwrite: bool) -> None:
     :param root: Root directory of the local TIM folder.
     :param name: Name of the ZIP file; .zip is added if it is missing.
     :param overwrite: Whether to replace an existing file without asking.
+    :param clip: Whether to copy the file also to the clipboard.
     """
     target = Path(name)
     if target.suffix.lower() != ".zip":
@@ -2812,6 +2843,12 @@ def write_zip(root: Path, name: str, overwrite: bool) -> None:
     target.write_bytes(data)
     print(f"Wrote {len(files)} files to {target} ({megabytes(len(data))}).")
     warn_large_zip(len(data), infos)
+    if clip:
+        error = copy_file_to_clipboard(target)
+        if error is None:
+            print("The ZIP is on the clipboard: press Ctrl+V on the Manage page.")
+        else:
+            print(f"Warning: could not copy the ZIP to the clipboard: {error}")
     print(
         "Import it to the folder in TIM. Then make a new ZIP in TIM and take it "
         "here with --from-zip before you edit more."
@@ -2962,6 +2999,12 @@ def main() -> None:
         "by hand; needs no API key",
     )
     parser.add_argument(
+        "--clip",
+        action="store_true",
+        help="With --to-zip: copy the ZIP file also to the clipboard, to be "
+        "pasted on the Manage page of the folder in TIM (only in Windows)",
+    )
+    parser.add_argument(
         "--from-zip",
         metavar="FILE",
         help="Only update the local folder from a ZIP file made in TIM; needs "
@@ -2999,6 +3042,8 @@ def main() -> None:
 
         args = parser.parse_args()
 
+        if args.clip and not args.to_zip:
+            raise SystemExit("--clip works only with --to-zip.")
         if args.to_zip or args.from_zip:
             others = ("status", "setup", "push", "pull", "force", "url", "fast")
             if (
@@ -3010,7 +3055,7 @@ def main() -> None:
                     "Use --to-zip or --from-zip without documents and other options."
                 )
             if args.to_zip:
-                write_zip(root, args.to_zip, args.yes)
+                write_zip(root, args.to_zip, args.yes, args.clip)
             else:
                 read_zip_file(root, args.from_zip)
             return
