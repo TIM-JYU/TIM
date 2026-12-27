@@ -146,6 +146,24 @@ class ZipByHandTest(TimRouteTest):
         self.assertIn("creates them again:\n  b\n", out)
         self.assertTrue((self.local / "b").is_file())
 
+    def test_too_large(self):
+        """A ZIP that TIM would refuse is written, but with a warning."""
+        self.write("small", "a\n")
+        self.write("sub/large", "b" * 3000)
+        out, _ = self.run_script("--to-zip", "../to.zip")
+        self.assertNotIn("Warning", out)
+        for limit, value, message in (
+            ("IMPORT_ZIP_SIZE", 10, "MB, limit"),
+            ("IMPORT_UNPACKED_SIZE", 2000, "MB unpacked, limit"),
+            ("IMPORT_ENTRIES", 2, "3 files and folders, limit 2"),
+        ):
+            with self.subTest(limit=limit), mock.patch.object(tim_sync, limit, value):
+                out, error = self.run_script("--to-zip", "../to.zip", "--yes")
+                self.assertIsNone(error)
+                self.assertIn("Warning: TIM may refuse", out)
+                self.assertIn(message, out)
+                self.assertLess(out.index("sub/large"), out.index("  small"))
+
     def test_refused(self):
         """Files are not replaced by mistake."""
         self.assertIn("no files", self.run_script("--to-zip", "../to.zip")[1] or "")

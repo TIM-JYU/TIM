@@ -31,7 +31,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 39
+SCRIPT_VERSION = 40
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -2751,6 +2751,36 @@ def confirm_force(config: dict[str, str], urls: list[str], pull: bool = False) -
     return answer == "y"
 
 
+# What TIM takes in one import by default: MAX_CONTENT_LENGTH of the server, and
+# MAX_UNCOMPRESSED_SIZE and MAX_ENTRIES of zip_import.
+IMPORT_ZIP_SIZE = 50 * 1024 * 1024
+IMPORT_UNPACKED_SIZE = 100 * 1024 * 1024
+IMPORT_ENTRIES = 10_000
+
+
+def warn_large_zip(size: int, infos: list[zipfile.ZipInfo]) -> None:
+    """Warn if a ZIP is larger than TIM takes by default, with its largest files.
+
+    :param size: Size of the ZIP file in bytes.
+    :param infos: The entries of the ZIP.
+    """
+    unpacked = sum(info.file_size for info in infos)
+    over = []
+    if size > IMPORT_ZIP_SIZE:
+        over.append(f"{megabytes(size)}, limit {megabytes(IMPORT_ZIP_SIZE)}")
+    if unpacked > IMPORT_UNPACKED_SIZE:
+        limit = megabytes(IMPORT_UNPACKED_SIZE)
+        over.append(f"{megabytes(unpacked)} unpacked, limit {limit}")
+    if len(infos) > IMPORT_ENTRIES:
+        over.append(f"{len(infos)} files and folders, limit {IMPORT_ENTRIES}")
+    if not over:
+        return
+    print(f"Warning: TIM may refuse this ZIP, it is too large ({'; '.join(over)}).")
+    print(f"Leave files out with {IGNORE_FILE}. The largest files:")
+    for info in sorted(infos, key=lambda i: i.file_size, reverse=True)[:10]:
+        print(f"  {megabytes(info.file_size)}  {info.filename}")
+
+
 def write_zip(root: Path, name: str, overwrite: bool) -> None:
     """Write the ZIP of a push to a file, to be imported to TIM by hand.
 
@@ -2775,11 +2805,13 @@ def write_zip(root: Path, name: str, overwrite: bool) -> None:
     exclude = push_exclude(root, folder) if isinstance(folder, str) else None
     data = build_push_zip(root, exclude=exclude)
     with zipfile.ZipFile(io.BytesIO(data)) as zf:
-        names = [n for n in zf.namelist() if n != METADATA_FILE and n[-1] != "/"]
-    if not names:
+        infos = zf.infolist()
+    files = [i for i in infos if i.filename != METADATA_FILE and not i.is_dir()]
+    if not files:
         raise SystemExit("There are no files to pack in this folder.")
     target.write_bytes(data)
-    print(f"Wrote {len(names)} files to {target} ({megabytes(len(data))}).")
+    print(f"Wrote {len(files)} files to {target} ({megabytes(len(data))}).")
+    warn_large_zip(len(data), infos)
     print(
         "Import it to the folder in TIM. Then make a new ZIP in TIM and take it "
         "here with --from-zip before you edit more."
