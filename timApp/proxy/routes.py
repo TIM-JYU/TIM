@@ -11,12 +11,11 @@ from flask import Response, send_file, stream_with_context
 from requests.exceptions import MissingSchema, InvalidURL
 
 from timApp.auth.accesshelper import verify_logged_in
+from timApp.proxy.publicrequests import AddressNotAllowed, public_request
 from timApp.tim_app import app
 from timApp.util.flask.requesthelper import RouteException
 from timApp.util.flask.responsehelper import add_csp_header, json_response
 from timApp.util.flask.typedblueprint import TypedBlueprint
-import ipaddress
-import socket
 
 proxy = TypedBlueprint("proxy", __name__, url_prefix="")
 
@@ -71,28 +70,6 @@ def getproxy(
     return json_response({"data": r.text, "status_code": r.status_code})
 
 
-def is_safe_public_url(hostname: str) -> bool:
-    """Verify that the hostname resolves to a public IP address (SSRF protection).
-
-    :param hostname: Hostname to validate.
-    :return: True if the hostname resolves to a public IP address, False otherwise.
-    """
-    try:
-        if app.debug:
-            return True
-        ip_str = socket.gethostbyname(hostname)
-        ip = ipaddress.ip_address(ip_str)
-        return not (
-            ip.is_private
-            or ip.is_loopback
-            or ip.is_link_local
-            or ip.is_multicast
-            or ip.is_reserved
-        )
-    except (socket.gaierror, ValueError):
-        return False
-
-
 def pdf_error_response(message: str, status: int = 400) -> Response:
     """Return a lightweight HTML error message for rendering inside an iframe without TIM page chrome.
 
@@ -136,13 +113,9 @@ def get_mimetype(url: str) -> Response:
     if parsed.scheme not in ("http", "https"):
         return json_response({"mimetype": None})
 
-    hostname = parsed.hostname
-    if not hostname or not is_safe_public_url(hostname):
-        return json_response({"mimetype": None})
-
     try:
         # Try a lightweight HEAD request first
-        r = requests.head(url, timeout=5, allow_redirects=True)
+        r = public_request("HEAD", url, timeout=5, allow_redirects=True)
         raw_ct = r.headers.get("Content-Type", "").lower()
         # Strip parameters like '; charset=utf-8'
         clean_ct = raw_ct.split(";")[0].strip() if raw_ct else ""
@@ -152,7 +125,7 @@ def get_mimetype(url: str) -> Response:
 
         # Fallback: If HEAD is blocked (403/405) or returns generic octet-stream, peek at magic bytes
         if r.status_code in (403, 405) or clean_ct in ("", "application/octet-stream"):
-            r_get = requests.get(url, timeout=5, stream=True)
+            r_get = public_request("GET", url, timeout=5, stream=True)
             chunk = next(r_get.iter_content(chunk_size=16), b"")
             get_ct = r_get.headers.get("Content-Type", "").lower().split(";")[0].strip()
             r_get.close()
@@ -178,16 +151,15 @@ def getpdfproxy(url: str) -> Response:
     verify_logged_in()
 
     parsed = urlparse(url)
-    hostname = parsed.hostname
     if parsed.scheme not in ("http", "https"):
         return pdf_error_response(f"URL scheme not allowed: {parsed.scheme}")
-    if not hostname or not is_safe_public_url(hostname):
+
+    try:
+        r = public_request("GET", url, timeout=15, stream=True)
+    except AddressNotAllowed:
         return pdf_error_response(
             "URL host is not allowed (private or invalid address)."
         )
-
-    try:
-        r = requests.get(url, timeout=15, stream=True)
     except (MissingSchema, InvalidURL):
         return pdf_error_response("Invalid URL")
     except requests.exceptions.RequestException as e:
