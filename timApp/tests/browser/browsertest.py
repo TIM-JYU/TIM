@@ -241,6 +241,7 @@ class BrowserTest(LiveServerTestCase, TimRouteTestBase):
             # to get the element fully visible, so we have to use JS.
             self.scroll_into_view(element)
             # ActionChains(self.drv).move_to_element(element).perform()
+        self.wait_for_animations()
         src_base64 = self.drv.get_screenshot_as_base64()
         im = Image(blob=b64decode(src_base64))
 
@@ -265,6 +266,30 @@ class BrowserTest(LiveServerTestCase, TimRouteTestBase):
             im.save(file=filename_or_file)
         return im
 
+    def wait_for_animations(self) -> None:
+        """Waits until the CSS transitions and animations of the page have ended.
+
+        For example, the border of a text field changes its color gradually when the field gets or loses the focus.
+        Animations that never end are not waited for. Two frames are waited too, so that the result is drawn.
+        """
+        self.drv.execute_async_script(
+            """
+            const done = arguments[arguments.length - 1];
+            const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+            (async () => {
+                await frame();
+                await Promise.allSettled(
+                    document
+                        .getAnimations()
+                        .filter((a) => a.playState === "running" && a.effect?.getComputedTiming().endTime < 5000)
+                        .map((a) => a.finished)
+                );
+                await frame();
+                await frame();
+            })().then(done, done);
+            """
+        )
+
     def scroll_into_view(self, element: WebElement):
         self.drv.execute_script("arguments[0].scrollIntoView();", element)
 
@@ -287,7 +312,7 @@ class BrowserTest(LiveServerTestCase, TimRouteTestBase):
     ):
         """Asserts that the provided element looks the same as in the provided screenshot.
 
-        :param attempts: Number of comparison attempts.
+        :param attempts: Number of comparison attempts, half a second between them.
         :param element: The element to check.
         :param filename: The filename of the expected screenshot.
         :param move_to_element: Whether to move to the element before taking the screenshot.
@@ -299,6 +324,8 @@ class BrowserTest(LiveServerTestCase, TimRouteTestBase):
         im = None
         f = None
         for i in range(attempts):
+            if i > 0:
+                sleep(0.5)
             if im:
                 im.close()
             try:
