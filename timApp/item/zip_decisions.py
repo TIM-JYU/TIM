@@ -15,6 +15,9 @@ Every triple is listed, so that no case is forgotten. Those that cannot happen
 are _imp: a Base cannot differ from itself, and without a Base nothing can be
 the same as it.
 
+A side that has not been examined counts as changed (2): then the document is
+merged and never deleted, and the merge gives the same result.
+
 Only the content decides here. Rights, names, aliases, files and structure
 errors are checked separately, and they may stop an action.
 """

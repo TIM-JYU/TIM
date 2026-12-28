@@ -45,6 +45,7 @@ from timApp.folder.createopts import FolderCreationOptions
 from timApp.folder.folder import Folder
 from timApp.item.block import Block, BlockType
 from timApp.item.item import Item
+from timApp.item.zip_decisions import Action, decide, side_state
 from timApp.item.zip_progress import report_progress
 from timApp.item.zip_attachments import (
     Attachment,
@@ -654,6 +655,105 @@ def kept_with_files(path: str, doc: DocInfo) -> dict[str, str]:
     }
 
 
+def _same_in_zip(
+    meta: dict[str, Any],
+    content: str | None,
+    exists: bool,
+    base_time: datetime | None,
+    sync_deletions: bool,
+) -> bool:
+    """Tell whether the ZIP has a document as it was in the Base.
+
+    :param meta: Metadata item of the document from the ZIP.
+    :param content: Document text in the ZIP.
+    :param exists: Whether the document is here.
+    :param base_time: See import_zip_result.
+    :param sync_deletions: See import_zip_result.
+    :return: True if the ZIP side has not changed the document since the Base.
+        If the document is not here, this is told only in a sync, where it
+        means that the document was deleted here.
+    """
+    unchanged = meta.get("unchanged_since_base") is True
+    if exists:
+        return unchanged
+    return (base_time is not None and unchanged) or (
+        sync_deletions
+        and content is not None
+        and deleted_here_unchanged_in_zip(meta, content)
+    )
+
+
+def _has_path_outside(doc: DocInfo, prefix: str) -> bool:
+    """Tell whether a document has a path that is not under a folder.
+
+    :param doc: The document.
+    :param prefix: Path of the folder with "/" at the end.
+    :return: True if one of its paths does not start with the prefix.
+    """
+    return isinstance(doc, DocEntry) and any(
+        not alias.path.startswith(prefix) for alias in doc.aliases
+    )
+
+
+def _delete_or_keep(
+    action: Action,
+    path: str,
+    doc: DocInfo,
+    user: User,
+    skipped: list[dict[str, str]],
+    changed_reason: str = "",
+    only_path: bool = False,
+    keep_files: bool = True,
+    dry_run: bool = False,
+) -> bool:
+    """Do what was decided for a document that is not in the ZIP.
+
+    :param action: The decision: TRASH, KEEP_AND_REPORT or KEEP.
+    :param path: Path of the document relative to the import folder.
+    :param doc: The document.
+    :param user: Importing user, who must own a document that is deleted.
+    :param skipped: List to which a reported document is added.
+    :param changed_reason: What is told with KEEP_AND_REPORT.
+    :param only_path: Delete only this path, as the document has a path
+        outside the import folder; moving it to the trash would remove that too.
+    :param keep_files: Keep a document with files that no other document has,
+        see kept_with_files.
+    :param dry_run: Only tell what would be deleted.
+    :return: True if the document was deleted, or would be.
+    """
+    # manage imports this module, so import its helpers only when needed.
+    from timApp.item.manage import delete_document_to_trash
+
+    if action not in (Action.TRASH, Action.KEEP_AND_REPORT):
+        return False
+    reason = None
+    if action is Action.KEEP_AND_REPORT:
+        reason = changed_reason
+    elif not user.has_ownership(doc):
+        reason = _("Missing owner access; not deleted.")
+    if reason is not None:
+        skipped.append(
+            {
+                "path": path,
+                "reason": reason,
+                "url": doc.url_relative,
+                "kind": NOT_DELETED,
+            }
+        )
+        return False
+    if keep_files and has_own_uploads(doc.id):
+        skipped.append(kept_with_files(path, doc))
+        return False
+    if dry_run:
+        return True
+    if only_path:
+        db.session.delete(doc)
+    else:
+        delete_document_to_trash(doc)
+    db.session.commit()
+    return True
+
+
 def delete_documents_deleted_in_zip(
     root: Folder,
     metadata: dict[str, dict[str, Any]],
@@ -685,8 +785,6 @@ def delete_documents_deleted_in_zip(
     :param dry_run: Only tell what would be deleted.
     :return: Relative paths of the deleted documents.
     """
-    from timApp.item.manage import delete_document_to_trash
-
     deleted: list[str] = []
     for path, meta in sorted(metadata.items()):
         if meta.get("type") != "document" or path in in_zip:
@@ -710,43 +808,32 @@ def delete_documents_deleted_in_zip(
             # written once for all its paths.
             continue
         exported = _exported_from_here(meta)
-        reason = None
         if exported is None or exported.doc_id != doc.id:
-            reason = _(
-                "Missing from the ZIP, but the ZIP was not exported from this "
-                "document; not deleted."
-            )
-        elif not exported.unchanged_since():
-            reason = _(
-                "Deleted in the ZIP but changed here after the export; not deleted."
-            )
-        elif not user.has_ownership(doc):
-            reason = _("Missing owner access; not deleted.")
-        if reason is None and has_own_uploads(doc.id):
-            skipped.append(kept_with_files(path, doc))
-            continue
-        if reason is not None:
+            # No Base: kept, but told, because the ZIP side knows the path.
             skipped.append(
                 {
                     "path": path,
-                    "reason": reason,
+                    "reason": _(
+                        "Missing from the ZIP, but the ZIP was not exported from this "
+                        "document; not deleted."
+                    ),
                     "url": doc.url_relative,
                     "kind": NOT_DELETED,
                 }
             )
             continue
-        if dry_run:
-            deleted.append(path)
-            continue
-        prefix = root.path + "/"
-        if isinstance(doc, DocEntry) and any(
-            not alias.path.startswith(prefix) for alias in doc.aliases
+        action = decide(True, side_state(True, True, exported.unchanged_since()), 0)
+        if _delete_or_keep(
+            action,
+            path,
+            doc,
+            user,
+            skipped,
+            _("Deleted in the ZIP but changed here after the export; not deleted."),
+            _has_path_outside(doc, root.path + "/"),
+            dry_run=dry_run,
         ):
-            db.session.delete(doc)
-        else:
-            delete_document_to_trash(doc)
-        db.session.commit()
-        deleted.append(path)
+            deleted.append(path)
     return deleted
 
 
@@ -1679,7 +1766,7 @@ def _delete_items_missing_from_zip(
     :return: Deleted paths relative to root; folders end with "/".
     """
     # manage imports this module, so import its helpers only when needed.
-    from timApp.item.manage import delete_document_to_trash, delete_folder_to_trash
+    from timApp.item.manage import delete_folder_to_trash
 
     prefix = root.path + "/"
     deleted: list[str] = []
@@ -1764,21 +1851,13 @@ def _delete_items_missing_from_zip(
             continue
         if not is_visible(doc.path.rpartition("/")[0]):
             continue
-        if base_time is not None and not is_unchanged_since(doc.id, base_time):
-            if get_base_blocks(doc.id, base_time):
-                skipped.append(
-                    {
-                        "path": rel,
-                        "reason": _(
-                            "Deleted on the other side but changed here "
-                            "after the last sync; not deleted."
-                        ),
-                        "url": doc.url_relative,
-                        "kind": NOT_DELETED,
-                    }
-                )
-            continue
-        if not user.has_ownership(doc):
+        if base_time is None:
+            action = decide(False, side_state(True, False, False), 0, force=True)
+        else:
+            unchanged = is_unchanged_since(doc.id, base_time)
+            has_base = unchanged or bool(get_base_blocks(doc.id, base_time))
+            action = decide(has_base, side_state(True, has_base, unchanged), 0)
+        if action is Action.TRASH and not user.has_ownership(doc):
             skipped.append(
                 {
                     "path": rel,
@@ -1787,23 +1866,25 @@ def _delete_items_missing_from_zip(
                 }
             )
             continue
-        if base_time is not None and has_own_uploads(doc.id):
-            skipped.append(kept_with_files(rel, doc))
-            continue
-        if dry_run:
-            trashed.add(doc.id)
-            deleted.append(rel)
-            continue
-        if isinstance(doc, DocEntry) and any(
-            not alias.path.startswith(prefix) for alias in doc.aliases
+        only_path = action is Action.TRASH and _has_path_outside(doc, prefix)
+        doc_id = doc.id
+        if _delete_or_keep(
+            action,
+            rel,
+            doc,
+            user,
+            skipped,
+            _(
+                "Deleted on the other side but changed here "
+                "after the last sync; not deleted."
+            ),
+            only_path,
+            keep_files=base_time is not None,
+            dry_run=dry_run,
         ):
-            # Only this path goes; the document stays at its other paths.
-            db.session.delete(doc)
-        else:
-            delete_document_to_trash(doc)
-            trashed.add(doc.id)
-        db.session.commit()
-        deleted.append(rel)
+            deleted.append(rel)
+            if dry_run or not only_path:
+                trashed.add(doc_id)
     return deleted
 
 
@@ -2588,27 +2669,19 @@ def import_zip_result(
                 {"path": path, "reason": _("Missing edit access to parent folder.")}
             )
             continue
-        if (
-            doc is None
-            and base_time is not None
-            and not force
-            and metadata.get(path, {}).get("unchanged_since_base") is True
-        ):
-            # The ZIP side has not changed the document since the last sync,
-            # so it is missing here because it was deleted here.
-            not_recreated.append(path)
-            continue
-        if (
-            doc is None
-            and sync_deletions
-            and not force
-            and entry.content is not None
-            and deleted_here_unchanged_in_zip(metadata.get(path, {}), entry.content)
-        ):
+        item_meta = metadata.get(path, {})
+        # A document here counts as changed, because it is not known yet
+        # whether it is: a merge gives the same result if it is not.
+        here = side_state(doc is not None, False, False)
+        same_in_zip = not force and _same_in_zip(
+            item_meta, entry.content, doc is not None, base_time, sync_deletions
+        )
+        action = decide(True, here, 1) if same_in_zip else None
+        if action is Action.NOT_RECREATED:
             not_recreated.append(path)
             continue
         if doc is not None and not user.has_edit_access(doc):
-            if not force and metadata.get(path, {}).get("unchanged_since_base") is True:
+            if action is Action.KEEP:
                 # Nothing to import, so the missing access does not matter,
                 # and a pull after this may update the file.
                 unchanged_documents.append(path)
@@ -2641,12 +2714,7 @@ def import_zip_result(
             skipped.append({"path": path, "reason": _("A folder exists at this path.")})
             continue
         assert entry.content is not None and entry.modified is not None
-        item_meta = metadata.get(path, {})
-        if (
-            doc is not None
-            and not force
-            and item_meta.get("unchanged_since_base") is True
-        ):
+        if doc is not None and action is Action.KEEP:
             # The ZIP side has not changed the text since the last sync, so a
             # merge would give the text here; it is not read or merged.
             if _modified_utc(doc) > edits_since:
@@ -2740,10 +2808,9 @@ def import_zip_result(
                 base_blocks = get_base_blocks(doc.id, base_time) or None
             else:
                 base_blocks = get_zip_base_blocks(doc, metadata.get(path, {}))
+            action = decide(base_blocks is not None, here, 2, force)
             older = (
-                base_blocks is None
-                and not force
-                and not is_new
+                action is Action.MERGE_WITHOUT_BASE
                 and original != incoming
                 and entry.modified < old_modified
             )
@@ -2787,7 +2854,7 @@ def import_zip_result(
                 merge_summary: dict[str, int] | None = None
                 if force:
                     content = DocumentWriter(parser.get_blocks()).get_text()  # type: ignore[no-untyped-call]
-                elif base_blocks is not None:
+                elif action is Action.MERGE and base_blocks is not None:
                     # Same document exported from this TIM: real 3-way merge.
                     # Deletions follow MERGE_TABLE, so delete_missing is not applied.
                     (
