@@ -310,6 +310,29 @@ class TimSyncTest(unittest.TestCase):
             )
             self.assertEqual(new_metadata, metadata)
 
+    def test_times_in_a_zip_are_in_utc(self):
+        """A file keeps its time in a ZIP also if the ZIP is read in another
+        time zone; without the time in UTC, the time is that of this computer."""
+        modified = 1_780_000_001
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "a").write_text("text", encoding="utf-8")
+            os.utime(root / "a", (modified, modified))
+            data = tim_sync.build_push_zip(root)
+            with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                info = zf.getinfo("a")
+            without = zipfile.ZipInfo("a", info.date_time)
+            # As written in another time zone.
+            info.date_time = (2000, 1, 1, 0, 0, 0)
+            self.assertEqual(modified, tim_sync.zip_entry_time(info))
+            self.assertAlmostEqual(modified, tim_sync.zip_entry_time(without), delta=2)
+
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, "w") as zf:
+                zf.writestr(info, "new text")
+            tim_sync.extract_pull_zip(root, out.getvalue())
+            self.assertEqual(modified, (root / "a").stat().st_mtime)
+
     def test_extract_pull_zip_skips_unchanged_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

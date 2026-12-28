@@ -12,6 +12,7 @@ import json
 import os
 import re
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -32,7 +33,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 46
+SCRIPT_VERSION = 47
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -1373,6 +1374,52 @@ def report_left_out_files(data: bytes, found: list[dict] | None = None) -> bytes
     return json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8")
 
 
+# The field of a ZIP entry for its times in UTC (extended timestamp).
+UTC_TIME_FIELD = 0x5455
+
+
+def zip_entry(name: str, path: Path) -> zipfile.ZipInfo:
+    """Make a ZIP entry with the modification time of a file or a folder.
+
+    The normal time of an entry has no time zone, so the time is also given
+    in UTC, as TIM does in its ZIPs.
+
+    :param name: Name of the entry; that of a folder ends with "/".
+    :param path: The file or the folder.
+    :return: The entry.
+    """
+    modified = path.stat().st_mtime
+    local = datetime.fromtimestamp(modified)
+    info = zipfile.ZipInfo(name)
+    info.date_time = (
+        local.year,
+        local.month,
+        local.day,
+        local.hour,
+        local.minute,
+        local.second,
+    )
+    if 0 <= modified < 2**32:
+        info.extra = struct.pack("<HHBI", UTC_TIME_FIELD, 5, 1, int(modified))
+    return info
+
+
+def zip_entry_time(info: zipfile.ZipInfo) -> float:
+    """Read the modification time of a ZIP entry.
+
+    :param info: The entry.
+    :return: Seconds since the epoch. Without a time in UTC, the time is
+        taken as that of this computer.
+    """
+    data = info.extra
+    while len(data) >= 4:
+        tag, size = struct.unpack_from("<HH", data)
+        if tag == UTC_TIME_FIELD and size >= 5 and len(data) >= 9 and data[4] & 1:
+            return float(struct.unpack_from("<I", data, 5)[0])
+        data = data[4 + size :]
+    return datetime(*info.date_time).timestamp()
+
+
 def build_push_zip(
     root: Path,
     leave_out: set[str] | None = None,
@@ -1401,32 +1448,14 @@ def build_push_zip(
                 d for d in dirs if not should_ignore(rel_dir / d, root, True)
             )
             if rel_dir != Path("."):
-                zinfo = zipfile.ZipInfo(rel_dir.as_posix() + "/")
-                mtime = datetime.fromtimestamp(cur_path.stat().st_mtime)
-                zinfo.date_time = (
-                    mtime.year,
-                    mtime.month,
-                    mtime.day,
-                    mtime.hour,
-                    mtime.minute,
-                    mtime.second,
-                )
+                zinfo = zip_entry(rel_dir.as_posix() + "/", cur_path)
                 zf.writestr(zinfo, b"")
             for filename in sorted(files):
                 file_path = cur_path / filename
                 rel_file = file_path.relative_to(root)
                 if should_ignore(rel_file, root) or rel_file.as_posix() in leave_out:
                     continue
-                zinfo = zipfile.ZipInfo(rel_file.as_posix())
-                mtime = datetime.fromtimestamp(file_path.stat().st_mtime)
-                zinfo.date_time = (
-                    mtime.year,
-                    mtime.month,
-                    mtime.day,
-                    mtime.hour,
-                    mtime.minute,
-                    mtime.second,
-                )
+                zinfo = zip_entry(rel_file.as_posix(), file_path)
                 data = file_path.read_bytes()
                 if rel_file.as_posix() == METADATA_FILE:
                     data = _push_metadata(root, data, exclude)
@@ -1845,14 +1874,14 @@ def extract_pull_zip(
                 backed_up.append(name)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
-            ts = datetime(*info.date_time).timestamp()
+            ts = zip_entry_time(info)
             os.utime(target, (ts, ts))
             if name != METADATA_FILE and name not in protected:
                 updated.append(name)
                 written[name] = hashlib.sha1(data).hexdigest()
     if written:
-        # A written file gets the time of the ZIP, which is only to two
-        # seconds, so an old entry of the cache may have the same time; the
+        # A written file gets the time of the ZIP, which is only to a
+        # second, so an old entry of the cache may have the same time; the
         # entry of the content written replaces it. With it, --fast does not
         # take a pulled file as a new local one.
         cache = read_hash_cache(root)
