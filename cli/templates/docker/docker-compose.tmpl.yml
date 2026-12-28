@@ -142,9 +142,12 @@ services:
    TIM_HOST: ${tim.host}
    CASSANDRA_ENABLED: ${ "1" if csplugin.is_cassandra_enabled else "0" }
    MONGODB_ENABLED: ${ "1" if csplugin.is_mongodb_enabled else "0" }
+   XDG_RUNTIME_DIR: /run/csplugin
   user: root  # We need access to Docker socket.
   restart: unless-stopped
   read_only: true
+  tmpfs:
+   - /run/csplugin
 ${ partial("docker", "csplugin_cassandra.tmpl.yml") if csplugin.is_cassandra_enabled else "" }
 ${ partial("docker", "csplugin_mongodb.tmpl.yml") if csplugin.is_mongodb_enabled else "" }
  haskellplugins:
