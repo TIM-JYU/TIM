@@ -86,6 +86,7 @@ from timApp.item.zip_adopt import (
     replace_ids,
 )
 from timApp.item.zip_ids import (
+    KeptFile,
     KeptIds,
     apply_moves,
     changed_ids,
@@ -2289,6 +2290,1135 @@ def _refer_to_new_ids(
 
 
 @profiled_if_configured("ZIP import", "ZIP_TRANSFER_PROFILE")
+@dataclass(frozen=True)
+class ImportOptions:
+    """The options of an import; see the parameters of import_zip_result."""
+
+    delete_missing: bool
+    force: bool
+    base_time: datetime | None
+    source_name: str | None
+    sync_deletions: bool
+    fetch_left_out: FetchLeftOut | None
+    allow_deletions: bool
+    merge_again: set[str]
+    leave_alone: set[str]
+    edits_since: datetime
+    as_copy: bool
+    offers_copy: bool
+    adopt: bool
+
+
+@dataclass(frozen=True)
+class ImportTarget:
+    """Where a document of the ZIP goes."""
+
+    path: str
+    """Path in the ZIP."""
+
+    tim_path: str
+    """Path in TIM."""
+
+    item_path: str
+    """Path in TIM of the document, also for a translation of it."""
+
+    lang: str | None
+    """The language, if this is a translation."""
+
+    parent: Folder | None
+    """The folder of the document."""
+
+    doc: DocInfo | None
+    """The document or the translation, if it is here already."""
+
+
+class IncomingText:
+    """The text of a document in the ZIP as blocks."""
+
+    def __init__(self, text: str) -> None:
+        """Parse a text.
+
+        :param text: The text.
+        """
+        self.text = text
+        self.parser = DocumentParser(text)
+        self.blocks = self.parser.get_blocks()
+        self.without_id = [i for i, p in enumerate(self.blocks) if not p.get("id")]
+        """Indexes of the blocks that had no id."""
+        self.parser.add_missing_attributes()  # type: ignore[no-untyped-call]
+
+
+@dataclass(frozen=True)
+class PreparedDocument:
+    """A document here and its text in the ZIP, ready to be merged."""
+
+    doc: DocInfo
+    is_new: bool
+    incoming: IncomingText
+    source_issues: Any
+    """The structure errors that the text has in the ZIP."""
+
+    original: str
+    """The text here."""
+
+    old_modified: datetime
+    action: Action
+    base_blocks: list[dict[str, Any]] | None
+    older: bool
+    """Whether the ZIP is older and there is no Base: then only new blocks are taken."""
+
+    stable_ids: bool
+    """Whether every block of the ZIP has an id or was found here."""
+
+
+@dataclass(frozen=True)
+class MergedDocument:
+    """The result of a merge, not saved yet."""
+
+    content: str
+    original: str
+    """The text here that the content was merged with."""
+
+    pars: list[DocParagraph]
+    issues: Any
+    """The structure errors that came with the document."""
+
+    blocks: list[dict[str, Any]]
+    has_conflicts: bool
+    summary: dict[str, int] | None
+
+
+class ZipImport:
+    """One import of a ZIP into a folder. See import_zip_result."""
+
+    def __init__(self, root: Folder, stream: IO[bytes], options: ImportOptions) -> None:
+        """Read the ZIP and check that it may be imported. Nothing is changed yet.
+
+        :param root: The destination folder.
+        :param stream: Seekable binary ZIP stream.
+        :param options: The options.
+        :raises RouteException: If the archive is invalid or an option not allowed.
+        :raises AccessDenied: If the user has no personal group.
+        """
+        self.root = root
+        self.options = options
+        self.alone = {path.rstrip("/") for path in options.leave_alone}
+        # Another TIM names its folder as host/path; a ZIP of a person, such as
+        # from tim_sync or an upload, has no name.
+        name = options.source_name
+        self.sides = (
+            MergeSides(
+                folder_display_name(root.path), name, source=name.split("/", 1)[0]
+            )
+            if name
+            else MergeSides(source="zip")
+        )
+        self.timer = StepTimer(f"ZIP import into {root.path}")
+        self.files_manifest: dict[str, FileInfo] = {}
+        self.source: dict[str, Any] = {}
+        self.bad_names: dict[str, dict[str, str]] = {}
+        try:
+            self.entries, self.metadata = read_zip(
+                stream, self.files_manifest, self.source, self.bad_names
+            )
+        except (zipfile.BadZipFile, NotImplementedError, RuntimeError) as e:
+            raise RouteException(f"Cannot read ZIP archive: {e}") from e
+        self.timer.step(f"read {len(self.entries)} entries")
+        report_progress(_("Importing folders"))
+        self.again = options.merge_again | set(self.source.get("merge_again") or ())
+        for path in self.again:
+            self.meta(path).pop("unchanged_since_base", None)
+        self.exclude_re = compile_exclude(self.source.get("exclude"))
+        self.user = get_current_user_object()
+        owner = self.user.get_personal_group()
+        if owner is None:
+            raise AccessDenied("A personal group is required to import documents.")
+        self.owner = owner
+        if options.adopt and is_official(current_app.config.get("TIM_MACHINE_ID", -1)):
+            raise RouteException(
+                _(
+                    "This machine is an official TIM, so its ids are the right ones: it "
+                    "does not take the ids of another machine. Pull the folder from this "
+                    "machine on the other machine with the option Match the same paths by "
+                    "id, or push it from here with the same option."
+                )
+            )
+        self.dirs: dict[str, ZipEntry | None] = {}
+        self.docs: list[ZipEntry] = []
+        self.attachments: list[Attachment] = []
+        self.sort_entries()
+        self.upload_index = UploadIndex(root.path)
+        self.keeps_ids = keeps_ids(self.source, options.as_copy)
+        self.kept_ids = KeptIds()
+        folder = self.source.get("folder")
+        self.from_here = isinstance(folder, str) and folder.strip("/") == root.path
+        """Whether the ZIP was exported from this folder, as in a sync. Then the
+        metadata tells which document of this folder each file came from."""
+        self.left_out: list[dict[str, Any]] = self.source.get("left_out_files") or []
+
+        self.imported: list[str] = []
+        self.created_documents: list[str] = []
+        self.updated_documents: list[str] = []
+        self.unchanged_documents: list[str] = []
+        self.created_folders: list[str] = []
+        self.not_recreated: list[str] = []
+        self.marked: list[str] = []
+        self.deleted: list[str] = []
+        self.skipped: list[dict[str, str]] = []
+        # A folder with a bad name is told once, not for each file in it.
+        self.file_skips = list({s["path"]: s for s in self.bad_names.values()}.values())
+        self.partial: list[dict[str, str]] = []
+        self.rights_issues: list[dict[str, str]] = []
+        self.structure_warnings: list[dict[str, Any]] = []
+        """Documents imported with the errors of their structure."""
+        self.summary: dict[str, dict[str, int]] = {}
+        self.blocked: set[str] = set()
+        """Folders that were skipped, with all that is in them."""
+        self.imported_from: dict[int, str] = {}
+        """The ZIP path that each document of this TIM was imported from."""
+        self.written: dict[int, datetime] = {}
+        """The modification time that the import gave each document it saved."""
+        self.saved_before: set[int] = set()
+        """The documents that were saved by others before the import."""
+
+    # Helpers
+
+    def meta(self, path: str) -> dict[str, Any]:
+        """Give the metadata item of an item of the ZIP.
+
+        :param path: Path in the ZIP.
+        :return: The item; empty if there is none.
+        """
+        return self.metadata.get(path, {})
+
+    def tim_path_of(self, path: str) -> str:
+        """Give the TIM path of an item of the ZIP.
+
+        :param path: Path in the ZIP.
+        :return: The TIM path.
+        """
+        return tim_item_path(self.root.path, path)
+
+    def skip(self, path: str, reason: str, doc: DocInfo | None = None) -> None:
+        """Report an item that is not imported.
+
+        :param path: Path in the ZIP.
+        :param reason: Why.
+        :param doc: The document here, if the report has a link to it.
+        """
+        item = {"path": path, "reason": reason}
+        if doc is not None:
+            item["url"] = doc.url_relative
+        self.skipped.append(item)
+
+    def left_alone(self, path: str) -> bool:
+        """Tell whether the import leaves an item alone (see leave_alone).
+
+        :param path: Path of the item relative to the folder.
+        :return: True if it or a folder that contains it is left alone.
+        """
+        return any(path == p or path.startswith(p + "/") for p in self.alone)
+
+    def in_blocked_folder(self, path: str) -> bool:
+        """Report an item whose folder was skipped.
+
+        :param path: Path in the ZIP.
+        :return: True if the folder was skipped, so the item is too.
+        """
+        if not any(path.startswith(p + "/") for p in self.blocked):
+            return False
+        self.skip(path, _("Parent folder was skipped."))
+        return True
+
+    # The steps
+
+    def run(self) -> dict[str, Any]:
+        """Do the import.
+
+        :return: See import_zip_result.
+        """
+        self.find_known_files()
+        self.fetch_left_out_files()
+        adopted = self.plan_ids()
+        for path in sorted(self.dirs, key=lambda p: (p.count("/"), p)):
+            self.import_folder(path)
+        self.timer.step(f"imported {len(self.dirs)} folders")
+        moved = apply_moves(self.kept_ids, self.tim_path_of)
+        if moved:
+            # The index has the documents at their old paths.
+            self.upload_index = UploadIndex(self.root.path)
+        for number, entry in enumerate(self.docs, 1):
+            report_progress(
+                _("Importing documents: %(done)s/%(total)s")
+                % {"done": number, "total": len(self.docs)},
+                count=True,
+            )
+            self.import_document(entry)
+        self.file_skips.extend(_left_out_file_notes(self.left_out))
+        aliases = add_listed_aliases(
+            self.root, self.docs, self.metadata, self.imported, self.user, self.skipped
+        )
+        self.timer.step(
+            f"imported {len(self.docs)} documents, added {len(aliases)} other paths"
+        )
+        files, remapped = self.attach()
+        self.delete_missing(files["documents"])
+        self.timer.done(
+            f"{len(self.created_documents)} created, "
+            f"{len(self.updated_documents)} updated, "
+            f"{len(self.unchanged_documents)} unchanged, {len(self.deleted)} deleted"
+        )
+        return {
+            "imported": self.imported,
+            "created_documents": self.created_documents,
+            "updated_documents": self.updated_documents,
+            "unchanged_documents": self.unchanged_documents,
+            "created_folders": self.created_folders,
+            "moved_documents": moved,
+            "adopted_documents": adopted,
+            "remapped_documents": remapped,
+            "added_aliases": aliases,
+            "attached_files": files["attached"],
+            "unchanged_files": files["unchanged"],
+            "missing_files": files["missing"],
+            "deleted": self.deleted,
+            "not_recreated": self.not_recreated,
+            "skipped": self.skipped,
+            "marked": self.marked,
+            "summary": self.summary,
+            "partial": self.partial,
+            "structure_warnings": self.structure_warnings,
+            "rights_issues": self.rights_issues,
+            "source_owners": self.source_owners(),
+            "exported_at": _earliest_export_time(self.metadata),
+            "imported_at": get_current_time().isoformat(),
+            "edited_meanwhile": self.edited_meanwhile(),
+        }
+
+    def sort_entries(self) -> None:
+        """Divide the entries of the ZIP into folders, documents and files."""
+        for entry in self.entries:
+            if entry.directory:
+                self.dirs[entry.path] = entry
+            elif entry.data is not None:
+                self.attachments.append(Attachment(entry.path, entry.data))
+            else:
+                self.docs.append(entry)
+            parent_path = PurePosixPath(entry.path).parent
+            while str(parent_path) != ".":
+                self.dirs.setdefault(str(parent_path), None)
+                parent_path = parent_path.parent
+        # A new translation needs its original document first.
+        self.docs.sort(key=lambda d: translation_parts(d.path) is not None)
+
+    def find_known_files(self) -> None:
+        """Find the files that the manifest lists but the ZIP leaves out, because
+        TIM has them already."""
+        in_zip = {entry.path for entry in self.entries}
+        for path, info in sorted(self.files_manifest.items()):
+            if path in in_zip or path in self.bad_names:
+                continue
+            known = find_known_upload(
+                self.root.path, path, info, self.user, self.upload_index
+            )
+            if known is not None:
+                self.attachments.append(Attachment(path, b"", info.sha1, known))
+                continue
+            self.file_skips.append(
+                {
+                    "path": path,
+                    "reason": _(
+                        "The file is not in the ZIP and TIM does not have it; push again."
+                    ),
+                }
+            )
+
+    def fetch_left_out_files(self) -> None:
+        """Fetch the files that the ZIP left out for their size, if asked.
+
+        Fetched before the documents are imported, because it may take
+        long: imported_at must not be much later than the import of the
+        documents, or edits made meanwhile would look like imported ones.
+        """
+        if self.options.fetch_left_out is None:
+            return
+        in_zip = {entry.path for entry in self.entries}
+        wanted: dict[str, dict[str, Any]] = {}
+        for item in self.left_out:
+            path = item["path"]
+            if (
+                path not in in_zip
+                and _valid_item_path(path, False)
+                and type(item.get("id")) is int
+            ):
+                wanted.setdefault(path, item)
+        # No transaction is kept open while fetching.
+        db.session.commit()
+        fetched, failed = self.options.fetch_left_out(list(wanted.values()))
+        self.timer.step(f"fetched {len(fetched)} left-out files, {len(failed)} failed")
+        self.attachments.extend(fetched)
+        self.file_skips.extend(failed)
+        tried = {a.path for a in fetched} | {item["path"] for item in failed}
+        self.left_out = [item for item in self.left_out if item["path"] not in tried]
+
+    def plan_ids(self) -> list[str]:
+        """Decide the ids of the new items, and give documents here the ids of the
+        ZIP if asked. With global ids, the items keep the ids of the other machine.
+        The collisions are found before anything is changed.
+
+        :return: Paths of the documents that got the ids of the ZIP.
+        :raises RouteException: If ids collide.
+        """
+        if not self.keeps_ids:
+            return []
+        user = self.user
+        self.kept_ids = plan_kept_ids(
+            self.root.path,
+            [d.path for d in self.docs if translation_parts(d.path) is None],
+            list(self.dirs),
+            self.metadata,
+            self.upload_index.document,
+            self.tim_path_of,
+            self.options.offers_copy,
+            (lambda d: user.has_manage_access(d) is not None)
+            if self.options.adopt
+            else None,
+            [
+                (d.path, parts[1])
+                for d in self.docs
+                if (parts := translation_parts(d.path)) is not None
+            ],
+            is_translation_in,
+        )
+        adopted = _adopt(self.root.path, self.kept_ids.adoptions, self.partial)
+        if adopted:
+            # The index has the documents with their old ids.
+            self.upload_index = UploadIndex(self.root.path)
+        return adopted
+
+    def import_folder(self, path: str) -> None:
+        """Create a folder of the ZIP, if it is not here.
+
+        :param path: Path in the ZIP.
+        """
+        if self.in_blocked_folder(path):
+            self.blocked.add(path)
+            return
+        target = join_location(self.root.path, path)
+        parent = Folder.find_by_path(target.rsplit("/", 1)[0])
+        existing = Folder.find_by_path(target)
+        reason = None
+        if existing:
+            if self.user.has_view_access(existing):
+                return
+            reason = _("Missing view access to folder.")
+        elif parent is None or not self.user.can_write_to_folder(parent):
+            reason = _("Missing edit access to parent folder.")
+        elif DocEntry.find_by_path(target):
+            reason = _("A document exists at this path.")
+        if reason is not None:
+            self.skip(path, reason)
+            self.blocked.add(path)
+            return
+        validate_item(target, BlockType.Folder)
+        meta = self.meta(path)
+        folder = Folder.create(
+            target,
+            self.owner,
+            title=meta.get("title"),
+            creation_opts=FolderCreationOptions(get_templates_rights_from_parent=False),
+            block_id=self.kept_ids.folders.get(path),
+        )
+        db.session.flush()
+        block = folder.block
+        assert block is not None
+        directory_entry = self.dirs[path]
+        if directory_entry is not None:
+            block.modified = directory_entry.modified
+        created = given_time(meta)
+        if path in self.kept_ids.folders and created is not None:
+            block.created = created
+        self.rights_issues.extend(
+            restore_zip_rights(folder, path, self.metadata, self.user)
+        )
+        db.session.commit()
+        self.imported.append(path + "/")
+        self.created_folders.append(path)
+
+    # One document
+
+    def import_document(self, entry: ZipEntry) -> None:
+        """Import a document of the ZIP: first what prevents it, then what
+        DOCUMENT_TABLE or FORCE_TABLE decides.
+
+        :param entry: The document in the ZIP.
+        """
+        path = entry.path
+        if self.in_blocked_folder(path):
+            return
+        if self.left_alone(path):
+            self.skip(
+                path,
+                _("The push of this sync skipped this, so it was kept as it is here."),
+            )
+            return
+        target = self.find_target(path)
+        doc = target.doc
+        if not self.fill_plain_file(entry, doc) or not self.has_place(target):
+            return
+        # Whether the ZIP side changed the document is known already; if it did,
+        # the Base is needed, and merge_prepared decides with it.
+        action = self.decide_unchanged(entry, doc)
+        if action is Action.NOT_RECREATED:
+            self.not_recreated.append(path)
+            return
+        if doc is not None and not self.user.has_edit_access(doc):
+            if action is Action.KEEP:
+                # Nothing to import, so the missing access does not matter,
+                # and a pull after this may update the file.
+                self.unchanged_documents.append(path)
+            else:
+                self.skip(path, _("Missing edit access to document."))
+            return
+        if self.is_other_item(target):
+            return
+        if doc is not None and action is Action.KEEP:
+            self.keep_document(entry, doc)
+        else:
+            self.write_document(entry, target)
+
+    def find_target(self, path: str) -> ImportTarget:
+        """Find where a document of the ZIP goes.
+
+        :param path: Path in the ZIP.
+        :return: The place, and the document if it is here.
+        """
+        parts = translation_parts(path)
+        item_path = join_location(self.root.path, parts[0] if parts else path)
+        tim_path = self.tim_path_of(path)
+        doc = self.upload_index.document(tim_path)
+        if (
+            parts is not None
+            and doc is not None
+            and not is_translation_in(doc, parts[1])
+        ):
+            # Without the translation, the path finds the original. The path
+            # of a translation found is not compared, because it has the
+            # path of the first alias of its document, which can be another.
+            doc = None
+        return ImportTarget(
+            path,
+            tim_path,
+            item_path,
+            parts[1] if parts else None,
+            self.upload_index.folder(item_path.rsplit("/", 1)[0]),
+            doc,
+        )
+
+    def fill_plain_file(self, entry: ZipEntry, doc: DocInfo | None) -> bool:
+        """Make the document text of a plain text file.
+
+        :param entry: The file in the ZIP; it gets the text. Others stay as they are.
+        :param doc: The document, if it is here.
+        :return: False if TIM cannot keep the text; that is reported.
+        """
+        if entry.plain is None:
+            return True
+        path = entry.path
+        entry.content = plain_file_source(
+            entry.plain, path.rsplit("/", 1)[-1], self.meta(path), doc
+        )
+        if entry.content is not None:
+            return True
+        self.skip(
+            path,
+            _(
+                "TIM cannot keep the text of this file exactly as it "
+                "is, for example because of mixed line ends or "
+                "control characters."
+            ),
+        )
+        return False
+
+    def has_place(self, target: ImportTarget) -> bool:
+        """Check that a document has a place of its own here.
+
+        :param target: Where the document goes.
+        :return: False if the document was imported already from another path or
+            cannot be created; that is reported.
+        """
+        path, doc = target.path, target.doc
+        if doc is not None:
+            other = self.imported_from.setdefault(doc.id, path)
+            if other == path:
+                return True
+            # Two paths of the ZIP are paths of one document here, as when
+            # the ZIP side has separate documents at them.
+            reason = _(
+                "Here this is another path of the document at "
+                "%(other)s, which was imported already; not imported "
+                "again."
+            ) % {"other": other}
+            self.skip(path, reason, doc)
+            return False
+        if target.parent is None or not self.user.can_write_to_folder(target.parent):
+            self.skip(path, _("Missing edit access to parent folder."))
+            return False
+        return True
+
+    def decide_unchanged(self, entry: ZipEntry, doc: DocInfo | None) -> Action | None:
+        """Decide about a document that the ZIP side has not changed.
+
+        :param entry: The document in the ZIP.
+        :param doc: The document, if it is here.
+        :return: The action, or None if the ZIP side may have changed the document
+            or the import is forced.
+        """
+        options = self.options
+        exists = doc is not None
+        if options.force or not _same_in_zip(
+            self.meta(entry.path),
+            entry.content,
+            exists,
+            options.base_time,
+            options.sync_deletions,
+        ):
+            return None
+        return decide(True, side_state(exists, False, False), 1)
+
+    def is_other_item(self, target: ImportTarget) -> bool:
+        """Check whether something else is at the path of a document.
+
+        :param target: Where the document goes.
+        :return: True if there is a folder, or another document than the one that
+            the file came from; that is reported.
+        """
+        path, doc = target.path, target.doc
+        if doc is None:
+            if not Folder.find_by_path(target.tim_path):
+                return False
+            self.skip(path, _("A folder exists at this path."))
+            return True
+        exported = _exported_from_here(self.meta(path)) if self.from_here else None
+        if self.options.force or exported is None or exported.doc_id == doc.id:
+            return False
+        # The file came from a document that was deleted or moved
+        # away, and another document is at the path now. Merging them
+        # would keep both texts, as they have no blocks in common.
+        self.skip(
+            path,
+            _(
+                "The file was fetched from another document than the one "
+                "now at this path in TIM. Pull first, or push with --force."
+            ),
+        )
+        return True
+
+    def keep_document(self, entry: ZipEntry, doc: DocInfo) -> None:
+        """Keep the text of a document that the ZIP side has not changed since the
+        last sync. A merge would give the text here, so it is not read or merged.
+        The title and the language are not in the text, so they may change.
+
+        :param entry: The document in the ZIP.
+        :param doc: The document.
+        """
+        assert entry.modified is not None
+        path, meta = entry.path, self.meta(entry.path)
+        if _modified_utc(doc) > self.options.edits_since:
+            self.saved_before.add(doc.id)
+        language_changed = (
+            translation_parts(path) is None
+            and isinstance(doc, DocEntry)
+            and keep_zip_language(doc, meta.get("lang"))
+        )
+        title_changed = self.change_title(
+            path, doc, entry.modified > _modified_utc(doc)
+        )
+        if title_changed or language_changed:
+            db.session.commit()
+            self.updated_documents.append(path)
+        else:
+            self.unchanged_documents.append(path)
+        self.imported.append(path)
+
+    def change_title(self, path: str, doc: DocInfo, newer: bool) -> bool:
+        """Give a document the title of the ZIP.
+
+        :param path: Path in the ZIP.
+        :param doc: The document.
+        :param newer: Whether the title of the ZIP is to be used.
+        :return: True if the title changed.
+        """
+        title = self.meta(path).get("title")
+        if title is None or not newer or doc.title == title:
+            return False
+        doc.title = title
+        return True
+
+    def write_document(self, entry: ZipEntry, target: ImportTarget) -> None:
+        """Create or merge a document and save it.
+
+        :param entry: The document in the ZIP.
+        :param target: Where it goes.
+        """
+        path = entry.path
+        try:
+            prepared = self.prepare(entry, target)
+            if prepared.older and not prepared.stable_ids:
+                self.skip(
+                    path,
+                    _(
+                        "ZIP is older and contains blocks without IDs; cannot safely import additions."
+                    ),
+                    prepared.doc,
+                )
+                return
+            merged = self.merge_until_stable(prepared)
+        except (AccessDenied, ValidationException, TimDbException) as e:
+            db.session.rollback()
+            if isinstance(e, StructureIssues):
+                self.skipped.append(structure_skip(path, e, self.source))
+            else:
+                self.skip(path, str(e))
+            return
+        self.save(entry, prepared, merged)
+
+    def create_document(self, target: ImportTarget) -> DocInfo:
+        """Create a document or a translation of the ZIP, still empty.
+
+        :param target: Where it goes.
+        :return: The document.
+        """
+        path, meta = target.path, self.meta(target.path)
+        doc: DocInfo
+        if target.lang is not None:
+            ids = self.kept_ids.translations
+            doc = create_zip_translation(
+                target.item_path,
+                target.lang,
+                meta.get("title"),
+                self.user,
+                ids.get(path),
+            )
+        else:
+            ids = self.kept_ids.documents
+            validate_item(target.tim_path, BlockType.Document)
+            doc = DocEntry.create(
+                target.tim_path,
+                self.owner,
+                # Without a title in the metadata, the title is the file name.
+                # The extension .md is left out of the title only: the name
+                # keeps it, and URLs work without it (find_by_url_path).
+                title=meta.get("title") or path.rsplit("/", 1)[-1].removesuffix(".md"),
+                block_id=ids.get(path),
+            )
+        created = given_time(meta)
+        if path in ids and created is not None:
+            # The same document as in the other TIM, so created then.
+            doc.block.created = created
+        if target.lang is None:
+            db.session.flush()
+            self.rights_issues.extend(
+                restore_zip_rights(doc, path, self.metadata, self.user)
+            )
+        return doc
+
+    def prepare(self, entry: ZipEntry, target: ImportTarget) -> PreparedDocument:
+        """Read both texts of a document and decide how they are merged. A new
+        document is created.
+
+        :param entry: The document in the ZIP.
+        :param target: Where it goes.
+        :return: What the merge needs.
+        :raises ValidationException: If the text has errors that TIM does not save.
+        """
+        assert entry.content is not None and entry.modified is not None
+        options = self.options
+        incoming = IncomingText(entry.content)
+        source_issues = check_structure(incoming.parser)
+        is_new = target.doc is None
+        doc = self.create_document(target) if target.doc is None else target.doc
+        if target.lang is None and isinstance(doc, DocEntry):
+            keep_zip_language(doc, self.meta(entry.path).get("lang"))
+        document = doc.document_as_current_user
+        document.preload_option = PreloadOption.all
+        original = document.export_markdown()
+        paired = 0
+        if not is_new:
+            kept = keep_reference_forms(incoming.text, document, doc.location)
+            if kept != incoming.text:
+                entry.content = kept
+                incoming = IncomingText(kept)
+            paired = pair_unchanged_paragraphs(
+                incoming.blocks, incoming.without_id, document.get_paragraphs()
+            )
+        old_modified = _modified_utc(doc)
+        if not is_new and old_modified > options.edits_since:
+            self.saved_before.add(doc.id)
+        if is_new or options.force:
+            base_blocks = None
+        elif options.base_time is not None:
+            base_blocks = get_base_blocks(doc.id, options.base_time) or None
+        else:
+            base_blocks = get_zip_base_blocks(doc, self.meta(entry.path))
+        # A document here counts as changed, because it is not known whether it
+        # is: a merge gives the same result if it is not.
+        here = side_state(not is_new, False, False)
+        action = decide(base_blocks is not None, here, 2, options.force)
+        return PreparedDocument(
+            doc,
+            is_new,
+            incoming,
+            source_issues,
+            original,
+            old_modified,
+            action,
+            base_blocks,
+            older=action is Action.MERGE_WITHOUT_BASE
+            and original != incoming.text
+            and entry.modified < old_modified,
+            stable_ids=paired == len(incoming.without_id),
+        )
+
+    def merge_until_stable(self, prepared: PreparedDocument) -> MergedDocument:
+        """Merge a document so that nobody else changed it meanwhile.
+
+        Another write (a push or the block editor) may change the
+        document while it is merged here. Then the merge is done again
+        from the new TIM content, so that write is kept or marked.
+
+        :param prepared: The document and its text in the ZIP.
+        :return: The merged document.
+        :raises TimDbException: If the document changes all the time.
+        """
+        document = prepared.doc.document_as_current_user
+        original = prepared.original
+        for attempt in range(MAX_MERGE_ATTEMPTS):
+            if attempt:
+                document.clear_mem_cache()
+                original = document.export_markdown()
+            read_version = document.get_version()
+            merged = self.merge(prepared, original)
+            if Document(prepared.doc.id).get_version() == read_version:
+                return merged
+        raise TimDbException(
+            "The document changed in TIM during the import; try again."
+        )
+
+    def merge(self, prepared: PreparedDocument, original: str) -> MergedDocument:
+        """Merge the text of the ZIP with the text here, as was decided.
+
+        :param prepared: The document and its text in the ZIP.
+        :param original: The text here now.
+        :return: The merged document.
+        :raises AccessDenied: If the user may not edit a block or refer to one.
+        :raises ValidationException: If the result has errors that TIM does not save.
+        """
+        document = prepared.doc.document_as_current_user
+        incoming = prepared.incoming
+        pars = get_pars_from_editor_text(
+            document, incoming.text, break_on_elements=True, skip_access_check=True
+        )
+        old_pars = document.get_paragraphs()
+        for par in old_pars:
+            verify_par_edit_access(par)
+        # A reference that the document has already is not checked,
+        # so that a reference made by someone else does not stop the
+        # import.
+        verify_reference_access(
+            document,
+            pars,
+            {str(p.get_attr("rd")) for p in old_pars if p.get_attr("rd")},
+        )
+        has_conflicts = False
+        summary: dict[str, int] | None = None
+        if self.options.force:
+            content = DocumentWriter(incoming.parser.get_blocks()).get_text()  # type: ignore[no-untyped-call]
+        elif prepared.action is Action.MERGE and prepared.base_blocks is not None:
+            # Same document exported from this TIM: real 3-way merge.
+            # Deletions follow MERGE_TABLE, so delete_missing is not applied.
+            content, has_conflicts, summary = _merge_incoming_paragraphs(
+                incoming.blocks, old_pars, False, prepared.base_blocks, self.sides
+            )
+        elif prepared.older:
+            content, _marked = add_new_paragraphs(incoming.blocks, old_pars, self.sides)
+        else:
+            content, _marked = preserve_missing_paragraphs(
+                incoming.blocks, old_pars, self.options.delete_missing, self.sides
+            )
+        parser = DocumentParser(content)
+        issues = check_structure(parser, merged=True, allowed=prepared.source_issues)
+        # Without the conflict class, conflict lines are text.
+        broken = broken_notes_error(
+            [
+                str(b.get("md") or "")
+                for b in parser.get_blocks()
+                if has_conflict_class((b.get("attrs") or {}).get("classes"))
+            ]
+        )
+        if broken:
+            raise ValidationException(broken)
+        return MergedDocument(
+            content, original, pars, issues, parser.get_blocks(), has_conflicts, summary
+        )
+
+    def save(
+        self, entry: ZipEntry, prepared: PreparedDocument, merged: MergedDocument
+    ) -> None:
+        """Save a merged document and report what was done.
+
+        :param entry: The document in the ZIP.
+        :param prepared: The document before the merge.
+        :param merged: The merged document.
+        """
+        assert entry.modified is not None
+        path, doc, is_new = entry.path, prepared.doc, prepared.is_new
+        document = doc.document_as_current_user
+        # The errors that came with the document are not refused here either.
+        _old, _new, result = document.update(
+            merged.content, merged.original, strict_validation=not merged.issues
+        )
+        drop_resolved_conflict_classes(document)
+        check_and_rename_pluginnamehere(merged.pars, document)
+        synchronize_translations(doc, result)
+        title_changed = not is_new and self.change_title(
+            path, doc, self.options.force or entry.modified > prepared.old_modified
+        )
+        if is_new or not result.empty:
+            doc.block.modified = (
+                entry.modified if is_new else max(prepared.old_modified, entry.modified)
+            )
+        db.session.commit()
+        if doc.block.modified is not None:
+            self.written[doc.id] = doc.block.modified
+        self.imported.append(path)
+        if merged.issues:
+            self.structure_warnings.append(
+                structure_warning(path, merged.issues, doc.url_relative, self.source)
+            )
+        if prepared.older:
+            self.partial.append(
+                {
+                    "path": path,
+                    "url": doc.url_relative,
+                    "reason": _(
+                        "ZIP is older; only new blocks were imported. Existing blocks were not modified or removed."
+                    ),
+                }
+            )
+        if is_new:
+            self.created_documents.append(path)
+        elif not result.empty or title_changed:
+            self.updated_documents.append(path)
+        else:
+            self.unchanged_documents.append(path)
+        # A block may differ only in how TIM writes it, as an id in the
+        # Markdown of a heading; it is counted only if the document changed.
+        if merged.summary and any(merged.summary.values()) and not result.empty:
+            self.summary[path] = merged.summary
+        if merged.has_conflicts or any(
+            b.get("attrs", {}).get(MISSING_PAR_ATTR) for b in merged.blocks
+        ):
+            self.marked.append(path)
+
+    # After the documents
+
+    def attach(self) -> tuple[dict[str, Any], list[str]]:
+        """Attach the files to the documents, and change the id references of the
+        documents to the ids that the items got here.
+
+        :return: The result of attach_files, and paths of the documents whose
+            references changed.
+        """
+        self.file_skips.extend(
+            _unavailable_file_notes(self.source.get("unavailable_files") or [])
+        )
+        conflicts = self.source.get("file_conflicts") or []
+        self.file_skips.extend(_file_conflict_notes(conflicts))
+        report_progress(_("Attaching files"))
+        files = attach_files(
+            self.root.path,
+            self.attachments,
+            {e.path for e in self.docs},
+            set(self.imported),
+            set(self.created_documents) | set(self.updated_documents),
+            self.user,
+            self.owner,
+            {(c["path"], c["document"]) for c in conflicts if c.get("document")},
+            self.upload_index,
+            self.exclude_re,
+            self.files_with_ids(),
+        )
+        db.session.commit()
+        if not self.keeps_ids:
+            files["attached"].extend(
+                _link_shared_files(
+                    self.root.path,
+                    self.source,
+                    set(self.imported),
+                    files["ids"],
+                    self.user,
+                )
+            )
+            db.session.commit()
+        remapped = _refer_to_new_ids(
+            self.root.path,
+            self.docs,
+            self.dirs,
+            self.metadata,
+            self.source,
+            set(self.imported),
+            files["ids"],
+            self.partial,
+        )
+        self.timer.step(
+            f"attached {len(files['attached'])} files of {len(self.attachments)}, "
+            f"{len(files['unchanged'])} unchanged"
+        )
+        self.file_skips.extend(files["skipped"])
+        # Marked, so that a skipped file does not stop saving the sync state.
+        self.skipped.extend({**item, "kind": "file"} for item in self.file_skips)
+        return files, remapped
+
+    def files_with_ids(self) -> dict[str, KeptFile] | None:
+        """Give the files of the ZIP that keep their ids.
+
+        :return: The files by path; None if the ids are not used.
+        """
+        if self.keeps_ids:
+            return kept_files(self.source.get("attachments"))
+        if self.options.as_copy or not comes_back(self.source, self.root.path):
+            return None
+        return files_here(
+            kept_files(self.source.get("attachments")),
+            {a.path: a.sha1 for a in self.attachments},
+        )
+
+    def paths_to_keep(self, attached: set[str]) -> set[str]:
+        """List what is not deleted although it might be missing from the ZIP.
+
+        :param attached: Paths of the documents that attach_files knows.
+        :return: Paths relative to the folder, also those that are in the ZIP.
+        """
+        keep = set(self.dirs) | {entry.path for entry in self.docs} | attached
+        # Skipped at the last sync, so maybe never on the other side.
+        keep |= {path.rstrip("/") for path in self.again}
+        if self.alone:
+            prefix = self.root.path + "/"
+            paths = [
+                doc.path[len(prefix) :]
+                for doc in self.root.get_all_documents(include_subdirs=True)
+            ]
+            keep |= self.alone | {path for path in paths if self.left_alone(path)}
+        # The other paths of the documents are not documents of the ZIP.
+        keep |= {
+            path
+            for entry in self.docs
+            for path, _public in listed_aliases(self.meta(entry.path))
+        }
+        return keep
+
+    def delete_missing(self, attached: set[str]) -> None:
+        """Delete what the other side deleted, or with force all that the ZIP does
+        not have, unless something tells that it may be a mistake.
+
+        :param attached: Paths of the documents that attach_files knows.
+        """
+        options = self.options
+        keep = self.paths_to_keep(attached)
+        report_progress(_("Checking what was deleted on the other side"))
+        by_time = options.force or options.base_time is not None
+        by_metadata = options.sync_deletions and not options.force
+
+        def missing(skipped: list[dict[str, str]], dry_run: bool) -> list[str]:
+            """Delete the items that are not in the ZIP.
+
+            :param skipped: List to which kept items are added.
+            :param dry_run: Only tell what would be deleted.
+            :return: Paths of the deleted items.
+            """
+            return _delete_items_missing_from_zip(
+                self.root,
+                keep,
+                self.user,
+                skipped,
+                None if options.force else options.base_time,
+                self.exclude_re,
+                dry_run,
+            )
+
+        def delete(skipped: list[dict[str, str]], dry_run: bool) -> list[str]:
+            """Delete in both ways that the options ask for.
+
+            :param skipped: List to which kept items are added.
+            :param dry_run: Only tell what would be deleted.
+            :return: Paths of the deleted items.
+            """
+            deleted = missing(skipped, dry_run) if by_time else []
+            if by_metadata:
+                deleted += delete_documents_deleted_in_zip(
+                    self.root,
+                    self.metadata,
+                    {entry.path for entry in self.docs},
+                    self.user,
+                    skipped,
+                    self.exclude_re,
+                    dry_run,
+                )
+            return deleted
+
+        if by_time and may_lack_documents(self.source, self.root.path, self.user):
+            reason = _(
+                "Not deleted: the other side left out items that its user may not "
+                "copy, so this may still be there."
+            )
+            # As by deletion_brake, not saved as skipped in the sync state.
+            self.skipped.extend(
+                {"path": path, "reason": reason, "kind": "braked"}
+                for path in missing([], True)
+            )
+            return
+        if not options.force and not options.allow_deletions:
+            # Skips of the trial run would be reported twice.
+            planned = sorted(set(delete([], True)))
+            if deletion_brake(self.root, planned, self.skipped):
+                return
+        self.deleted = delete(self.skipped, False)
+
+    # The report
+
+    def source_owners(self) -> list[dict[str, Any]]:
+        """List the owners that the items have in the ZIP.
+
+        :return: Path and names of the owner groups of each item with rights.
+        """
+        return [
+            {
+                "path": path,
+                "owners": [
+                    r["group"] for r in item["rights"] if r["type"] == AccessType.owner
+                ],
+            }
+            for path, item in self.metadata.items()
+            if item.get("rights") is not None
+        ]
+
+    def edited_meanwhile(self) -> list[str]:
+        """List the documents saved here by someone else than the import.
+
+        :return: Their paths, see import_zip_result.
+        """
+        return sorted(
+            {
+                path
+                for path, doc_id, modified in modified_since(
+                    self.root, self.options.edits_since
+                )
+                if doc_id in self.saved_before or self.written.get(doc_id) != modified
+            }
+        )
+
+
 def import_zip_result(
     folder_id: int,
     stream: IO[bytes],
@@ -2368,767 +3498,19 @@ def import_zip_result(
     """
     root = get_folder_or_abort(folder_id)
     verify_view_access(root)
-    edits_since = edits_since or get_current_time()
-    # The modification time that the import gave each document it saved,
-    # and the documents that were saved by others before the import.
-    written: dict[int, datetime] = {}
-    saved_before: set[int] = set()
-    alone = {path.rstrip("/") for path in leave_alone or ()}
-
-    def left_alone(path: str) -> bool:
-        """Tell whether the import leaves an item alone (see leave_alone).
-
-        :param path: Path of the item relative to the folder.
-        :return: True if it or a folder that contains it is left alone.
-        """
-        return any(path == p or path.startswith(p + "/") for p in alone)
-
-    # Another TIM names its folder as host/path; a ZIP of a person, such as
-    # from tim_sync or an upload, has no name.
-    sides = (
-        MergeSides(
-            folder_display_name(root.path),
-            source_name,
-            source=source_name.split("/", 1)[0],
-        )
-        if source_name
-        else MergeSides(source="zip")
+    options = ImportOptions(
+        delete_missing=delete_missing,
+        force=force,
+        base_time=base_time,
+        source_name=source_name,
+        sync_deletions=sync_deletions,
+        fetch_left_out=fetch_left_out,
+        allow_deletions=allow_deletions,
+        merge_again=set(merge_again or ()),
+        leave_alone=set(leave_alone or ()),
+        edits_since=edits_since or get_current_time(),
+        as_copy=as_copy,
+        offers_copy=offers_copy,
+        adopt=adopt,
     )
-    timer = StepTimer(f"ZIP import into {root.path}")
-    try:
-        files_manifest: dict[str, FileInfo] = {}
-        zip_source: dict[str, Any] = {}
-        bad_names: dict[str, dict[str, str]] = {}
-        entries, metadata = read_zip(stream, files_manifest, zip_source, bad_names)
-    except (zipfile.BadZipFile, NotImplementedError, RuntimeError) as e:
-        raise RouteException(f"Cannot read ZIP archive: {e}") from e
-    timer.step(f"read {len(entries)} entries")
-    report_progress(_("Importing folders"))
-    again = set(merge_again or ()) | set(zip_source.get("merge_again") or ())
-    for path in again:
-        metadata.get(path, {}).pop("unchanged_since_base", None)
-
-    # Checked before anything is imported.
-    exclude_re = compile_exclude(zip_source.get("exclude"))
-    user = get_current_user_object()
-    owner = user.get_personal_group()
-    if owner is None:
-        raise AccessDenied("A personal group is required to import documents.")
-    if adopt and is_official(current_app.config.get("TIM_MACHINE_ID", -1)):
-        raise RouteException(
-            _(
-                "This machine is an official TIM, so its ids are the right ones: it "
-                "does not take the ids of another machine. Pull the folder from this "
-                "machine on the other machine with the option Match the same paths by "
-                "id, or push it from here with the same option."
-            )
-        )
-    dirs: dict[str, ZipEntry | None] = {}
-    docs: list[ZipEntry] = []
-    attachments: list[Attachment] = []
-    for entry in entries:
-        if entry.directory:
-            dirs[entry.path] = entry
-        elif entry.data is not None:
-            attachments.append(Attachment(entry.path, entry.data))
-        else:
-            docs.append(entry)
-        parent_path = PurePosixPath(entry.path).parent
-        while str(parent_path) != ".":
-            dirs.setdefault(str(parent_path), None)
-            parent_path = parent_path.parent
-    # A new translation needs its original document first.
-    docs.sort(key=lambda d: translation_parts(d.path) is not None)
-    imported: list[str] = []
-    created_documents: list[str] = []
-    updated_documents: list[str] = []
-    unchanged_documents: list[str] = []
-    created_folders: list[str] = []
-    skipped: list[dict[str, str]] = []
-    # A folder with a bad name is told once, not for each file in it.
-    file_skips = list({skip["path"]: skip for skip in bad_names.values()}.values())
-    # Files that the manifest lists but the ZIP leaves out, because TIM has
-    # them already.
-    in_zip = {entry.path for entry in entries}
-    upload_index = UploadIndex(root.path)
-    for path, info in sorted(files_manifest.items()):
-        if path in in_zip or path in bad_names:
-            continue
-        known = find_known_upload(root.path, path, info, user, upload_index)
-        if known is None:
-            file_skips.append(
-                {
-                    "path": path,
-                    "reason": _(
-                        "The file is not in the ZIP and TIM does not have it; push again."
-                    ),
-                }
-            )
-        else:
-            attachments.append(Attachment(path, b"", info.sha1, known))
-    left_out = zip_source.get("left_out_files") or []
-    if fetch_left_out is not None:
-        # Fetched before the documents are imported, because it may take
-        # long: imported_at must not be much later than the import of the
-        # documents, or edits made meanwhile would look like imported ones.
-        wanted: dict[str, dict[str, Any]] = {}
-        for item in left_out:
-            path = item["path"]
-            if (
-                path not in in_zip
-                and _valid_item_path(path, False)
-                and type(item.get("id")) is int
-            ):
-                wanted.setdefault(path, item)
-        # No transaction is kept open while fetching.
-        db.session.commit()
-        fetched, failed = fetch_left_out(list(wanted.values()))
-        timer.step(f"fetched {len(fetched)} left-out files, {len(failed)} failed")
-        attachments.extend(fetched)
-        file_skips.extend(failed)
-        tried = {a.path for a in fetched} | {item["path"] for item in failed}
-        left_out = [item for item in left_out if item["path"] not in tried]
-    marked: list[str] = []
-    summary: dict[str, dict[str, int]] = {}
-    partial: list[dict[str, str]] = []
-    # Documents imported with the errors of their structure.
-    structure_warnings: list[dict[str, Any]] = []
-    rights_issues: list[dict[str, str]] = []
-    not_recreated: list[str] = []
-    blocked: set[str] = set()
-
-    def tim_path_of(zip_path: str) -> str:
-        """Give the TIM path of an item of the ZIP.
-
-        :param zip_path: Path in the ZIP.
-        :return: The TIM path.
-        """
-        return tim_item_path(root.path, zip_path)
-
-    # With global ids, the items keep the ids of the other machine. The
-    # collisions are found before anything is changed.
-    kept_ids = (
-        plan_kept_ids(
-            root.path,
-            [d.path for d in docs if translation_parts(d.path) is None],
-            list(dirs),
-            metadata,
-            upload_index.document,
-            tim_path_of,
-            offers_copy,
-            (lambda d: user.has_manage_access(d) is not None) if adopt else None,
-            [
-                (d.path, parts[1])
-                for d in docs
-                if (parts := translation_parts(d.path)) is not None
-            ],
-            is_translation_in,
-        )
-        if keeps_ids(zip_source, as_copy)
-        else KeptIds()
-    )
-    adopted_documents = _adopt(root.path, kept_ids.adoptions, partial)
-    if adopted_documents:
-        # The index has the documents with their old ids.
-        upload_index = UploadIndex(root.path)
-    for path in sorted(dirs, key=lambda p: (p.count("/"), p)):
-        if any(path.startswith(p + "/") for p in blocked):
-            skipped.append({"path": path, "reason": _("Parent folder was skipped.")})
-            blocked.add(path)
-            continue
-        target = join_location(root.path, path)
-        parent = Folder.find_by_path(target.rsplit("/", 1)[0])
-        existing = Folder.find_by_path(target)
-        if existing:
-            if not user.has_view_access(existing):
-                skipped.append(
-                    {"path": path, "reason": _("Missing view access to folder.")}
-                )
-                blocked.add(path)
-                continue
-        else:
-            if parent is None or not user.can_write_to_folder(parent):
-                skipped.append(
-                    {"path": path, "reason": _("Missing edit access to parent folder.")}
-                )
-                blocked.add(path)
-                continue
-            if DocEntry.find_by_path(target):
-                skipped.append(
-                    {"path": path, "reason": _("A document exists at this path.")}
-                )
-                blocked.add(path)
-                continue
-            validate_item(target, BlockType.Folder)
-            meta = metadata.get(path, {})
-            existing = Folder.create(
-                target,
-                owner,
-                title=meta.get("title"),
-                creation_opts=FolderCreationOptions(
-                    get_templates_rights_from_parent=False
-                ),
-                block_id=kept_ids.folders.get(path),
-            )
-            db.session.flush()
-            block = existing.block
-            assert block is not None
-            directory_entry = dirs[path]
-            if directory_entry is not None:
-                block.modified = directory_entry.modified
-            created = given_time(meta)
-            if path in kept_ids.folders and created is not None:
-                block.created = created
-            rights_issues.extend(restore_zip_rights(existing, path, metadata, user))
-            db.session.commit()
-            imported.append(path + "/")
-            created_folders.append(path)
-    # The ZIP was exported from this folder, as in a sync. Then the
-    # metadata tells which document of this folder each file came from.
-    from_here = (
-        isinstance(zip_source.get("folder"), str)
-        and zip_source["folder"].strip("/") == root.path
-    )
-    timer.step(f"imported {len(dirs)} folders")
-    moved_documents = apply_moves(kept_ids, tim_path_of)
-    if moved_documents:
-        # The index has the documents at their old paths.
-        upload_index = UploadIndex(root.path)
-    # The ZIP path that each document of this TIM was imported from.
-    imported_from: dict[int, str] = {}
-    for number, entry in enumerate(docs, 1):
-        report_progress(
-            _("Importing documents: %(done)s/%(total)s")
-            % {"done": number, "total": len(docs)},
-            count=True,
-        )
-        path = entry.path
-        if any(path.startswith(p + "/") for p in blocked):
-            skipped.append({"path": path, "reason": _("Parent folder was skipped.")})
-            continue
-        if left_alone(path):
-            skipped.append(
-                {
-                    "path": path,
-                    "reason": _(
-                        "The push of this sync skipped this, so it was kept as "
-                        "it is here."
-                    ),
-                }
-            )
-            continue
-        target = tim_item_path(root.path, path)
-        tr_parts = translation_parts(path)
-        # The folder of the document, also for a translation of it.
-        item_path = join_location(root.path, tr_parts[0] if tr_parts else path)
-        parent = upload_index.folder(item_path.rsplit("/", 1)[0])
-        doc = upload_index.document(target)
-        if (
-            tr_parts is not None
-            and doc is not None
-            and not is_translation_in(doc, tr_parts[1])
-        ):
-            # Without the translation, the path finds the original. The path
-            # of a translation found is not compared, because it has the
-            # path of the first alias of its document, which can be another.
-            doc = None
-        if entry.plain is not None:
-            entry.content = plain_file_source(
-                entry.plain, path.rsplit("/", 1)[-1], metadata.get(path, {}), doc
-            )
-            if entry.content is None:
-                skipped.append(
-                    {
-                        "path": path,
-                        "reason": _(
-                            "TIM cannot keep the text of this file exactly as it "
-                            "is, for example because of mixed line ends or "
-                            "control characters."
-                        ),
-                    }
-                )
-                continue
-        if doc is not None and imported_from.setdefault(doc.id, path) != path:
-            # Two paths of the ZIP are paths of one document here, as when
-            # the ZIP side has separate documents at them.
-            skipped.append(
-                {
-                    "path": path,
-                    "reason": _(
-                        "Here this is another path of the document at "
-                        "%(other)s, which was imported already; not imported "
-                        "again."
-                    )
-                    % {"other": imported_from[doc.id]},
-                    "url": doc.url_relative,
-                }
-            )
-            continue
-        if doc is None and (parent is None or not user.can_write_to_folder(parent)):
-            skipped.append(
-                {"path": path, "reason": _("Missing edit access to parent folder.")}
-            )
-            continue
-        item_meta = metadata.get(path, {})
-        # A document here counts as changed, because it is not known yet
-        # whether it is: a merge gives the same result if it is not.
-        here = side_state(doc is not None, False, False)
-        same_in_zip = not force and _same_in_zip(
-            item_meta, entry.content, doc is not None, base_time, sync_deletions
-        )
-        action = decide(True, here, 1) if same_in_zip else None
-        if action is Action.NOT_RECREATED:
-            not_recreated.append(path)
-            continue
-        if doc is not None and not user.has_edit_access(doc):
-            if action is Action.KEEP:
-                # Nothing to import, so the missing access does not matter,
-                # and a pull after this may update the file.
-                unchanged_documents.append(path)
-                continue
-            skipped.append(
-                {"path": path, "reason": _("Missing edit access to document.")}
-            )
-            continue
-        exported = _exported_from_here(metadata.get(path, {})) if from_here else None
-        if (
-            doc is not None
-            and not force
-            and exported is not None
-            and exported.doc_id != doc.id
-        ):
-            # The file came from a document that was deleted or moved
-            # away, and another document is at the path now. Merging them
-            # would keep both texts, as they have no blocks in common.
-            skipped.append(
-                {
-                    "path": path,
-                    "reason": _(
-                        "The file was fetched from another document than the one "
-                        "now at this path in TIM. Pull first, or push with --force."
-                    ),
-                }
-            )
-            continue
-        if doc is None and Folder.find_by_path(target):
-            skipped.append({"path": path, "reason": _("A folder exists at this path.")})
-            continue
-        assert entry.content is not None and entry.modified is not None
-        if doc is not None and action is Action.KEEP:
-            # The ZIP side has not changed the text since the last sync, so a
-            # merge would give the text here; it is not read or merged.
-            if _modified_utc(doc) > edits_since:
-                saved_before.add(doc.id)
-            title = item_meta.get("title")
-            # The language is not in the text, so it is kept here too.
-            language_changed = (
-                translation_parts(path) is None
-                and isinstance(doc, DocEntry)
-                and keep_zip_language(doc, item_meta.get("lang"))
-            )
-            title_changed = (
-                title is not None
-                and doc.title != title
-                and entry.modified > _modified_utc(doc)
-            )
-            if title_changed:
-                doc.title = title
-            if title_changed or language_changed:
-                db.session.commit()
-                updated_documents.append(path)
-            else:
-                unchanged_documents.append(path)
-            imported.append(path)
-            continue
-        try:
-            parser = DocumentParser(entry.content)
-            blocks = parser.get_blocks()
-            without_id = [i for i, p in enumerate(blocks) if not p.get("id")]
-            parser.add_missing_attributes()  # type: ignore[no-untyped-call]
-            source_issues = check_structure(parser)
-            is_new = doc is None
-            if is_new and tr_parts is not None:
-                doc = create_zip_translation(
-                    item_path,
-                    tr_parts[1],
-                    metadata.get(path, {}).get("title"),
-                    user,
-                    kept_ids.translations.get(path),
-                )
-                created = given_time(metadata.get(path))
-                if path in kept_ids.translations and created is not None:
-                    doc.block.created = created
-            elif is_new:
-                validate_item(target, BlockType.Document)
-                doc = DocEntry.create(
-                    target,
-                    owner,
-                    # Without a title in the metadata, the title is the file name.
-                    # The extension .md is left out of the title only: the name
-                    # keeps it, and URLs work without it (find_by_url_path).
-                    title=metadata.get(path, {}).get("title")
-                    or path.rsplit("/", 1)[-1].removesuffix(".md"),
-                    block_id=kept_ids.documents.get(path),
-                )
-                created = given_time(metadata.get(path))
-                if path in kept_ids.documents and created is not None:
-                    # The same document as in the other TIM, so created then.
-                    doc.block.created = created
-                db.session.flush()
-                rights_issues.extend(restore_zip_rights(doc, path, metadata, user))
-            assert doc is not None
-            if tr_parts is None and isinstance(doc, DocEntry):
-                keep_zip_language(doc, metadata.get(path, {}).get("lang"))
-            document = doc.document_as_current_user
-            document.preload_option = PreloadOption.all
-            original = document.export_markdown()
-            incoming: str = entry.content
-            if not is_new:
-                kept = keep_reference_forms(incoming, document, doc.location)
-                if kept != incoming:
-                    entry.content = incoming = kept
-                    parser = DocumentParser(kept)
-                    blocks = parser.get_blocks()
-                    without_id = [i for i, p in enumerate(blocks) if not p.get("id")]
-                    parser.add_missing_attributes()  # type: ignore[no-untyped-call]
-            paired = (
-                0
-                if is_new
-                else pair_unchanged_paragraphs(
-                    blocks, without_id, document.get_paragraphs()
-                )
-            )
-            stable_ids = paired == len(without_id)
-            old_modified = _modified_utc(doc)
-            if not is_new and old_modified > edits_since:
-                saved_before.add(doc.id)
-            if is_new or force:
-                base_blocks = None
-            elif base_time is not None:
-                base_blocks = get_base_blocks(doc.id, base_time) or None
-            else:
-                base_blocks = get_zip_base_blocks(doc, metadata.get(path, {}))
-            action = decide(base_blocks is not None, here, 2, force)
-            older = (
-                action is Action.MERGE_WITHOUT_BASE
-                and original != incoming
-                and entry.modified < old_modified
-            )
-            if older and not stable_ids:
-                skipped.append(
-                    {
-                        "path": path,
-                        "reason": _(
-                            "ZIP is older and contains blocks without IDs; cannot safely import additions."
-                        ),
-                        "url": doc.url_relative,
-                    }
-                )
-                continue
-            # Another write (a push or the block editor) may change the
-            # document while it is merged here. Then the merge is done again
-            # from the new TIM content, so that write is kept or marked.
-            for attempt in range(MAX_MERGE_ATTEMPTS):
-                if attempt:
-                    document.clear_mem_cache()
-                    original = document.export_markdown()
-                read_version = document.get_version()
-                pars = get_pars_from_editor_text(
-                    document,
-                    incoming,
-                    break_on_elements=True,
-                    skip_access_check=True,
-                )
-                old_pars = document.get_paragraphs()
-                for par in old_pars:
-                    verify_par_edit_access(par)
-                # A reference that the document has already is not checked,
-                # so that a reference made by someone else does not stop the
-                # import.
-                verify_reference_access(
-                    document,
-                    pars,
-                    {str(p.get_attr("rd")) for p in old_pars if p.get_attr("rd")},
-                )
-                has_merge_issues = False
-                merge_summary: dict[str, int] | None = None
-                if force:
-                    content = DocumentWriter(parser.get_blocks()).get_text()  # type: ignore[no-untyped-call]
-                elif action is Action.MERGE and base_blocks is not None:
-                    # Same document exported from this TIM: real 3-way merge.
-                    # Deletions follow MERGE_TABLE, so delete_missing is not applied.
-                    (
-                        content,
-                        has_merge_issues,
-                        merge_summary,
-                    ) = _merge_incoming_paragraphs(
-                        blocks, old_pars, False, base_blocks, sides
-                    )
-                elif older:
-                    content, _marked = add_new_paragraphs(blocks, old_pars, sides)
-                else:
-                    content, _marked = preserve_missing_paragraphs(
-                        blocks, old_pars, delete_missing, sides
-                    )
-                merged_parser = DocumentParser(content)
-                content_issues = check_structure(
-                    merged_parser, merged=True, allowed=source_issues
-                )
-                # Without the conflict class, conflict lines are text.
-                broken = broken_notes_error(
-                    [
-                        str(b.get("md") or "")
-                        for b in merged_parser.get_blocks()
-                        if has_conflict_class((b.get("attrs") or {}).get("classes"))
-                    ]
-                )
-                if broken:
-                    raise ValidationException(broken)
-                if Document(doc.id).get_version() == read_version:
-                    break
-            else:
-                raise TimDbException(
-                    "The document changed in TIM during the import; try again."
-                )
-        except (AccessDenied, ValidationException, TimDbException) as e:
-            db.session.rollback()
-            if isinstance(e, StructureIssues):
-                skipped.append(structure_skip(path, e, zip_source))
-            else:
-                skipped.append({"path": path, "reason": str(e)})
-            continue
-        # The errors that came with the document are not refused here either.
-        _old, _new, result = document.update(
-            content, original, strict_validation=not content_issues
-        )
-        drop_resolved_conflict_classes(document)
-        check_and_rename_pluginnamehere(pars, document)
-        synchronize_translations(doc, result)
-        title = metadata.get(path, {}).get("title")
-        title_changed = (
-            not is_new
-            and title is not None
-            and (force or entry.modified > old_modified)
-            and doc.title != title
-        )
-        if title_changed:
-            doc.title = title
-        if is_new or not result.empty:
-            doc.block.modified = (
-                entry.modified if is_new else max(old_modified, entry.modified)
-            )
-        db.session.commit()
-        if doc.block.modified is not None:
-            written[doc.id] = doc.block.modified
-        imported.append(path)
-        if content_issues:
-            structure_warnings.append(
-                structure_warning(path, content_issues, doc.url_relative, zip_source)
-            )
-        if older:
-            partial.append(
-                {
-                    "path": path,
-                    "url": doc.url_relative,
-                    "reason": _(
-                        "ZIP is older; only new blocks were imported. Existing blocks were not modified or removed."
-                    ),
-                }
-            )
-        if is_new:
-            created_documents.append(path)
-        elif not result.empty or title_changed:
-            updated_documents.append(path)
-        else:
-            unchanged_documents.append(path)
-        # A block may differ only in how TIM writes it, as an id in the
-        # Markdown of a heading; it is counted only if the document changed.
-        if (
-            merge_summary is not None
-            and any(merge_summary.values())
-            and not result.empty
-        ):
-            summary[path] = merge_summary
-        if has_merge_issues or any(
-            p.get("attrs", {}).get(MISSING_PAR_ATTR) for p in merged_parser.get_blocks()
-        ):
-            marked.append(path)
-    file_skips.extend(_left_out_file_notes(left_out))
-    added_aliases = add_listed_aliases(root, docs, metadata, imported, user, skipped)
-    timer.step(
-        f"imported {len(docs)} documents, added {len(added_aliases)} other paths"
-    )
-    file_skips.extend(
-        _unavailable_file_notes(zip_source.get("unavailable_files") or [])
-    )
-    conflicts = zip_source.get("file_conflicts") or []
-    file_skips.extend(_file_conflict_notes(conflicts))
-    report_progress(_("Attaching files"))
-    files = attach_files(
-        root.path,
-        attachments,
-        {e.path for e in docs},
-        set(imported),
-        set(created_documents) | set(updated_documents),
-        user,
-        owner,
-        {(c["path"], c["document"]) for c in conflicts if c.get("document")},
-        upload_index,
-        exclude_re,
-        (
-            kept_files(zip_source.get("attachments"))
-            if keeps_ids(zip_source, as_copy)
-            else (
-                files_here(
-                    kept_files(zip_source.get("attachments")),
-                    {a.path: a.sha1 for a in attachments},
-                )
-                if not as_copy and comes_back(zip_source, root.path)
-                else None
-            )
-        ),
-    )
-    db.session.commit()
-    if not keeps_ids(zip_source, as_copy):
-        files["attached"].extend(
-            _link_shared_files(root.path, zip_source, set(imported), files["ids"], user)
-        )
-        db.session.commit()
-    remapped_documents = _refer_to_new_ids(
-        root.path,
-        docs,
-        dirs,
-        metadata,
-        zip_source,
-        set(imported),
-        files["ids"],
-        partial,
-    )
-    timer.step(
-        f"attached {len(files['attached'])} files of {len(attachments)}, "
-        f"{len(files['unchanged'])} unchanged"
-    )
-    file_skips.extend(files["skipped"])
-    # Marked, so that a skipped file does not stop saving the sync state.
-    skipped.extend({**item, "kind": "file"} for item in file_skips)
-    deleted: list[str] = []
-    keep = set(dirs) | {entry.path for entry in docs} | files["documents"]
-    # Skipped at the last sync, so maybe never on the other side.
-    keep |= {path.rstrip("/") for path in again}
-    if alone:
-        root_prefix = root.path + "/"
-        local_paths = [
-            local_doc.path[len(root_prefix) :]
-            for local_doc in root.get_all_documents(include_subdirs=True)
-        ]
-        keep |= alone | {path for path in local_paths if left_alone(path)}
-    # The other paths of the documents are not documents of the ZIP.
-    keep |= {
-        path
-        for entry in docs
-        for path, _public in listed_aliases(metadata.get(entry.path, {}))
-    }
-    in_zip = {entry.path for entry in docs}
-    braked = False
-    report_progress(_("Checking what was deleted on the other side"))
-    if (force or base_time is not None) and may_lack_documents(
-        zip_source, root.path, user
-    ):
-        braked = True
-        reason = _(
-            "Not deleted: the other side left out items that its user may not "
-            "copy, so this may still be there."
-        )
-        # As by deletion_brake, not saved as skipped in the sync state.
-        skipped.extend(
-            {"path": path, "reason": reason, "kind": "braked"}
-            for path in _delete_items_missing_from_zip(
-                root,
-                keep,
-                user,
-                [],
-                None if force else base_time,
-                exclude_re,
-                dry_run=True,
-            )
-        )
-    if (
-        not braked
-        and not force
-        and not allow_deletions
-        and (base_time or sync_deletions)
-    ):
-        # Skips of the trial run would be reported twice.
-        planned: set[str] = set()
-        if base_time is not None:
-            planned.update(
-                _delete_items_missing_from_zip(
-                    root, keep, user, [], base_time, exclude_re, dry_run=True
-                )
-            )
-        if sync_deletions:
-            planned.update(
-                delete_documents_deleted_in_zip(
-                    root, metadata, in_zip, user, [], exclude_re, dry_run=True
-                )
-            )
-        braked = deletion_brake(root, sorted(planned), skipped)
-    if not braked and (force or base_time is not None):
-        deleted = _delete_items_missing_from_zip(
-            root,
-            keep,
-            user,
-            skipped,
-            None if force else base_time,
-            exclude_re,
-        )
-    if not braked and sync_deletions and not force:
-        deleted += delete_documents_deleted_in_zip(
-            root, metadata, in_zip, user, skipped, exclude_re
-        )
-    timer.done(
-        f"{len(created_documents)} created, {len(updated_documents)} updated, "
-        f"{len(unchanged_documents)} unchanged, {len(deleted)} deleted"
-    )
-    owners = [
-        {
-            "path": path,
-            "owners": [
-                r["group"] for r in item["rights"] if r["type"] == AccessType.owner
-            ],
-        }
-        for path, item in metadata.items()
-        if item.get("rights") is not None
-    ]
-    return {
-        "imported": imported,
-        "created_documents": created_documents,
-        "updated_documents": updated_documents,
-        "unchanged_documents": unchanged_documents,
-        "created_folders": created_folders,
-        "moved_documents": moved_documents,
-        "adopted_documents": adopted_documents,
-        "remapped_documents": remapped_documents,
-        "added_aliases": added_aliases,
-        "attached_files": files["attached"],
-        "unchanged_files": files["unchanged"],
-        "missing_files": files["missing"],
-        "deleted": deleted,
-        "not_recreated": not_recreated,
-        "skipped": skipped,
-        "marked": marked,
-        "summary": summary,
-        "partial": partial,
-        "structure_warnings": structure_warnings,
-        "rights_issues": rights_issues,
-        "source_owners": owners,
-        "exported_at": _earliest_export_time(metadata),
-        "imported_at": get_current_time().isoformat(),
-        "edited_meanwhile": sorted(
-            {
-                path
-                for path, doc_id, modified in modified_since(root, edits_since)
-                if doc_id in saved_before or written.get(doc_id) != modified
-            }
-        ),
-    }
+    return ZipImport(root, stream, options).run()
