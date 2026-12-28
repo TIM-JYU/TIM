@@ -185,11 +185,10 @@ class DocumentTableTest(TimRouteTest):
             {item["path"] for item in result["push"]["skipped"]},
         )
 
-    def use_finnish_time(self) -> None:
-        """Run the rest of the test as on a computer in Finland: tim_sync writes the
-        times of the files in the time of the computer, and TIM reads them as
-        Finnish time."""
-        zone = patch.dict(os.environ, {"TZ": "Europe/Helsinki"})
+    def use_foreign_time(self) -> None:
+        """Run the rest of the test as on a computer outside Finland. TIM reads a
+        time without a time zone as Finnish time, so a new file would look old."""
+        zone = patch.dict(os.environ, {"TZ": "America/New_York"})
         zone.start()
         time.tzset()
         self.addCleanup(time.tzset)
@@ -197,7 +196,7 @@ class DocumentTableTest(TimRouteTest):
 
     def test_with_tim_sync(self) -> None:
         """A sync of a local folder with the script tim_sync."""
-        self.use_finnish_time()
+        self.use_foreign_time()
         for states in ROWS:
             if states[0]:
                 self.try_create_doc(f"{self.here}/{doc_name(states)}", initial_par=BASE)
