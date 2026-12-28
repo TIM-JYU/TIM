@@ -616,6 +616,52 @@ class TimSyncTest(unittest.TestCase):
                 tim_sync.apply_pull(root, buf.getvalue(), {"changed"})
             self.assertFalse(copies.exists())
 
+    def test_pull_backs_up_only_edited_files(self):
+        """A pull without a push keeps a copy of what was edited locally."""
+        items = [
+            {
+                "path": name,
+                "type": "document",
+                "sha1": hashlib.sha1(b"base").hexdigest(),
+            }
+            for name in ("edited", "unedited", "same")
+        ]
+        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        for only_pull in (True, False):
+            with (
+                self.subTest(only_pull=only_pull),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                root = Path(tmp)
+                tim_sync.save_metadata(root, {"version": 1, "items": items})
+                (root / "edited").write_bytes(b"mine")
+                (root / "unedited").write_bytes(b"base")
+                (root / "same").write_bytes(b"TIM")
+                (root / "kuva.png").write_bytes(b"my picture")
+                buf = io.BytesIO()
+                with zipfile.ZipFile(buf, "w") as zf:
+                    zf.writestr(".tim-metadata.json", '{"version": 1, "items": []}')
+                    for name in ("edited", "unedited", "same", "kuva.png", "new"):
+                        zf.writestr(name, "TIM")
+                output = io.StringIO()
+                with (
+                    mock.patch.object(
+                        tim_sync, "post_multipart", return_value=(200, buf.getvalue())
+                    ),
+                    contextlib.redirect_stdout(output),
+                ):
+                    tim_sync.do_pull(root, config, "k", "p", only_pull=only_pull)
+                copies = root / tim_sync.LOCAL_BACKUP_DIR
+                if not only_pull:
+                    self.assertFalse(copies.exists())
+                    continue
+                self.assertEqual(
+                    {"edited": b"mine", "kuva.png": b"my picture"},
+                    {p.name: p.read_bytes() for p in copies.iterdir()},
+                )
+                self.assertEqual(b"TIM", (root / "edited").read_bytes())
+                self.assertIn("Replaced local changes", output.getvalue())
+
     def test_forced_pull_of_an_incomplete_zip_removes_nothing(self):
         """A file missing from an incomplete ZIP may still be in TIM."""
         with tempfile.TemporaryDirectory() as tmp:

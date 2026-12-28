@@ -32,7 +32,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 45
+SCRIPT_VERSION = 46
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -2299,6 +2299,7 @@ def do_pull(
     force: bool = False,
     deleted_in_tim: set[str] | None = None,
     large_files: bool = False,
+    only_pull: bool = False,
 ) -> None:
     """Pull the latest folder ZIP from TIM and extract it locally.
 
@@ -2313,6 +2314,8 @@ def do_pull(
     :param deleted_in_tim: Paths that the push reported deleted in TIM; their
         local files are moved under LOCAL_BACKUP_DIR if TIM still lacks them.
     :param large_files: Fetch the files left out for their size one at a time.
+    :param only_pull: Whether nothing was pushed before this, so that the
+        files edited locally are backed up before updating.
     """
     with watch_progress(config, key, pin) as progress:
         status, body = post_multipart(
@@ -2334,7 +2337,16 @@ def do_pull(
             f"Pull failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
         )
     fetch = large_file_fetcher(root, config, key, pin) if large_files else None
-    apply_pull(root, body, protected, backup, force, deleted_in_tim, fetch)
+    apply_pull(
+        root,
+        body,
+        protected,
+        backup,
+        force,
+        deleted_in_tim,
+        fetch,
+        only_pull=only_pull,
+    )
 
 
 def do_sync(
@@ -2585,6 +2597,40 @@ def fetch_large_files(
         print(f"  {path} ({megabytes(target.stat().st_size)})")
 
 
+def document_hashes(metadata: dict[str, Any]) -> dict[str, Any]:
+    """Return the SHA-1 that each document had in the last pull.
+
+    :param metadata: Parsed .tim-metadata.json content.
+    :return: The SHA-1 by relative path; None if the metadata has none.
+    """
+    items = metadata.get("items")
+    return {
+        item["path"]: item.get("sha1")
+        for item in (items if isinstance(items, list) else [])
+        if isinstance(item, dict)
+        and item.get("type") == "document"
+        and isinstance(item.get("path"), str)
+    }
+
+
+def edited_files(root: Path, names: set[str]) -> set[str]:
+    """Find the local files that may have been edited after the last pull.
+
+    The metadata tells the content of the documents only, so an attachment
+    is always taken as edited.
+
+    :param root: Root directory of the local TIM folder.
+    :param names: Relative paths of the files to look at.
+    :return: Those that exist and are not as they came from TIM.
+    """
+    hashes = document_hashes(read_metadata(root))
+    return {
+        name
+        for name in names
+        if (root / name).is_file() and hashes.get(name) != file_sha1(root / name)
+    }
+
+
 def remove_remote_copies(root: Path, paths: set[str]) -> None:
     """Remove the copies of TIM versions that a pull made earlier.
 
@@ -2626,6 +2672,7 @@ def apply_pull(
     deleted_in_tim: set[str] | None = None,
     fetch: Callable[[list[dict]], None] | None = None,
     without_files: bool = False,
+    only_pull: bool = False,
 ) -> None:
     """Extract a pulled folder ZIP locally and report what changed.
 
@@ -2637,6 +2684,7 @@ def apply_pull(
     :param deleted_in_tim: Paths that the push reported deleted in TIM.
     :param fetch: If given, gets the files that TIM left out for their size.
     :param without_files: Whether TIM left all files out (--fast).
+    :param only_pull: As in do_pull.
     """
     # TIM kept these, so the local folder shows them again.
     missing = {path for path in protected or set() if not (root / path).exists()}
@@ -2651,6 +2699,8 @@ def apply_pull(
             or not (root / path).is_file()
             or (root / path).read_bytes() != zf.read(path)
         }
+    if only_pull:
+        backup = (backup or set()) | edited_files(root, in_zip - {METADATA_FILE})
     left_out: list[dict] | None = [] if fetch is not None else None
     updated, backed_up = extract_pull_zip(
         root, body, protected, backup, force, left_out, without_files
@@ -2696,7 +2746,7 @@ def apply_pull(
     if backed_up:
         reason = (
             "Replaced local changes"
-            if force
+            if force or only_pull
             else "Updated partially pushed files from TIM"
         )
         print(f"{reason}; the previous local versions are in {LOCAL_BACKUP_DIR}/:")
@@ -3020,19 +3070,8 @@ def read_zip_file(root: Path, name: str) -> None:
         raise SystemExit(
             f"The ZIP is of the TIM folder {folders[1]}, but this is {folders[0]}."
         )
-    documents = {
-        item["path"]: item.get("sha1")
-        for item in old.get("items", [])
-        if isinstance(item, dict)
-        and item.get("type") == "document"
-        and isinstance(item.get("path"), str)
-    }
-    edited = {
-        path
-        for path in names
-        if (root / path).is_file() and documents.get(path) != file_sha1(root / path)
-    }
-    updated, backed_up = extract_pull_zip(root, body, backup=edited)
+    documents = document_hashes(old)
+    updated, backed_up = extract_pull_zip(root, body, backup=edited_files(root, names))
     print(f"Updated from the ZIP: {len(updated)}")
     for path in updated:
         print(f"  {path}")
@@ -3292,6 +3331,7 @@ def main() -> None:
                     pin,
                     force=args.force,
                     large_files=args.large_files,
+                    only_pull=True,
                 ),
             )
             return
