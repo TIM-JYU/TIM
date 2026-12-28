@@ -165,6 +165,7 @@ const QuantumCircuitMarkup = t.intersection([
             })
         ),
         lazyBody: nullable(t.string),
+        ignoreQubits: nullable(t.array(t.number)),
     }),
     GenericPluginMarkup,
     t.type({
@@ -175,6 +176,7 @@ const QuantumCircuitMarkup = t.intersection([
         showPrintField: withDefault(t.boolean, true),
         showOutputBits: withDefault(t.boolean, true),
         showExport: withDefault(t.boolean, false),
+        showHelp: withDefault(t.boolean, true),
         samplingMode: withDefault(
             t.keyof({sample: null, autoSample: null, matrix: null}),
             "matrix"
@@ -269,6 +271,13 @@ export const ServerError = t.union([
         message: t.string,
         errorType: t.literal("circuit-uninterpretable"),
     }),
+    t.type({
+        message: t.string,
+        errorType: t.literal("invalid-ignore-qubits"),
+    }),
+    t.type({
+        errorType: t.literal("no-inputs-checked"),
+    }),
 ]);
 
 export type IServerError = t.TypeOf<typeof ServerError>;
@@ -333,6 +342,7 @@ export interface CircuitOptions {
                         </tim-quantum-gate-menu>
                         <tim-quantum-toolbox [activeGateInfo]="activeGateInfo"
                                              [isToolboxStaticHeight]="isToolboxStaticHeight"
+                                             [showHelp]="showHelp"
                                              (close)="handleActiveGateHide()"></tim-quantum-toolbox>
                     </div>
 
@@ -532,6 +542,10 @@ export class QuantumCircuitComponent
 
     get showExport() {
         return this.markup.showExport;
+    }
+
+    get showHelp() {
+        return this.markup.showHelp;
     }
 
     get samplingMode() {
