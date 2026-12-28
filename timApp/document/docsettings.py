@@ -686,7 +686,13 @@ class DocSettings:
         )
         return texplain_macros_allowed
 
-    def is_textplain(self):
+    def is_textplain(self) -> bool | str:
+        """
+        Tells whether the document is printed as text without converting it from Markdown.
+
+        :return: True if the format is taken from the extension of the document,
+            the format as text (for example "plain"), or False if the document is printed as usual.
+        """
         textplain = self.__yaml_block.get(self.textplain_key, False)
         return textplain
 

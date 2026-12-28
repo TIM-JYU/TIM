@@ -17,7 +17,7 @@ if [ ! -d "$MIR_PATH" ]; then
     rm -rf *
 
     #Here we download MIRToolbox:
-    git clone https://github.com/martinarielhartmann/mirtooloct .
+    git clone --depth 1 https://github.com/martinarielhartmann/mirtooloct .
 fi
 
 GLOWSCRIPT_PATH="$DATA_PATH/static/glowscript"
@@ -25,7 +25,7 @@ GLOWSCRIPT_PATH="$DATA_PATH/static/glowscript"
 if [ ! -d "$GLOWSCRIPT_PATH" ]; then
     echo "GET GlowScript"
     mkdir -p "$GLOWSCRIPT_PATH"
-    git clone https://github.com/vpython/glowscript "$GLOWSCRIPT_PATH"
+    git clone --depth 1 https://github.com/vpython/glowscript "$GLOWSCRIPT_PATH"
 fi
 
 JSAV_PATH="$DATA_PATH/static/jsav"
