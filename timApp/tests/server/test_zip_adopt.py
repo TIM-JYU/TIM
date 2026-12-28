@@ -1,16 +1,21 @@
 """Tests for adopting the ids of another TIM in a ZIP import (step 8g)."""
 
 from io import BytesIO
+from unittest.mock import patch
 
 from timApp.answer.answer import Answer
 from timApp.auth.accesstype import AccessType
 from timApp.document.docentry import DocEntry
-from timApp.item.block import Block
+from timApp.document.exceptions import ValidationException
+from timApp.document.document import Document
+from timApp.item.block import Block, BlockType
+from timApp.note.usernote import UserNote
 from timApp.readmark.readparagraph import ReadParagraph
 from timApp.tests.server.test_zip_global_ids import OTHER_MACHINE_ID, other_machine_zip
 from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.timdb.dbaccess import get_files_path
 from timApp.timdb.sqa import db, run_sql
+from timApp.upload.uploadedfile import PluginUploadInfo, UploadedFile
 from timApp.velp.velp_models import VelpGroup, VelpGroupsInDocument
 from sqlalchemy import select
 
@@ -65,6 +70,15 @@ class ZipAdoptTest(TimRouteTest):
         db.session.commit()
         return root, a_id, b_id
 
+    @staticmethod
+    def failed_references(result: dict) -> list[dict]:
+        """List the documents whose references to the old ids were not changed.
+
+        :param result: The result of the import.
+        :return: Their items in partial, without those of an older ZIP.
+        """
+        return [p for p in result["partial"] if "old ids" in p["reason"]]
+
     def test_adopted_document_keeps_what_refers_to_it(self):
         """The document gets the id of the ZIP with its answers, read marks,
         rights and files, and the other documents refer to the new id."""
@@ -104,6 +118,99 @@ class ZipAdoptTest(TimRouteTest):
         self.assertIn(f"{new_id}.t1", text)
         self.assertNotIn(f"/view/{a_id})", text)
         self.get(f"/view/{a.path}")
+
+    def test_everything_that_has_the_id_follows(self):
+        """The files of answers, a translation, comments and the preferences of
+        users get the new id too."""
+        self.login_test1()
+        root, a_id, b_id = self.make_course("zip-adopt-all")
+        a, b = DocEntry.find_by_id(a_id), DocEntry.find_by_id(b_id)
+        assert a is not None and b is not None
+        upload = UploadedFile.save_new(
+            "f.txt",
+            BlockType.Upload,
+            file_data=b"my file",
+            upload_info=PluginUploadInfo("t2", a, self.test_user_1),
+        )
+        upload_id = upload.id
+        old_url = f"/uploads/{upload.block.description}"
+        upload.block.set_owner(self.test_user_1.get_personal_group())
+        answer = self.add_answer(a, "t2", {"uploadedFiles": [{"path": old_url}]})
+        db.session.commit()
+        answer_id = answer.id
+        tr = self.create_translation(b, "B en", "en")
+        assert tr is not None
+        tr.document.add_text(f"[A](/view/{a_id})")
+        tr_id = tr.id
+        note = UserNote(
+            usergroup=self.test_user_1.get_personal_group(),
+            doc_id=b_id,
+            par_id=b.document.get_paragraphs()[0].get_id(),
+            par_hash="x",
+            content=f"See /view/{a_id} and {a_id}.5 kg",
+            access="everyone",
+            tags="",
+            html=f'<a href="/view/{a_id}">A</a>',
+        )
+        db.session.add(note)
+        prefs = self.test_user_1.get_prefs()
+        prefs.style_doc_ids = [a_id, b_id]
+        prefs.last_answer_fetch = {f"{a_id}.t1": "x"}
+        self.test_user_1.set_prefs(prefs)
+        db.session.commit()
+        note_id = note.id
+        new_id = OTHER_MACHINE_ID + 91
+        result = self.try_import(
+            root["id"], other_machine_zip({"a": "Here\n"}, {"a": new_id}), adopt=True
+        )
+        self.assertEqual([], self.failed_references(result))
+        moved = UploadedFile.find_by_id(upload_id)
+        assert moved is not None
+        self.assertEqual(b"my file", moved.data)
+        new_url = old_url.replace(f"/{a_id}/", f"/{new_id}/")
+        self.assertEqual("my file", self.get(new_url))
+        saved = db.session.get(Answer, answer_id)
+        assert saved is not None
+        self.assertIn(new_url, saved.content)
+        self.assertIn(f"/view/{new_id})", Document(tr_id).export_markdown())
+        note = db.session.get(UserNote, note_id)
+        assert note is not None
+        self.assertEqual(f"See /view/{new_id} and {a_id}.5 kg", note.content)
+        self.assertEqual(f'<a href="/view/{new_id}">A</a>', note.html)
+        prefs = self.test_user_1.get_prefs()
+        self.assertEqual([new_id, b_id], prefs.style_doc_ids)
+        self.assertEqual({f"{new_id}.t1": "x"}, prefs.last_answer_fetch)
+
+    def test_failed_reference_is_reported(self):
+        """A document whose text cannot be saved is reported, and the import goes on."""
+        self.login_test1()
+        root, a_id, _ = self.make_course("zip-adopt-fail")
+        update = Document.update
+
+        def failing(document: Document, text: str, *args, **kwargs):
+            """Fail for the document that refers to a.
+
+            :param document: The document.
+            :param text: Its new text.
+            :param args: Passed to update.
+            :param kwargs: Passed to update.
+            :return: The result of update.
+            """
+            if "the field" in text:
+                raise ValidationException("broken")
+            return update(document, text, *args, **kwargs)
+
+        with patch.object(Document, "update", failing):
+            result = self.try_import(
+                root["id"],
+                other_machine_zip({"a": "Here\n"}, {"a": OTHER_MACHINE_ID + 92}),
+                adopt=True,
+            )
+        self.assertEqual(["a"], result["adopted_documents"])
+        self.assertEqual(["a"], result["imported"])
+        failed = self.failed_references(result)
+        self.assertEqual(["b"], [item["path"] for item in failed])
+        self.assertIn("broken", failed[0]["reason"])
 
     def test_without_adopt_the_advice_tells_the_option(self):
         """Without the option, the import stops and tells about it."""

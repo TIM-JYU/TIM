@@ -78,7 +78,12 @@ from timApp.timdb.sqa import db, run_sql
 from timApp.user.user import User
 from timApp.user.usergroup import UserGroup
 from timApp.util.flask.requesthelper import RouteException
-from timApp.item.zip_adopt import Adoption, AdoptionError, adopt_ids
+from timApp.item.zip_adopt import (
+    Adoption,
+    AdoptionError,
+    adopt_ids,
+    replace_ids,
+)
 from timApp.item.zip_ids import (
     KeptIds,
     apply_moves,
@@ -90,7 +95,6 @@ from timApp.item.zip_ids import (
     keeps_ids,
     kept_files,
     plan_kept_ids,
-    replace_ids,
 )
 from timApp.util.flask.responsehelper import json_response
 from timApp.util.utils import get_current_time, join_location, local_timezone, slugify
@@ -2052,15 +2056,82 @@ def _ids_in(
     return ids
 
 
-def _adopt(root_path: str, adoptions: list[Adoption]) -> list[str]:
+def _change_references(
+    documents: Iterable[tuple[str, DocInfo]],
+    ids: dict[int, int],
+    document_ids: set[int],
+    partial: list[dict[str, str]],
+) -> list[str]:
+    """Change the id references in the texts of documents.
+
+    The ids of the items have changed already, so a document whose text cannot
+    be saved does not stop the others: it is reported. Structure errors that
+    the document has already are not a reason to leave its references.
+
+    :param documents: Path in the ZIP and the document.
+    :param ids: The new id of each old id.
+    :param document_ids: The old ids that are documents.
+    :param partial: List to which the documents not changed are added.
+    :return: Paths of the changed documents.
+    """
+    changed: list[str] = []
+    for path, doc in documents:
+        document = doc.document_as_current_user
+        text = document.export_markdown()
+        new_text = replace_ids(text, ids, document_ids)
+        if new_text == text:
+            continue
+        try:
+            document.update(new_text, text, strict_validation=False)
+        except (ValidationException, TimDbException) as e:
+            partial.append(
+                {
+                    "path": path,
+                    "url": doc.url_relative,
+                    "reason": _("References to the old ids were not changed: %(error)s")
+                    % {"error": e},
+                }
+            )
+            continue
+        changed.append(path)
+    return changed
+
+
+def _documents_in(root_path: str) -> Iterable[tuple[str, DocInfo]]:
+    """List the documents of a folder and their translations, each once.
+
+    :param root_path: TIM path of the folder.
+    :return: Path relative to the folder (a translation as in a ZIP) and the document.
+    """
+    seen: set[int] = set()
+    for doc in run_sql(
+        select(DocEntry).filter(
+            DocEntry.name.startswith(root_path + "/", autoescape=True)
+        )
+    ).scalars():
+        if doc.id in seen:
+            continue
+        seen.add(doc.id)
+        path = doc.name[len(root_path) + 1 :]
+        yield path, doc
+        for tr in doc.trs:
+            if tr.doc_id != doc.id:
+                yield translation_zip_path(path, tr.lang_id), tr
+
+
+def _adopt(
+    root_path: str, adoptions: list[Adoption], partial: list[dict[str, str]]
+) -> list[str]:
     """Give documents here the ids of the ZIP and refer to the new ids.
 
-    The references are changed in every document of the imported folder,
-    so that the texts here agree with the ZIP, which refers to its own ids.
+    The references are changed in every document of the imported folder and
+    in their translations, so that the texts here agree with the ZIP, which refers to its own ids.
     Both are committed.
 
     :param root_path: TIM path of the imported folder.
     :param adoptions: The documents and their ids in the ZIP.
+    :param partial: List to which documents whose references could not be
+        changed are added.
     :return: Paths of the documents that got the ids of the ZIP.
     :raises RouteException: If the ids cannot be adopted; nothing was changed.
     """
@@ -2071,16 +2142,7 @@ def _adopt(root_path: str, adoptions: list[Adoption]) -> list[str]:
     except AdoptionError as e:
         raise RouteException(str(e)) from e
     ids = {a.old: a.new for a in adoptions}
-    for doc in run_sql(
-        select(DocEntry).filter(
-            DocEntry.name.startswith(root_path + "/", autoescape=True)
-        )
-    ).scalars():
-        document = doc.document_as_current_user
-        text = document.export_markdown()
-        new_text = replace_ids(text, ids, set(ids))
-        if new_text != text:
-            document.update(new_text, text, True)
+    _change_references(list(_documents_in(root_path)), ids, set(ids), partial)
     db.session.commit()
     return [a.path for a in adoptions]
 
@@ -2093,6 +2155,7 @@ def _refer_to_new_ids(
     zip_source: dict[str, Any],
     imported: set[str],
     file_ids: dict[str, int],
+    partial: list[dict[str, str]],
 ) -> list[str]:
     """Change the id references of the imported documents to the items that
     got another id here than in the ZIP, as in a copy.
@@ -2106,6 +2169,8 @@ def _refer_to_new_ids(
     :param zip_source: The source of the ZIP metadata, with its attachments.
     :param imported: Paths of the imported documents.
     :param file_ids: The id here of each file of the ZIP by path.
+    :param partial: List to which documents whose references could not be
+        changed are added.
     :return: Paths of the documents whose references were changed.
     """
     found_docs: dict[str, DocInfo] = {}
@@ -2137,14 +2202,7 @@ def _refer_to_new_ids(
             ids.setdefault(old, new)
     if not ids:
         return []
-    remapped: list[str] = []
-    for path, doc in found_docs.items():
-        document = doc.document_as_current_user
-        text = document.export_markdown()
-        new_text = replace_ids(text, ids, set(documents))
-        if new_text != text:
-            document.update(new_text, text, True)
-            remapped.append(path)
+    remapped = _change_references(found_docs.items(), ids, set(documents), partial)
     db.session.commit()
     return sorted(remapped)
 
@@ -2388,7 +2446,7 @@ def import_zip_result(
         if keeps_ids(zip_source, as_copy)
         else KeptIds()
     )
-    adopted_documents = _adopt(root.path, kept_ids.adoptions)
+    adopted_documents = _adopt(root.path, kept_ids.adoptions, partial)
     if adopted_documents:
         # The index has the documents with their old ids.
         upload_index = UploadIndex(root.path)
@@ -2870,7 +2928,14 @@ def import_zip_result(
         )
         db.session.commit()
     remapped_documents = _refer_to_new_ids(
-        root.path, docs, dirs, metadata, zip_source, set(imported), files["ids"]
+        root.path,
+        docs,
+        dirs,
+        metadata,
+        zip_source,
+        set(imported),
+        files["ids"],
+        partial,
     )
     timer.step(
         f"attached {len(files['attached'])} files of {len(attachments)}, "

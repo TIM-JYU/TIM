@@ -13,11 +13,22 @@ id, the rows that refer to it are changed, and the old row is deleted.
 """
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 from sqlalchemy import Connection, text
 
+from timApp.timdb.machine_id_convert import (
+    BLOCK_URL,
+    FIELD_LINE,
+    LINK_COLUMNS,
+    RD_ATTRIBUTE,
+    TALLY_FIELD,
+    TASK_ID_IN_TEXT,
+    change_pref_ids,
+)
 from timApp.timdb.sqa import db
 
 TEXT_COLUMNS_WITH_TASK_ID = [
@@ -138,7 +149,8 @@ def planned_renames(
     :raises AdoptionError: If a folder of a new id exists already.
     """
     renames = []
-    for kind in ("docs", "pars"):
+    # The files of answers are in a folder named by the document.
+    for kind in ("docs", "pars", "blocks/uploads"):
         for a in adoptions:
             old = files_path / kind / str(a.old)
             new = files_path / kind / str(a.new)
@@ -280,6 +292,103 @@ def change_text_columns(conn: Connection) -> None:
             {"type": type_id},
         )
     change_scheduled_functions(conn)
+    change_links(conn)
+
+
+def adopted_ids(conn: Connection) -> dict[int, int]:
+    """Read adopt_map.
+
+    :param conn: The connection of the session.
+    :return: The new id of each old id.
+    """
+    # noinspection SqlResolve
+    rows = conn.execute(text("SELECT old, new FROM adopt_map"))
+    return {r.old: r.new for r in rows}
+
+
+def change_links(conn: Connection) -> None:
+    """Change the ids in the preferences of users, in the links of comments and
+    messages, and in the paths of the files of the answers of the documents.
+
+    Done after the task ids of the answers have changed.
+
+    :param conn: The connection of the session.
+    """
+    ids = adopted_ids(conn)
+
+    def link(value: str) -> str:
+        """Change the ids of links and rd attributes. Task ids are left, as
+        in free text a number and a word may be something else.
+
+        :param value: The text.
+        :return: The text with the new ids.
+        """
+        return replace_ids(value, ids, set())
+
+    def task_id(value: str) -> str:
+        """Change the document id of a task id.
+
+        :param value: The task id.
+        :return: The task id with the new document id, or the value as it was.
+        """
+        doc, dot, rest = value.partition(".")
+        known = dot and doc.isdigit() and int(doc) in ids
+        return f"{ids[int(doc)]}.{rest}" if known else value
+
+    def prefs(value: str) -> str:
+        """Change the ids in the preferences of a user.
+
+        :param value: The preferences as JSON.
+        :return: The preferences with the new ids.
+        """
+        return change_pref_ids(value, lambda i: ids.get(i, i), task_id)
+
+    change_rows_with_ids(conn, "useraccount", "prefs", prefs)
+    change_rows_with_ids(
+        conn,
+        "answer",
+        "content",
+        link,
+        "split_part(t.task_id, '.', 1) IN (SELECT new::text FROM adopt_map)",
+    )
+    for table, column in LINK_COLUMNS:
+        if has_column(conn, table, column):
+            change_rows_with_ids(conn, table, column, link)
+
+
+def change_rows_with_ids(
+    conn: Connection,
+    table: str,
+    column: str,
+    convert: Callable[[str], str],
+    where: str = "true",
+) -> None:
+    """Rewrite the rows of a text column that have the number of an old id.
+
+    TIM is in use, so the rows are locked when they are read. Then their
+    physical address (ctid) holds until they are updated.
+
+    :param conn: The connection of the session.
+    :param table: The table.
+    :param column: The text column.
+    :param convert: Gives the new text from the old one.
+    :param where: An extra SQL condition on the table t.
+    """
+    rows = conn.execute(
+        text(
+            f"SELECT t.ctid::text AS k, t.{column} AS v FROM {table} t "
+            f"WHERE {where} AND EXISTS (SELECT 1 "
+            f"FROM regexp_matches(t.{column}, '[0-9]+', 'g') AS r(m) "
+            "JOIN adopt_map a ON r.m[1] = a.old::text) FOR UPDATE OF t"
+        )
+    ).all()
+    for r in rows:
+        new = convert(r.v)
+        if new != r.v:
+            conn.execute(
+                text(f"UPDATE {table} SET {column} = :v WHERE ctid = CAST(:k AS tid)"),
+                {"v": new, "k": r.k},
+            )
 
 
 def change_scheduled_functions(conn: Connection) -> None:
@@ -291,9 +400,7 @@ def change_scheduled_functions(conn: Connection) -> None:
     """
     if not has_column(conn, "celery_periodic_task", "args"):
         return
-    # noinspection SqlResolve
-    mapping = conn.execute(text("SELECT old, new FROM adopt_map"))
-    ids = {str(m.old): str(m.new) for m in mapping}
+    ids = {str(old): str(new) for old, new in adopted_ids(conn).items()}
 
     def task_id(value: object) -> object:
         """Change the document id of one task id.
@@ -326,3 +433,56 @@ def change_scheduled_functions(conn: Connection) -> None:
                 ),
                 {"name": name, "args": args, "id": r.id},
             )
+
+
+def replace_ids(text: str, ids: dict[int, int], documents: set[int]) -> str:
+    """Change id references in a document text to new ids.
+
+    Links such as /view/<id> and /images/<id>/a.png and rd attributes get
+    the new id of any item. Task ids <id>.name, as in plugin fields, get the
+    new id of a document.
+
+    :param text: The text, as export_markdown gives it.
+    :param ids: The new id of each old id.
+    :param documents: The old ids that are documents.
+    :return: The text with the new ids.
+    """
+    if not ids:
+        return text
+
+    def by(known: set[int] | None) -> Callable[[re.Match[str]], str]:
+        """Make a replacement of the id in the second group of a match.
+
+        :param known: The old ids that may be changed; None for all of ids.
+        :return: The replacement function.
+        """
+
+        def replace(m: re.Match[str]) -> str:
+            """Replace one match.
+
+            :param m: The match: the route, attribute or task start, and the id.
+            :return: The match with the new id.
+            """
+            old = int(m.group(2))
+            if old not in ids or (known is not None and old not in known):
+                return m.group(0)
+            return m.group(0)[: m.start(2) - m.start(0)] + str(ids[old])
+
+        return replace
+
+    def task(m: re.Match[str]) -> str:
+        """Replace the document id of one task id.
+
+        :param m: The match: the document id and the task name.
+        :return: The task id with the new document id.
+        """
+        old = int(m.group(1))
+        if old not in documents or old not in ids:
+            return m.group(0)
+        return f"{ids[old]}.{m.group(2)}"
+
+    new = BLOCK_URL.sub(by(None), text)
+    new = RD_ATTRIBUTE.sub(by(None), new)
+    new = FIELD_LINE.sub(by(documents), new)
+    new = TALLY_FIELD.sub(by(documents), new)
+    return TASK_ID_IN_TEXT.sub(task, new)

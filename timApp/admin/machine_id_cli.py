@@ -115,6 +115,22 @@ def set_(yes: bool) -> None:
     click.echo("Done.")
 
 
+def restore_converted_files(converter: Converter) -> None:
+    """Undoes the file changes of a failed conversion and tells how it went.
+
+    :param converter: The converter that failed.
+    """
+    try:
+        converter.restore_files()
+    except OSError as e:
+        click.echo(
+            f"The conversion failed and the files could not be put back: {e}. "
+            "The database was not changed. Restore the files from the backup."
+        )
+        return
+    click.echo("The conversion failed; the database and the files are as before.")
+
+
 @machine_id_cli.command()
 @click.argument("machine", type=int)
 @click.option("--dry-run", is_flag=True, help="Only show what would change.")
@@ -176,6 +192,7 @@ def convert(
             click.echo("Nothing was changed.")
             return
     conn = db.session.connection()
+    converter = None
     try:
         keep_users = [KeepUser.parse(u) for u in users]
         keep_groups = [KeepGroup.parse(g) for g in groups]
@@ -190,24 +207,22 @@ def convert(
         )
         converter.check_preconditions(allow_connections)
         report = converter.run(dry_run)
-    except ConversionError as e:
+        if dry_run:
+            db.session.rollback()
+        else:
+            db.session.commit()
+    except BaseException as e:
         db.session.rollback()
-        raise click.ClickException(str(e))
-    except Exception:
-        db.session.rollback()
-        if not dry_run:
-            click.echo(
-                "The conversion failed; the database was not changed, "
-                "but the files may be partly converted. Restore them from the backup."
-            )
+        if converter is not None:
+            restore_converted_files(converter)
+        if isinstance(e, ConversionError):
+            raise click.ClickException(str(e))
         raise
     for line in describe(report, dry_run):
         click.echo(line)
     if dry_run:
-        db.session.rollback()
         click.echo("Dry run: nothing was changed.")
         return
-    db.session.commit()
     click.echo(
         f"Done. Now set machine_id = {machine} in the [tim] section of tim.conf "
         "and start TIM (./tim up)."

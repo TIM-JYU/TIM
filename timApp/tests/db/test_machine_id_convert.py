@@ -1,9 +1,12 @@
 """Tests for converting a TIM to its own machine range (timApp.timdb.machine_id_convert)."""
 
 import json
+from pathlib import Path
+from unittest.mock import patch
 
 from sqlalchemy import select
 
+from timApp.admin.machine_id_cli import machine_id_cli
 from timApp.answer.answer import Answer
 from timApp.answer.answers import save_answer
 from timApp.document.docentry import DocEntry
@@ -13,6 +16,7 @@ from timApp.plugin.taskid import TaskId
 from timApp.readmark.readings import mark_read
 from timApp.readmark.readparagraph import ReadParagraph
 from timApp.tests.db.timdbtest import TimDbTest
+from timApp.tim_app import app
 from timApp.timdb.dbaccess import get_files_path
 from timApp.timdb.machine_id import (
     NUMBERS_PER_MACHINE,
@@ -184,6 +188,58 @@ class ConvertTest(TimDbTest):
                 ).all()
             ),
         )
+
+
+def file_contents(root: Path) -> dict[str, bytes]:
+    """Reads the documents in the files.
+
+    :param root: The root of the TIM files.
+    :return: The content of each file by path.
+    """
+    return {
+        f.relative_to(root).as_posix(): f.read_bytes()
+        for kind in ("docs", "pars")
+        for f in (root / kind).rglob("*")
+        if f.is_file()
+    }
+
+
+class ConvertFailsTest(TimDbTest):
+    """A conversion whose database changes cannot be committed."""
+
+    def test_files_are_restored(self) -> None:
+        """The command gives the files their old names and content back."""
+        doc = DocEntry.create("convert/fails", self.test_user_1.get_personal_group())
+        doc.document.add_paragraph(f"See [me](/view/{doc.id})")
+        db.session.commit()
+        doc_id = doc.id
+        before = file_contents(get_files_path())
+        converted: list[dict[str, bytes]] = []
+
+        def failing_commit() -> None:
+            """Fails like a commit, after the files have been converted.
+
+            :raises RuntimeError: Always.
+            """
+            converted.append(file_contents(get_files_path()))
+            raise RuntimeError("no commit")
+
+        with (
+            patch.dict(app.config, {"TIM_MACHINE_ID": -1}),
+            patch("timApp.admin.machine_id_cli.rclient"),
+            patch("timApp.admin.machine_id_cli.cache_folder_path", None),
+            patch.object(db.session, "commit", failing_commit),
+        ):
+            result = app.test_cli_runner().invoke(
+                machine_id_cli,
+                ["convert", str(MACHINE), "--yes", "--allow-connections"],
+            )
+        self.assertIsInstance(result.exception, RuntimeError)
+        self.assertIn("the files are as before", result.output)
+        self.assertEqual(1, len(converted))
+        self.assertNotEqual(before, converted[0])
+        self.assertEqual(before, file_contents(get_files_path()))
+        self.assertIsNotNone(db.session.get(Block, doc_id))
 
 
 class ConvertKeepUserTest(TimDbTest):

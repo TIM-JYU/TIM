@@ -132,6 +132,16 @@ TASK_ID_IN_TEXT = re.compile(r"(?<![\w./$@%-])(\d+)\.([A-Za-z_][\w-]*)")
 """Something that looks like a task id 123.name in text, such as in the fields of
 jsrunner. Changed only if the document has a task of that name; otherwise listed."""
 
+LINK_COLUMNS = (
+    ("usernotes", "content"),
+    ("usernotes", "html"),
+    ("annotationcomment", "content"),
+    ("velpcontent", "content"),
+    ("message", "message"),
+    ("event", "message"),
+)
+"""Columns of free text that may have links to documents and files by id."""
+
 
 @dataclass(frozen=True)
 class KeepUser:
@@ -274,6 +284,31 @@ def shift_if_known(match_text: str, known: set[int], offset: int) -> str:
     """
     value = int(match_text)
     return str(shift_id(value, offset)) if value in known else match_text
+
+
+def change_pref_ids(
+    value: str, doc_id: Callable[[int], int], task_id: Callable[[str], str]
+) -> str:
+    """Changes the document ids in the preferences of a user.
+
+    :param value: The preferences as JSON.
+    :param doc_id: Gives the new id of a document, or the id as it was.
+    :param task_id: Gives the new form of a task id 123.task, or it as it was.
+    :return: The preferences with the new ids; the same text if nothing changed.
+    """
+    try:
+        p = json.loads(value)
+    except ValueError:
+        return value
+    if not isinstance(p, dict):
+        return value
+    for key in ("style_doc_ids", "quick_select_style_doc_ids"):
+        if isinstance(p.get(key), list):
+            p[key] = [doc_id(i) if isinstance(i, int) else i for i in p[key]]
+    fetch = p.get("last_answer_fetch")
+    if isinstance(fetch, dict):
+        p["last_answer_fetch"] = {task_id(k): v for k, v in fetch.items()}
+    return value if p == json.loads(value) else json.dumps(p)
 
 
 class IdColumn(Protocol):
@@ -465,6 +500,10 @@ class Converter:
         """Old user id -> given id, for the kept users."""
         self.group_map: dict[int, int] = {}
         """Old group id -> given id, for the personal groups of the kept users."""
+        self.renamed: list[tuple[Path, Path]] = []
+        """The folders renamed, as pairs of the old and the new path."""
+        self.rewritten: list[tuple[Path, str]] = []
+        """The files written, with their old content."""
 
     def check_preconditions(self, allow_other_connections: bool = False) -> None:
         """Checks that the conversion can be done.
@@ -648,7 +687,8 @@ class Converter:
 
         The database changes are made in the transaction of the connection;
         the caller commits them. With dry_run, the database is changed but the
-        caller rolls it back, and no file is touched.
+        caller rolls it back, and no file is touched. If this fails or the
+        caller cannot commit, the caller calls restore_files.
 
         :param dry_run: Whether to only report what would change.
         :return: The report.
@@ -660,15 +700,28 @@ class Converter:
         self.delete_printed_documents()
         file_plan = self.plan_files()
         self.report.renamed_dirs = len(file_plan)
-        if not dry_run:
-            self.rename_dirs(file_plan)
-            self.empty_caches()
-        self.convert_files(dry_run)
+        # The files are changed last, when nothing in the database can fail.
         apply_sequence_changes(
             self.conn,
             plan_machine_sequences(self.conn, self.machine, sequence_states(self.conn)),
         )
+        if not dry_run:
+            self.rename_dirs(file_plan)
+            self.empty_caches()
+        self.convert_files(dry_run)
         return self.report
+
+    def restore_files(self) -> None:
+        """Gives the files their old content and the folders their old names back,
+        when the database changes are not committed. The emptied caches stay empty."""
+        while self.rewritten:
+            path, content = self.rewritten[-1]
+            replace_file(path, content)
+            self.rewritten.pop()
+        while self.renamed:
+            old, new = self.renamed[-1]
+            new.rename(old)
+            self.renamed.pop()
 
     # Database: id columns
 
@@ -845,25 +898,11 @@ class Converter:
         :param value: The preferences as JSON.
         :return: The preferences with the new ids.
         """
-        try:
-            p = json.loads(value)
-        except ValueError:
-            return value
-        if not isinstance(p, dict):
-            return value
-        for key in ("style_doc_ids", "quick_select_style_doc_ids"):
-            if isinstance(p.get(key), list):
-                p[key] = [
-                    shift_id(i, self.offset)
-                    if isinstance(i, int) and i in self.old.blocks
-                    else i
-                    for i in p[key]
-                ]
-        fetch = p.get("last_answer_fetch")
-        if isinstance(fetch, dict):
-            p["last_answer_fetch"] = {self.task_id(k): v for k, v in fetch.items()}
-        new = json.dumps(p)
-        return value if json.loads(new) == json.loads(value) else new
+        return change_pref_ids(
+            value,
+            lambda i: shift_id(i, self.offset) if i in self.old.blocks else i,
+            self.task_id,
+        )
 
     def scheduled_args(self, value: str) -> str:
         """Moves the ids in the arguments of a scheduled function: [user id, task id, args].
@@ -898,14 +937,7 @@ class Converter:
         upd("useraccount", "prefs", self.prefs)
         upd("celery_periodic_task", "name", self.task_id)
         upd("celery_periodic_task", "args", self.scheduled_args)
-        for table, column in (
-            ("usernotes", "content"),
-            ("usernotes", "html"),
-            ("annotationcomment", "content"),
-            ("velpcontent", "content"),
-            ("message", "message"),
-            ("event", "message"),
-        ):
+        for table, column in LINK_COLUMNS:
             if self.has_column(table, column):
                 upd(table, column, partial(self.links, where=f"{table}.{column}"))
 
@@ -959,14 +991,14 @@ class Converter:
                     plan.append((d, new))
         return plan
 
-    @staticmethod
-    def rename_dirs(plan: list[tuple[Path, Path]]) -> None:
+    def rename_dirs(self, plan: list[tuple[Path, Path]]) -> None:
         """Renames the folders.
 
         :param plan: Pairs of the old and the new path, from plan_files.
         """
         for old, new in plan:
             old.rename(new)
+            self.renamed.append((old, new))
 
     def empty_caches(self) -> None:
         """Empties the caches that contain ids: the files under /cache that
@@ -1053,6 +1085,7 @@ class Converter:
             return
         self.report.changed_files += 1
         if not dry_run:
+            self.rewritten.append((path, old))
             replace_file(path, new)
 
     def paragraph(self, content: str, where: str) -> str:

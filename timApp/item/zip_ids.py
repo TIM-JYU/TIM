@@ -20,7 +20,6 @@ An item that keeps its id is the same item, so it keeps its creation time
 too. A copy is new: it is created at the import.
 """
 
-import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Callable, Mapping
@@ -34,13 +33,6 @@ from timApp.folder.folder import Folder
 from timApp.item.block import Block, BlockType
 from timApp.item.zip_adopt import Adoption
 from timApp.timdb.machine_id import is_official
-from timApp.timdb.machine_id_convert import (
-    BLOCK_URL,
-    FIELD_LINE,
-    RD_ATTRIBUTE,
-    TALLY_FIELD,
-    TASK_ID_IN_TEXT,
-)
 from timApp.timdb.sqa import db, run_sql
 from timApp.upload.uploadedfile import UploadedFile
 from timApp.util.flask.requesthelper import RouteException
@@ -471,56 +463,3 @@ def changed_ids(given: Mapping[str, int], found: Mapping[str, int]) -> dict[int,
         if new != old:
             changed[old] = new
     return changed
-
-
-def replace_ids(text: str, ids: dict[int, int], documents: set[int]) -> str:
-    """Change id references in a document text to new ids.
-
-    Links such as /view/<id> and /images/<id>/a.png and rd attributes get
-    the new id of any item. Task ids <id>.name, as in plugin fields, get the
-    new id of a document.
-
-    :param text: The text, as export_markdown gives it.
-    :param ids: The new id of each old id.
-    :param documents: The old ids that are documents.
-    :return: The text with the new ids.
-    """
-    if not ids:
-        return text
-
-    def by(known: set[int] | None) -> Callable[[re.Match[str]], str]:
-        """Make a replacement of the id in the second group of a match.
-
-        :param known: The old ids that may be changed; None for all of ids.
-        :return: The replacement function.
-        """
-
-        def replace(m: re.Match[str]) -> str:
-            """Replace one match.
-
-            :param m: The match: the route, attribute or task start, and the id.
-            :return: The match with the new id.
-            """
-            old = int(m.group(2))
-            if old not in ids or (known is not None and old not in known):
-                return m.group(0)
-            return m.group(0)[: m.start(2) - m.start(0)] + str(ids[old])
-
-        return replace
-
-    def task(m: re.Match[str]) -> str:
-        """Replace the document id of one task id.
-
-        :param m: The match: the document id and the task name.
-        :return: The task id with the new document id.
-        """
-        old = int(m.group(1))
-        if old not in documents or old not in ids:
-            return m.group(0)
-        return f"{ids[old]}.{m.group(2)}"
-
-    new = BLOCK_URL.sub(by(None), text)
-    new = RD_ATTRIBUTE.sub(by(None), new)
-    new = FIELD_LINE.sub(by(documents), new)
-    new = TALLY_FIELD.sub(by(documents), new)
-    return TASK_ID_IN_TEXT.sub(task, new)
