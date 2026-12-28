@@ -32,13 +32,18 @@ class ZipDecisionsTest(unittest.TestCase):
             (int(base), side_state(here, base, same), side_state(there, base, equal))
             for base, here, same, there, equal in product(flags, repeat=5)
         } - {(0, 0, 0)}
-        for table in (DOCUMENT_TABLE, FORCE_TABLE):
-            listed = {s for s, a in table.items() if a is not Action.IMPOSSIBLE}
+        columns = [
+            {s: here for s, (here, _) in DOCUMENT_TABLE.items()},
+            {s: other for s, (_, other) in DOCUMENT_TABLE.items()},
+            FORCE_TABLE,
+        ]
+        for column in columns:
+            listed = {s for s, a in column.items() if a.value != "impossible"}
             self.assertEqual(possible, listed)
 
     def test_changes_here_are_deleted_only_by_force(self) -> None:
         """Without force, only a document that has not changed here is deleted."""
-        deleted = [s for s, a in DOCUMENT_TABLE.items() if a in DELETING]
+        deleted = [s for s, (a, _) in DOCUMENT_TABLE.items() if a in DELETING]
         self.assertEqual([(1, 1, 0)], deleted)
 
     def test_force_makes_the_folder_like_the_zip(self) -> None:

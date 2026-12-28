@@ -65,42 +65,65 @@ class Action(Enum):
     """The states cannot happen. The document must be left alone and reported."""
 
 
+class OtherSide(Enum):
+    """What a sync then does on the side that sent the ZIP."""
+
+    NOTHING = "nothing"
+    """The side has the result already."""
+
+    TAKE = "take"
+    """Take the result of this side to the document."""
+
+    CREATE = "create"
+    """Create the document from the result of this side."""
+
+    TRASH = "trash"
+    """Delete the document, as it was deleted here."""
+
+    IMPOSSIBLE = "impossible"
+    """The states cannot happen."""
+
+
 DocumentStates = tuple[int, int, int]
 """The states of a document in the Base, here and in the ZIP."""
 
 _imp = Action.IMPOSSIBLE
+_imp_both = (Action.IMPOSSIBLE, OtherSide.IMPOSSIBLE)
 
-# (Base, TIM, ZIP)
-DOCUMENT_TABLE: dict[DocumentStates, Action] = {
-    (0, 0, 0): _imp,
-    (0, 0, 1): _imp,
-    (0, 0, 2): Action.CREATE,
-    (0, 1, 0): _imp,
-    (0, 1, 1): _imp,
-    (0, 1, 2): _imp,
-    (0, 2, 0): Action.KEEP,
-    (0, 2, 1): _imp,
-    (0, 2, 2): Action.MERGE_WITHOUT_BASE,
-    (1, 0, 0): Action.NOTHING,
-    (1, 0, 1): Action.NOT_RECREATED,
-    (1, 0, 2): Action.CREATE_AGAIN,
-    (1, 1, 0): Action.TRASH,
-    (1, 1, 1): Action.NOTHING,
-    (1, 1, 2): Action.TAKE_ZIP,
-    (1, 2, 0): Action.KEEP_AND_REPORT,
-    (1, 2, 1): Action.KEEP,
-    (1, 2, 2): Action.MERGE,
-    (2, 0, 0): _imp,
-    (2, 0, 1): _imp,
-    (2, 0, 2): _imp,
-    (2, 1, 0): _imp,
-    (2, 1, 1): _imp,
-    (2, 1, 2): _imp,
-    (2, 2, 0): _imp,
-    (2, 2, 1): _imp,
-    (2, 2, 2): _imp,
+# (Base, TIM, ZIP): (here in TIM, on the side that sent the ZIP)
+DOCUMENT_TABLE: dict[DocumentStates, tuple[Action, OtherSide]] = {
+    (0, 0, 0): _imp_both,
+    (0, 0, 1): _imp_both,
+    (0, 0, 2): (Action.CREATE, OtherSide.NOTHING),
+    (0, 1, 0): _imp_both,
+    (0, 1, 1): _imp_both,
+    (0, 1, 2): _imp_both,
+    (0, 2, 0): (Action.KEEP, OtherSide.CREATE),
+    (0, 2, 1): _imp_both,
+    (0, 2, 2): (Action.MERGE_WITHOUT_BASE, OtherSide.TAKE),
+    (1, 0, 0): (Action.NOTHING, OtherSide.NOTHING),
+    (1, 0, 1): (Action.NOT_RECREATED, OtherSide.TRASH),
+    (1, 0, 2): (Action.CREATE_AGAIN, OtherSide.NOTHING),
+    (1, 1, 0): (Action.TRASH, OtherSide.NOTHING),
+    (1, 1, 1): (Action.NOTHING, OtherSide.NOTHING),
+    (1, 1, 2): (Action.TAKE_ZIP, OtherSide.NOTHING),
+    (1, 2, 0): (Action.KEEP_AND_REPORT, OtherSide.CREATE),
+    (1, 2, 1): (Action.KEEP, OtherSide.TAKE),
+    (1, 2, 2): (Action.MERGE, OtherSide.TAKE),
+    (2, 0, 0): _imp_both,
+    (2, 0, 1): _imp_both,
+    (2, 0, 2): _imp_both,
+    (2, 1, 0): _imp_both,
+    (2, 1, 1): _imp_both,
+    (2, 1, 2): _imp_both,
+    (2, 2, 0): _imp_both,
+    (2, 2, 1): _imp_both,
+    (2, 2, 2): _imp_both,
 }
-"""What an import or a sync does."""
+"""What an import or a sync does here, and what a sync does after it on the
+other side. An import alone changes nothing on the other side. The import does
+not read the second column: it tells what the result of the sync must be, and
+test_zip_document_table checks it with real syncs."""
 
 # (Base, TIM, ZIP)
 FORCE_TABLE: dict[DocumentStates, Action] = {
@@ -158,5 +181,5 @@ def decide(has_base: bool, here: int, in_zip: int, force: bool = False) -> Actio
     :param force: Whether to make the folder exactly like the ZIP.
     :return: The action.
     """
-    table = FORCE_TABLE if force else DOCUMENT_TABLE
-    return table[(int(has_base), here, in_zip)]
+    states = (int(has_base), here, in_zip)
+    return FORCE_TABLE[states] if force else DOCUMENT_TABLE[states][0]
