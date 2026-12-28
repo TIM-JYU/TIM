@@ -1404,6 +1404,7 @@ class TimRouteTestBase(TimDbTest):
         state=None,
         toplevel=None,
         info=None,
+        plugin_kind: str | None = None,
     ):
         if not toplevel:
             toplevel = {}
@@ -1428,6 +1429,7 @@ class TimRouteTestBase(TimDbTest):
             "current_user_id": self.current_user.name,
             "userPrint": False,
             "viewmode": True,
+            "plugin_kind": plugin_kind,
         }
         return expected_json
 
@@ -1441,6 +1443,8 @@ class TimRouteTestBase(TimDbTest):
 
     def assert_plugin_json(self, e: HtmlElement, content: dict[str, Any]):
         json_str = self.get_plugin_json(e)
+        if content["plugin_kind"] is None:
+            json_str["plugin_kind"] = None
         self.assertEqual(content, json_str)
 
     def get_state(self, aid: int, **kwargs):
@@ -1589,13 +1593,14 @@ class TimRouteTestBase(TimDbTest):
                 app.config[k] = v
 
     @staticmethod
-    def wait_for_url(url: str, wait_time: float = 1.0, timeout: float = 30.0) -> None:
+    def wait_for_url(url: str, wait_time: float = 1.0, timeout: float = 120.0) -> None:
         """
         Waits for a URL to become available. Useful for waiting for a container to start.
 
         :param url: URL to wait for
         :param wait_time: Time to wait between requests
-        :param timeout: Timeout in seconds. If None, uses default timeout.
+        :param timeout: Timeout in seconds. The default is long, because at its first start,
+                        as always in CI, csplugin downloads its libraries for up to a minute.
         """
         start_time = time.time()
         while True:
