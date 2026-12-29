@@ -82,6 +82,7 @@ from timApp.timdb.machine_id import is_official
 from timApp.timdb.sqa import db, run_sql
 from timApp.user.user import User
 from timApp.user.usergroup import UserGroup
+from timApp.util.disk_sync import flushed_together
 from timApp.util.flask.requesthelper import RouteException
 from timApp.item.zip_adopt import (
     Adoption,
@@ -3120,13 +3121,16 @@ class ZipImport:
         assert entry.modified is not None
         path, doc, is_new = entry.path, prepared.doc, prepared.is_new
         document = doc.document_as_current_user
-        # The errors that came with the document are not refused here either.
-        _old, _new, result = document.update(
-            merged.content, merged.original, strict_validation=not merged.issues
-        )
-        drop_resolved_conflict_classes(document)
-        check_and_rename_pluginnamehere(merged.pars, document)
-        synchronize_translations(doc, result)
+        # Nobody uses a new document before the commit, so all its blocks can be
+        # flushed to the disk at once.
+        with flushed_together(get_files_path()) if is_new else contextlib.nullcontext():
+            # The errors that came with the document are not refused here either.
+            _old, _new, result = document.update(
+                merged.content, merged.original, strict_validation=not merged.issues
+            )
+            drop_resolved_conflict_classes(document)
+            check_and_rename_pluginnamehere(merged.pars, document)
+            synchronize_translations(doc, result)
         title_changed = not is_new and self.change_title(
             path, doc, self.options.force or entry.modified > prepared.old_modified
         )
