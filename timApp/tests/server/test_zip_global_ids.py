@@ -100,7 +100,10 @@ class ZipExportIdsTest(TimRouteTest):
             metadata["attachments"],
         )
         # Without a machine id, the ids are not global.
-        self.assertNotIn("machine_id", metadata["source"])
+        with self.temp_config({"TIM_MACHINE_ID": -1}):
+            self.assertNotIn(
+                "machine_id", self.try_export_metadata(root["id"])["source"]
+            )
         with self.temp_config({"TIM_MACHINE_ID": 100}):
             metadata = self.try_export_metadata(root["id"])
         self.assertEqual(100, metadata["source"]["machine_id"])
@@ -257,8 +260,8 @@ class ZipImportKeepsIdsTest(TimRouteTest):
         path = self.get_personal_item_path("zip-keep-not")
         root = self.create_folder(path)
         zip_file = other_machine_zip({"a": "A\n"}, {"a": OTHER_MACHINE_ID + 21})
-        # Without TIM_MACHINE_ID here.
-        self.post(f"/unzip/{root['id']}", data={"file": (zip_file, "t.zip")})
+        with self.temp_config({"TIM_MACHINE_ID": -1}):
+            self.post(f"/unzip/{root['id']}", data={"file": (zip_file, "t.zip")})
         a = DocEntry.find_by_path(f"{path}/a")
         assert a is not None
         self.assertNotEqual(OTHER_MACHINE_ID + 21, a.id)
@@ -806,6 +809,53 @@ class FileHereUnderOldNameTest(TimRouteTest):
         self.get(f"/files/{file_id}/kuva.png")
 
 
+class NoMachineIdTest(TimRouteTest):
+    """A ZIP that has ids but not the machine that gave them."""
+
+    def test_zip_with_ids_but_no_machine_is_refused(self):
+        """It is refused before anything changes, also in the TIM that made it."""
+        self.login_test1()
+        path = self.get_personal_item_path("zip-no-machine")
+        root = self.create_folder(path)
+        self.create_doc(f"{path}/a", initial_par="A")
+        with self.temp_config({"TIM_MACHINE_ID": -1}):
+            exported = self.json_post(f"/zip/{root['id']}", {"exclude": ""})
+        with zipfile.ZipFile(BytesIO(exported)) as zf:
+            files = {n: zf.read(n) for n in zf.namelist() if not n.endswith("/")}
+        self.assertNotIn("machine_id", json.loads(files[ZIP_METADATA_NAME])["source"])
+        files["new"] = b"New\n"
+        for machine in (-1, 0, 100):
+            with self.subTest(machine=machine), self.temp_config(
+                {"TIM_MACHINE_ID": machine}
+            ):
+                self.post(
+                    f"/unzip/{root['id']}",
+                    data={"file": (make_zip(files), "t.zip")},
+                    expect_status=400,
+                    expect_contains="without a machine id",
+                    json_key="error",
+                )
+                self.assertIsNone(DocEntry.find_by_path(f"{path}/new"))
+
+    def test_zip_without_ids_is_imported(self):
+        """Files alone, and the metadata of a new folder of tim_sync, are fine."""
+        self.login_test1()
+        path = self.get_personal_item_path("zip-no-ids")
+        root = self.create_folder(path)
+        new_folder = {
+            "version": 1,
+            "source": {"url": "http://localhost", "folder": path, "user": "testuser1"},
+            "items": [{"path": "b", "type": "document", "title": "B"}],
+        }
+        for files in (
+            {"a": "A\n"},
+            {"b": "B\n", ZIP_METADATA_NAME: json.dumps(new_folder)},
+        ):
+            self.post(f"/unzip/{root['id']}", data={"file": (make_zip(files), "t.zip")})
+        for name in ("a", "b"):
+            self.assertIsNotNone(DocEntry.find_by_path(f"{path}/{name}"), name)
+
+
 class OwnFileNamesTest(TimRouteTest):
     """With machine ids, a file referred to by its id has its own name."""
 
@@ -900,6 +950,49 @@ class OwnFileNamesTest(TimRouteTest):
         c_images = uploads(self.get_personal_item_path("zip-own-names/c"))
         self.assertEqual(PNG + b"new", c_images[0].data)
         self.assertNotEqual(c_id, c_images[0].id)
+
+    def test_copy_of_renamed_file(self):
+        """In a copy, the file named <id>_<name> gets its own name back and
+        goes to its document, and the references by id are to the copy."""
+        root, image_id, c_id = self.make_folder("zip-own-names-source")
+        target = self.get_personal_item_path("zip-own-names-copy")
+        dest = self.create_folder(target)
+        with self.temp_config({"TIM_MACHINE_ID": 100}):
+            exported = self.json_post(f"/zip/{root['id']}", {"exclude": ""})
+            result = self.post(
+                f"/unzip/{dest['id']}", data={"file": (BytesIO(exported), "t.zip")}
+            )
+        self.assertEqual([], result["skipped"])
+        (b_image,) = uploads(f"{target}/b")
+        (c_image,) = uploads(f"{target}/c")
+        self.assertEqual(("kuva.png", PNG), (b_image.filename, b_image.data))
+        self.assertEqual(("kuva.png", PNG + b"c"), (c_image.filename, c_image.data))
+        self.assertFalse({image_id, c_id} & {b_image.id, c_image.id})
+        a = DocEntry.find_by_path(f"{target}/a")
+        assert a is not None
+        self.assertIn(f"/images/{b_image.id}/kuva.png", a.document.export_markdown())
+        # No document of files is made for the file.
+        self.assertIsNone(DocEntry.find_by_path(f"{target}/files"))
+
+    def test_changed_renamed_file_is_told(self):
+        """A changed file named <id>_<name> is skipped with the reason, as
+        nothing refers to that name."""
+        root, image_id, _c_id = self.make_folder("zip-own-names-changed")
+        name = f"{image_id}_kuva.png"
+        with self.temp_config({"TIM_MACHINE_ID": 100}):
+            exported = self.json_post(f"/zip/{root['id']}", {"exclude": ""})
+            with zipfile.ZipFile(BytesIO(exported)) as zf:
+                files = {n: zf.read(n) for n in zf.namelist() if not n.endswith("/")}
+            files[name] = PNG + b"new"
+            result = self.post(
+                f"/unzip/{root['id']}", data={"file": (make_zip(files), "t.zip")}
+            )
+        self.assertEqual([name], [s["path"] for s in result["skipped"]])
+        self.assertIsNone(
+            DocEntry.find_by_path(
+                self.get_personal_item_path("zip-own-names-changed/files")
+            )
+        )
 
     def names_without_c(self, root: dict) -> set[str]:
         """Export the folder without c, whose kuva.png takes the name.

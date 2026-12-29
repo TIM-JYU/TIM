@@ -95,10 +95,12 @@ from timApp.item.zip_ids import (
     given_id,
     given_time,
     files_here,
+    check_ids_have_machine,
     comes_back,
     keeps_ids,
     kept_files,
     plan_kept_ids,
+    renamed_copies,
 )
 from timApp.util.flask.responsehelper import json_response
 from timApp.util.safe_regex import compile_user_regex
@@ -340,63 +342,6 @@ def keep_zip_language(doc: DocEntry, lang: Any) -> bool:
         return False
     doc.lang_id = lang
     return True
-
-
-def keep_reference_forms(content: str, document: Document, folder: str) -> str:
-    """Give the references of a document text the rd that TIM has for them.
-
-    ZIP export writes rd="<id>" as the path of the document, so a file that
-    comes back unchanged would change the references in TIM. When a block
-    refers to the same document as the TIM block with its id, only in
-    another form (an id, a full path or a relative path), the form of TIM
-    is kept; a reference changed to another document is imported as such.
-
-    :param content: Text of the document from the ZIP.
-    :param document: The document in TIM.
-    :param folder: Folder of the document, for relative paths.
-    :return: The text, with the rd values of TIM where they mean the same.
-    """
-    tim_refs = {
-        par.get_id(): str(par.get_attr("rd"))
-        for par in document.get_paragraphs()
-        if par.get_attr("rd")
-    }
-    if not tim_refs:
-        return content
-    targets: dict[str, int] = {}
-
-    def target(value: str) -> int:
-        if value not in targets:
-            targets[value] = (
-                int(value)
-                if value.isdigit()
-                else DocEntry.find_id_by_path(value, folder)
-            )
-        return targets[value]
-
-    lines = content.split("\n")
-    for block in DocumentParser(content).get_blocks():
-        attr = (block.get("attrs") or {}).get("rd")
-        if not isinstance(attr, str):
-            continue
-        rd = str(attr)
-        tim_rd = tim_refs.get(block.get("id") or "")
-        if tim_rd is None or rd == tim_rd:
-            continue
-        if not target(rd) or target(rd) != target(tim_rd):
-            continue
-        # The attribute line of the block, which has its id.
-        marks = [
-            i
-            for i, line in enumerate(lines)
-            if line.lstrip().startswith(("#-", "```", "~~~"))
-            and f'id="{block["id"]}"' in line
-            and f'rd="{rd}"' in line
-        ]
-        if len(marks) == 1:
-            i = marks[0]
-            lines[i] = lines[i].replace(f'rd="{rd}"', f'rd="{tim_rd}"', 1)
-    return "\n".join(lines)
 
 
 @dataclass
@@ -2327,6 +2272,7 @@ class ZipImport:
         except (zipfile.BadZipFile, NotImplementedError, RuntimeError) as e:
             raise RouteException(f"Cannot read ZIP archive: {e}") from e
         self.timer.step(f"read {len(self.entries)} entries")
+        check_ids_have_machine(self.source, self.metadata.values())
         report_progress(_("Importing folders"))
         self.again = options.merge_again | set(self.source.get("merge_again") or ())
         for path in self.again:
@@ -3007,10 +2953,6 @@ class ZipImport:
         original = document.export_markdown()
         paired = 0
         if not is_new:
-            kept = keep_reference_forms(incoming.text, document, doc.location)
-            if kept != incoming.text:
-                entry.content = kept
-                incoming = IncomingText(kept)
             paired = pair_unchanged_paragraphs(
                 incoming.blocks, incoming.without_id, document.get_paragraphs()
             )
@@ -3243,19 +3185,17 @@ class ZipImport:
         self.skipped.extend({**item, "kind": "file"} for item in self.file_skips)
         return files, remapped
 
-    def files_with_ids(self) -> dict[str, KeptFile] | None:
-        """Give the files of the ZIP that keep their ids.
+    def files_with_ids(self) -> dict[str, KeptFile]:
+        """Give the files of the ZIP that are saved by the metadata.
 
-        :return: The files by path; None if the ids are not used.
+        :return: The files by path; the others are attached by their names.
         """
+        files = kept_files(self.source.get("attachments"))
         if self.keeps_ids:
-            return kept_files(self.source.get("attachments"))
+            return files
         if self.options.as_copy or not comes_back(self.source, self.root.path):
-            return None
-        return files_here(
-            kept_files(self.source.get("attachments")),
-            {a.path: a.sha1 for a in self.attachments},
-        )
+            return renamed_copies(files)
+        return files_here(files, {a.path: a.sha1 for a in self.attachments})
 
     def paths_to_keep(self, attached: set[str]) -> set[str]:
         """List what is not deleted although it might be missing from the ZIP.

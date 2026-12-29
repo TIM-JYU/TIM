@@ -42,9 +42,11 @@ from timApp.item.zip_import import (
     folder_visibility,
     get_tim_origin,
 )
+from timApp.item.zip_ids import this_machine
 from timApp.item.zip_progress import report_progress
 from timApp.upload.uploadedfile import UploadedFile, get_storage_path
 from timApp.user.user import User
+from timApp.timdb.machine_id import NO_MACHINE_ID
 from timApp.timdb.sqa import run_sql
 from timApp.util.flask.requesthelper import RouteException
 from timApp.util.safe_regex import compile_user_regex
@@ -401,8 +403,8 @@ def build_folder_zip(
             },
             "items": metadata_items,
         }
-        machine_id = current_app.config.get("TIM_MACHINE_ID", -1)
-        if machine_id >= 0:
+        machine_id = this_machine()
+        if machine_id != NO_MACHINE_ID:
             # The ids of the items are global: the importing side may keep them.
             metadata["source"]["machine_id"] = machine_id
         if attachments:
@@ -494,25 +496,6 @@ def zip_item_info(item: Item, path: str) -> zipfile.ZipInfo:
     :return: ZIP entry metadata with DOS date_time and UTC extra timestamp.
     """
     return zip_info_at(path, get_item_modified_utc(item))
-
-
-def export_with_reference_paths(doc: DocInfo, user: User) -> str:
-    """Return the markdown of a document with references by path.
-
-    TIM's copy of a reference writes rd="<document id>". The id is
-    different in another TIM, so a reference to a document that the user
-    can see gets its path instead, which works wherever the same path is.
-
-    :param doc: The document to export.
-    :param user: The exporting user.
-    :return: The markdown, as export_markdown gives it.
-    """
-    blocks = [par.dict() for par in doc.document]
-    # With global ids, an id refers to the same document in every TIM.
-    if current_app.config.get("TIM_MACHINE_ID", -1) < 0:
-        blocks = references_by_path(blocks, user)
-    writer = DocumentWriter(blocks, export_ids=True)  # type: ignore[no-untyped-call]
-    return writer.get_text()
 
 
 def relative_doc_path(target: str, folder: str) -> str | None:
@@ -723,11 +706,11 @@ def write_document_to_zip(
     blocks = [par.dict() for par in doc.document]
     # A translation refers to the blocks of its original, so it is no file.
     plain = plain_content(blocks) if isinstance(doc, DocEntry) else None
-    text = (
-        plain
-        if plain is not None
-        else export_with_reference_paths(doc, user).encode("utf-8")
-    )
+    if plain is not None:
+        text = plain
+    else:
+        writer = DocumentWriter(blocks, export_ids=True)  # type: ignore[no-untyped-call]
+        text = writer.get_text().encode("utf-8")
     zf.writestr(zip_item_info(doc, zip_path), text)
     meta = zip_item_metadata(doc, zip_path, user, base_time, version)
     if plain is not None:

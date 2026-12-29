@@ -26,9 +26,9 @@ An item that keeps its id is the same item, so it keeps its creation time
 too. A copy is new: it is created at the import.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 from flask import current_app
 from sqlalchemy import select
@@ -38,7 +38,12 @@ from timApp.document.docinfo import DocInfo
 from timApp.folder.folder import Folder
 from timApp.item.block import Block, BlockType
 from timApp.item.zip_adopt import Adoption
-from timApp.timdb.machine_id import MAX_GLOBAL_ID, id_range, is_official
+from timApp.timdb.machine_id import (
+    MAX_GLOBAL_ID,
+    NO_MACHINE_ID,
+    id_range,
+    is_official,
+)
 from timApp.timdb.sqa import db, run_sql
 from timApp.upload.uploadedfile import UploadedFile
 from timApp.user.user import User
@@ -74,6 +79,49 @@ class KeptIds:
     """Ids of the new translations, by path in the ZIP."""
 
 
+def machine_of(source: dict[str, Any]) -> int:
+    """Give the machine whose ids the metadata of a ZIP has.
+
+    :param source: The source of the ZIP metadata, as read_zip gives it.
+    :return: The machine id, or NO_MACHINE_ID.
+    """
+    machine = source.get("machine_id")
+    return machine if type(machine) is int and machine >= 0 else NO_MACHINE_ID
+
+
+def this_machine() -> int:
+    """Give the machine id of this TIM.
+
+    :return: The machine id, or NO_MACHINE_ID.
+    """
+    return machine_of({"machine_id": current_app.config.get("TIM_MACHINE_ID")})
+
+
+def check_ids_have_machine(
+    source: dict[str, Any], items: Iterable[Mapping[str, Any]]
+) -> None:
+    """Refuse a ZIP whose ids may mean other items here.
+
+    Without the machine id of the TIM that gave them, the ids of the metadata
+    may be ids of other items here. Metadata without ids, as in a new folder of
+    tim_sync, is fine.
+
+    :param source: The source of the ZIP metadata, as read_zip gives it.
+    :param items: The items of the metadata.
+    :raises RouteException: If the ZIP is refused.
+    """
+    if machine_of(source) == NO_MACHINE_ID and any(
+        "doc_id" in item or "folder_id" in item for item in items
+    ):
+        raise RouteException(
+            _(
+                "The ZIP is from a TIM without a machine id, so its ids may mean "
+                "other documents here. Make the ZIP again in a TIM that has a machine "
+                "id. In a folder of tim_sync, run first: python tim_sync.py --pull"
+            )
+        )
+
+
 def keeps_ids(source: dict[str, Any], as_copy: bool = False) -> bool:
     """Tell whether an import keeps the ids of the ZIP.
 
@@ -85,17 +133,8 @@ def keeps_ids(source: dict[str, Any], as_copy: bool = False) -> bool:
     :param as_copy: The user asked for a copy with new ids.
     :return: True if the ids are kept.
     """
-    if as_copy:
-        return False
-    own = current_app.config.get("TIM_MACHINE_ID", -1)
-    other = source.get("machine_id")
-    return (
-        isinstance(own, int)
-        and own >= 0
-        and type(other) is int
-        and other >= 0
-        and other != own
-    )
+    own, other = this_machine(), machine_of(source)
+    return not as_copy and NO_MACHINE_ID not in (own, other) and own != other
 
 
 def given_id(meta: dict[str, Any] | None, key: str) -> int | None:
@@ -115,8 +154,8 @@ def is_own_id(item_id: int) -> bool:
     :param item_id: A positive id.
     :return: True if only this machine gives the id.
     """
-    own = current_app.config.get("TIM_MACHINE_ID", -1)
-    if not isinstance(own, int) or own < 0:
+    own = this_machine()
+    if own == NO_MACHINE_ID:
         return False
     ids = id_range(own)
     return ids.first <= item_id <= ids.last
@@ -442,16 +481,19 @@ def apply_moves(kept: KeptIds, item_path: Callable[[str], str]) -> list[str]:
 
 @dataclass(frozen=True)
 class KeptFile:
-    """A file of the ZIP that keeps its id."""
+    """A file of the ZIP whose id and documents the metadata tells."""
 
     id: int
-    """The id of the file in the other TIM, and here."""
+    """The id of the file in the TIM that made the ZIP, and here if it is kept."""
 
     documents: tuple[str, ...]
     """Paths in the ZIP of the documents that the file belongs to."""
 
     created: datetime | None = None
     """When the file was created in the other TIM."""
+
+    is_copy: bool = False
+    """The file is saved here with a new id."""
 
 
 def files_here(
@@ -462,11 +504,13 @@ def files_here(
     A ZIP of this machine, as a sync back from tim_sync, lists the ids of its
     files; with such an id and the same content here, the file is that
     upload, whatever its name. A changed file is left to be attached by its
-    name, as a new version.
+    name, as a new version; but one named <id>_<name> by the export is not,
+    as nothing refers to that name: it is kept here to be reported.
 
     :param files: The files of the ZIP by path, as kept_files reads them.
     :param sha1s: The SHA-1 of the content of each file of the ZIP by path.
-    :return: Those whose id is an image or a file here with the same content.
+    :return: Those whose id is an image or a file here with the same content, or
+        with a name that the export changed.
     """
     file_types = (BlockType.Image.value, BlockType.File.value)
     kept: dict[str, KeptFile] = {}
@@ -475,9 +519,27 @@ def files_here(
         if block is None or block.type_id not in file_types:
             continue
         upload = UploadedFile.find_by_id(file.id)
-        if upload is not None and upload.sha1_digest == sha1s.get(path):
-            kept[path] = file
+        if upload is not None and path in sha1s:
+            renamed = path.rsplit("/", 1)[-1] == f"{file.id}_{upload.filename}"
+            if renamed or upload.sha1_digest == sha1s[path]:
+                kept[path] = file
     return kept
+
+
+def renamed_copies(files: dict[str, KeptFile]) -> dict[str, KeptFile]:
+    """Give the files that a copy must save by the metadata and not by name.
+
+    An export names a file <id>_<name> if another file has its name in the
+    folder. Nothing refers to that name, so the metadata tells its documents.
+
+    :param files: The files of the ZIP by path, as kept_files reads them.
+    :return: The files with such a name, to be saved with new ids.
+    """
+    return {
+        path: replace(file, created=None, is_copy=True)
+        for path, file in files.items()
+        if path.rsplit("/", 1)[-1].startswith(f"{file.id}_")
+    }
 
 
 def comes_back(source: dict[str, Any], root_path: str) -> bool:
@@ -490,14 +552,9 @@ def comes_back(source: dict[str, Any], root_path: str) -> bool:
     :param root_path: TIM path of the folder imported to.
     :return: True if the ZIP was exported from this folder of this machine.
     """
-    own = current_app.config.get("TIM_MACHINE_ID", -1)
-    other = source.get("machine_id")
     folder = source.get("folder")
     return (
-        isinstance(own, int)
-        and own >= 0
-        and type(other) is int
-        and other == own
+        machine_of(source) == this_machine() != NO_MACHINE_ID
         and isinstance(folder, str)
         and folder.strip("/") == root_path.strip("/")
     )

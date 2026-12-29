@@ -566,7 +566,7 @@ class TimSyncTest(unittest.TestCase):
             (root / "lib.js").write_text("f()", encoding="utf-8")
             (root / "kuva.png").write_bytes(b"png")
             (root / "uusi.png").write_bytes(b"new")
-            (root / "1901_kuva").write_bytes(b"old")
+            (root / "1901_kuva").write_bytes(b"old\0")
             (root / "aaltoalvari").write_bytes(b"\x89PNG\0")
             files = tim_sync.local_files(root)
             self.assertEqual(
