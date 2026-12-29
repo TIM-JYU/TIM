@@ -11,6 +11,7 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import socket
 import struct
 import subprocess
@@ -22,7 +23,7 @@ import urllib.parse
 import uuid
 import zipfile
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO, Callable, Iterator, TypeVar
 
@@ -33,7 +34,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 47
+SCRIPT_VERSION = 48
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -67,6 +68,13 @@ TRANSLATION_NAME = re.compile(r"\[([\w-]+)](\.md)?$")
 HASH_CACHE_FILE = ".tim-hashes.json"
 REMOTE_COPY_DIR = ".tim-remote"
 LOCAL_BACKUP_DIR = ".tim-local"
+# Each run that replaces local files makes its own folder of this name there.
+BACKUP_NAME_FORMAT = "%Y-%m-%d_%H-%M-%S"
+BACKUP_NAME = re.compile(r"(\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d)(-\d+)?")
+# A backup folder is deleted when it is older than this and there are at least
+# this many newer ones.
+BACKUP_DAYS = 30
+BACKUPS_KEPT = 10
 
 
 def _glob_regex(glob: str) -> str:
@@ -365,10 +373,37 @@ def read_metadata(root: Path) -> dict[str, Any]:
     path = root / METADATA_FILE
     if not path.is_file():
         return {"version": 1, "items": []}
-    data = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as e:
+        raise SystemExit(
+            f"{METADATA_FILE} in {root} is broken ({e}). Restore it from a backup, "
+            "or delete it and run --setup."
+        ) from e
     if not isinstance(data, dict):
         raise SystemExit(f"Invalid {METADATA_FILE} in {root}: expected JSON object.")
     return data
+
+
+def write_file(path: Path, data: bytes) -> None:
+    """Write a file so that an interruption leaves the old or the new content.
+
+    :param path: The file.
+    :param data: The new content.
+    """
+    # The suffix is one of IGNORED_SUFFIXES, so a push never sends a leftover.
+    part = path.with_name(path.name + ".tim.part")
+    try:
+        part.write_bytes(data)
+        if path.exists():
+            shutil.copymode(path, part)
+        try:
+            os.replace(part, path)
+        except PermissionError:
+            # Windows does not replace a file that another program has open.
+            path.write_bytes(data)
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def save_metadata(root: Path, metadata: dict[str, Any]) -> None:
@@ -378,10 +413,8 @@ def save_metadata(root: Path, metadata: dict[str, Any]) -> None:
     :param metadata: Metadata dictionary to persist.
     """
     path = root / METADATA_FILE
-    path.write_text(
-        json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    text = json.dumps(metadata, ensure_ascii=False, indent=2) + "\n"
+    write_file(path, text.encode("utf-8"))
 
 
 def get_source_config(metadata: dict[str, Any]) -> dict[str, str] | None:
@@ -1724,14 +1757,121 @@ def _merge_pulled_metadata(root: Path, pulled: bytes, protected: set[str]) -> by
     return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
-def _back_up(root: Path, name: str, data: bytes) -> None:
-    """Write a previous local version of a file under LOCAL_BACKUP_DIR."""
-    copy = root / LOCAL_BACKUP_DIR / name
+# The header line of a block, and the id in it.
+BLOCK_ID = re.compile(rb'\s*\bid="[^"\n]*"')
+
+
+def without_block_ids(text: bytes) -> list[bytes]:
+    """Return the lines of a document without the ids of its blocks.
+
+    :param text: The content of the document.
+    :return: The lines that are not empty.
+    """
+    lines: list[bytes] = []
+    for line in text.splitlines():
+        if line.startswith(b"#-"):
+            line = BLOCK_ID.sub(b"", line, count=1).replace(b"{ ", b"{")
+            line = line.replace(b"{}", b"")
+        if line.strip():
+            lines.append(line.rstrip())
+    # The first block needs no header line; TIM adds it for the id.
+    return lines[1:] if lines[:1] == [b"#-"] else lines
+
+
+class SentFiles:
+    """The local files as they were sent to TIM, to find those edited since."""
+
+    def __init__(self, archive: bytes, files: dict[str, tuple[str, int]]) -> None:
+        """Remember what was sent.
+
+        :param archive: The ZIP that was sent.
+        :param files: SHA-1 and size by path of the files that may be
+            attachments, also of those left out of the ZIP.
+        """
+        self.zip = zipfile.ZipFile(io.BytesIO(archive))
+        self.names = set(self.zip.namelist())
+        self.files = files
+
+    def edited(self, name: str, local: bytes) -> bool:
+        """Tell whether a local file is not as it was sent.
+
+        :param name: Relative path of the file.
+        :param local: Its content now.
+        :return: True if it was edited or made after the ZIP.
+        """
+        if name in self.names:
+            return self.zip.read(name) != local
+        sha1, _ = self.files.get(name, (None, 0))
+        return sha1 != hashlib.sha1(local).hexdigest()
+
+    def is_in_tim(self, name: str, data: bytes) -> bool:
+        """Tell whether TIM has just what was sent, except for new block ids.
+
+        :param name: Relative path of the file.
+        :param data: Its content in TIM.
+        :return: True if TIM has no other changes.
+        """
+        if name not in self.names:
+            return False
+        sent = self.zip.read(name)
+        return sent == data or without_block_ids(sent) == without_block_ids(data)
+
+
+def new_backup_folder(root: Path) -> Path:
+    """Name the folder for the files that this run replaces.
+
+    :param root: Root directory of the local TIM folder.
+    :return: A folder that does not exist yet; it is made for the first file.
+    """
+    name = datetime.now().strftime(BACKUP_NAME_FORMAT)
+    folder = root / LOCAL_BACKUP_DIR / name
+    number = 2
+    while folder.exists():
+        folder = folder.with_name(f"{name}-{number}")
+        number += 1
+    return folder
+
+
+def delete_old_backups(root: Path) -> None:
+    """Delete the backup folders older than BACKUP_DAYS, but keep always the
+    BACKUPS_KEPT newest ones. Other files there are left alone.
+
+    :param root: Root directory of the local TIM folder.
+    """
+    backups = root / LOCAL_BACKUP_DIR
+    if not backups.is_dir():
+        return
+    found: list[tuple[datetime, int, Path]] = []
+    for folder in backups.iterdir():
+        match = BACKUP_NAME.fullmatch(folder.name)
+        if match is None or folder.is_symlink() or not folder.is_dir():
+            continue
+        try:
+            made = datetime.strptime(match.group(1), BACKUP_NAME_FORMAT)
+        except ValueError:
+            continue
+        found.append((made, int((match.group(2) or "-1")[1:]), folder))
+    limit = datetime.now() - timedelta(days=BACKUP_DAYS)
+    for made, _, folder in sorted(found, reverse=True)[BACKUPS_KEPT:]:
+        if made < limit:
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def _back_up(folder: Path, name: str, data: bytes) -> None:
+    """Write a previous local version of a file.
+
+    :param folder: The backup folder of this run (new_backup_folder).
+    :param name: Relative path of the file.
+    :param data: Its content.
+    """
+    copy = folder / name
     copy.parent.mkdir(parents=True, exist_ok=True)
     copy.write_bytes(data)
 
 
-def remove_local_only_files(root: Path, keep: set[str]) -> list[str]:
+def remove_local_only_files(
+    root: Path, keep: set[str], backups: Path | None = None
+) -> list[str]:
     """Move synchronized local files that are not in keep under LOCAL_BACKUP_DIR.
 
     Only files that a push would send are considered, and not files that
@@ -1741,8 +1881,10 @@ def remove_local_only_files(root: Path, keep: set[str]) -> list[str]:
     :param root: Root directory of the local TIM folder.
     :param keep: Relative paths of the pulled files and folders (folders
         without a trailing slash).
+    :param backups: The backup folder of this run; a new one if None.
     :return: Relative paths of the moved files.
     """
+    backups = backups or new_backup_folder(root)
     moved: list[str] = []
     folders: list[Path] = []
     for current, dirs, files in os.walk(root):
@@ -1764,7 +1906,7 @@ def remove_local_only_files(root: Path, keep: set[str]) -> list[str]:
             ):
                 continue
             path = cur_path / name
-            _back_up(root, rel.as_posix(), path.read_bytes())
+            _back_up(backups, rel.as_posix(), path.read_bytes())
             path.unlink()
             moved.append(rel.as_posix())
     for rel_dir in reversed(folders):
@@ -1774,21 +1916,25 @@ def remove_local_only_files(root: Path, keep: set[str]) -> list[str]:
     return sorted(moved)
 
 
-def remove_local_files(root: Path, paths: set[str]) -> list[str]:
+def remove_local_files(
+    root: Path, paths: set[str], backups: Path | None = None
+) -> list[str]:
     """Move the given local files under LOCAL_BACKUP_DIR.
 
     :param root: Root directory of the local TIM folder.
     :param paths: Relative file paths; missing files and paths outside root
         are ignored.
+    :param backups: The backup folder of this run; a new one if None.
     :return: Relative paths of the moved files.
     """
+    backups = backups or new_backup_folder(root)
     moved: list[str] = []
     resolved_root = root.resolve()
     for rel in sorted(paths):
         path = (root / rel).resolve()
         if resolved_root not in path.parents or not path.is_file():
             continue
-        _back_up(root, rel, path.read_bytes())
+        _back_up(backups, rel, path.read_bytes())
         path.unlink()
         moved.append(rel)
     return moved
@@ -1802,6 +1948,9 @@ def extract_pull_zip(
     force: bool = False,
     left_out: list[dict] | None = None,
     without_files: bool = False,
+    backups: Path | None = None,
+    sent: SentFiles | None = None,
+    edited: list[str] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Extract pulled TIM content into the working directory.
 
@@ -1810,6 +1959,10 @@ def extract_pull_zip(
     their TIM version is written under REMOTE_COPY_DIR instead, and their
     metadata items are kept. Files of backup paths are updated normally, but
     a differing local version is first copied under LOCAL_BACKUP_DIR.
+
+    A file edited after it was sent is kept too. If TIM has changes of
+    others in it, it is handled like a protected one: with its old Base, the
+    next sync merges both. If TIM has just what was sent, that is the new Base.
 
     :param root: Root directory of the local TIM folder.
     :param zip_bytes: Raw ZIP archive bytes received from TIM.
@@ -1821,17 +1974,24 @@ def extract_pull_zip(
         are added to it, to be fetched alone.
     :param without_files: Whether TIM left all files out (--fast); what
         the local metadata tells of the files is then kept.
+    :param backups: The backup folder of this run; a new one if None.
+    :param sent: The files as they were sent to TIM before this, if any.
+    :param edited: If given, the paths of the files kept because they were
+        edited after sending are added to it.
     :return: Paths of updated content files (not the metadata file or remote
         copies) and the paths that were backed up.
     """
-    protected = set() if force else protected or set()
+    protected = set() if force else set(protected or ())
     backup = backup or set()
+    backups = backups or new_backup_folder(root)
     backed_up: list[str] = []
     updated: list[str] = []
     written: dict[str, str] = {}
     resolved_root = root.resolve()
     with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
-        for info in zf.infolist():
+        # The metadata is written last: if this is interrupted, the old Base
+        # stays, and the next sync finds the files already written the same.
+        for info in sorted(zf.infolist(), key=lambda i: i.filename == METADATA_FILE):
             name = info.filename
             if name in (SCRIPT_FILE, SYNC_RESULT_NAME):
                 continue
@@ -1866,14 +2026,28 @@ def extract_pull_zip(
             if local == data:
                 continue
             if (
+                sent is not None
+                and local is not None
+                and name != METADATA_FILE
+                and name not in protected
+                and sent.edited(name, local)
+            ):
+                if edited is not None:
+                    edited.append(name)
+                if sent.is_in_tim(name, data):
+                    continue
+                protected.add(name)
+                target = root / REMOTE_COPY_DIR / name
+                local = None
+            if (
                 local is not None
                 and name != METADATA_FILE
                 and (force or name in backup)
             ):
-                _back_up(root, name, local)
+                _back_up(backups, name, local)
                 backed_up.append(name)
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
+            write_file(target, data)
             ts = zip_entry_time(info)
             os.utime(target, (ts, ts))
             if name != METADATA_FILE and name not in protected:
@@ -2459,6 +2633,7 @@ def do_sync(
         partial,
         deleted_in_tim=deleted_in_tim_paths(result),
         fetch=large_file_fetcher(root, config, key, pin) if large_files else None,
+        sent=SentFiles(archive, all_files),
     )
     return True
 
@@ -2530,6 +2705,7 @@ def do_fast_sync(
         partial,
         deleted_in_tim=deleted_in_tim_paths(result),
         without_files=True,
+        sent=SentFiles(archive, {}),
     )
     return True
 
@@ -2702,6 +2878,7 @@ def apply_pull(
     fetch: Callable[[list[dict]], None] | None = None,
     without_files: bool = False,
     only_pull: bool = False,
+    sent: SentFiles | None = None,
 ) -> None:
     """Extract a pulled folder ZIP locally and report what changed.
 
@@ -2714,7 +2891,11 @@ def apply_pull(
     :param fetch: If given, gets the files that TIM left out for their size.
     :param without_files: Whether TIM left all files out (--fast).
     :param only_pull: As in do_pull.
+    :param sent: The files as they were sent in the same sync; those edited
+        after that are kept.
     """
+    backups = new_backup_folder(root)
+    edited: list[str] = []
     # TIM kept these, so the local folder shows them again.
     missing = {path for path in protected or set() if not (root / path).exists()}
     protected = (protected or set()) - missing
@@ -2730,11 +2911,27 @@ def apply_pull(
         }
     if only_pull:
         backup = (backup or set()) | edited_files(root, in_zip - {METADATA_FILE})
+    for path in sorted((deleted_in_tim or set()) - in_zip):
+        file = root / path
+        if sent is not None and file.is_file() and sent.edited(path, file.read_bytes()):
+            # Kept with its old Base, so the next sync tells TIM of the edit.
+            edited.append(path)
+    protected |= set(edited)
     left_out: list[dict] | None = [] if fetch is not None else None
     updated, backed_up = extract_pull_zip(
-        root, body, protected, backup, force, left_out, without_files
+        root,
+        body,
+        protected,
+        backup,
+        force,
+        left_out,
+        without_files,
+        backups,
+        sent,
+        edited,
     )
-    remove_remote_copies(root, in_zip - protected)
+    protected -= set(edited)
+    remove_remote_copies(root, in_zip - protected - set(edited))
     if fetch is not None and left_out:
         fetch(left_out)
     restored = sorted(path for path in missing if (root / path).exists())
@@ -2749,9 +2946,9 @@ def apply_pull(
             "not in TIM were not removed."
         )
     elif force:
-        removed = remove_local_only_files(root, keep)
+        removed = remove_local_only_files(root, keep, backups)
     elif deleted_in_tim:
-        removed = remove_local_files(root, deleted_in_tim - keep)
+        removed = remove_local_files(root, deleted_in_tim - keep - set(edited), backups)
     print(
         f"Pull completed: {len(updated)} "
         f"{'file' if len(updated) == 1 else 'files'} updated."
@@ -2772,29 +2969,59 @@ def apply_pull(
             print(f"Kept local files that the push skipped{where}:")
             for path in sorted(kept):
                 print(f"  {path}")
+    if edited:
+        print("Edited during the sync, so kept as they are here; synchronize again")
+        print("to send the edits and to get the changes of TIM:")
+        for path in sorted(edited):
+            print(f"  {path}")
+    where_backups = backups.relative_to(root).as_posix()
     if backed_up:
         reason = (
             "Replaced local changes"
             if force or only_pull
             else "Updated partially pushed files from TIM"
         )
-        print(f"{reason}; the previous local versions are in {LOCAL_BACKUP_DIR}/:")
+        print(f"{reason}; the previous local versions are in {where_backups}/:")
         for path in backed_up:
             print(f"  {path}")
     if removed:
-        print(f"Moved files that are not in TIM to {LOCAL_BACKUP_DIR}/:")
+        print(f"Moved files that are not in TIM to {where_backups}/:")
         for path in removed:
             print(f"  {path}")
+    if backed_up or removed:
+        delete_old_backups(root)
 
 
-def update_script(base_url: str) -> bool:
+def may_update_from(base_url: str, source: dict[str, str]) -> bool:
+    """Tell whether the script may be updated from a TIM.
+
+    The address comes from the metadata of the folder, and the folder may come
+    from anyone. The new script is run on this computer, so it is taken only
+    from a TIM for which the user has saved a key.
+
+    :param base_url: Base URL of the TIM server.
+    :param source: The sync configuration of the folder.
+    :return: True if a key is saved for it.
+    """
+    if load_credentials(base_url, source["username"], source["folder"]) is not None:
+        return True
+    print(
+        f"No key is saved for {base_url}, so a newer {Path(__file__).name} is not "
+        "asked from it."
+    )
+    return False
+
+
+def update_script(base_url: str, yes: bool = False) -> bool:
     """Replace this script with a newer version from TIM, if there is one.
 
     The running script is replaced wherever it is, also outside the synced
     folder; its previous version is kept with the suffix ".old". A failed
     check, such as with a TIM without the check, does not stop the sync.
+    The user is asked first; without a terminal, the script is not replaced.
 
     :param base_url: Base URL of the TIM server.
+    :param yes: Replace without asking.
     :return: True if the script was replaced.
     """
     try:
@@ -2813,6 +3040,13 @@ def update_script(base_url: str) -> bool:
     if not isinstance(text, str):
         return False
     script = Path(__file__).resolve()
+    if not yes:
+        offer = f"{base_url} has {script.name} version {version}; this is version {SCRIPT_VERSION}."
+        if not sys.stdin.isatty():
+            print(f"{offer} Run with --yes to update.")
+            return False
+        if input(f"{offer} Update? [Y/n]: ").strip().lower() not in ("", "y", "yes"):
+            return False
     new = script.with_name(script.name + ".new")
     new.write_text(text, encoding="utf-8")
     old = script.with_name(script.name + ".old")
@@ -3100,18 +3334,22 @@ def read_zip_file(root: Path, name: str) -> None:
             f"The ZIP is of the TIM folder {folders[1]}, but this is {folders[0]}."
         )
     documents = document_hashes(old)
-    updated, backed_up = extract_pull_zip(root, body, backup=edited_files(root, names))
+    backups = new_backup_folder(root)
+    updated, backed_up = extract_pull_zip(
+        root, body, backup=edited_files(root, names), backups=backups
+    )
     print(f"Updated from the ZIP: {len(updated)}")
     for path in updated:
         print(f"  {path}")
     if backed_up:
         print(
             "Of these, the previous versions of the files edited locally are in "
-            f"{LOCAL_BACKUP_DIR}/. Check them, if you edited after --to-zip or if "
+            f"{backups.relative_to(root).as_posix()}/. Check them, if you edited after --to-zip or if "
             "the import skipped some:"
         )
         for path in backed_up:
             print(f"  {path}")
+        delete_old_backups(root)
     gone = [
         path
         for path in documents
@@ -3182,7 +3420,8 @@ def main() -> None:
     parser.add_argument(
         "--yes",
         action="store_true",
-        help="Do not ask before a force push or pull",
+        help="Do not ask before a force push or pull, nor before replacing this "
+        "script with a newer version from TIM",
     )
     parser.add_argument(
         "--fast",
@@ -3249,7 +3488,9 @@ def main() -> None:
             check_url = split_urls(found["url"])[0]
             if early.url:
                 check_url = select_url(split_urls(found["url"]), early.url)
-            if update_script(check_url):
+            if may_update_from(check_url, found) and update_script(
+                check_url, early.yes
+            ):
                 rerun_script()
 
         args = parser.parse_args()

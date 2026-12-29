@@ -16,6 +16,16 @@ from unittest import mock
 from timApp.item import tim_sync
 
 
+def only_backup(root: Path) -> Path:
+    """Give the only backup folder of a local folder.
+
+    :param root: The local folder.
+    :return: The folder of the run that replaced files.
+    """
+    (folder,) = (root / tim_sync.LOCAL_BACKUP_DIR).iterdir()
+    return folder
+
+
 def sent_metadata(root: Path, items: list[dict]) -> dict:
     """Write local metadata and return the metadata that a push sends.
 
@@ -302,9 +312,9 @@ class TimSyncTest(unittest.TestCase):
             self.assertEqual("tim version", (root / "a").read_text(encoding="utf-8"))
             self.assertEqual(
                 "local edit",
-                (root / ".tim-local" / "a").read_text(encoding="utf-8"),
+                (only_backup(root) / "a").read_text(encoding="utf-8"),
             )
-            self.assertFalse((root / ".tim-local" / "same").exists())
+            self.assertFalse((only_backup(root) / "same").exists())
             metadata = json.loads(
                 (root / ".tim-metadata.json").read_text(encoding="utf-8")
             )
@@ -680,7 +690,7 @@ class TimSyncTest(unittest.TestCase):
                     continue
                 self.assertEqual(
                     {"edited": b"mine", "kuva.png": b"my picture"},
-                    {p.name: p.read_bytes() for p in copies.iterdir()},
+                    {p.name: p.read_bytes() for p in only_backup(root).iterdir()},
                 )
                 self.assertEqual(b"TIM", (root / "edited").read_bytes())
                 self.assertIn("Replaced local changes", output.getvalue())
@@ -884,7 +894,7 @@ class TimSyncTest(unittest.TestCase):
                     root, config, "k", "p", deleted_in_tim={"gone", "back", "../x"}
                 )
             self.assertFalse((root / "gone").exists())
-            backup = root / tim_sync.LOCAL_BACKUP_DIR / "gone"
+            backup = only_backup(root) / "gone"
             self.assertEqual("gone", backup.read_text(encoding="utf-8"))
             self.assertTrue((root / "back").exists())
             self.assertTrue((root / "other").exists())
@@ -975,12 +985,14 @@ class TimSyncForcePullTest(unittest.TestCase):
                 zf.writestr("sub/new", "new")
             raw = buf.getvalue()
 
+            backups = tim_sync.new_backup_folder(root)
             updated, backed_up = tim_sync.extract_pull_zip(
-                root, raw, protected={"changed"}, force=True
+                root, raw, protected={"changed"}, force=True, backups=backups
             )
             removed = tim_sync.remove_local_only_files(
                 root,
                 {n.rstrip("/") for n in zipfile.ZipFile(io.BytesIO(raw)).namelist()},
+                backups,
             )
 
             self.assertEqual(["changed", "sub/new"], updated)
@@ -988,7 +1000,7 @@ class TimSyncForcePullTest(unittest.TestCase):
             self.assertEqual(["gone/inner", "local-only"], removed)
             self.assertTrue((root / "kuva.png").exists())
             self.assertEqual("tim", (root / "changed").read_text(encoding="utf-8"))
-            local = root / tim_sync.LOCAL_BACKUP_DIR
+            local = only_backup(root)
             self.assertEqual("local", (local / "changed").read_text(encoding="utf-8"))
             self.assertEqual("mine", (local / "local-only").read_text(encoding="utf-8"))
             self.assertEqual(
@@ -1002,11 +1014,124 @@ class TimSyncForcePullTest(unittest.TestCase):
             self.assertFalse((root / tim_sync.REMOTE_COPY_DIR).exists())
 
 
+class TimSyncWritesTest(unittest.TestCase):
+    """What stays of the local files when they are replaced."""
+
+    def setUp(self) -> None:
+        """Makes an empty local folder."""
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def test_every_run_keeps_its_own_backup(self):
+        """A later backup of a file does not replace the earlier one."""
+        for text in ("first", "second"):
+            (self.root / "a").write_text(text, encoding="utf-8")
+            tim_sync.remove_local_files(self.root, {"a"})
+        copies = sorted((self.root / tim_sync.LOCAL_BACKUP_DIR).glob("*/a"))
+        self.assertEqual(
+            {"first", "second"}, {c.read_text(encoding="utf-8") for c in copies}
+        )
+
+    def test_only_old_backups_beyond_the_newest_are_deleted(self):
+        """The newest backups are kept whatever their age, new ones whatever
+        their number, and files that are not backups of a run always."""
+        backups = self.root / tim_sync.LOCAL_BACKUP_DIR
+        now = tim_sync.datetime.now()
+
+        def make(ages: list[int]) -> list[str]:
+            """Make backup folders.
+
+            :param ages: Their ages in days.
+            :return: Their names.
+            """
+            names = [
+                (now - tim_sync.timedelta(days=age)).strftime(
+                    tim_sync.BACKUP_NAME_FORMAT
+                )
+                for age in ages
+            ]
+            for name in names:
+                (backups / name).mkdir(parents=True)
+                (backups / name / "a").write_text("x", encoding="utf-8")
+            return names
+
+        def left() -> set[str]:
+            """Delete the old backups.
+
+            :return: The names of what is left.
+            """
+            tim_sync.delete_old_backups(self.root)
+            return {p.name for p in backups.iterdir()}
+
+        kept = tim_sync.BACKUPS_KEPT
+        old = make([100 + i for i in range(kept)])
+        (backups / "own").mkdir()
+        self.assertEqual({*old, "own"}, left())
+        new = make([1, 2, 3])
+        self.assertEqual({*new, *old[: kept - 3], "own"}, left())
+        many = make([4 + i for i in range(kept)])
+        self.assertEqual({*new, *many, "own"}, left())
+
+    def test_interrupted_write_keeps_the_old_file(self):
+        """A failed write leaves the old content and no partial file."""
+        path = self.root / "a"
+        path.write_text("old", encoding="utf-8")
+        with (
+            mock.patch.object(tim_sync.os, "replace", side_effect=OSError("full")),
+            self.assertRaises(OSError),
+        ):
+            tim_sync.write_file(path, b"new")
+        self.assertEqual("old", path.read_text(encoding="utf-8"))
+        self.assertEqual([path], list(self.root.iterdir()))
+        # Windows does not replace an open file, so it is written in place.
+        with mock.patch.object(tim_sync.os, "replace", side_effect=PermissionError):
+            tim_sync.write_file(path, b"new")
+        self.assertEqual("new", path.read_text(encoding="utf-8"))
+        self.assertEqual([path], list(self.root.iterdir()))
+
+    def test_interrupted_pull_keeps_the_old_base(self):
+        """The metadata is written last, so that the Base is never newer than
+        the files."""
+        (self.root / ".tim-metadata.json").write_text('{"items": []}', encoding="utf-8")
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(".tim-metadata.json", '{"items": [], "new": true}')
+            zf.writestr("a", "text")
+            zf.writestr("b", "text")
+        write = tim_sync.write_file
+
+        def fail_at_b(path: Path, data: bytes) -> None:
+            """Write a file, but stop at b.
+
+            :param path: The file.
+            :param data: The content.
+            """
+            if path.name == "b":
+                raise KeyboardInterrupt
+            write(path, data)
+
+        with (
+            mock.patch.object(tim_sync, "write_file", fail_at_b),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            tim_sync.extract_pull_zip(self.root, buf.getvalue())
+        self.assertTrue((self.root / "a").is_file())
+        self.assertNotIn("new", tim_sync.read_metadata(self.root))
+
+    def test_broken_metadata_is_told(self):
+        """Broken metadata stops the script with advice."""
+        (self.root / ".tim-metadata.json").write_text('{"ite', encoding="utf-8")
+        with self.assertRaises(SystemExit) as raised:
+            tim_sync.read_metadata(self.root)
+        self.assertIn("is broken", str(raised.exception))
+
+
 class TimSyncSelfUpdateTest(unittest.TestCase):
     """Tests for replacing the script with a newer version from TIM."""
 
     @staticmethod
-    def run_update(response, old_text="old script"):
+    def run_update(response, old_text="old script", yes=True):
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp) / "tim_sync.py"
             script.write_text(old_text, encoding="utf-8")
@@ -1017,7 +1142,7 @@ class TimSyncSelfUpdateTest(unittest.TestCase):
                 mock.patch.object(tim_sync, "post_multipart", **response) as post,
                 contextlib.redirect_stdout(io.StringIO()) as out,
             ):
-                updated = tim_sync.update_script("https://tim.example")
+                updated = tim_sync.update_script("https://tim.example", yes)
             old = script.with_name("tim_sync.py.old")
             return (
                 updated,
@@ -1042,6 +1167,51 @@ class TimSyncSelfUpdateTest(unittest.TestCase):
             {"version": str(tim_sync.SCRIPT_VERSION)}, post.call_args.args[2]
         )
 
+    def test_user_is_asked_before_the_update(self):
+        """The script is replaced only if the user accepts it in a terminal."""
+        version = tim_sync.SCRIPT_VERSION + 1
+        for terminal, answer, expected in (
+            (True, "", True),
+            (True, "n", False),
+            (False, "y", False),
+        ):
+            with (
+                self.subTest(terminal=terminal, answer=answer),
+                mock.patch.object(tim_sync.sys, "stdin") as stdin,
+                mock.patch("builtins.input", return_value=answer) as ask,
+            ):
+                stdin.isatty.return_value = terminal
+                updated, text, _, _, _ = self.run_update(
+                    self.reply(version, "new"), yes=False
+                )
+                self.assertEqual(expected, updated)
+                self.assertEqual("new" if expected else "old script", text)
+                self.assertEqual(terminal, ask.called)
+
+    def test_no_update_from_a_tim_without_a_saved_key(self):
+        """The metadata of a folder from someone else cannot name the TIM whose
+        script is run: it must have a key saved by the user."""
+        source = {"url": "https://a.example", "folder": "f", "user": "u"}
+        for saved, asked in ((None, False), (("k", "p"), True)):
+            with (
+                self.subTest(saved=saved),
+                mock.patch("sys.argv", ["tim_sync.py", "--pull"]),
+                mock.patch.object(
+                    tim_sync, "read_metadata", return_value={"source": source}
+                ),
+                mock.patch.object(tim_sync, "load_credentials", return_value=saved),
+                mock.patch.object(tim_sync, "get_credentials", return_value=("k", "p")),
+                mock.patch.object(
+                    tim_sync, "update_script", return_value=False
+                ) as update,
+                mock.patch.object(tim_sync, "do_pull") as pull,
+                contextlib.redirect_stdout(io.StringIO()) as out,
+            ):
+                tim_sync.main()
+            pull.assert_called_once()
+            self.assertEqual(asked, update.called)
+            self.assertEqual(not asked, "No key is saved" in out.getvalue())
+
     def test_same_or_older_version_is_kept(self):
         for version in (tim_sync.SCRIPT_VERSION, tim_sync.SCRIPT_VERSION - 1):
             updated, text, old, _, _ = self.run_update(self.reply(version, "other"))
@@ -1065,6 +1235,7 @@ class TimSyncSelfUpdateTest(unittest.TestCase):
         with (
             mock.patch("sys.argv", ["tim_sync.py", "--pull"]),
             mock.patch.object(tim_sync, "read_metadata", return_value=metadata),
+            mock.patch.object(tim_sync, "load_credentials", return_value=("k", "p")),
             mock.patch.object(tim_sync, "update_script", return_value=True),
             mock.patch.object(tim_sync, "do_pull") as pull,
             mock.patch.object(tim_sync.subprocess, "run") as run,
@@ -1081,13 +1252,14 @@ class TimSyncSelfUpdateTest(unittest.TestCase):
         with (
             mock.patch("sys.argv", ["tim_sync.py", "--newer-option", "a"]),
             mock.patch.object(tim_sync, "read_metadata", return_value=metadata),
+            mock.patch.object(tim_sync, "load_credentials", return_value=("k", "p")),
             mock.patch.object(tim_sync, "update_script", return_value=True) as update,
             mock.patch.object(tim_sync.subprocess, "run") as run,
         ):
             run.return_value.returncode = 0
             with self.assertRaises(SystemExit) as raised:
                 tim_sync.main()
-        update.assert_called_once_with("https://a.example")
+        update.assert_called_once_with("https://a.example", False)
         self.assertEqual(0, raised.exception.code)
         command = run.call_args.args[0]
         self.assertEqual(["--newer-option", "a", "--no-self-update"], command[2:])
@@ -1095,7 +1267,7 @@ class TimSyncSelfUpdateTest(unittest.TestCase):
         with (
             mock.patch("sys.argv", ["tim_sync.py", "--newer-option"]),
             mock.patch.object(tim_sync, "read_metadata", return_value=metadata),
-            mock.patch.object(tim_sync, "update_script", return_value=False),
+            mock.patch.object(tim_sync, "may_update_from", return_value=False),
             contextlib.redirect_stderr(io.StringIO()),
         ):
             with self.assertRaises(SystemExit) as raised:
@@ -1822,7 +1994,7 @@ class FindRootTest(unittest.TestCase):
         with (
             contextlib.chdir(folder),
             mock.patch("sys.argv", ["tim_sync.py", *args]),
-            mock.patch.object(tim_sync, "update_script", return_value=False),
+            mock.patch.object(tim_sync, "may_update_from", return_value=False),
             mock.patch.object(tim_sync, "get_credentials", return_value=("k", "p")),
             mock.patch.object(tim_sync, "do_sync", return_value=True) as sync,
             mock.patch.object(tim_sync, "do_push") as push,
@@ -1899,7 +2071,7 @@ class TimSyncMainTest(unittest.TestCase):
         with (
             mock.patch("sys.argv", ["tim_sync.py", *args]),
             mock.patch.object(tim_sync, "read_metadata", return_value=metadata),
-            mock.patch.object(tim_sync, "update_script", return_value=False),
+            mock.patch.object(tim_sync, "may_update_from", return_value=False),
             mock.patch.object(tim_sync, "get_credentials", return_value=("k", "p")),
             mock.patch.object(
                 tim_sync, "do_push", return_value=(set(), set(), set())
@@ -2037,7 +2209,7 @@ class TimSyncMainTest(unittest.TestCase):
         with (
             mock.patch("sys.argv", ["tim_sync.py", "--yes"]),
             mock.patch.object(tim_sync, "read_metadata", return_value=metadata),
-            mock.patch.object(tim_sync, "update_script", return_value=False),
+            mock.patch.object(tim_sync, "may_update_from", return_value=False),
             mock.patch.object(tim_sync, "get_credentials", return_value=("k", "p")),
             mock.patch.object(
                 tim_sync, "do_push", side_effect=push_side_effect

@@ -111,7 +111,8 @@ class ZipByHandTest(TimRouteTest):
         self.assertIsNone(error)
         self.assertIn('{id="', self.read("ohje.md"))
         self.assertEqual("echo a\n", self.read("sub/a.sh"))
-        self.assertEqual("echo b\n", self.read(".tim-local/sub/a.sh"))
+        (copy,) = (self.local / ".tim-local").glob("*/sub/a.sh")
+        self.assertEqual("echo b\n", copy.read_bytes().decode())
         self.assertEqual("x\n", self.read("muistio.bak"))
 
         # New blocks of both sides are kept, and only once.
