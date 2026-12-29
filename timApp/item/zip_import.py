@@ -680,6 +680,18 @@ def _has_path_outside(doc: DocInfo, prefix: str) -> bool:
     )
 
 
+def not_deleted(path: str, reason: str, doc: DocInfo | None = None) -> dict[str, str]:
+    """Return the skip of an item that was not deleted.
+
+    :param path: Path of the item relative to the import folder.
+    :param reason: Why it was not deleted.
+    :param doc: The item, if it is a document.
+    :return: Entry for skipped.
+    """
+    url = {} if doc is None else {"url": doc.url_relative}
+    return {"path": path, "reason": reason, "kind": NOT_DELETED, **url}
+
+
 def _delete_or_keep(
     action: Action,
     path: str,
@@ -711,20 +723,11 @@ def _delete_or_keep(
 
     if action not in (Action.TRASH, Action.KEEP_AND_REPORT):
         return False
-    reason = None
     if action is Action.KEEP_AND_REPORT:
-        reason = changed_reason
-    elif not user.has_ownership(doc):
-        reason = _("Missing owner access; not deleted.")
-    if reason is not None:
-        skipped.append(
-            {
-                "path": path,
-                "reason": reason,
-                "url": doc.url_relative,
-                "kind": NOT_DELETED,
-            }
-        )
+        skipped.append(not_deleted(path, changed_reason, doc))
+        return False
+    if not user.has_ownership(doc):
+        skipped.append(not_deleted(path, _("Missing owner access; not deleted."), doc))
         return False
     if keep_files and has_own_uploads(doc.id):
         skipped.append(kept_with_files(path, doc))
@@ -795,17 +798,11 @@ def delete_documents_deleted_in_zip(
         exported = _exported_from_here(meta)
         if exported is None or exported.doc_id != doc.id:
             # No Base: kept, but told, because the ZIP side knows the path.
-            skipped.append(
-                {
-                    "path": path,
-                    "reason": _(
-                        "Missing from the ZIP, but the ZIP was not exported from this "
-                        "document; not deleted."
-                    ),
-                    "url": doc.url_relative,
-                    "kind": NOT_DELETED,
-                }
+            reason = _(
+                "Missing from the ZIP, but the ZIP was not exported from this "
+                "document; not deleted."
             )
+            skipped.append(not_deleted(path, reason, doc))
             continue
         action = decide(True, side_state(True, True, exported.unchanged_since()), 0)
         if _delete_or_keep(
@@ -1456,19 +1453,20 @@ def import_zip(folder_id: int, offers_copy: bool = True) -> Response:
         if value not in ("true", "false"):
             raise RouteException(f"Invalid {name} option.")
         options[name] = value == "true"
-    return import_zip_stream(
+    result = import_zip_result(
         folder_id,
         file.stream,
-        options["delete_missing"],
-        options["force"],
-        parse_base_time(request.form.get("base_time")),
-        source_name,
-        options["sync_deletions"],
-        options["allow_deletions"],
-        options["copy"],
-        options["adopt"],
-        offers_copy,
+        base_time=parse_base_time(request.form.get("base_time")),
+        source_name=source_name,
+        offers_copy=offers_copy,
+        delete_missing=options["delete_missing"],
+        force=options["force"],
+        sync_deletions=options["sync_deletions"],
+        allow_deletions=options["allow_deletions"],
+        as_copy=options["copy"],
+        adopt=options["adopt"],
     )
+    return json_response(result)
 
 
 def parse_base_time(value: str | None) -> datetime | None:
@@ -1490,19 +1488,15 @@ def parse_base_time(value: str | None) -> datetime | None:
 def _merge_incoming_paragraphs(
     incoming_blocks: list[dict[str, Any]],
     existing_pars: list[DocParagraph],
-    delete_missing: bool,
     base_blocks: list[dict[str, Any]] | None = None,
     sides: MergeSides = MergeSides(),
 ) -> tuple[str, bool, dict[str, int]]:
     """Merge incoming ZIP blocks with existing document paragraphs.
 
-    Runs 3-way block merging, optionally removes blocks absent from the
-    incoming archive when deletion is requested, and serializes the result
-    for the document writer.
+    Runs 3-way block merging and serializes the result for the document writer.
 
     :param incoming_blocks: Parsed block dictionaries from the incoming ZIP.
     :param existing_pars: Current document paragraphs in document order.
-    :param delete_missing: Whether blocks absent from incoming may be dropped.
     :param base_blocks: Blocks of the version the ZIP was exported from.
     :param sides: Names of the sides, for marker texts.
     :return: Tuple of serialized editor text, whether warnings/conflicts
@@ -1519,19 +1513,8 @@ def _merge_incoming_paragraphs(
         sides=sides,
     )
 
-    merged_blocks = list(final_blocks)
-    if delete_missing:
-        incoming_ids = {
-            str(block["id"]) for block in incoming_blocks if block.get("id")
-        }
-        merged_blocks = [
-            block
-            for block in merged_blocks
-            if not block.get("id") or str(block["id"]) in incoming_ids
-        ]
-
     # Order warning blocks are already placed inside final_blocks.
-    content = DocumentWriter(merged_blocks).get_text()  # type: ignore[no-untyped-call]
+    content = DocumentWriter(final_blocks).get_text()  # type: ignore[no-untyped-call]
     has_issues = bool(
         warning_blocks or merge_result.content_conflicts or merge_result.order_conflicts
     )
@@ -1793,35 +1776,21 @@ def _delete_items_missing_from_zip(
             continue
         if not user.has_ownership(folder):
             skipped.append(
-                {
-                    "path": rel + "/",
-                    "reason": _("Missing owner access; not deleted."),
-                    "kind": NOT_DELETED,
-                }
+                not_deleted(rel + "/", _("Missing owner access; not deleted."))
             )
             continue
         if has_hidden_items(folder):
-            skipped.append(
-                {
-                    "path": rel + "/",
-                    "reason": _(
-                        "The folder has items that you may not copy; not deleted."
-                    ),
-                    "kind": NOT_DELETED,
-                }
-            )
+            reason = _("The folder has items that you may not copy; not deleted.")
+            skipped.append(not_deleted(rel + "/", reason))
             continue
-        if dry_run:
-            deleted_folders.append(rel)
-            deleted.append(rel + "/")
-            continue
-        try:
-            delete_folder_to_trash(folder)
-        except (AccessDenied, RouteException) as e:
-            db.session.rollback()
-            skipped.append({"path": rel + "/", "reason": str(e), "kind": NOT_DELETED})
-            continue
-        db.session.commit()
+        if not dry_run:
+            try:
+                delete_folder_to_trash(folder)
+            except (AccessDenied, RouteException) as e:
+                db.session.rollback()
+                skipped.append(not_deleted(rel + "/", str(e)))
+                continue
+            db.session.commit()
         deleted_folders.append(rel)
         deleted.append(rel + "/")
     documents = root.get_all_documents(include_subdirs=True)
@@ -1842,15 +1811,6 @@ def _delete_items_missing_from_zip(
             unchanged = is_unchanged_since(doc.id, base_time)
             has_base = unchanged or bool(get_base_blocks(doc.id, base_time))
             action = decide(has_base, side_state(True, has_base, unchanged), 0)
-        if action is Action.TRASH and not user.has_ownership(doc):
-            skipped.append(
-                {
-                    "path": rel,
-                    "reason": _("Missing owner access; not deleted."),
-                    "kind": NOT_DELETED,
-                }
-            )
-            continue
         only_path = action is Action.TRASH and _has_path_outside(doc, prefix)
         doc_id = doc.id
         if _delete_or_keep(
@@ -1997,50 +1957,6 @@ def _earliest_export_time(metadata: dict[str, dict[str, Any]]) -> str | None:
         if isinstance(item.get("exported_at"), datetime)
     ]
     return min(times).isoformat() if times else None
-
-
-def import_zip_stream(
-    folder_id: int,
-    stream: IO[bytes],
-    delete_missing: bool = False,
-    force: bool = False,
-    base_time: datetime | None = None,
-    source_name: str | None = None,
-    sync_deletions: bool = False,
-    allow_deletions: bool = False,
-    as_copy: bool = False,
-    adopt: bool = False,
-    offers_copy: bool = True,
-) -> Response:
-    """Import a seekable ZIP stream and return the result as a JSON response.
-
-    :param folder_id: Existing destination folder ID.
-    :param stream: Seekable binary ZIP stream.
-    :param delete_missing: As in import_zip_result.
-    :param force: As in import_zip_result.
-    :param base_time: As in import_zip_result.
-    :param source_name: As in import_zip_result.
-    :param sync_deletions: As in import_zip_result.
-    :param allow_deletions: As in import_zip_result.
-    :param as_copy: As in import_zip_result.
-    :param adopt: As in import_zip_result.
-    :param offers_copy: As in import_zip_result.
-    :return: JSON response with import results and source owners.
-    """
-    result = import_zip_result(
-        folder_id,
-        stream,
-        delete_missing,
-        force,
-        base_time,
-        source_name,
-        sync_deletions,
-        allow_deletions=allow_deletions,
-        as_copy=as_copy,
-        offers_copy=offers_copy,
-        adopt=adopt,
-    )
-    return json_response(result)
 
 
 # Fetches files that the source TIM left out of the ZIP, given their entries in
@@ -3185,7 +3101,7 @@ class ZipImport:
             # Same document exported from this TIM: real 3-way merge.
             # Deletions follow MERGE_TABLE, so delete_missing is not applied.
             content, has_conflicts, summary = _merge_incoming_paragraphs(
-                incoming.blocks, old_pars, False, prepared.base_blocks, self.sides
+                incoming.blocks, old_pars, prepared.base_blocks, self.sides
             )
         elif prepared.older:
             content, _marked = add_new_paragraphs(incoming.blocks, old_pars, self.sides)

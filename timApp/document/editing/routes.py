@@ -182,7 +182,7 @@ def merge_editor_text(
         read_version = doc.get_version()
         saved = doc.export_markdown()
         merged, has_issues, _summary = _merge_incoming_paragraphs(
-            blocks, doc.get_paragraphs(), False, base_blocks, sides
+            blocks, doc.get_paragraphs(), base_blocks, sides
         )
         if Document(doc.doc_id).get_version() == read_version:
             merged = mark_new_conflicts(merged, doc)
@@ -539,7 +539,7 @@ def merge_editor_section(
         if base is not None and not same:
             sides = dataclasses.replace(editor_sides(), hidden_id=hidden_id)
             text, has_issues, _summary = _merge_incoming_paragraphs(
-                [_block_dict(p) for p in editor_pars], current_pars, False, base, sides
+                [_block_dict(p) for p in editor_pars], current_pars, base, sides
             )
             parsed = DocumentParser(text).get_blocks()
             if any(b.get("id") in outside for b in parsed):

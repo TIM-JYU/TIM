@@ -663,6 +663,7 @@ class ZipMergeTest(TimRouteTest):
                     "path": "doc",
                     "reason": "Missing owner access; not deleted.",
                     "kind": "not_deleted",
+                    "url": f"/view/{root_path}/doc",
                 }
             ],
             result["skipped"],

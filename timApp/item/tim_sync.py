@@ -23,6 +23,7 @@ import urllib.parse
 import uuid
 import zipfile
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO, Callable, Iterator, TypeVar
@@ -34,7 +35,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 52
+SCRIPT_VERSION = 53
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -1303,63 +1304,45 @@ def upload_large_files(
                 print(f"  {path}: skipped: {item.get('reason')}")
 
 
-def keep_local_urls(root: Path, data: bytes) -> bytes:
+def keep_local_urls(local: dict[str, Any], pulled: dict[str, Any]) -> None:
     """Keep the TIM URLs of the local metadata in pulled metadata.
 
     TIM writes only its own address there, so a pull with one of several
     URLs, or with an address that TIM knows by another name, would
     otherwise change the URLs of the folder.
 
-    :param root: Root directory of the local TIM folder.
-    :param data: The pulled metadata file.
-    :return: The metadata with the local URLs, if the folder has any.
+    :param local: The local metadata.
+    :param pulled: The pulled metadata; changed in place.
     """
-    try:
-        local = json.loads((root / METADATA_FILE).read_text(encoding="utf-8"))
-        pulled = json.loads(data.decode("utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return data
-    local_source = local.get("source") if isinstance(local, dict) else None
-    pulled_source = pulled.get("source") if isinstance(pulled, dict) else None
+    local_source, pulled_source = local.get("source"), pulled.get("source")
     if not isinstance(local_source, dict) or not isinstance(pulled_source, dict):
-        return data
+        return
     url = local_source.get("url")
-    if not isinstance(url, str) or not url or pulled_source.get("url") == url:
-        return data
-    pulled_source["url"] = url
-    return json.dumps(pulled, ensure_ascii=False, indent=2).encode("utf-8")
+    if isinstance(url, str) and url:
+        pulled_source["url"] = url
 
 
-def keep_local_exclude(root: Path, data: bytes) -> bytes:
+def keep_local_exclude(local: dict[str, Any], pulled: dict[str, Any]) -> None:
     """Keep the exclusion pattern of the local metadata in pulled metadata.
 
     A pull sends the pattern joined with .timignore, and TIM writes what it
     got, which is not kept: .timignore is joined again at every transfer.
 
-    :param root: Root directory of the local TIM folder.
-    :param data: The pulled metadata file.
-    :return: The metadata with the local pattern, or without one.
+    :param local: The local metadata.
+    :param pulled: The pulled metadata; changed in place.
     """
-    try:
-        pulled = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return data
-    if not isinstance(pulled, dict) or "exclude" not in pulled:
-        return data
-    try:
-        local = read_metadata(root).get("exclude")
-    except (OSError, ValueError, SystemExit):
-        return data
-    if pulled["exclude"] == local:
-        return data
-    if isinstance(local, str) and local:
-        pulled["exclude"] = local
+    exclude = local.get("exclude")
+    if "exclude" not in pulled:
+        return
+    if isinstance(exclude, str) and exclude:
+        pulled["exclude"] = exclude
     else:
         del pulled["exclude"]
-    return json.dumps(pulled, ensure_ascii=False, indent=2).encode("utf-8")
 
 
-def report_left_out_files(data: bytes, found: list[dict] | None = None) -> bytes:
+def report_left_out_files(
+    metadata: dict[str, Any], found: list[dict] | None = None
+) -> None:
     """Tell which files TIM left out of a pull, and drop the size list
     and the list of files that TIM could not read.
 
@@ -1369,16 +1352,9 @@ def report_left_out_files(data: bytes, found: list[dict] | None = None) -> bytes
     back, so that TIM does not attach the local file to the documents
     whose own file of the name was left out.
 
-    :param data: The pulled metadata file.
+    :param metadata: The pulled metadata; changed in place.
     :param found: If given, the entries of the list are added to it.
-    :return: The metadata without the list.
     """
-    try:
-        metadata = json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return data
-    if not isinstance(metadata, dict):
-        return data
     conflicts = metadata.get("file_conflicts")
     if isinstance(conflicts, list) and conflicts:
         print("Left out of the pull, because the folder has another file")
@@ -1402,11 +1378,7 @@ def report_left_out_files(data: bytes, found: list[dict] | None = None) -> bytes
                 print(f"  {document}:")
             for text in texts:
                 print(("    " if document else "  ") + text)
-    if "left_out_files" not in metadata:
-        if unavailable is not None:
-            return json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8")
-        return data
-    left_out = metadata.pop("left_out_files")
+    left_out = metadata.pop("left_out_files", None)
     if isinstance(left_out, list) and left_out:
         print("Left out of the pull by the size limits of TIM:")
         for item in left_out:
@@ -1416,7 +1388,6 @@ def report_left_out_files(data: bytes, found: list[dict] | None = None) -> bytes
                     found.append(item)
         if found is None:
             print("Fetch them one at a time with --large-files.")
-    return json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8")
 
 
 # The field of a ZIP entry for its times in UTC (extended timestamp).
@@ -1739,38 +1710,40 @@ def post_file(
         conn.close()
 
 
-def _merge_pulled_metadata(root: Path, pulled: bytes, protected: set[str]) -> bytes:
+def keep_protected_items(
+    local: dict[str, Any], pulled: dict[str, Any], protected: set[str]
+) -> None:
     """Keep the local metadata items of protected paths in pulled metadata.
 
     A protected document keeps its local file, so it must also keep its old
-    Base (doc_id/exported_at). Otherwise, the next push would treat TIM's
+    Base (doc_id and version). Otherwise, the next push would treat TIM's
     newer changes as reverted by the local file.
 
-    :param root: Root directory of the local TIM folder.
-    :param pulled: Metadata file content from the pulled ZIP.
+    :param local: The local metadata.
+    :param pulled: The pulled metadata; changed in place.
     :param protected: Relative paths whose local files are kept.
-    :return: Metadata file content to write.
     """
-    try:
-        data = json.loads(pulled.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return pulled
-    if not isinstance(data, dict) or not isinstance(data.get("items"), list):
-        return pulled
-    local_items = read_metadata(root).get("items")
-    local_by_path = {
-        item["path"]: item
-        for item in (local_items if isinstance(local_items, list) else [])
-        if isinstance(item, dict) and isinstance(item.get("path"), str)
-    }
-    items = [
-        item
-        for item in data["items"]
-        if not (isinstance(item, dict) and item.get("path") in protected)
+    old = {path: item for item, path in items_with_paths(local) if path in protected}
+    if protected:
+        pulled["items"] = [
+            item
+            for item in pulled["items"]
+            if not (isinstance(item, dict) and item.get("path") in protected)
+        ] + [old[path] for path in sorted(old)]
+
+
+def items_with_paths(metadata: dict[str, Any]) -> list[tuple[dict[str, Any], str]]:
+    """List the items of a metadata that have a path.
+
+    :param metadata: The metadata.
+    :return: The items and their paths.
+    """
+    items = metadata.get("items")
+    return [
+        (item, item["path"])
+        for item in (items if isinstance(items, list) else [])
+        if isinstance(item, dict) and isinstance(item.get("path"), str) and item["path"]
     ]
-    items.extend(local_by_path[p] for p in sorted(protected) if p in local_by_path)
-    data["items"] = items
-    return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
 
 # The header line of a block, and the id in it.
@@ -1853,23 +1826,6 @@ def settle_letter_case(root: Path, names: list[str]) -> set[str]:
         for name in names
         if any(chosen[path.lower()] != path for path in with_parents(name))
     }
-
-
-def without_items(data: bytes, paths: set[str]) -> bytes:
-    """Leave items out of pulled metadata.
-
-    A push then does not tell TIM that they were deleted here.
-
-    :param data: The metadata file.
-    :param paths: Paths of the items; those of folders may end with a slash.
-    :return: The metadata without them.
-    """
-    metadata = json.loads(data.decode("utf-8"))
-    left_out = {path.rstrip("/") for path in paths}
-    metadata["items"] = [
-        item for item in metadata.get("items", []) if item.get("path") not in left_out
-    ]
-    return json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8")
 
 
 class SentFiles:
@@ -2114,20 +2070,10 @@ def extract_pull_zip(
                 target.mkdir(parents=True, exist_ok=True)
                 continue
             data = zf.read(info)
-            if name == METADATA_FILE and no_place:
-                data = without_items(data, no_place)
-            if name == METADATA_FILE and without_files:
-                data = keep_local_file_metadata(root, data)
             if name == METADATA_FILE:
-                data = keep_ignored_items(
-                    root,
-                    keep_local_exclude(
-                        root,
-                        keep_local_urls(root, report_left_out_files(data, left_out)),
-                    ),
+                data = metadata_to_save(
+                    root, data, no_place, protected, without_files, left_out
                 )
-            if name == METADATA_FILE and protected:
-                data = _merge_pulled_metadata(root, data, protected)
             elif name in protected:
                 target = root / REMOTE_COPY_DIR / name
             local = target.read_bytes() if target.is_file() else None
@@ -2178,7 +2124,7 @@ def extract_pull_zip(
 FILE_METADATA_KEYS = ("file_conflicts", "files_exported_at")
 
 
-def keep_local_file_metadata(root: Path, pulled: bytes) -> bytes:
+def keep_local_file_metadata(local: dict[str, Any], pulled: dict[str, Any]) -> None:
     """Keep what the local metadata tells of the files in pulled metadata.
 
     A pull with --fast has no files, so TIM does not find the file
@@ -2186,25 +2132,15 @@ def keep_local_file_metadata(root: Path, pulled: bytes) -> bytes:
     report_left_out_files), and the time when the files were last pulled
     stays that of the last pull with them.
 
-    :param root: Root directory of the local TIM folder.
-    :param pulled: The metadata file of the pull.
-    :return: The metadata to save.
+    :param local: The local metadata.
+    :param pulled: The pulled metadata; changed in place.
     """
-    local = read_metadata(root)
-    kept = {key: local[key] for key in FILE_METADATA_KEYS if local.get(key)}
-    if not kept:
-        return pulled
-    try:
-        metadata = json.loads(pulled.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return pulled
-    if not isinstance(metadata, dict):
-        return pulled
-    metadata.update(kept)
-    return json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8")
+    pulled.update({key: local[key] for key in FILE_METADATA_KEYS if local.get(key)})
 
 
-def keep_ignored_items(root: Path, pulled: bytes) -> bytes:
+def keep_ignored_items(
+    root: Path, local: dict[str, Any], pulled: dict[str, Any]
+) -> None:
     """Keep the local metadata of the items that TIM left out of a pull.
 
     TIM leaves out the items that this folder ignores, so the pulled
@@ -2212,31 +2148,59 @@ def keep_ignored_items(root: Path, pulled: bytes) -> bytes:
     they still have a Base when they are synchronized again.
 
     :param root: Root directory of the local TIM folder.
-    :param pulled: The metadata file of the pull.
-    :return: The metadata to save.
+    :param local: The local metadata.
+    :param pulled: The pulled metadata; changed in place.
+    """
+    present = {path for _, path in items_with_paths(pulled)}
+    pulled["items"] += [
+        item
+        for item, path in items_with_paths(local)
+        if path not in present
+        and is_ignored_by_rules(root, path, item.get("type") == "folder")
+    ]
+
+
+def metadata_to_save(
+    root: Path,
+    data: bytes,
+    no_place: set[str],
+    protected: set[str],
+    without_files: bool,
+    left_out: list[dict] | None,
+) -> bytes:
+    """Make the local metadata of the pulled one and of the old local one.
+
+    :param root: Root directory of the local TIM folder.
+    :param data: The pulled metadata file.
+    :param no_place: Paths that cannot be here (see settle_letter_case). They
+        are left out, so that a push does not tell TIM that they were deleted here.
+    :param protected: Relative paths whose local files are kept.
+    :param without_files: Whether TIM left all files out (--fast).
+    :param left_out: As in extract_pull_zip.
+    :return: The metadata file to save.
     """
     try:
-        metadata = json.loads(pulled.decode("utf-8"))
+        pulled = json.loads(data.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
-        return pulled
-    items = metadata.get("items") if isinstance(metadata, dict) else None
-    old = read_metadata(root).get("items")
-    if not isinstance(items, list) or not isinstance(old, list):
-        return pulled
-    present = {item.get("path") for item in items if isinstance(item, dict)}
-    kept = [
+        return data
+    if not isinstance(pulled, dict):
+        return data
+    local = read_metadata(root)
+    items = pulled.get("items")
+    not_here = {path.rstrip("/") for path in no_place}
+    pulled["items"] = [
         item
-        for item in old
-        if isinstance(item, dict)
-        and isinstance(item.get("path"), str)
-        and item["path"]
-        and item["path"] not in present
-        and is_ignored_by_rules(root, item["path"], item.get("type") == "folder")
+        for item in (items if isinstance(items, list) else [])
+        if not (isinstance(item, dict) and item.get("path") in not_here)
     ]
-    if not kept:
-        return pulled
-    metadata["items"] = items + kept
-    return json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8")
+    if without_files:
+        keep_local_file_metadata(local, pulled)
+    report_left_out_files(pulled, left_out)
+    keep_local_urls(local, pulled)
+    keep_local_exclude(local, pulled)
+    keep_ignored_items(root, local, pulled)
+    keep_protected_items(local, pulled, protected)
+    return json.dumps(pulled, ensure_ascii=False, indent=2).encode("utf-8")
 
 
 def _result_list(data: dict[str, Any], key: str) -> list[Any]:
@@ -2449,6 +2413,54 @@ def deleted_in_tim_paths(raw: bytes) -> set[str]:
     return {p for p in _result_list(data, "not_recreated") if isinstance(p, str)}
 
 
+@dataclass
+class FilesToSend:
+    """What a push sends. The files are SHA-1 and size by relative path."""
+
+    archive: bytes
+    """The ZIP."""
+
+    files: dict[str, tuple[str, int]] = field(default_factory=dict)
+    """The local files that may be attachments, also those not in the ZIP."""
+
+    listed: dict[str, tuple[str, int]] = field(default_factory=dict)
+    """The files, without those too large for the push."""
+
+    large: dict[str, tuple[str, int]] = field(default_factory=dict)
+    """The files to send alone after the push."""
+
+    upload_limit: int | None = None
+    """The largest file that TIM takes alone, or None."""
+
+
+def files_to_send(
+    root: Path, config: dict[str, str], key: str, pin: str, large_files: bool
+) -> FilesToSend:
+    """Pack the local folder without the files that TIM has already.
+
+    :param root: Root directory of the local TIM folder.
+    :param config: Sync configuration dictionary with a single URL.
+    :param key: Personal API key.
+    :param pin: Key PIN.
+    :param large_files: Whether the files too large for the push are sent alone.
+    :return: The ZIP and the files.
+    """
+    files = local_files(root)
+    known, limit, upload_limit = (
+        known_files(config, key, pin, files) if files else (set(), None, None)
+    )
+    listed = dict(files)
+    too_large = drop_large_files(listed, limit, known, large_files)
+    exclude = push_exclude(root, config["folder"])
+    return FilesToSend(
+        build_push_zip(root, known | too_large, listed, exclude),
+        files,
+        listed,
+        {path: files[path] for path in too_large if large_files},
+        upload_limit,
+    )
+
+
 def do_push(
     root: Path,
     config: dict[str, str],
@@ -2476,17 +2488,7 @@ def do_push(
         a large part of the folder to the trash.
     :raises SystemExit: If the push fails.
     """
-    # Files that TIM has already with the same content are not sent.
-    files = local_files(root)
-    known, limit, upload_limit = (
-        known_files(config, key, pin, files) if files else (set(), None, None)
-    )
-    all_files = dict(files)
-    too_large = drop_large_files(files, limit, known, large_files)
-    large = {path: all_files[path] for path in too_large if large_files}
-    archive = build_push_zip(
-        root, known | too_large, files, push_exclude(root, config["folder"])
-    )
+    sent = files_to_send(root, config, key, pin, large_files)
     fields = {
         "username": config["username"],
         "key": key,
@@ -2504,12 +2506,12 @@ def do_push(
             config["url"],
             "/api/zip-transfer/push",
             {**fields, "progress": progress},
-            {"file": ("transfer.zip", archive)},
+            {"file": ("transfer.zip", sent.archive)},
         )
     check_answer("Push", status, body)
-    print_push_result(body, config, set(large))
-    if large:
-        upload_large_files(root, config, key, pin, large, upload_limit)
+    print_push_result(body, config, set(sent.large))
+    if sent.large:
+        upload_large_files(root, config, key, pin, sent.large, sent.upload_limit)
 
 
 # Seconds between the questions of what TIM is doing in a long request.
@@ -2629,6 +2631,19 @@ def do_pull(
     apply_pull(root, body, force=force, fetch=fetch, only_pull=True)
 
 
+def print_unsent_files(root: Path) -> None:
+    """Tell which files --fast does not send, although they are new or changed.
+
+    :param root: Root directory of the local TIM folder.
+    """
+    unsent = unsent_files(root)
+    if unsent:
+        print("Not sent with --fast, as they are new or changed since the last")
+        print("sync without it (run tim_sync without --fast to send them):")
+        for path in unsent:
+            print(f"  {path}")
+
+
 def do_sync(
     root: Path,
     config: dict[str, str],
@@ -2659,17 +2674,23 @@ def do_sync(
     :raises SystemExit: If the sync fails.
     """
     if fast:
-        do_fast_sync(root, config, key, pin, allow_deletions)
-        return
-    files = local_files(root)
-    known, limit, upload_limit = (
-        known_files(config, key, pin, files) if files else (set(), None, None)
-    )
-    all_files = dict(files)
-    too_large = drop_large_files(files, limit, known, large_files)
-    known |= too_large
-    large = {path: all_files[path] for path in too_large if large_files}
-    archive = build_push_zip(root, known, files, push_exclude(root, config["folder"]))
+        print_unsent_files(root)
+        sent = FilesToSend(
+            build_push_zip(
+                root,
+                {rel for rel, _ in candidate_files(root)},
+                exclude=push_exclude(root, config["folder"]),
+            )
+        )
+        since = read_metadata(root).get("files_exported_at")
+        fields = {"fast": "true"}
+        if isinstance(since, str):
+            fields["files_since"] = since
+    else:
+        sent = files_to_send(root, config, key, pin, large_files)
+        fields = {"files": manifest_json(sent.listed)}
+    if allow_deletions:
+        fields["allow_deletions"] = "true"
     with watch_progress(config, key, pin) as progress:
         status, body = post_multipart(
             config["url"],
@@ -2679,12 +2700,11 @@ def do_sync(
                 "key": key,
                 "pin": pin,
                 "folder": config["folder"],
-                "files": manifest_json(files),
                 "progress": progress,
                 **exclude_fields(root, config["folder"]),
-                **({"allow_deletions": "true"} if allow_deletions else {}),
+                **fields,
             },
-            {"file": ("transfer.zip", archive)},
+            {"file": ("transfer.zip", sent.archive)},
         )
     check_answer("Sync", status, body)
     try:
@@ -2692,9 +2712,11 @@ def do_sync(
             result = zf.read(SYNC_RESULT_NAME)
     except (zipfile.BadZipFile, KeyError) as e:
         raise SystemExit(f"Sync failed: invalid response from TIM ({e})") from e
-    print_push_result(result, config, set(large))
-    if large:
-        upload_large_files(root, config, key, pin, large, upload_limit)
+    print_push_result(result, config, set(sent.large))
+    if fast:
+        print_new_files_in_tim(result)
+    if sent.large:
+        upload_large_files(root, config, key, pin, sent.large, sent.upload_limit)
     skipped, partial = not_fully_pushed_paths(result)
     apply_pull(
         root,
@@ -2702,73 +2724,13 @@ def do_sync(
         skipped,
         partial,
         deleted_in_tim=deleted_in_tim_paths(result),
-        fetch=large_file_fetcher(root, config, key, pin) if large_files else None,
-        sent=SentFiles(archive, all_files),
-    )
-
-
-def do_fast_sync(
-    root: Path,
-    config: dict[str, str],
-    key: str,
-    pin: str,
-    allow_deletions: bool = False,
-) -> None:
-    """Synchronize only the documents and folders (do_sync with fast).
-
-    The local files that are new or changed since the last sync without
-    fast are listed, and so are the files that TIM got after it.
-
-    :param root: Root directory of the extracted TIM folder.
-    :param config: Sync configuration dictionary with a single URL.
-    :param key: Personal API key.
-    :param pin: Key PIN.
-    :param allow_deletions: As in do_sync.
-    :raises SystemExit: If the sync fails.
-    """
-    unsent = unsent_files(root)
-    if unsent:
-        print("Not sent with --fast, as they are new or changed since the last")
-        print("sync without it (run tim_sync without --fast to send them):")
-        for path in unsent:
-            print(f"  {path}")
-    files = {rel for rel, _ in candidate_files(root)}
-    archive = build_push_zip(root, files, exclude=push_exclude(root, config["folder"]))
-    since = read_metadata(root).get("files_exported_at")
-    with watch_progress(config, key, pin) as progress:
-        status, body = post_multipart(
-            config["url"],
-            "/api/zip-transfer/sync",
-            {
-                "username": config["username"],
-                "key": key,
-                "pin": pin,
-                "folder": config["folder"],
-                "fast": "true",
-                **({"files_since": since} if isinstance(since, str) else {}),
-                "progress": progress,
-                **exclude_fields(root, config["folder"]),
-                **({"allow_deletions": "true"} if allow_deletions else {}),
-            },
-            {"file": ("transfer.zip", archive)},
-        )
-    check_answer("Sync", status, body)
-    try:
-        with zipfile.ZipFile(io.BytesIO(body), "r") as zf:
-            result = zf.read(SYNC_RESULT_NAME)
-    except (zipfile.BadZipFile, KeyError) as e:
-        raise SystemExit(f"Sync failed: invalid response from TIM ({e})") from e
-    print_push_result(result, config)
-    print_new_files_in_tim(result)
-    skipped, partial = not_fully_pushed_paths(result)
-    apply_pull(
-        root,
-        body,
-        skipped,
-        partial,
-        deleted_in_tim=deleted_in_tim_paths(result),
-        without_files=True,
-        sent=SentFiles(archive, {}),
+        fetch=(
+            large_file_fetcher(root, config, key, pin)
+            if large_files and not fast
+            else None
+        ),
+        without_files=fast,
+        sent=SentFiles(sent.archive, sent.files),
     )
 
 

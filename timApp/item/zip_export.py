@@ -5,11 +5,12 @@ import shutil
 import struct
 import tempfile
 import zipfile
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from re import Pattern
-from typing import IO, Any, BinaryIO, Callable, cast
+from typing import IO, Any, BinaryIO, Callable, Iterator, cast
 
 from flask import Response, current_app, send_file
 from sqlalchemy import select
@@ -204,6 +205,29 @@ def send_zip(archive: IO[bytes], name: str) -> Response:
     return response
 
 
+@contextmanager
+def zip_on_disk(name: str) -> Iterator[IO[bytes]]:
+    """Give a temporary file for a ZIP; when it is written, tell its time and size.
+
+    :param name: What is made, for the log.
+    :return: Context manager that gives the file. After it the file is at its
+        beginning, and the caller closes it; after an error it is closed.
+    """
+    archive = transfer_temp_file()
+    timer = StepTimer(name)
+    try:
+        with profiled(
+            timer.name, current_app.config.get("ZIP_TRANSFER_PROFILE", False)
+        ):
+            yield archive
+        size = archive.tell()
+        archive.seek(0)
+    except BaseException:
+        archive.close()
+        raise
+    timer.done(f"{size / (1024 * 1024):.1f} MB")
+
+
 def build_folder_zip(
     f: Folder,
     exclude: str | None = None,
@@ -255,70 +279,11 @@ def build_folder_zip(
     :raises RouteException: If the exclusion pattern or an archive path is invalid.
     """
     compiled = get_pattern(exclude)
-    archive = transfer_temp_file()
-    timer = StepTimer(f"ZIP export of {f.path}")
-    try:
-        with profiled(
-            timer.name, current_app.config.get("ZIP_TRANSFER_PROFILE", False)
-        ):
-            _write_folder_zip(
-                archive,
-                f,
-                exclude,
-                compiled,
-                include_script,
-                base_time,
-                local_files,
-                max_size,
-                max_unpacked_size,
-                list_known,
-                target,
-                merge_again or set(),
-                with_files,
-            )
-        size = archive.tell()
-        archive.seek(0)
-    except BaseException:
-        archive.close()
-        raise
-    timer.done(f"{size / (1024 * 1024):.1f} MB")
-    return archive
-
-
-def _write_folder_zip(
-    archive: IO[bytes],
-    f: Folder,
-    exclude: str | None,
-    compiled: Pattern[str],
-    include_script: bool,
-    base_time: datetime | None,
-    local_files: dict[str, FileInfo] | None,
-    max_size: int | None,
-    max_unpacked_size: int | None,
-    list_known: bool,
-    target: PushTarget | None,
-    merge_again: set[str],
-    with_files: bool,
-) -> None:
-    """Write the ZIP of build_folder_zip, which tells more of the parameters.
-
-    :param archive: Seekable file to write to.
-    :param f: Source folder.
-    :param exclude: Regular expression for excluded paths, for the metadata.
-    :param compiled: The compiled exclude.
-    :param include_script: Whether to include the local sync script.
-    :param base_time: Time of the last sync with the importing side, if any.
-    :param local_files: Files that the importing side has, by path.
-    :param max_size: The largest ZIP that the files may fill, or None.
-    :param max_unpacked_size: The same for the content unpacked.
-    :param list_known: Whether to list the files left out because of
-        local_files in the ZIP.
-    :param target: The TIM that the ZIP is pushed to, or None.
-    :param merge_again: Paths that do not get unchanged_since_base.
-    :param with_files: Whether to add the files of the documents.
-    :raises RouteException: If an archive path is invalid.
-    """
-    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+    merge_again = merge_again or set()
+    with (
+        zip_on_disk(f"ZIP export of {f.path}") as archive,
+        zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf,
+    ):
         user = get_current_user_object()
         metadata_items = [zip_item_metadata(f, "", user)]
         exported: dict[str, DocInfo] = {}
@@ -482,6 +447,7 @@ def _write_folder_zip(
                 zip_info_at("tim_sync.py", now),
                 script_path.read_text(encoding="utf-8"),
             )
+    return archive
 
 
 def attachment_metadata(

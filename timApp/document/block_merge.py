@@ -60,32 +60,6 @@ class BlockMergeResult:
         return self.order.conflicts
 
 
-def _extract_candidate_ids(
-    blocks: list[Block],
-    *,
-    drop_deleted: bool = True,
-) -> list[str]:
-    """Extract ordered block IDs from a merged candidate block list.
-
-    :param blocks: Candidate block dictionaries from content merge.
-    :param drop_deleted: If True, skip blocks marked as deleted.
-    :return: Ordered list of block IDs, using a fallback key for blocks without an ID.
-    """
-    ids: list[str] = []
-    for idx, block in enumerate(blocks):
-        if drop_deleted and block.get("deleted"):
-            continue
-        raw_id = block.get("id")
-        if isinstance(raw_id, str) and raw_id:
-            block_id = raw_id
-        elif raw_id is not None and str(raw_id):
-            block_id = str(raw_id)
-        else:
-            block_id = f"__inc_new_{idx}"
-        ids.append(block_id)
-    return ids
-
-
 class BlockState(IntEnum):
     """Block state code relative to Base: 0 = absent, 1 = same as Base, 2 = changed."""
 

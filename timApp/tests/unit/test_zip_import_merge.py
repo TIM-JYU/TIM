@@ -1,6 +1,6 @@
 import unittest
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from timApp.item.zip_import import _merge_incoming_paragraphs  # type: ignore[protected-member]
 
@@ -26,10 +26,10 @@ class _FakeDocumentWriter:
 
 
 class TestMergeIncomingParagraphs(unittest.TestCase):
-    """Unit tests for _merge_incoming_paragraphs with delete_missing options."""
+    """Unit tests for _merge_incoming_paragraphs."""
 
-    def test_keeps_missing_blocks_when_delete_missing_is_false(self) -> None:
-        """Keep existing blocks not in incoming when delete_missing is False."""
+    def test_keeps_missing_blocks(self) -> None:
+        """Keep existing blocks not in incoming."""
         existing = [
             _FakeParagraph({"id": "b1", "md": "Keep me"}),
             _FakeParagraph({"id": "b2", "md": "Missing from incoming"}),
@@ -43,49 +43,10 @@ class TestMergeIncomingParagraphs(unittest.TestCase):
             text, has_issues, summary = _merge_incoming_paragraphs(
                 incoming_blocks=incoming,
                 existing_pars=existing,  # type: ignore[arg-type]
-                delete_missing=False,
             )
 
         self.assertIn("Missing from incoming", text)
         self.assertIsInstance(has_issues, bool)
-
-    def test_drops_missing_blocks_when_delete_missing_is_true(self) -> None:
-        """Drop merged blocks whose IDs are absent from incoming when delete_missing is True."""
-        existing = [
-            _FakeParagraph({"id": "b1", "md": "Keep me"}),
-            _FakeParagraph({"id": "b2", "md": "Delete me"}),
-        ]
-        incoming = [{"id": "b1", "md": "Keep me"}]
-        mocked_merge = (
-            [
-                {"id": "b1", "md": "Keep me"},
-                {"id": "b2", "md": "Delete me"},
-            ],
-            [],
-            MagicMock(
-                content_conflicts=[], order_conflicts=[], entries=[], accepted=[]
-            ),
-        )
-
-        with (
-            patch(
-                "timApp.item.zip_import.build_merged_blocks",
-                return_value=mocked_merge,
-            ),
-            patch(
-                "timApp.item.zip_import.DocumentWriter",
-                side_effect=_FakeDocumentWriter,
-            ),
-        ):
-            text, has_issues, summary = _merge_incoming_paragraphs(
-                incoming_blocks=incoming,
-                existing_pars=existing,  # type: ignore[arg-type]
-                delete_missing=True,
-            )
-
-        self.assertIn("Keep me", text)
-        self.assertNotIn("Delete me", text)
-        self.assertFalse(has_issues)
 
     def test_base_keeps_tim_change_and_applies_zip_change(self) -> None:
         """With Base, keep a TIM-only change and apply a ZIP-only change and deletion."""
@@ -108,7 +69,6 @@ class TestMergeIncomingParagraphs(unittest.TestCase):
             text, has_issues, summary = _merge_incoming_paragraphs(
                 incoming_blocks=incoming,
                 existing_pars=existing,  # type: ignore[arg-type]
-                delete_missing=False,
                 base_blocks=base,
             )
 
