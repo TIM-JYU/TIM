@@ -1,4 +1,5 @@
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 from pathlib import Path
@@ -6,6 +7,7 @@ from typing import Any
 
 from dateutil import parser as date_parser
 
+from timApp.document.docparagraph import DocParagraph
 from timApp.document.document import Document
 from timApp.document.documentversion import DocumentVersion
 from timApp.document.version import Version
@@ -100,49 +102,76 @@ def is_unchanged_since(doc_id: int, timestamp: datetime) -> bool:
     return version is not None and version == doc.get_version()
 
 
-def get_base_blocks(
+@dataclass(frozen=True)
+class VersionBlocks:
+    """The blocks of a document version."""
+
+    blocks: list[dict[str, Any]]
+    """Block dictionaries containing id, t, expected_t, md, and attrs, in the
+    order of the document."""
+
+    missing: frozenset[str]
+    """Ids of the blocks whose text in that version is not on the disk. A copy
+    of a TIM may have only the newest text of each block."""
+
+    @property
+    def found(self) -> bool:
+        """Tell whether the version exists and has blocks, missing or not."""
+        return bool(self.blocks or self.missing)
+
+
+NO_BLOCKS = VersionBlocks([], frozenset())
+"""The blocks of a version that does not exist."""
+
+
+def get_base(
     doc_id: int,
     timestamp: datetime | str | None,
     par_ids: Iterable[str] | None = None,
-) -> list[dict[str, Any]]:
-    """Build an ordered list of Base (B) block dictionaries at a given timestamp.
+) -> VersionBlocks:
+    """Read the blocks of the Base (B), the document at a given timestamp.
 
     :param doc_id: Document identifier.
     :param timestamp: Timestamp representing the base state time, or None for latest.
     :param par_ids: Optional subset of paragraph IDs to include in document order.
-    :return: List of block dictionaries containing id, t, expected_t, md, and attrs.
+    :return: The blocks, or NO_BLOCKS if the document did not exist then.
     """
     doc = Document(doc_id)
     if not doc.exists():
-        return []
+        return NO_BLOCKS
 
     version = _version_at(doc, timestamp)
     if version is None:
-        return []
-    return get_version_blocks(doc_id, version, par_ids)
+        return NO_BLOCKS
+    return read_version(doc_id, version, par_ids)
 
 
-def get_version_blocks(
+def read_version(
     doc_id: int, version: Version, par_ids: Iterable[str] | None = None
-) -> list[dict[str, Any]]:
-    """Build an ordered list of block dictionaries of a document version.
+) -> VersionBlocks:
+    """Read the blocks of a document version.
 
     :param doc_id: Document identifier.
     :param version: Document version.
     :param par_ids: Optional subset of paragraph IDs to include in document order.
-    :return: Blocks as in get_base_blocks, or an empty list if the version
-        does not exist.
+    :return: The blocks, or NO_BLOCKS if the version does not exist.
     """
     doc_ver = DocumentVersion(doc_id, version)
     if not doc_ver.exists():
-        return []
+        return NO_BLOCKS
 
     index = doc_ver.cache_index()
     requested_ids = set(par_ids) if par_ids is not None else None
 
     blocks: list[dict[str, Any]] = []
+    missing: set[str] = set()
     for par_id, expected_hash in index.items():
         if requested_ids is not None and par_id not in requested_ids:
+            continue
+        if not DocParagraph.is_stored(doc_ver, par_id, expected_hash):
+            # Reading it would give the newest text, or a text that tells
+            # that the block is lost.
+            missing.add(par_id)
             continue
         par = doc_ver.get_paragraph(par_id)
         blocks.append(
@@ -154,4 +183,15 @@ def get_version_blocks(
                 "attrs": _copy_attrs(par.attrs),
             }
         )
-    return blocks
+    return VersionBlocks(blocks, frozenset(missing))
+
+
+def get_version_blocks(doc_id: int, version: Version) -> list[dict[str, Any]]:
+    """Return the blocks of a document version that are on the disk.
+
+    :param doc_id: Document identifier.
+    :param version: Document version.
+    :return: Blocks as in VersionBlocks, or an empty list if the version
+        does not exist.
+    """
+    return read_version(doc_id, version).blocks

@@ -461,6 +461,17 @@ class DocParagraph:
         )
 
     @classmethod
+    def is_stored(cls, doc: Document, par_id: str, t: str | None) -> bool:
+        """Tell whether the data store has a paragraph version.
+
+        :param doc: The Document object in which the paragraph resides.
+        :param par_id: The paragraph id.
+        :param t: The paragraph hash, or None if it is not known.
+        :return: False if get would give something else than the version.
+        """
+        return bool(t) and os.path.isfile(cls._get_path(doc, par_id, str(t)))
+
+    @classmethod
     def _get_path(cls, doc, par_id: str, t: str) -> str:
         """Returns the filesystem location for a specific paragraph version.
 

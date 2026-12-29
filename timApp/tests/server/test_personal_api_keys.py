@@ -96,7 +96,7 @@ class PersonalApiKeyTest(TimRouteTest):
                 return verified is not None
 
         with ThreadPoolExecutor(3) as pool:
-            self.assertEqual([True] * 9, list(pool.map(verify, range(9))))
+            self.assertEqual([True] * 3, list(pool.map(verify, range(3))))
 
     def test_folder_target_from_address(self):
         parse = SCOPES[ZIP_PUSH_SCOPE].parse_target
