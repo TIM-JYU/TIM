@@ -369,3 +369,22 @@ var a = 1 + 1;
             self.assertEqual(expected + "\n\n```\n```\n", exported)
             new_result = DocumentParser(exported).get_blocks()
             self.assertListEqual(result, new_result)
+
+    def test_attributes_in_text_are_kept(self):
+        """An anchor in the text of a heading stays when it gets attributes."""
+        attrs = {"r": "tr", "rp": "BBBBBBBBBBBB"}
+        for md, own, expected in (
+            ("# Heading{#anchor}", {}, {"taskId": "anchor"}),
+            ("# Heading {#a .big}\ntext", {}, {"taskId": "a", "classes": ["big"]}),
+            ("# Heading{#old}", {"taskId": "new"}, {"taskId": "new"}),
+            ("# Heading", {}, {}),
+        ):
+            with self.subTest(md=md, own=own):
+                block = {"id": "AAAAAAAAAAAA", "md": md, "attrs": {**attrs, **own}}
+                text = DocumentWriter([block]).get_text()
+                (result,) = DocumentParser(text).get_blocks()
+                self.assertEqual({**attrs, **expected}, result["attrs"])
+                self.assertEqual("AAAAAAAAAAAA", result["id"])
+                # A second round changes nothing.
+                self.assertEqual(text, DocumentWriter([result]).get_text())
+                self.assertEqual({**attrs, **own}, block["attrs"])

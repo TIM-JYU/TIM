@@ -76,12 +76,31 @@ class DocumentWriter:
                     ):
                         text += "#-" + " {" + attrs_str + "}\n" + p["md"]
                     else:
+                        attrs_str = self.attrs_to_str(
+                            self.with_attrs_of_text(p, blocks[0]["attrs"])
+                        )
                         parts = blocks[0]["md"].split("\n", 1)
                         first_line, rest = parts[0], parts[1] if len(parts) > 1 else ""
                         text += first_line + " {" + attrs_str + "}\n" + rest
             if text[-1] != "\n":
                 text += "\n"
         return text[1:]
+
+    @staticmethod
+    def with_attrs_of_text(par: dict, own: dict) -> dict:
+        """Add the attributes that are in the text of a block to its others.
+
+        The first line of an old block may have them, such as
+        ``# Heading{#anchor}`` in a translation. The parser takes them out of
+        the text, so without this they would be lost.
+
+        :param par: The block.
+        :param own: The attributes that the parser took out of the text.
+        :return: The block with the attributes; those that it has already stay.
+        """
+        attrs = par.get("attrs") or {}
+        missing = {k: v for k, v in own.items() if k not in attrs and k not in par}
+        return {**par, "attrs": {**missing, **attrs}} if missing else par
 
     def attrs_to_str(self, attrs):
         """
