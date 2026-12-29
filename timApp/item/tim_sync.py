@@ -35,7 +35,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 60
+SCRIPT_VERSION = 61
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -2318,8 +2318,8 @@ def _issue_text(item: Any) -> str:
 def _print_issues(label: str, items: list[Any]) -> None:
     """Print the {path, reason} items of a push response.
 
-    The documents with structure errors, and the files of a document, are
-    listed under their reason, which is said once.
+    The documents with structure errors, the files of a document and the files
+    left out for their size are listed under their reason, which is said once.
 
     :param label: Name of the list, such as Skipped.
     :param items: The items.
@@ -2328,7 +2328,9 @@ def _print_issues(label: str, items: list[Any]) -> None:
     groups: dict[str, dict[str, list[str]]] = {}
     for item in items:
         if not isinstance(item, dict) or not (
-            isinstance(item.get("issues"), list) or item.get("document")
+            isinstance(item.get("issues"), list)
+            or item.get("document")
+            or type(item.get("size")) is int
         ):
             print(f"  {label}: {_issue_text(item)}")
             continue
@@ -2339,6 +2341,9 @@ def _print_issues(label: str, items: list[Any]) -> None:
             lines.extend(f"    - {issue}" for issue in item["issues"])
             if isinstance(item.get("source_url"), str):
                 lines.append(f"    {item['source_url']}")
+        elif not item.get("document"):
+            size = megabytes(item["size"])
+            group.setdefault("", []).append(f"{item.get('path')} ({size})")
         else:
             group.setdefault(f"{item['document']}:", []).append(f"  {item.get('path')}")
     for reason, documents in groups.items():

@@ -2022,6 +2022,21 @@ class TimSyncCredentialsTest(unittest.TestCase):
                     tim_sync.post_file("https://t", "/u", {}, {}, path),
                 )
 
+    def test_files_left_out_for_their_size_are_under_one_reason(self):
+        """The reason is said once, and each file is on a line with its size."""
+        items = [
+            {"path": f"{name}.mp4", "reason": "Too large.", "size": size << 20}
+            for name, size in (("a", 30), ("sub/b", 276))
+        ]
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            tim_sync._print_issues("Skipped", items)
+        self.assertEqual(
+            "  Skipped: Too large.\n"
+            "    a.mp4 (30.0 MB)\n"
+            "    sub/b.mp4 (276.0 MB)\n",
+            out.getvalue(),
+        )
+
     def test_files_sent_alone_are_not_reported_missing(self):
         result = json.dumps(
             {

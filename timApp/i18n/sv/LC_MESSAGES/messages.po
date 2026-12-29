@@ -317,13 +317,11 @@ msgstr "Den här API-nyckeln är inaktiverad. Nyckelns ägare kan aktivera den i
 msgid "%(folder)s is a document, not a folder. Give the folder that contains it, or move the document into a folder of its own."
 msgstr "%(folder)s är ett dokument, inte en mapp. Ange mappen där det finns, eller flytta dokumentet till en egen mapp."
 
-#, python-format
-msgid "Left out by the source TIM: the file (%(size)s) is larger than its limit for one file."
-msgstr "Utelämnad av käll-TIM: filen (%(size)s) är större än dess gräns för en fil."
+msgid "Left out by the source TIM: the file is larger than its limit for one file."
+msgstr "Utelämnad av käll-TIM: filen är större än dess gräns för en fil."
 
-#, python-format
-msgid "Left out by the source TIM: the files of the transfer together exceed its limit (this file %(size)s)."
-msgstr "Utelämnad av käll-TIM: överföringens filer överskrider tillsammans dess gräns (den här filen %(size)s)."
+msgid "Left out by the source TIM: the files of the transfer together exceed its limit."
+msgstr "Utelämnad av käll-TIM: överföringens filer överskrider tillsammans dess gräns."
 
 msgid "The original document of the translation is not in TIM."
 msgstr "Översättningens originaldokument finns inte i TIM."

@@ -359,13 +359,11 @@ msgstr "Tämä API-avain on poistettu käytöstä. Avaimen omistaja voi ottaa se
 msgid "%(folder)s is a document, not a folder. Give the folder that contains it, or move the document into a folder of its own."
 msgstr "%(folder)s on dokumentti eikä hakemisto. Anna hakemisto, jossa se on, tai siirrä dokumentti omaan hakemistoonsa."
 
-#, python-format
-msgid "Left out by the source TIM: the file (%(size)s) is larger than its limit for one file."
-msgstr "Lähde-TIM jätti pois: tiedosto (%(size)s) on suurempi kuin sen raja yhdelle tiedostolle."
+msgid "Left out by the source TIM: the file is larger than its limit for one file."
+msgstr "Lähde-TIM jätti pois: tiedosto on suurempi kuin sen raja yhdelle tiedostolle."
 
-#, python-format
-msgid "Left out by the source TIM: the files of the transfer together exceed its limit (this file %(size)s)."
-msgstr "Lähde-TIM jätti pois: siirron tiedostot ylittävät yhdessä sen rajan (tämä tiedosto %(size)s)."
+msgid "Left out by the source TIM: the files of the transfer together exceed its limit."
+msgstr "Lähde-TIM jätti pois: siirron tiedostot ylittävät yhdessä sen rajan."
 
 msgid "Left out by the source TIM: the file is missing from its disk. Ask its administrator to restore it."
 msgstr "Lähde-TIM jätti pois: tiedosto puuttuu sen levyltä. Pyydä sen ylläpitäjää palauttamaan se."

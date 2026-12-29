@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
 from typing import IO, Any, Callable, Collection, Iterable
+from urllib.parse import quote
 
 from flask import Response, current_app, request
 from filelock import Timeout
@@ -1510,26 +1511,53 @@ def _left_out_files(value: Any) -> list[dict[str, Any]]:
     ]
 
 
-def _left_out_file_notes(left_out: list[dict[str, Any]]) -> list[dict[str, str]]:
+def _source_file_link(
+    item: dict[str, Any], zip_source: dict[str, Any]
+) -> dict[str, str]:
+    """Make a link to a file that the source TIM left out, to see it there.
+
+    :param item: The entry of the file, with its path and maybe its id.
+    :param zip_source: The source of the ZIP, with its url.
+    :return: The link as source_url, or nothing without the id or the url.
+    """
+    url, file_id = zip_source.get("url"), item.get("id")
+    if not isinstance(url, str) or not url or type(file_id) is not int:
+        return {}
+    # The export adds the id if another item has the path.
+    name = item["path"].rsplit("/", 1)[-1].removeprefix(f"{file_id}_")
+    return {"source_url": f"{url.rstrip('/')}/files/{file_id}/{quote(name)}"}
+
+
+def _left_out_file_notes(
+    left_out: list[dict[str, Any]], zip_source: dict[str, Any]
+) -> list[dict[str, Any]]:
     """Tell which files the source TIM left out of the ZIP for their size.
 
     :param left_out: Entries from _left_out_files.
-    :return: Skipped entries for the import result.
+    :param zip_source: The source of the ZIP, for links to the files there.
+    :return: Skipped entries for the import result, with the size in bytes.
+        The reason is the same for all, so that they can be listed under it.
     """
     notes = []
     for item in left_out:
-        size = f"{float(item['size']) / (1024 * 1024):.1f} MB"
         if item["limit"] == "file":
             reason = _(
-                "Left out by the source TIM: the file (%(size)s) is larger "
-                "than its limit for one file."
-            ) % {"size": size}
+                "Left out by the source TIM: the file is larger than its limit "
+                "for one file."
+            )
         else:
             reason = _(
                 "Left out by the source TIM: the files of the transfer "
-                "together exceed its limit (this file %(size)s)."
-            ) % {"size": size}
-        notes.append({"path": item["path"], "reason": reason})
+                "together exceed its limit."
+            )
+        notes.append(
+            {
+                "path": item["path"],
+                "reason": reason,
+                "size": item["size"],
+                **_source_file_link(item, zip_source),
+            }
+        )
     return notes
 
 
@@ -1584,11 +1612,17 @@ def _unavailable_file_reason() -> str:
     )
 
 
-def _file_notes(items: list[dict[str, Any]], reason: str) -> list[dict[str, str]]:
+def _file_notes(
+    items: list[dict[str, Any]],
+    reason: str,
+    zip_source: dict[str, Any] | None = None,
+) -> list[dict[str, str]]:
     """Tell which files the source TIM left out, by the document that uses them.
 
     :param items: Entries from _unavailable_files.
     :param reason: Why they were left out.
+    :param zip_source: The source of the ZIP, for links to the files there;
+        None if they cannot be seen there either.
     :return: Skipped entries for the import result, with the path of the
         document that uses the file, if the source told it, so that the
         files can be listed by document.
@@ -1598,6 +1632,8 @@ def _file_notes(items: list[dict[str, Any]], reason: str) -> list[dict[str, str]
         note = {"path": item["path"], "reason": reason}
         if isinstance(item.get("document"), str) and item["document"]:
             note["document"] = item["document"]
+        if zip_source is not None:
+            note.update(_source_file_link(item, zip_source))
         notes.append(note)
     return notes
 
@@ -2457,7 +2493,7 @@ class ZipImport:
                 count=True,
             )
             self.import_document(entry)
-        self.file_skips.extend(_left_out_file_notes(self.left_out))
+        self.file_skips.extend(_left_out_file_notes(self.left_out, self.source))
         aliases = add_listed_aliases(
             self.root, self.docs, self.metadata, self.imported, self.user, self.skipped
         )
@@ -3267,7 +3303,9 @@ class ZipImport:
         )
         self.file_skips.extend(
             _file_notes(
-                self.source.get("not_shown_files") or [], _not_shown_file_reason()
+                self.source.get("not_shown_files") or [],
+                _not_shown_file_reason(),
+                self.source,
             )
         )
         conflicts = self.source.get("file_conflicts") or []
