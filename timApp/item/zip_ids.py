@@ -620,20 +620,16 @@ def comes_back(source: dict[str, Any], root_path: str) -> bool:
     )
 
 
-def kept_files(value: Any) -> dict[str, KeptFile]:
+def kept_files(listed: list[dict[str, Any]]) -> dict[str, KeptFile]:
     """Read the files of the ZIP metadata that keep their ids.
 
-    :param value: The attachments of the ZIP metadata.
+    :param listed: The attachments of the ZIP metadata, each with a path.
     :return: The files that belong to documents, by path in the ZIP. A file
         with an id of this machine that nothing has here is left out, so it is
         attached by its name and gets a new id.
     """
-    if not isinstance(value, list):
-        return {}
     files: dict[str, KeptFile] = {}
-    for item in value:
-        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
-            continue
+    for item in listed:
         file_id = given_id(item, "id")
         documents = item.get("documents")
         if file_id is None or not isinstance(documents, list):

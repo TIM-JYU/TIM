@@ -142,12 +142,16 @@ type WhenEmpty = "restore" | "delete";
 
 type TransferDirection = "push" | "pull" | "sync";
 
-interface TransferResult {
-    title: string;
-    result: ImportResult;
-    // Where the result's documents are: the remote TIM for push, this TIM for pull.
+// Where the documents of a result are; the origin is empty for this TIM.
+interface ResultPlace {
     origin: string;
     folder: string;
+}
+
+// The place is the remote TIM for push, this TIM for pull.
+interface TransferResult extends ResultPlace {
+    title: string;
+    result: ImportResult;
 }
 
 interface RemoteConnection {
@@ -246,39 +250,84 @@ interface RemoteConnection {
         <button type="button" class="timButton" [disabled]="!file || importing"
                 (click)="upload()" i18n>Import ZIP</button>
         <span *ngIf="importing" i18n>Importing...</span>
+        <ng-template #fileList let-files>
+            <ul><li *ngFor="let file of files"><a *ngIf="file.url; else plainFileName" [href]="file.url" target="_blank" rel="noopener">{{file.text}}</a><ng-template #plainFileName>{{file.text}}</ng-template></li></ul>
+        </ng-template>
+        <ng-template #filesResult let-r let-place="place">
+            <p *ngIf="r.file_counts?.all" i18n="@@zipTransferFilesResult">Files: {{r.file_counts?.all}}, of which attached now {{r.file_counts?.attached}}.</p>
+            <details *ngIf="r.missing_files?.length">
+                <summary i18n="@@zipTransferMissingFiles">Files that the documents refer to but that are missing ({{r.missing_files?.length}})</summary>
+                <ul>
+                    <li *ngFor="let file of r.missing_files">{{file.document}}: {{file.path}}<ng-container *ngIf="file.reason"> &ndash; {{file.reason}}</ng-container></li>
+                </ul>
+            </details>
+            <details *ngIf="r.attached_files?.length">
+                <summary i18n="@@zipTransferAttachedFiles">Attached files</summary>
+                <ul>
+                    <li *ngFor="let file of r.attached_files">
+                        {{file.path}} &rarr; <a [href]="transferUrl(place, file.document)" target="_blank" rel="noopener">{{file.document}}</a>
+                    </li>
+                </ul>
+            </details>
+        </ng-template>
+        <ng-template #restoredDocuments let-paths>
+            <details *ngIf="paths?.length">
+                <summary i18n="@@zipRestoredDocumentsCount">Documents restored from the trash: {{paths?.length}}</summary>
+                <ul><li *ngFor="let path of paths">{{path}}</li></ul>
+            </details>
+        </ng-template>
+        <ng-template #itemLink let-item let-place="place">
+            <a *ngIf="itemUrl(place, item) as url; else plainItem" [href]="url" target="_blank" rel="noopener">{{item.path}}</a>
+            <ng-template #plainItem>{{item.path}}</ng-template>
+        </ng-template>
+        <ng-template #skippedGroup let-group let-place="place">
+            {{group.reason}}
+            <details *ngIf="group.files.length" open>
+                <summary i18n="@@zipSkipFiles">Files ({{group.files.length}})</summary>
+                <ng-container *ngTemplateOutlet="fileList; context: {$implicit: group.files}"></ng-container>
+            </details>
+            <details *ngFor="let item of group.items">
+                <summary>
+                    <ng-container *ngTemplateOutlet="itemLink; context: {$implicit: item, place: place}"></ng-container>
+                    ({{item.issues?.length}})
+                    <a *ngIf="place !== here && item.source_url" [href]="item.source_url" target="_blank" rel="noopener"
+                       i18n="@@zipTransferOpenSource">Open where it came from</a>
+                </summary>
+                <ul><li *ngFor="let issue of item.issues">{{issue}}</li></ul>
+            </details>
+            <details *ngFor="let doc of group.documents">
+                <summary>
+                    <a [href]="transferUrl(place, doc.document)" target="_blank" rel="noopener">{{doc.document}}</a>
+                    ({{doc.files.length}})
+                </summary>
+                <ng-container *ngTemplateOutlet="fileList; context: {$implicit: doc.files}"></ng-container>
+            </details>
+            <details *ngIf="group.kept.length">
+                <summary i18n="@@zipSkipKeptDocuments">Documents ({{group.kept.length}})</summary>
+                <ul><li *ngFor="let item of group.kept">
+                    <ng-container *ngTemplateOutlet="itemLink; context: {$implicit: item, place: place}"></ng-container>
+                </li></ul>
+            </details>
+        </ng-template>
         <div *ngIf="result">
             <p i18n>Documents created: {{ result.created_documents.length }};
                 updated: {{ result.updated_documents.length }};
                 unchanged: {{ result.unchanged_documents.length }}.
                 Folders created: {{ result.created_folders.length }}.</p>
-            <p *ngIf="result.file_counts?.all" i18n="@@zipTransferFilesResult">Files: {{result.file_counts?.all}}, of which attached now {{result.file_counts?.attached}}.</p>
-            <details *ngIf="result.missing_files?.length">
-                <summary i18n="@@zipTransferMissingFiles">Files that the documents refer to but that are missing ({{result.missing_files?.length}})</summary>
-                <ul>
-                    <li *ngFor="let file of result.missing_files">{{file.document}}: {{file.path}}<ng-container *ngIf="file.reason"> &ndash; {{file.reason}}</ng-container></li>
-                </ul>
-            </details>
-            <details *ngIf="result.attached_files?.length">
-                <summary i18n="@@zipTransferAttachedFiles">Attached files</summary>
-                <ul>
-                    <li *ngFor="let file of result.attached_files">
-                        {{file.path}} &rarr; <a [href]="documentUrl(file.document)" target="_blank" rel="noopener">{{file.document}}</a>
-                    </li>
-                </ul>
-            </details>
+            <ng-container *ngTemplateOutlet="filesResult; context: {$implicit: result, place: here}"></ng-container>
             <details>
                 <summary i18n>Processed items</summary>
                 <p *ngIf="result.created_documents.length" i18n>Created documents:</p>
                 <ul><li *ngFor="let path of result.created_documents">
-                    <a [href]="documentUrl(path)" target="_blank" rel="noopener">{{ path }}</a>
+                    <a [href]="transferUrl(here, path)" target="_blank" rel="noopener">{{ path }}</a>
                 </li></ul>
                 <p *ngIf="result.updated_documents.length" i18n>Updated documents:</p>
                 <ul><li *ngFor="let path of result.updated_documents">
-                    <a [href]="documentUrl(path)" target="_blank" rel="noopener">{{ path }}</a>
+                    <a [href]="transferUrl(here, path)" target="_blank" rel="noopener">{{ path }}</a>
                 </li></ul>
                 <p *ngIf="result.unchanged_documents.length" i18n>Unchanged documents:</p>
                 <ul><li *ngFor="let path of result.unchanged_documents">
-                    <a [href]="documentUrl(path)" target="_blank" rel="noopener">{{ path }}</a>
+                    <a [href]="transferUrl(here, path)" target="_blank" rel="noopener">{{ path }}</a>
                 </li></ul>
                 <p *ngIf="result.created_folders.length" i18n>Created folders:</p>
                 <ul><li *ngFor="let path of result.created_folders">{{ path }}</li></ul>
@@ -288,10 +337,7 @@ interface RemoteConnection {
                 <ul><li *ngFor="let path of result.remapped_documents">{{ path }}</li></ul>
                 <p *ngIf="result.adopted_documents?.length" i18n="@@zipAdoptedDocuments">Documents that got the ids of the other machine:</p>
                 <ul><li *ngFor="let path of result.adopted_documents">{{ path }}</li></ul>
-                <details *ngIf="result.restored_documents?.length">
-                    <summary i18n="@@zipRestoredDocumentsCount">Documents restored from the trash: {{result.restored_documents?.length}}</summary>
-                    <ul><li *ngFor="let path of result.restored_documents">{{path}}</li></ul>
-                </details>
+                <ng-container *ngTemplateOutlet="restoredDocuments; context: {$implicit: result.restored_documents}"></ng-container>
             </details>
             <div *ngIf="result.partial.length">
                 <p i18n>Partially imported documents:</p>
@@ -316,46 +362,17 @@ interface RemoteConnection {
             <div *ngIf="result.marked.length">
                 <p i18n>Documents containing ZIP missing-block TODOs:</p>
                 <ul><li *ngFor="let path of result.marked">
-                    <a [href]="documentUrl(path)" target="_blank" rel="noopener">{{ path }}</a>
+                    <a [href]="transferUrl(here, path)" target="_blank" rel="noopener">{{ path }}</a>
                 </li></ul>
             </div>
             <div *ngIf="result.skipped.length">
                 <p i18n>Skipped items:</p>
                 <ul *ngIf="skipGroups(result.skipped) as groups">
                     <li *ngFor="let item of groups.plain">
-                        <a *ngIf="item.url; else plainPath" [href]="item.url"
-                           target="_blank" rel="noopener">{{ item.path }}</a>
-                        <ng-template #plainPath>{{ item.path }}</ng-template>: {{ item.reason }}
+                        <ng-container *ngTemplateOutlet="itemLink; context: {$implicit: item, place: here}"></ng-container>: {{ item.reason }}
                     </li>
-                    <li *ngFor="let group of groups.grouped">{{ group.reason }}
-                        <details *ngIf="group.files.length" open>
-                            <summary i18n="@@zipSkipFiles">Files ({{group.files.length}})</summary>
-                            <ul><li *ngFor="let file of group.files"><a *ngIf="file.url; else plainFileName" [href]="file.url" target="_blank" rel="noopener">{{file.text}}</a><ng-template #plainFileName>{{file.text}}</ng-template></li></ul>
-                        </details>
-                        <details *ngFor="let item of group.items">
-                            <summary>
-                                <a *ngIf="item.url; else plainName" [href]="item.url"
-                                   target="_blank" rel="noopener">{{ item.path }}</a>
-                                <ng-template #plainName>{{ item.path }}</ng-template>
-                                ({{ item.issues?.length }})
-                            </summary>
-                            <ul><li *ngFor="let issue of item.issues">{{ issue }}</li></ul>
-                        </details>
-                        <details *ngFor="let doc of group.documents">
-                            <summary>
-                                <a [href]="documentUrl(doc.document)" target="_blank"
-                                   rel="noopener">{{ doc.document }}</a> ({{ doc.files.length }})
-                            </summary>
-                            <ul><li *ngFor="let file of doc.files"><a *ngIf="file.url; else plainFileName" [href]="file.url" target="_blank" rel="noopener">{{file.text}}</a><ng-template #plainFileName>{{file.text}}</ng-template></li></ul>
-                        </details>
-                        <details *ngIf="group.kept.length">
-                            <summary i18n="@@zipSkipKeptDocuments">Documents ({{group.kept.length}})</summary>
-                            <ul><li *ngFor="let item of group.kept">
-                                <a *ngIf="item.url; else keptPath" [href]="item.url"
-                                   target="_blank" rel="noopener">{{ item.path }}</a>
-                                <ng-template #keptPath>{{ item.path }}</ng-template>
-                            </li></ul>
-                        </details>
+                    <li *ngFor="let group of groups.grouped">
+                        <ng-container *ngTemplateOutlet="skippedGroup; context: {$implicit: group, place: here}"></ng-container>
                     </li>
                 </ul>
             </div>
@@ -524,25 +541,8 @@ interface RemoteConnection {
                     <summary i18n="@@zipAdoptedDocumentsCount">Documents that got the ids of the other machine: {{t.result.adopted_documents?.length}}</summary>
                     <ul><li *ngFor="let path of t.result.adopted_documents">{{path}}</li></ul>
                 </details>
-                <details *ngIf="t.result.restored_documents?.length">
-                    <summary i18n="@@zipRestoredDocumentsCount">Documents restored from the trash: {{t.result.restored_documents?.length}}</summary>
-                    <ul><li *ngFor="let path of t.result.restored_documents">{{path}}</li></ul>
-                </details>
-                <p *ngIf="t.result.file_counts?.all" i18n="@@zipTransferFilesResult">Files: {{t.result.file_counts?.all}}, of which attached now {{t.result.file_counts?.attached}}.</p>
-                <details *ngIf="t.result.missing_files?.length">
-                    <summary i18n="@@zipTransferMissingFiles">Files that the documents refer to but that are missing ({{t.result.missing_files?.length}})</summary>
-                    <ul>
-                        <li *ngFor="let file of t.result.missing_files">{{file.document}}: {{file.path}}<ng-container *ngIf="file.reason"> &ndash; {{file.reason}}</ng-container></li>
-                    </ul>
-                </details>
-                <details *ngIf="t.result.attached_files?.length">
-                    <summary i18n="@@zipTransferAttachedFiles">Attached files</summary>
-                    <ul>
-                        <li *ngFor="let file of t.result.attached_files">
-                            {{file.path}} &rarr; <a [href]="transferUrl(t, file.document)" target="_blank" rel="noopener">{{file.document}}</a>
-                        </li>
-                    </ul>
-                </details>
+                <ng-container *ngTemplateOutlet="restoredDocuments; context: {$implicit: t.result.restored_documents}"></ng-container>
+                <ng-container *ngTemplateOutlet="filesResult; context: {$implicit: t.result, place: t}"></ng-container>
                 <div *ngIf="summaryRows(t.result) as rows">
                     <p *ngIf="rows.length" i18n="@@zipTransferSummary">Merged changes by document:</p>
                     <ul>
@@ -568,33 +568,8 @@ interface RemoteConnection {
                         <a *ngIf="item.kind !== 'file'; else plainFile" [href]="transferUrl(t, item.path, item.url)" target="_blank" rel="noopener">{{item.path}}</a>
                         <ng-template #plainFile>{{item.path}}</ng-template>: {{item.reason}}
                     </li>
-                    <li *ngFor="let group of groups.grouped">{{group.reason}}
-                        <details *ngIf="group.files.length" open>
-                            <summary i18n="@@zipSkipFiles">Files ({{group.files.length}})</summary>
-                            <ul><li *ngFor="let file of group.files"><a *ngIf="file.url; else plainFileName" [href]="file.url" target="_blank" rel="noopener">{{file.text}}</a><ng-template #plainFileName>{{file.text}}</ng-template></li></ul>
-                        </details>
-                        <details *ngFor="let item of group.items">
-                            <summary>
-                                <a [href]="transferUrl(t, item.path, item.url)" target="_blank" rel="noopener">{{item.path}}</a>
-                                ({{item.issues?.length}})
-                                <a *ngIf="item.source_url" [href]="item.source_url" target="_blank" rel="noopener"
-                                   i18n="@@zipTransferOpenSource">Open where it came from</a>
-                            </summary>
-                            <ul><li *ngFor="let issue of item.issues">{{issue}}</li></ul>
-                        </details>
-                        <details *ngFor="let doc of group.documents">
-                            <summary>
-                                <a [href]="transferUrl(t, doc.document)" target="_blank" rel="noopener">{{doc.document}}</a>
-                                ({{doc.files.length}})
-                            </summary>
-                            <ul><li *ngFor="let file of doc.files"><a *ngIf="file.url; else plainFileName" [href]="file.url" target="_blank" rel="noopener">{{file.text}}</a><ng-template #plainFileName>{{file.text}}</ng-template></li></ul>
-                        </details>
-                        <details *ngIf="group.kept.length">
-                            <summary i18n="@@zipSkipKeptDocuments">Documents ({{group.kept.length}})</summary>
-                            <ul><li *ngFor="let item of group.kept">
-                                <a [href]="transferUrl(t, item.path, item.url)" target="_blank" rel="noopener">{{item.path}}</a>
-                            </li></ul>
-                        </details>
+                    <li *ngFor="let group of groups.grouped">
+                        <ng-container *ngTemplateOutlet="skippedGroup; context: {$implicit: group, place: t}"></ng-container>
                     </li>
                     </ng-container>
                     <li *ngFor="let item of t.result.partial">
@@ -721,8 +696,9 @@ export class ImportFolderComponent {
     transferTook?: string;
     private activeProgress = "";
     transferResults: TransferResult[] = [];
-    // Set when a sync asks what to do with a side that has no documents left.
-    emptySide?: EmptySide;
+    // Set when a sync asks what to do with a side that has no documents left,
+    // with the address and folder that it asks about.
+    emptySide?: EmptySide & {url: string; folder: string};
     // The last sync with the remote folder of the fields: null if there was
     // none, undefined if it is not known.
     syncedAt?: string | null;
@@ -736,6 +712,8 @@ export class ImportFolderComponent {
     open = location.hash === "#import-zip";
     readonly canManage = itemglobals().curr_item.rights.manage;
     readonly folderPath = itemglobals().curr_item.path;
+    // The place of the documents of an imported ZIP.
+    readonly here: ResultPlace = {origin: "", folder: this.folderPath};
 
     constructor(private http: HttpClient) {
         this.loadSavedRemote();
@@ -1172,6 +1150,7 @@ export class ImportFolderComponent {
         const url = this.remote.url.trim();
         const folder = this.remote.folder.trim();
         this.syncedAt = undefined;
+        this.forgetOldQuestion();
         if (
             !this.canManage ||
             !url ||
@@ -1195,13 +1174,27 @@ export class ImportFolderComponent {
         }
     }
 
+    /** Remove the question of an empty folder if the fields name another one. */
+    private forgetOldQuestion() {
+        if (
+            this.emptySide?.url !== this.remoteUrls().join() ||
+            this.emptySide.folder !== this.remote.folder.trim()
+        ) {
+            this.emptySide = undefined;
+        }
+    }
+
     /**
      * Sync folders one of which has no documents left.
      * @param whenEmpty Whether to restore them there or to delete them on the
      * other side too.
      */
     async syncEmpty(whenEmpty: WhenEmpty) {
-        await this.transferRemote("sync", whenEmpty);
+        this.normalizeRemoteFields();
+        this.forgetOldQuestion();
+        if (this.emptySide) {
+            await this.transferRemote("sync", whenEmpty);
+        }
     }
 
     async transferRemote(direction: TransferDirection, whenEmpty?: WhenEmpty) {
@@ -1344,7 +1337,7 @@ export class ImportFolderComponent {
         });
         const result = response.result;
         if ("empty_side" in result) {
-            this.emptySide = result;
+            this.emptySide = {...result, url: remoteUrl, folder: remoteFolder};
             return;
         }
         if (direction === "sync") {
@@ -1360,11 +1353,11 @@ export class ImportFolderComponent {
     /**
      * Return the link to an item of a transfer result, in the TIM that imported it.
      *
-     * @param t Transfer result; its origin is empty for this TIM.
+     * @param t Where the documents of the result are.
      * @param path Item path relative to the transferred folder.
      * @param url Item URL relative to the importing TIM, if the result has one.
      */
-    transferUrl(t: TransferResult, path: string, url?: string): string {
+    transferUrl(t: ResultPlace, path: string, url?: string): string {
         if (url?.startsWith("/")) {
             return t.origin + url;
         }
@@ -1373,6 +1366,19 @@ export class ImportFolderComponent {
             .filter((part) => part)
             .map(encodeURIComponent)
             .join("/")}`;
+    }
+
+    /**
+     * Return the link to a skipped item. An imported ZIP has one only if the
+     * result tells the address, as the item may not be in this TIM.
+     *
+     * @param place Where the documents of the result are.
+     * @param item The skipped item.
+     */
+    itemUrl(place: ResultPlace, item: SkippedItem): string | undefined {
+        return place === this.here
+            ? item.url
+            : this.transferUrl(place, item.path, item.url);
     }
 
     selectFile(event: Event) {
@@ -1414,13 +1420,6 @@ export class ImportFolderComponent {
         this.file = zip;
         this.result = undefined;
         this.open = true;
-    }
-
-    documentUrl(path: string) {
-        return `/view/${[itemglobals().curr_item.path, path]
-            .flatMap((part) => part.split("/"))
-            .map(encodeURIComponent)
-            .join("/")}`;
     }
 
     async upload() {

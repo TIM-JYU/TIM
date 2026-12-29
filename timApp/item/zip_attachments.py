@@ -329,6 +329,15 @@ def same_content(upload: UploadedFile, info: FileInfo) -> bool:
     return upload.sha1_digest == info.sha1
 
 
+def folder_of(path: str) -> str:
+    """Return the folder of a path in a ZIP.
+
+    :param path: Path relative to the folder of the ZIP.
+    :return: The path of its folder; empty at the top.
+    """
+    return str(PurePosixPath(path).parent).lstrip(".")
+
+
 @dataclass
 class Attachment:
     path: str
@@ -342,8 +351,7 @@ class Attachment:
 
     @property
     def folder(self) -> str:
-        parent = str(PurePosixPath(self.path).parent)
-        return "" if parent == "." else parent
+        return folder_of(self.path)
 
     @property
     def name(self) -> str:
@@ -375,6 +383,30 @@ class Attachment:
             if upload is not None:
                 return upload.data
         return self.data
+
+    def save(
+        self, owner: UserGroup, name: str | None = None, block_id: int | None = None
+    ) -> Block:
+        """Save the file as a new upload.
+
+        :param owner: Owner of the upload.
+        :param name: Name of the upload, if not that of the file in the ZIP.
+        :param block_id: The id to give; None to take a new id.
+        :return: The block of the upload.
+        """
+        from_disk = self.source is not None and self.source.is_file()
+        upload = UploadedFile.save_new(
+            name or self.name,
+            self.block_type,
+            file_data=None if from_disk else self.content(),
+            original_file=self.source if from_disk else None,
+            block_id=block_id,
+        )
+        upload.block.set_owner(owner)
+        if from_disk:
+            # The source is moved; a second copy is read from TIM.
+            self.existing = upload.block
+        return upload.block
 
 
 def decoded(data: bytes | None) -> str | None:
@@ -725,9 +757,8 @@ def files_added_since(
         if not user.has_view_access(doc):
             continue
         document = doc.name[len(prefix) :]
-        folder = str(PurePosixPath(document).parent).lstrip(".")
         item = {
-            "path": join_location(folder, name) if folder else name,
+            "path": join_location(folder_of(document), name),
             "document": document,
         }
         if item not in found:
@@ -762,26 +793,18 @@ def attachment_documents(
     """
     referred: dict[tuple[str, str], set[str]] = {}
     for doc_path, name in references:
-        parsed = PurePosixPath(doc_path)
         if (
             doc_path not in documents
-            and parsed.name != FILES_DOCUMENT_NAME
+            and PurePosixPath(doc_path).name != FILES_DOCUMENT_NAME
             and not (left_out is not None and left_out(doc_path))
         ):
             continue
-        folder = str(parsed.parent).lstrip(".")
-        referred.setdefault((folder, name), set()).add(doc_path)
+        referred.setdefault((folder_of(doc_path), name), set()).add(doc_path)
     result: dict[str, list[str]] = {}
     for attachment in attachments:
         targets = sorted(referred.get((attachment.folder, attachment.name), set()))
         if not targets:
-            targets = [
-                (
-                    join_location(attachment.folder, FILES_DOCUMENT_NAME)
-                    if attachment.folder
-                    else FILES_DOCUMENT_NAME
-                )
-            ]
+            targets = [join_location(attachment.folder, FILES_DOCUMENT_NAME)]
         result[attachment.path] = targets
     return result
 
@@ -791,9 +814,8 @@ def zip_references(
     documents: set[str],
     names: set[str],
     changed: set[str],
-    index: UploadIndex | None = None,
-    by_id: dict[str, set[tuple[int, str]]] | None = None,
-) -> dict[str, set[tuple[str, str]]]:
+    index: UploadIndex,
+) -> tuple[dict[str, set[tuple[str, str]]], dict[str, set[tuple[int, str]]]]:
     """Find what the imported documents refer to, as they are in TIM.
 
     Only blocks that may refer to a file are expanded: in every document
@@ -805,11 +827,10 @@ def zip_references(
     :param names: Names of the ZIP files.
     :param changed: Paths of the documents that the import created or
         changed; their references to missing files are reported.
-    :param index: Documents read before; without it, they are read now.
-    :param by_id: If given, gets the id and name of the files that the changed
-        documents refer to by id, by the path of the document.
-    :return: Pairs of document path relative to the folder and file name
-        by the path of the document that refers to them.
+    :param index: Documents read before.
+    :return: By the path of the document that refers to them: pairs of document
+        path relative to the folder and file name, and of the changed documents
+        the id and name of the files that they refer to by id.
     """
     host = this_host()
 
@@ -819,8 +840,8 @@ def zip_references(
     def may_refer(markdown: str) -> bool:
         return may_refer_to_file(markdown) or mentions_name(markdown)
 
-    index = index or UploadIndex(root_path)
     result: dict[str, set[tuple[str, str]]] = {}
+    by_id: dict[str, set[tuple[int, str]]] = {}
     preambles: dict[tuple[str, str, str | None], list[DocInfo]] = {}
     for path in sorted(documents):
         wanted = may_refer if path in changed else mentions_name
@@ -830,13 +851,13 @@ def zip_references(
         if doc is not None:
             found = file_references(doc, wanted, preambles)
             result[path] = document_references(found.by_path, root_path, host)
-            if by_id is not None and path in changed:
+            if path in changed:
                 by_id[path] = {
                     (int(file_id), name)
                     for ref_host, file_id, name in found.by_id
                     if not ref_host or ref_host == host
                 }
-    return result
+    return result, by_id
 
 
 def missing_ids(
@@ -866,7 +887,7 @@ def missing_files(
     references: dict[str, set[tuple[str, str]]],
     changed: set[str],
     attachments: list[Attachment],
-    index: UploadIndex | None = None,
+    index: UploadIndex,
     told: set[str] | None = None,
 ) -> list[dict[str, str]]:
     """Find the files that changed documents refer to but that are nowhere.
@@ -880,19 +901,17 @@ def missing_files(
     :param references: References by the path of the referring document.
     :param changed: Paths of the documents created or changed by the import.
     :param attachments: Attachments of the ZIP.
-    :param index: Uploads read before; without it, they are read now.
+    :param index: Uploads read before.
     :param told: Paths of the files that the import tells about otherwise,
         such as those left out for their size.
     :return: {document, path, reason} for each missing file, path relative to
         the folder as the file would be in the ZIP.
     """
-    index = index or UploadIndex(root_path)
     in_zip = {attachment.path for attachment in attachments} | (told or set())
     missing: list[dict[str, str]] = []
     for doc_path in sorted(changed & references.keys()):
         for target, name in sorted(references[doc_path]):
-            folder = str(PurePosixPath(target).parent).lstrip(".")
-            path = join_location(folder, name) if folder else name
+            path = join_location(folder_of(target), name)
             if path in in_zip:
                 continue
             doc = index.document(join_location(root_path, target))
@@ -946,6 +965,249 @@ def changed_id_file_reason() -> str:
     )
 
 
+@dataclass
+class AttachedFiles:
+    """What was done to the files of a transfer."""
+
+    attached: list[dict[str, str]] = field(default_factory=list)
+    """{path, document} of each file that a document got."""
+
+    unchanged: list[dict[str, str]] = field(default_factory=list)
+    """{path, document} of each file that a document had already."""
+
+    skipped: list[dict[str, str]] = field(default_factory=list)
+    """{path, reason} and maybe the document."""
+
+    missing: list[dict[str, str]] = field(default_factory=list)
+    """{document, path, reason} of the files that changed documents refer to but
+    that are nowhere."""
+
+    documents: set[str] = field(default_factory=set)
+    """The paths of the documents that got files or had them, which an import
+    must not delete."""
+
+    ids: dict[str, int] = field(default_factory=dict)
+    """The id here of each file of the ZIP that is in a document, by path."""
+
+    def counts(self) -> dict[str, int]:
+        """Count the files, each once.
+
+        The lists have a file once for each of its paths in the ZIP and
+        documents, which are many when documents share files.
+
+        :return: all, the files in the documents, and attached, those of them
+            that some document got.
+        """
+        attached = {item["path"] for item in self.attached}
+        return {
+            "all": len(set(self.ids.values())),
+            "attached": len({self.ids[path] for path in attached if path in self.ids}),
+        }
+
+
+class FileAttacher:
+    """Attaches the files of one transfer to documents; see attach_files."""
+
+    def __init__(
+        self,
+        root_path: str,
+        documents: set[str],
+        imported: set[str],
+        user: User,
+        owner: UserGroup,
+        index: UploadIndex,
+    ) -> None:
+        """Prepare to attach files. The parameters are those of attach_files.
+
+        :param root_path: TIM path of the folder the ZIP is imported to.
+        :param documents: Paths of the ZIP documents.
+        :param imported: Paths of the ZIP documents that were imported.
+        :param user: The importing user.
+        :param owner: Owner of new documents and uploads.
+        :param index: Uploads and documents read before.
+        """
+        self.root_path = root_path
+        self.skipped_documents = documents - imported
+        self.user = user
+        self.owner = owner
+        self.index = index
+        self.result = AttachedFiles()
+
+    def skip(self, attachment: Attachment, reason: str) -> None:
+        """Report a file that is not attached.
+
+        :param attachment: The file.
+        :param reason: Why.
+        """
+        self.result.skipped.append({"path": attachment.path, "reason": reason})
+
+    def may_edit(self, attachment: Attachment, doc: DocInfo) -> bool:
+        """Check that the user may attach a file to a document.
+
+        :param attachment: The file.
+        :param doc: The document.
+        :return: False if not; that is reported.
+        """
+        if self.user.has_edit_access(doc):
+            return True
+        self.skip(attachment, _("Missing edit access to document."))
+        return False
+
+    def attach(
+        self, attachment: Attachment, doc_path: str, doc: DocInfo, block: Block
+    ) -> None:
+        """Make a document have an upload that it does not have, and report it.
+
+        :param attachment: The file of the upload.
+        :param doc_path: Path of the document in the ZIP.
+        :param doc: The document.
+        :param block: The block of the upload.
+        """
+        doc.block.children.append(block)
+        self.index.forget(doc.block)
+        self.result.attached.append({"path": attachment.path, "document": doc_path})
+
+    def attach_kept(
+        self, attachments: list[Attachment], kept: dict[str, KeptFile]
+    ) -> list[Attachment]:
+        """Attach the files that keep their ids to the documents they belong to.
+
+        A file whose id is here already, as from an earlier transfer, is the same
+        file: it is not saved again. Two paths of the ZIP with the same id, such
+        as x/a.png and x/<id>_a.png, are one file.
+
+        :param attachments: Attachments of the ZIP.
+        :param kept: The files that keep their ids, by path in the ZIP.
+        :return: The attachments that do not keep their ids, to be attached by name.
+        """
+        rest: list[Attachment] = []
+        blocks: dict[int, Block | None] = {}
+        left: list[tuple[int | str, str, str]] = []
+        placed: set[int | str] = set()
+        for attachment in attachments:
+            file = kept.get(attachment.path)
+            if file is None:
+                rest.append(attachment)
+                continue
+            if file.id not in blocks:
+                blocks[file.id] = self.kept_file_block(attachment, file)
+            block = blocks[file.id]
+            if block is None:
+                continue
+            self.result.ids[attachment.path] = block.id
+            for doc_path in file.documents:
+                if doc_path in self.skipped_documents:
+                    left.append((file.id, doc_path, attachment.path))
+                    continue
+                doc = self.index.document(tim_item_path(self.root_path, doc_path))
+                if doc is None or not self.may_edit(attachment, doc):
+                    continue
+                self.result.documents.add(doc_path)
+                placed.add(file.id)
+                if block in doc.block.children:
+                    item = {"path": attachment.path, "document": doc_path}
+                    self.result.unchanged.append(item)
+                else:
+                    self.attach(attachment, doc_path, doc, block)
+        self.result.skipped.extend(skipped_document_files(left, placed))
+        return rest
+
+    def kept_file_block(self, attachment: Attachment, file: KeptFile) -> Block | None:
+        """Find the file of an id here, or save it with that id.
+
+        :param attachment: The file of the ZIP.
+        :param file: Its id and documents.
+        :return: The block of the file, or None if the id is something else here;
+            that is reported.
+        """
+        block = None if file.is_copy else db.session.get(Block, file.id)
+        if block is not None:
+            if block.type_id not in (BlockType.Image.value, BlockType.File.value):
+                self.skip(attachment, _("The id of the file is something else here."))
+                return None
+            upload = UploadedFile.find_by_id(block.id)
+            if upload is not None and upload.sha1_digest != attachment.sha1:
+                self.skip(attachment, changed_id_file_reason())
+                return None
+            return block
+        # The export adds the id if another file has the name in the folder.
+        name = attachment.name.removeprefix(f"{file.id}_")
+        block = attachment.save(self.owner, name, None if file.is_copy else file.id)
+        if file.created is not None:
+            # The same file as in the other TIM, so created then.
+            block.created = file.created
+        return block
+
+    def attach_by_name(
+        self,
+        attachments: list[Attachment],
+        targets: dict[str, list[str]],
+        left_out: set[tuple[str, str]],
+    ) -> None:
+        """Attach files to the documents that refer to them by path.
+
+        :param attachments: The files.
+        :param targets: Paths of the documents by the path of the file.
+        :param left_out: As in attach_files.
+        """
+        uploads: dict[tuple[str, str], Block] = {}
+        left: list[tuple[int | str, str, str]] = []
+        for attachment in attachments:
+            key = (attachment.name, attachment.sha1)
+            for doc_path in targets[attachment.path]:
+                if (attachment.path, doc_path) in left_out:
+                    continue
+                if doc_path in self.skipped_documents:
+                    left.append((attachment.path, doc_path, attachment.path))
+                    continue
+                doc = self.target_document(attachment, doc_path)
+                if doc is None:
+                    continue
+                self.result.documents.add(doc_path)
+                if PurePosixPath(
+                    doc_path
+                ).name == FILES_DOCUMENT_NAME and attachment.name not in referred_names(
+                    doc.document.export_markdown()
+                ):
+                    doc.document.add_paragraph(attachment.list_item)
+                newest = self.index.newest(doc.block, attachment.name)
+                if newest is not None and newest.sha1_digest == key[1]:
+                    block = newest.block
+                    uploads.setdefault(key, block)
+                    item = {"path": attachment.path, "document": doc_path}
+                    self.result.unchanged.append(item)
+                else:
+                    found = uploads.get(key) or attachment.existing
+                    # An older upload of the document cannot be linked again.
+                    if found is None or found in doc.block.children:
+                        found = uploads[key] = attachment.save(self.owner)
+                    block = found
+                    self.attach(attachment, doc_path, doc, block)
+                self.result.ids.setdefault(attachment.path, block.id)
+        self.result.skipped.extend(skipped_document_files(left, set(self.result.ids)))
+
+    def target_document(self, attachment: Attachment, doc_path: str) -> DocInfo | None:
+        """Find the document that a file goes to; a files document may be created.
+
+        :param attachment: The file.
+        :param doc_path: Path of the document in the ZIP.
+        :return: The document, or None if the user lacks access; that is reported.
+        """
+        target = join_location(self.root_path, doc_path)
+        doc = self.index.document(target)
+        if doc is not None:
+            return doc if self.may_edit(attachment, doc) else None
+        folder = Folder.find_by_path(target.rsplit("/", 1)[0])
+        if folder is None or not self.user.can_write_to_folder(folder):
+            self.skip(attachment, _("Missing edit access to parent folder."))
+            return None
+        validate_item(target, BlockType.Document)
+        created = DocEntry.create(target, self.owner, title=FILES_DOCUMENT_NAME)
+        db.session.flush()
+        self.index.add_document(created)
+        return created
+
+
 def attach_files(
     root_path: str,
     attachments: list[Attachment],
@@ -960,7 +1222,7 @@ def attach_files(
     kept: dict[str, KeptFile] | None = None,
     told_ids: set[int] | None = None,
     told_paths: set[str] | None = None,
-) -> dict[str, Any]:
+) -> AttachedFiles:
     """Attach the files of a ZIP to TIM documents.
 
     The caller commits.
@@ -989,41 +1251,15 @@ def attach_files(
         reported as missing.
     :param told_paths: Paths of the files that the ZIP metadata tells to be
         left out; they are not reported as missing.
-    :return: attached and unchanged as lists of {path, document}, skipped
-        as a list of {path, reason} and maybe the document, missing as a list
-        of {document, path, reason} of files that changed documents refer to
-        but that are nowhere, and documents as the paths of the documents that
-        got files, which an import must not delete, and ids as the id here of
-        each file of the ZIP that is in a document.
+    :return: What was done to the files.
     """
     index = index or UploadIndex(root_path)
-    attached: list[dict[str, str]] = []
-    unchanged: list[dict[str, str]] = []
-    skipped: list[dict[str, str]] = []
-    used_documents: set[str] = set()
-    uploads: dict[tuple[str, str], Block] = {}
-    file_ids: dict[str, int] = {}
+    attacher = FileAttacher(root_path, documents, imported, user, owner, index)
     if kept:
-        attachments = _attach_kept_files(
-            root_path,
-            attachments,
-            kept,
-            documents,
-            imported,
-            user,
-            owner,
-            index,
-            {"attached": attached, "unchanged": unchanged, "skipped": skipped},
-            used_documents,
-            file_ids,
-        )
-    by_id: dict[str, set[tuple[int, str]]] = {}
-    by_document = zip_references(
-        root_path, documents, {a.name for a in attachments}, changed, index, by_id
+        attachments = attacher.attach_kept(attachments, kept)
+    by_document, by_id = zip_references(
+        root_path, documents, {a.name for a in attachments}, changed, index
     )
-    references = set().union(*by_document.values())
-
-    known = index
 
     def excluded_in_tim(path: str) -> bool:
         """Tell whether the ZIP left a document of TIM out on purpose.
@@ -1035,246 +1271,19 @@ def attach_files(
         return (
             exclude_re is not None
             and exclude_re.search(full_path) is not None
-            and known.document(full_path) is not None
+            and index.document(full_path) is not None
         )
 
+    references = set().union(*by_document.values())
     targets = attachment_documents(attachments, references, documents, excluded_in_tim)
-    left: list[tuple[int | str, str, str]] = []
-    for attachment in attachments:
-        sha1 = attachment.sha1
-        for doc_path in targets[attachment.path]:
-            if left_out and (attachment.path, doc_path) in left_out:
-                continue
-            if doc_path in documents and doc_path not in imported:
-                left.append((attachment.path, doc_path, attachment.path))
-                continue
-            target = join_location(root_path, doc_path)
-            doc = index.document(target)
-            if doc is None:
-                parent = target.rsplit("/", 1)[0]
-                folder = Folder.find_by_path(parent)
-                if folder is None or not user.can_write_to_folder(folder):
-                    skipped.append(
-                        {
-                            "path": attachment.path,
-                            "reason": _("Missing edit access to parent folder."),
-                        }
-                    )
-                    continue
-                validate_item(target, BlockType.Document)
-                doc = DocEntry.create(target, owner, title=FILES_DOCUMENT_NAME)
-                db.session.flush()
-                index.add_document(doc)
-            elif not user.has_edit_access(doc):
-                skipped.append(
-                    {
-                        "path": attachment.path,
-                        "reason": _("Missing edit access to document."),
-                    }
-                )
-                continue
-            used_documents.add(doc_path)
-            if PurePosixPath(
-                doc_path
-            ).name == FILES_DOCUMENT_NAME and attachment.name not in referred_names(
-                doc.document.export_markdown()
-            ):
-                doc.document.add_paragraph(attachment.list_item)
-            result = {"path": attachment.path, "document": doc_path}
-            key = (attachment.name, sha1)
-            newest = index.newest(doc.block, attachment.name)
-            if newest is not None and newest.sha1_digest == sha1:
-                uploads.setdefault(key, newest.block)
-                file_ids.setdefault(attachment.path, newest.block.id)
-                unchanged.append(result)
-                continue
-            block = uploads.get(key)
-            if block is None and attachment.existing is not None:
-                block = attachment.existing
-            # An older upload of the document cannot be linked again.
-            if block is None or block in doc.block.children:
-                if attachment.source is not None and attachment.source.is_file():
-                    upload = UploadedFile.save_new(
-                        attachment.name,
-                        attachment.block_type,
-                        original_file=attachment.source,
-                    )
-                    # The source is moved; a second copy is read from TIM.
-                    attachment.existing = upload.block
-                else:
-                    upload = UploadedFile.save_new(
-                        attachment.name,
-                        attachment.block_type,
-                        file_data=attachment.content(),
-                    )
-                upload.block.set_owner(owner)
-                block = upload.block
-                uploads[key] = block
-            doc.block.children.append(block)
-            index.forget(doc.block)
-            file_ids.setdefault(attachment.path, block.id)
-            attached.append(result)
-    skipped.extend(skipped_document_files(left, set(file_ids)))
-    return {
-        "attached": attached,
-        "unchanged": unchanged,
-        "skipped": skipped,
-        "missing": missing_files(
-            root_path, by_document, changed, attachments, index, told_paths
-        )
-        + (missing_ids(by_id, told_ids) if told_ids is not None else []),
-        "documents": used_documents,
-        "ids": file_ids,
-    }
-
-
-def file_counts(files: dict[str, Any]) -> dict[str, int]:
-    """Count the files of an import, each once.
-
-    The lists of the result have a file once for each of its paths in the ZIP
-    and documents, which are many when documents share files.
-
-    :param files: The result of attach_files.
-    :return: all, the files in the documents, and attached, those of them that
-        some document got.
-    """
-    ids = files["ids"]
-    attached = {item["path"] for item in files["attached"]}
-    return {
-        "all": len(set(ids.values())),
-        "attached": len({ids[path] for path in attached if path in ids}),
-    }
-
-
-def _attach_kept_files(
-    root_path: str,
-    attachments: list[Attachment],
-    kept: dict[str, KeptFile],
-    documents: set[str],
-    imported: set[str],
-    user: User,
-    owner: UserGroup,
-    index: UploadIndex,
-    results: dict[str, list[dict[str, str]]],
-    used_documents: set[str],
-    file_ids: dict[str, int],
-) -> list[Attachment]:
-    """Attach the files that keep their ids to the documents they belong to.
-
-    A file whose id is here already, as from an earlier transfer, is the same
-    file: it is not saved again. Two paths of the ZIP with the same id, such
-    as x/a.png and x/<id>_a.png, are one file.
-
-    :param root_path: TIM path of the folder the ZIP is imported to.
-    :param attachments: Attachments of the ZIP.
-    :param kept: The files that keep their ids, by path in the ZIP.
-    :param documents: Paths of the ZIP documents.
-    :param imported: Paths of the ZIP documents that were imported.
-    :param user: The importing user.
-    :param owner: Owner of new uploads.
-    :param index: Uploads and documents read before.
-    :param results: Gets {path, document} in its lists attached and unchanged,
-        and {path, reason} in skipped, with the document if it was skipped.
-    :param used_documents: Gets the paths of the documents that got files.
-    :param file_ids: Gets the id of each file by path in the ZIP.
-    :return: The attachments that do not keep their ids, to be attached by name.
-    """
-    rest: list[Attachment] = []
-    blocks: dict[int, Block | None] = {}
-    left: list[tuple[int | str, str, str]] = []
-    placed: set[int | str] = set()
-    for attachment in attachments:
-        file = kept.get(attachment.path)
-        if file is None:
-            rest.append(attachment)
-            continue
-        if file.id not in blocks:
-            blocks[file.id] = _kept_file_block(attachment, file, owner, results)
-        block = blocks[file.id]
-        if block is None:
-            continue
-        file_ids[attachment.path] = block.id
-        for doc_path in file.documents:
-            result = {"path": attachment.path, "document": doc_path}
-            if doc_path in documents and doc_path not in imported:
-                left.append((file.id, doc_path, attachment.path))
-                continue
-            doc = index.document(tim_item_path(root_path, doc_path))
-            if doc is None:
-                continue
-            if not user.has_edit_access(doc):
-                results["skipped"].append(
-                    {
-                        "path": attachment.path,
-                        "reason": _("Missing edit access to document."),
-                    }
-                )
-                continue
-            used_documents.add(doc_path)
-            placed.add(file.id)
-            if block in doc.block.children:
-                results["unchanged"].append(result)
-                continue
-            doc.block.children.append(block)
-            index.forget(doc.block)
-            results["attached"].append(result)
-    results["skipped"].extend(skipped_document_files(left, placed))
-    return rest
-
-
-def _kept_file_block(
-    attachment: Attachment,
-    file: KeptFile,
-    owner: UserGroup,
-    results: dict[str, list[dict[str, str]]],
-) -> Block | None:
-    """Find the file of an id here, or save it with that id.
-
-    :param attachment: The file of the ZIP.
-    :param file: Its id and documents.
-    :param owner: Owner of a new upload.
-    :param results: Gets {path, reason} in skipped if the id is not a file here.
-    :return: The block of the file, or None if the id is something else here.
-    """
-    block = None if file.is_copy else db.session.get(Block, file.id)
-    if block is not None:
-        if block.type_id in (BlockType.Image.value, BlockType.File.value):
-            upload = UploadedFile.find_by_id(block.id)
-            if upload is not None and upload.sha1_digest != attachment.sha1:
-                results["skipped"].append(
-                    {"path": attachment.path, "reason": changed_id_file_reason()}
-                )
-                return None
-            return block
-        results["skipped"].append(
-            {
-                "path": attachment.path,
-                "reason": _("The id of the file is something else here."),
-            }
-        )
-        return None
-    # The export adds the id if another file has the name in the folder.
-    name = attachment.name.removeprefix(f"{file.id}_")
-    block_id = None if file.is_copy else file.id
-    if attachment.source is not None and attachment.source.is_file():
-        upload = UploadedFile.save_new(
-            name,
-            attachment.block_type,
-            original_file=attachment.source,
-            block_id=block_id,
-        )
-    else:
-        upload = UploadedFile.save_new(
-            name,
-            attachment.block_type,
-            file_data=attachment.content(),
-            block_id=block_id,
-        )
-    upload.block.set_owner(owner)
-    if file.created is not None:
-        # The same file as in the other TIM, so created then.
-        upload.block.created = file.created
-    return upload.block
+    attacher.attach_by_name(attachments, targets, left_out or set())
+    result = attacher.result
+    result.missing = missing_files(
+        root_path, by_document, changed, attachments, index, told_paths
+    )
+    if told_ids is not None:
+        result.missing += missing_ids(by_id, told_ids)
+    return result
 
 
 def is_shown_to_all(upload: UploadedFile) -> bool:
@@ -1297,17 +1306,33 @@ def is_shown_to_all(upload: UploadedFile) -> bool:
     )
 
 
+@dataclass
+class ExportedFiles:
+    """The files that an export finds, and those that it leaves out."""
+
+    files: dict[str, UploadedFile] = field(default_factory=dict)
+    """The files by their path in the ZIP."""
+
+    conflicts: list[dict[str, str]] = field(default_factory=list)
+    """{path, document} for each document whose own file of a name is left out
+    because another document of the folder has a different file of that name."""
+
+    unavailable: list[dict[str, Any]] = field(default_factory=list)
+    """{path, id, document} for each file that TIM has but whose content is
+    missing from its disk; it is left out instead of failing the export."""
+
+    outside: dict[int, set[str]] = field(default_factory=dict)
+    """The documents that refer to each file that belongs to none of the exported
+    documents, by the id of the file."""
+
+    not_shown: list[dict[str, Any]] = field(default_factory=list)
+    """{path, id, document} for each such file that is left out because everyone
+    may not see it."""
+
+
 def files_to_export(
-    root_path: str,
-    documents: dict[str, DocInfo],
-    local: dict[str, FileInfo] | None = None,
-    conflicts: list[dict[str, str]] | None = None,
-    known: dict[str, FileInfo] | None = None,
-    unavailable: list[dict[str, Any]] | None = None,
-    outside: dict[int, set[str]] | None = None,
-    not_shown: list[dict[str, Any]] | None = None,
-    items: Iterable[str] = (),
-) -> dict[str, UploadedFile]:
+    root_path: str, documents: dict[str, DocInfo], items: Iterable[str] = ()
+) -> ExportedFiles:
     """Find the files of exported documents that the documents refer to.
 
     A file referred to by the path of an exported document goes to the
@@ -1322,23 +1347,12 @@ def files_to_export(
 
     :param root_path: TIM path of the exported folder.
     :param documents: Exported documents by path relative to the folder.
-    :param local: Files that the importing side has, by path; a file with
-        the same content there is left out.
-    :param conflicts: If given, gets {path, document} for each document
-        whose own file of a name is left out because another document of
-        the folder has a different file of that name.
-    :param known: If given, gets the files left out because of local.
-    :param unavailable: If given, gets {path, id, document} for each file
-        that TIM has but whose content is missing from its disk; such a file
-        is left out instead of failing the export.
-    :param outside: If given, gets the documents that refer to each file that
-        belongs to none of the exported documents, by the id of the file.
-    :param not_shown: If given, gets {path, id, document} for each such file
-        that is left out because everyone may not see it.
     :param items: The paths of the documents and folders in the ZIP.
-    :return: The files by their path in the ZIP; the first reference wins
-        when two files would get the same path.
+    :return: The files; the first reference wins when two files would get the
+        same path.
     """
+    found_files = ExportedFiles()
+    result, outside = found_files.files, found_files.outside
     missing_ids: set[int] = set()
 
     def readable(file: UploadedFile, path_in_zip: str, document: str) -> bool:
@@ -1351,21 +1365,19 @@ def files_to_export(
         """
         if file.filesystem_path.is_file():
             return True
-        if unavailable is not None and file.id not in missing_ids:
+        if file.id not in missing_ids:
             missing_ids.add(file.id)
-            unavailable.append(
+            found_files.unavailable.append(
                 {"path": path_in_zip, "id": file.id, "document": document}
             )
         return False
 
     host = this_host()
-    outside = {} if outside is None else outside
     shown: dict[int, bool] = {}
     by_id_reference: list[tuple[str, UploadedFile, str]] = []
     by_id = {doc.id: path for path, doc in documents.items()}
     index = UploadIndex()
     index.load(doc.block for doc in documents.values())
-    result: dict[str, UploadedFile] = {}
     # Names that differ only in case are the same file in Windows.
     item_paths = {path.lower() for path in items}
     preambles: dict[tuple[str, str, str | None], list[DocInfo]] = {}
@@ -1378,8 +1390,8 @@ def files_to_export(
             upload = index.newest(target_doc.block, name)
             if upload is None:
                 continue
-            folder = str(PurePosixPath(target).parent).lstrip(".")
-            zip_path = join_location(folder, name) if folder else name
+            folder = folder_of(target)
+            zip_path = join_location(folder, name)
             if zip_path.lower() in item_paths:
                 zip_path = join_location(folder, f"{upload.id}_{name}")
             if not readable(upload, zip_path, target):
@@ -1387,12 +1399,11 @@ def files_to_export(
             kept = result.setdefault(zip_path, upload)
             conflict = {"path": zip_path, "document": target}
             if (
-                conflicts is not None
-                and kept.id != upload.id
-                and conflict not in conflicts
+                kept.id != upload.id
+                and conflict not in found_files.conflicts
                 and (kept.size != upload.size or kept.sha1_digest != upload.sha1_digest)
             ):
-                conflicts.append(conflict)
+                found_files.conflicts.append(conflict)
         for ref_host, block_id, name in found.by_id:
             if ref_host and ref_host != host:
                 continue
@@ -1409,8 +1420,8 @@ def files_to_export(
                         "id": upload.id,
                         "document": path,
                     }
-                    if not_shown is not None and note not in not_shown:
-                        not_shown.append(note)
+                    if note not in found_files.not_shown:
+                        found_files.not_shown.append(note)
                     continue
                 referring = outside.setdefault(upload.id, set())
                 referring.add(path)
@@ -1423,25 +1434,18 @@ def files_to_export(
     # After the files referred to by path, which keep their names.
     path_of = {path.lower(): path for path in result}
     for owner, upload, name in by_id_reference:
-        folder = str(PurePosixPath(owner).parent).lstrip(".")
-        zip_path = join_location(folder, name) if folder else name
+        folder = folder_of(owner)
+        zip_path = join_location(folder, name)
         taken = path_of.get(zip_path.lower())
         if zip_path.lower() in item_paths or (
             taken is not None and result[taken].id != upload.id
         ):
             name = f"{upload.id}_{name}"
-            zip_path = join_location(folder, name) if folder else name
+            zip_path = join_location(folder, name)
         if readable(upload, zip_path, owner):
             result.setdefault(zip_path, upload)
             path_of.setdefault(zip_path.lower(), zip_path)
-    if local:
-        for path, upload in list(result.items()):
-            info = local.get(path)
-            if info is not None and same_content(upload, info):
-                del result[path]
-                if known is not None:
-                    known[path] = info
-    return result
+    return found_files
 
 
 def folder_files(root_path: str, documents: Iterable[DocInfo]) -> dict[str, FileInfo]:
@@ -1462,11 +1466,11 @@ def folder_files(root_path: str, documents: Iterable[DocInfo]) -> dict[str, File
     others: dict[int, tuple[str, UploadedFile]] = {}
     newest: dict[str, UploadedFile] = {}
     for doc in sorted(documents, key=lambda d: d.path):
-        path = PurePosixPath(doc.path.removeprefix(prefix))
+        path = doc.path.removeprefix(prefix)
         if isinstance(doc, Translation):
             # kissat/en-GB is the translation of kissat.
-            path = path.parent
-        folder = str(path.parent).lstrip(".")
+            path = folder_of(path)
+        folder = folder_of(path)
         of_document: dict[str, UploadedFile] = {}
         # The newest first.
         for upload in UploadedFile.find_all_children(doc.block):
@@ -1474,14 +1478,14 @@ def folder_files(root_path: str, documents: Iterable[DocInfo]) -> dict[str, File
                 of_document.setdefault(upload.filename, upload)
                 others.setdefault(upload.id, (folder, upload))
         for name, upload in of_document.items():
-            file_path = join_location(folder, name) if folder else name
-            if _safe_relative_path(file_path):
+            file_path = join_location(folder, name)
+            if safe_relative_path(file_path):
                 newest.setdefault(file_path, upload)
     listed = {upload.id for upload in newest.values()}
     for file_id, (folder, upload) in others.items():
         name = f"{file_id}_{upload.filename}"
-        file_path = join_location(folder, name) if folder else name
-        if file_id not in listed and _safe_relative_path(file_path):
+        file_path = join_location(folder, name)
+        if file_id not in listed and safe_relative_path(file_path):
             newest.setdefault(file_path, upload)
     return {
         path: FileInfo(upload.sha1_digest, upload.size, upload.id)
@@ -1509,7 +1513,7 @@ def find_known_upload(
     path: str,
     info: FileInfo,
     user: User,
-    index: UploadIndex | None = None,
+    index: UploadIndex,
 ) -> Block | None:
     """Find an upload in TIM that a pushed file need not be sent for.
 
@@ -1523,20 +1527,15 @@ def find_known_upload(
     :param path: Path of the file relative to the folder.
     :param info: SHA-1 and size of the file.
     :param user: The pushing user.
-    :param index: Uploads of the folder read before; without it, they are
-        read now.
+    :param index: Uploads of the folder read before.
     :return: The block of the upload, or None.
     """
-    index = index or UploadIndex(root_path)
-    parsed = PurePosixPath(path)
-    folder_path = str(parsed.parent).lstrip(".")
-    docs = index.documents_in(
-        join_location(root_path, folder_path) if folder_path else root_path
-    )
+    folder, name = folder_of(path), PurePosixPath(path).name
+    docs = index.documents_in(join_location(root_path, folder) if folder else root_path)
     for doc in docs or []:
         if not user.has_view_access(doc):
             continue
-        upload = index.newest(doc.block, parsed.name)
+        upload = index.newest(doc.block, name)
         if upload is not None and same_content(upload, info):
             return upload.block
     upload = UploadedFile.find_by_id(info.id) if info.id is not None else None
@@ -1554,8 +1553,12 @@ def find_known_upload(
     return None
 
 
-def _safe_relative_path(path: str) -> bool:
-    """Tell whether a path stays inside the folder it is relative to."""
+def safe_relative_path(path: str) -> bool:
+    """Tell whether a path stays inside the folder it is relative to.
+
+    :param path: The path.
+    :return: True if it does.
+    """
     parts = path.split("/")
     return (
         bool(path)
@@ -1588,7 +1591,7 @@ def read_files_manifest(value: Any) -> dict[str, FileInfo]:
             or not re.fullmatch(r"[0-9a-f]{40}", item["sha1"])
             or (size is not None and (not isinstance(size, int) or size < 0))
             or (file_id is not None and valid_id(file_id) is None)
-            or not _safe_relative_path(item["path"])
+            or not safe_relative_path(item["path"])
         ):
             raise ValueError("Invalid entry in the files manifest.")
         result[item["path"]] = FileInfo(item["sha1"], size, file_id)

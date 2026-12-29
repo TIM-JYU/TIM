@@ -7,7 +7,7 @@ import re
 import stat
 import struct
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
 from typing import IO, Any, Callable, Collection, Iterable
@@ -55,9 +55,9 @@ from timApp.item.zip_attachments import (
     FILES_MANIFEST_NAME,
     FileInfo,
     TRANSLATION_PATH,
+    AttachedFiles,
     attach_files,
     decoded,
-    file_counts,
     find_known_upload,
     has_own_uploads,
     UploadIndex,
@@ -65,6 +65,7 @@ from timApp.item.zip_attachments import (
     is_plain_file,
     read_files_manifest,
     referred_file_names,
+    safe_relative_path,
     tim_item_path,
     translation_parts,
     translation_zip_path,
@@ -592,8 +593,8 @@ def _same_in_zip(
     :param meta: Metadata item of the document from the ZIP.
     :param content: Document text in the ZIP.
     :param exists: Whether the document is here.
-    :param base_time: See import_zip_result.
-    :param sync_deletions: See import_zip_result.
+    :param base_time: See ImportOptions.
+    :param sync_deletions: See ImportOptions.
     :return: True if the ZIP side has not changed the document since the Base.
         If the document is not here, this is told only in a sync, where it
         means that the document was deleted here.
@@ -810,17 +811,6 @@ def _valid_item_path(path: str, directory: bool) -> bool:
     )
 
 
-def _is_unsafe_path(path: str) -> bool:
-    """Tell whether a path is not one that a file of a folder can have.
-
-    Such a path, like ../a, is an error in the ZIP or an attack.
-
-    :param path: Path in the ZIP.
-    :return: True if the whole ZIP must be refused.
-    """
-    return "\\" in path or any(part in ("", ".", "..") for part in path.split("/"))
-
-
 def _suggested_name(name: str, directory: bool) -> str:
     """Make a name that TIM accepts, like the one it suggests for a title.
 
@@ -974,33 +964,129 @@ def add_listed_aliases(
     return added
 
 
-def read_zip(
-    file: IO[bytes],
-    files_manifest: dict[str, FileInfo] | None = None,
-    source: dict[str, Any] | None = None,
-    bad_names: dict[str, dict[str, str]] | None = None,
-) -> tuple[list[ZipEntry], dict[str, dict[str, Any]]]:
+@dataclass
+class ZipContents:
+    """What a ZIP has."""
+
+    entries: list[ZipEntry] = field(default_factory=list)
+    """The documents, folders and files."""
+
+    metadata: dict[str, dict[str, Any]] = field(default_factory=dict)
+    """The metadata items by relative path."""
+
+    source: dict[str, Any] = field(default_factory=dict)
+    """The url, folder and user of the export, if the ZIP has them, and what else
+    the metadata tells of the export, such as exclude and left_out_files."""
+
+    files_manifest: dict[str, FileInfo] = field(default_factory=dict)
+    """The files manifest, if the ZIP has one."""
+
+    bad_names: dict[str, dict[str, str]] = field(default_factory=dict)
+    """The skip by path of the files and folders whose name TIM does not accept,
+    such as one with a space. They are not in the entries."""
+
+
+def _files_in(
+    value: Any,
+    is_valid: Callable[[dict[str, Any]], bool] = lambda item: True,
+    limit: int | None = MAX_ENTRIES,
+) -> list[dict[str, Any]]:
+    """Return the valid entries of a list of files in the ZIP metadata.
+
+    :param value: The list.
+    :param is_valid: What is required of an entry besides a path.
+    :param limit: How many entries are read; None for all.
+    :return: Entries with a str path.
+    """
+    return [
+        item
+        for item in (value[:limit] if isinstance(value, list) else [])
+        if isinstance(item, dict)
+        and isinstance(item.get("path"), str)
+        and is_valid(item)
+    ]
+
+
+def _read_source(value: dict[str, Any]) -> dict[str, Any]:
+    """Read from the ZIP metadata what it tells of the whole export.
+
+    :param value: The metadata.
+    :return: See ZipContents.source.
+    """
+    source: dict[str, Any] = {}
+    if isinstance(value.get("source"), dict):
+        source.update(value["source"])
+    if isinstance(value.get("exclude"), str):
+        source["exclude"] = value["exclude"]
+    again = value.get("merge_again")
+    if isinstance(again, list):
+        source["merge_again"] = [p for p in again if isinstance(p, str)]
+    source["incomplete"] = value.get("incomplete") is True
+    # Left out for their size.
+    source["left_out_files"] = _files_in(
+        value.get("left_out_files"),
+        lambda item: type(item.get("size")) is int
+        and item.get("limit") in ("file", "total"),
+    )
+    # Left out for their path, or a local folder got them so from TIM.
+    source["file_conflicts"] = _files_in(
+        value.get("file_conflicts"),
+        lambda item: isinstance(item.get("document", ""), str),
+    )
+    # Not found on the disk of the source TIM, or not shown to everyone there.
+    for key in ("unavailable_files", "not_shown_files"):
+        source[key] = _files_in(value.get(key))
+    # The files with their ids and documents; read by kept_files.
+    source["attachments"] = _files_in(value.get("attachments"), limit=None)
+    return source
+
+
+def _read_items(items: list[Any]) -> dict[str, dict[str, Any]]:
+    """Validate the metadata items of a ZIP.
+
+    :param items: The items.
+    :return: The items by relative path.
+    :raises RouteException: If an item is invalid.
+    """
+    metadata: dict[str, dict[str, Any]] = {}
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+            raise RouteException("Invalid ZIP metadata item.")
+        path = item["path"]
+        if path in metadata or item.get("type") not in ("document", "folder"):
+            raise RouteException("Duplicate or invalid ZIP metadata item.")
+        if "title" in item and not isinstance(item["title"], str):
+            raise RouteException("Invalid ZIP metadata title.")
+        parse_zip_base_info(item)
+        rights = item.get("rights")
+        if rights is not None:
+            if not isinstance(rights, list) or any(
+                not isinstance(r, dict)
+                or not isinstance(r.get("group"), str)
+                or not isinstance(r.get("type"), str)
+                for r in rights
+            ):
+                raise RouteException("Invalid ZIP metadata rights.")
+            item["rights"] = [parse_zip_right(r) for r in rights]
+            keys = [(r["group"], r["type"]) for r in item["rights"]]
+            if len(keys) != len(set(keys)):
+                raise RouteException("Duplicate ZIP metadata right.")
+        metadata[path] = item
+    return metadata
+
+
+def read_zip(file: IO[bytes]) -> ZipContents:
     """Validate and read an archive without extracting filesystem paths.
 
     :param file: Seekable binary ZIP stream.
-    :param files_manifest: Filled with the SHA-1 by path of the files
-        manifest of the ZIP, if it has one.
-    :param source: Filled with the source of the metadata: the url, folder
-        and user of the export, if the ZIP has them, and the exclusion
-        pattern of the export under "exclude", and the paths that the last
-        sync skipped under "merge_again", and the files of the export
-        with their ids under "attachments", and whether the export left out
-        items that its user may not copy under "incomplete".
-    :param bad_names: Filled with the skip by path of the files and folders
-        whose name TIM does not accept, such as one with a space. They are
-        left out of the entries; without this they are an error.
-    :return: Document and folder entries, and metadata indexed by relative path.
+    :return: What the archive has.
     :raises RouteException: If the archive or its contents are invalid.
     """
     try:
         archive = zipfile.ZipFile(file)
     except zipfile.BadZipFile as e:
         raise RouteException("Invalid ZIP file.") from e
+    contents = ZipContents()
     with archive:
         infos = archive.infolist()
         if (
@@ -1009,9 +1095,7 @@ def read_zip(
         ):
             raise RouteException("ZIP archive exceeds the import size or entry limit.")
         paths: set[str] = set()
-        entries: list[ZipEntry] = []
         files: list[tuple[str, zipfile.ZipInfo, bytes | None]] = []
-        metadata: dict[str, dict[str, Any]] = {}
         # The metadata tells which files with a dot in the name are documents.
         infos.sort(key=lambda i: i.filename != ZIP_METADATA_NAME)
         for info in infos:
@@ -1027,8 +1111,7 @@ def read_zip(
                     manifest = read_files_manifest(json.loads(archive.read(info)))
                 except (UnicodeDecodeError, ValueError) as e:
                     raise RouteException(f"Invalid files manifest: {e}") from e
-                if files_manifest is not None:
-                    files_manifest.update(manifest)
+                contents.files_manifest.update(manifest)
                 continue
             if name == ZIP_METADATA_NAME:
                 if name in paths or info.is_dir():
@@ -1044,106 +1127,46 @@ def read_zip(
                     or not isinstance(value.get("items"), list)
                 ):
                     raise RouteException("Unsupported or invalid ZIP metadata.")
-                if source is not None and isinstance(value.get("source"), dict):
-                    source.update(value["source"])
-                if source is not None and isinstance(value.get("exclude"), str):
-                    source["exclude"] = value["exclude"]
-                again = value.get("merge_again")
-                if source is not None and isinstance(again, list):
-                    source["merge_again"] = [p for p in again if isinstance(p, str)]
-                if source is not None:
-                    source["incomplete"] = value.get("incomplete") is True
-                    source["left_out_files"] = _left_out_files(
-                        value.get("left_out_files")
-                    )
-                    source["file_conflicts"] = _file_conflicts(
-                        value.get("file_conflicts")
-                    )
-                    source["unavailable_files"] = _unavailable_files(
-                        value.get("unavailable_files")
-                    )
-                    source["not_shown_files"] = _unavailable_files(
-                        value.get("not_shown_files")
-                    )
-                    # The files with their ids and documents, for an import
-                    # that keeps the ids; read by kept_files.
-                    listed = value.get("attachments")
-                    source["attachments"] = (
-                        [item for item in listed if isinstance(item, dict)]
-                        if isinstance(listed, list)
-                        else []
-                    )
-                for item in value["items"]:
-                    if not isinstance(item, dict) or not isinstance(
-                        item.get("path"), str
-                    ):
-                        raise RouteException("Invalid ZIP metadata item.")
-                    path = item["path"]
-                    if path in metadata or item.get("type") not in (
-                        "document",
-                        "folder",
-                    ):
-                        raise RouteException("Duplicate or invalid ZIP metadata item.")
-                    if "title" in item and not isinstance(item["title"], str):
-                        raise RouteException("Invalid ZIP metadata title.")
-                    parse_zip_base_info(item)
-                    rights = item.get("rights")
-                    if rights is not None and (
-                        not isinstance(rights, list)
-                        or any(
-                            not isinstance(r, dict)
-                            or not isinstance(r.get("group"), str)
-                            or not isinstance(r.get("type"), str)
-                            for r in rights
-                        )
-                    ):
-                        raise RouteException("Invalid ZIP metadata rights.")
-                    if rights is not None:
-                        item["rights"] = [parse_zip_right(r) for r in rights]
-                        keys = [(r["group"], r["type"]) for r in item["rights"]]
-                        if len(keys) != len(set(keys)):
-                            raise RouteException("Duplicate ZIP metadata right.")
-                    metadata[path] = item
+                contents.source = _read_source(value)
+                contents.metadata = _read_items(value["items"])
                 continue
             path = name[:-1] if info.is_dir() else name
             if not _valid_item_path(path, info.is_dir()):
-                if bad_names is None or _is_unsafe_path(path):
+                # A path like ../a is an error in the ZIP or an attack.
+                if not safe_relative_path(path):
                     raise RouteException(f"Invalid TIM path in ZIP: {name}")
-                bad_names[path] = _bad_name_skip(path, info.is_dir())
+                contents.bad_names[path] = _bad_name_skip(path, info.is_dir())
                 continue
             if path in paths:
                 raise RouteException(f"Duplicate ZIP path: {path}")
             paths.add(path)
             files.append((path, info, None if info.is_dir() else archive.read(info)))
-        # An attachment stays one also when the documents that refer to it
-        # are not in the ZIP.
-        listed = source.get("attachments") if source is not None else None
-        known = {
-            item["path"]
-            for item in (listed if isinstance(listed, list) else [])
-            if isinstance(item, dict) and isinstance(item.get("path"), str)
-        }
-        # Whether a file is a document may depend on what the others refer to.
-        referred = referred_file_names(
-            text for _, _, data in files if (text := decoded(data)) is not None
-        )
-        for path, info, data in files:
-            if data is None:
-                entries.append(ZipEntry(path, True, zip_modified(info)))
-            elif is_attachment(path, data, metadata, referred, known):
-                entries.append(ZipEntry(path, False, zip_modified(info), data=data))
-            elif is_plain_file(path, data, metadata):
-                entries.append(ZipEntry(path, False, zip_modified(info), plain=data))
-            else:
-                content = decoded(data)
-                if content is None:
-                    raise RouteException(f"ZIP document is not UTF-8: {info.filename}")
-                entries.append(ZipEntry(path, False, zip_modified(info), content))
-        for entry in entries:
-            meta = metadata.get(entry.path)
-            if meta and meta["type"] != ("folder" if entry.directory else "document"):
-                raise RouteException(f"ZIP metadata type does not match: {entry.path}")
-        return entries, metadata
+    # An attachment stays one also when the documents that refer to it
+    # are not in the ZIP.
+    known = {item["path"] for item in contents.source.get("attachments", [])}
+    # Whether a file is a document may depend on what the others refer to.
+    referred = referred_file_names(
+        text for _, _, data in files if (text := decoded(data)) is not None
+    )
+    metadata = contents.metadata
+    for path, info, data in files:
+        entry = ZipEntry(path, data is None, zip_modified(info))
+        if data is None:
+            pass
+        elif is_attachment(path, data, metadata, referred, known):
+            entry.data = data
+        elif is_plain_file(path, data, metadata):
+            entry.plain = data
+        else:
+            entry.content = decoded(data)
+            if entry.content is None:
+                raise RouteException(f"ZIP document is not UTF-8: {info.filename}")
+        contents.entries.append(entry)
+    for entry in contents.entries:
+        meta = metadata.get(entry.path)
+        if meta and meta["type"] != ("folder" if entry.directory else "document"):
+            raise RouteException(f"ZIP metadata type does not match: {entry.path}")
+    return contents
 
 
 def preserve_missing_paragraphs(
@@ -1388,32 +1411,31 @@ def import_zip(folder_id: int, offers_copy: bool = True) -> Response:
     source_name = request.form.get("source_name") or None
     if source_name is not None and len(source_name) > MAX_SOURCE_NAME_LENGTH:
         raise RouteException("Invalid source_name option.")
-    options = {}
-    for name in (
-        "delete_missing",
-        "force",
-        "sync_deletions",
-        "allow_deletions",
-        "copy",
-        "adopt",
-    ):
+
+    def flag(name: str) -> bool:
+        """Read an option of the form.
+
+        :param name: Name of the option.
+        :return: Whether it is on.
+        :raises RouteException: If the value is invalid.
+        """
         value = request.form.get(name, "false")
         if value not in ("true", "false"):
             raise RouteException(f"Invalid {name} option.")
-        options[name] = value == "true"
-    result = import_zip_result(
-        folder_id,
-        file.stream,
+        return value == "true"
+
+    options = ImportOptions(
+        delete_missing=flag("delete_missing"),
+        force=flag("force"),
         base_time=parse_base_time(request.form.get("base_time")),
         source_name=source_name,
+        sync_deletions=flag("sync_deletions"),
+        allow_deletions=flag("allow_deletions"),
+        as_copy=flag("copy"),
         offers_copy=offers_copy,
-        delete_missing=options["delete_missing"],
-        force=options["force"],
-        sync_deletions=options["sync_deletions"],
-        allow_deletions=options["allow_deletions"],
-        as_copy=options["copy"],
-        adopt=options["adopt"],
+        adopt=flag("adopt"),
     )
+    result = import_zip_result(folder_id, file.stream, options)
     return json_response(result)
 
 
@@ -1493,24 +1515,6 @@ def _merge_incoming_paragraphs(
     return content, has_issues, summarize_merge(merge_result)
 
 
-def _left_out_files(value: Any) -> list[dict[str, Any]]:
-    """Return the valid entries of the files that the export left out.
-
-    :param value: The left_out_files of the ZIP metadata.
-    :return: Entries with a str path, an int size and a str limit.
-    """
-    if not isinstance(value, list):
-        return []
-    return [
-        item
-        for item in value[:MAX_ENTRIES]
-        if isinstance(item, dict)
-        and isinstance(item.get("path"), str)
-        and type(item.get("size")) is int
-        and item.get("limit") in ("file", "total")
-    ]
-
-
 def _source_file_link(
     item: dict[str, Any], zip_source: dict[str, Any]
 ) -> dict[str, str]:
@@ -1533,7 +1537,7 @@ def _left_out_file_notes(
 ) -> list[dict[str, Any]]:
     """Tell which files the source TIM left out of the ZIP for their size.
 
-    :param left_out: Entries from _left_out_files.
+    :param left_out: The left_out_files of the source.
     :param zip_source: The source of the ZIP, for links to the files there.
     :return: Skipped entries for the import result, with the size in bytes.
         The reason is the same for all, so that they can be listed under it.
@@ -1573,22 +1577,6 @@ def _modified_utc(doc: DocInfo) -> datetime:
     )
 
 
-def _unavailable_files(value: Any) -> list[dict[str, Any]]:
-    """Return the valid entries of the files whose content the source TIM
-    did not find on its disk, or that everyone may not see there.
-
-    :param value: The unavailable_files or not_shown_files of the ZIP metadata.
-    :return: Entries with a str path.
-    """
-    if not isinstance(value, list):
-        return []
-    return [
-        item
-        for item in value[:MAX_ENTRIES]
-        if isinstance(item, dict) and isinstance(item.get("path"), str)
-    ]
-
-
 def _not_shown_file_reason() -> str:
     """Tell why the source TIM left out a file of a document outside the folder.
 
@@ -1619,7 +1607,7 @@ def _file_notes(
 ) -> list[dict[str, str]]:
     """Tell which files the source TIM left out, by the document that uses them.
 
-    :param items: Entries from _unavailable_files.
+    :param items: The unavailable_files or not_shown_files of the source.
     :param reason: Why they were left out.
     :param zip_source: The source of the ZIP, for links to the files there;
         None if they cannot be seen there either.
@@ -1638,28 +1626,10 @@ def _file_notes(
     return notes
 
 
-def _file_conflicts(value: Any) -> list[dict[str, str]]:
-    """Return the valid entries of the files that the export left out for
-    their path, or that a local folder got so from TIM.
-
-    :param value: The file_conflicts of the ZIP metadata.
-    :return: Entries with a str path and maybe a str document.
-    """
-    if not isinstance(value, list):
-        return []
-    return [
-        item
-        for item in value[:MAX_ENTRIES]
-        if isinstance(item, dict)
-        and isinstance(item.get("path"), str)
-        and isinstance(item.get("document", ""), str)
-    ]
-
-
 def _file_conflict_notes(conflicts: list[dict[str, str]]) -> list[dict[str, str]]:
     """Tell which files are left out of the ZIP for their path.
 
-    :param conflicts: Entries from _file_conflicts.
+    :param conflicts: The file_conflicts of the source.
     :return: Skipped entries for the import result.
     """
     notes = []
@@ -2015,19 +1985,11 @@ def _link_shared_files(
     :param user: The importing user.
     :return: {path, document} of each file attached.
     """
-    listed = zip_source.get("attachments")
-    if not isinstance(listed, list):
-        return []
     attached: list[dict[str, str]] = []
-    for item in listed:
-        if not isinstance(item, dict):
-            continue
-        path = item.get("path")
-        documents = item.get("documents")
-        if not isinstance(path, str) or not isinstance(documents, list):
-            continue
+    for item in zip_source.get("attachments", []):
+        path, documents = item["path"], item.get("documents")
         file_id = file_ids.get(path)
-        if file_id is None:
+        if file_id is None or not isinstance(documents, list):
             continue
         block: Block | None = db.session.get(Block, file_id)
         if block is None:
@@ -2199,16 +2161,10 @@ def _refer_to_new_ids(
         **changed_ids(_ids_in(metadata, folder_ids, "folder_id"), folder_ids),
         **documents,
     }
-    listed = zip_source.get("attachments")
-    if isinstance(listed, list):
-        files_meta = {
-            item["path"]: item
-            for item in listed
-            if isinstance(item, dict) and isinstance(item.get("path"), str)
-        }
-        given_files = _ids_in(files_meta, file_ids, "id")
-        for old, new in changed_ids(given_files, file_ids).items():
-            ids.setdefault(old, new)
+    files_meta = {item["path"]: item for item in zip_source.get("attachments", [])}
+    given_files = _ids_in(files_meta, file_ids, "id")
+    for old, new in changed_ids(given_files, file_ids).items():
+        ids.setdefault(old, new)
     if not ids:
         return []
     remapped = _change_references(found_docs.items(), ids, set(documents), partial)
@@ -2216,24 +2172,75 @@ def _refer_to_new_ids(
     return sorted(remapped)
 
 
-@profiled_if_configured("ZIP import", "ZIP_TRANSFER_PROFILE")
 @dataclass(frozen=True)
 class ImportOptions:
-    """The options of an import; see the parameters of import_zip_result."""
+    """The options of an import."""
 
-    delete_missing: bool
-    force: bool
-    base_time: datetime | None
-    source_name: str | None
-    sync_deletions: bool
-    fetch_left_out: FetchLeftOut | None
-    allow_deletions: bool
-    merge_again: set[str]
-    leave_alone: set[str]
-    edits_since: datetime
-    as_copy: bool
-    offers_copy: bool
-    adopt: bool
+    delete_missing: bool = False
+    """Delete missing non-settings paragraphs instead of marking them."""
+
+    force: bool = False
+    """Make the folder exactly like the ZIP: documents get the ZIP content without
+    merging, and documents and folders not in the ZIP are moved to the trash."""
+
+    base_time: datetime | None = None
+    """Use the version of each existing document at this time as the Base of the
+    3-way merge, instead of the Base identified by the ZIP metadata. A document
+    without a version at that time has no Base. Documents missing from the ZIP
+    that are unchanged since base_time are moved to the trash, because the ZIP
+    side deleted them. Documents missing here that the ZIP marks
+    unchanged_since_base are not created again, because this side deleted them;
+    they are listed in not_recreated."""
+
+    source_name: str | None = None
+    """Name of the folder the ZIP came from, such as tim.jyu.fi/users/me/folder. If
+    given, marker texts name both folders instead of calling them TIM and the ZIP."""
+
+    sync_deletions: bool = False
+    """Propagate document deletions with the Base that the ZIP metadata has for
+    each document, as tim_sync asks: a document listed in the metadata but missing
+    from the ZIP is moved to the trash if unchanged here since the export, and a
+    document deleted here is not created again if the ZIP has it unchanged (see
+    not_recreated)."""
+
+    fetch_left_out: FetchLeftOut | None = None
+    """Fetches files that the ZIP left out for their size, to be attached as if
+    they were in the ZIP."""
+
+    allow_deletions: bool = False
+    """Delete also when a sync would delete a large part of the folder (see
+    deletion_brake)."""
+
+    merge_again: set[str] = field(default_factory=set)
+    """Paths that the last sync skipped: unchanged_since_base of the ZIP is not
+    trusted for them, so they are merged again, and they are not deleted, as they
+    were not the same at the last sync. The ZIP of a push lists those of the
+    pushing side in its metadata."""
+
+    leave_alone: set[str] = field(default_factory=set)
+    """Paths of documents and folders that are neither imported nor deleted, with
+    what is in the folders: those that the push of a sync skipped, so that the
+    other side does not have them as they are here. Those that the ZIP has are
+    listed in skipped."""
+
+    edits_since: datetime | None = None
+    """The time after which a save of a document here was not in what the other
+    side got; by default the start of the import. In a sync it is the time of the
+    push."""
+
+    as_copy: bool = False
+    """Give all items new ids, also from another machine, so that a ZIP can be
+    imported beside the items it came from; id references between the imported
+    items are changed to the new ids."""
+
+    offers_copy: bool = False
+    """Whether the import was asked with the ZIP upload form, which has the option
+    as_copy; the advice of an id collision depends on it."""
+
+    adopt: bool = False
+    """Give a document here the id of the same path in the ZIP, when they differ,
+    instead of stopping (see zip_adopt). An official TIM refuses, as its ids are the
+    right ones."""
 
 
 @dataclass(frozen=True)
@@ -2337,6 +2344,7 @@ class ZipImport:
         """
         self.root = root
         self.options = options
+        self.edits_since = options.edits_since or get_current_time()
         self.alone = {path.rstrip("/") for path in options.leave_alone}
         # Another TIM names its folder as host/path; a ZIP of a person, such as
         # from tim_sync or an upload, has no name.
@@ -2349,15 +2357,13 @@ class ZipImport:
             else MergeSides(source="zip")
         )
         self.timer = StepTimer(f"ZIP import into {root.path}")
-        self.files_manifest: dict[str, FileInfo] = {}
-        self.source: dict[str, Any] = {}
-        self.bad_names: dict[str, dict[str, str]] = {}
         try:
-            self.entries, self.metadata = read_zip(
-                stream, self.files_manifest, self.source, self.bad_names
-            )
+            contents = read_zip(stream)
         except (zipfile.BadZipFile, NotImplementedError, RuntimeError) as e:
             raise RouteException(f"Cannot read ZIP archive: {e}") from e
+        self.entries, self.metadata = contents.entries, contents.metadata
+        self.source, self.bad_names = contents.source, contents.bad_names
+        self.files_manifest = contents.files_manifest
         self.timer.step(f"read {len(self.entries)} entries")
         check_ids_have_machine(self.source, self.metadata.values())
         report_progress(_("Importing folders"))
@@ -2390,7 +2396,7 @@ class ZipImport:
         self.from_here = isinstance(folder, str) and folder.strip("/") == root.path
         """Whether the ZIP was exported from this folder, as in a sync. Then the
         metadata tells which document of this folder each file came from."""
-        self.left_out: list[dict[str, Any]] = self.source.get("left_out_files") or []
+        self.left_out: list[dict[str, Any]] = self.source.get("left_out_files", [])
 
         self.imported: list[str] = []
         self.created_documents: list[str] = []
@@ -2410,9 +2416,9 @@ class ZipImport:
         """Documents imported with the errors of their structure."""
         self.summary: dict[str, dict[str, int]] = {}
         self.blocked: set[str] = set()
+        """Folders that were skipped, with all that is in them."""
         self.unsaved_id: int | None = None
         """The id of the document that write_document has created, if any."""
-        """Folders that were skipped, with all that is in them."""
         self.imported_from: dict[int, str] = {}
         """The ZIP path that each document of this TIM was imported from."""
         self.written: dict[int, datetime] = {}
@@ -2501,7 +2507,7 @@ class ZipImport:
             f"imported {len(self.docs)} documents, added {len(aliases)} other paths"
         )
         files, remapped = self.attach()
-        self.delete_missing(files["documents"])
+        self.delete_missing(files.documents)
         self.timer.done(
             f"{len(self.created_documents)} created, "
             f"{len(self.updated_documents)} updated, "
@@ -2518,10 +2524,10 @@ class ZipImport:
             "adopted_documents": adopted,
             "remapped_documents": remapped,
             "added_aliases": aliases,
-            "file_counts": file_counts(files),
-            "attached_files": files["attached"],
-            "unchanged_files": files["unchanged"],
-            "missing_files": files["missing"],
+            "file_counts": files.counts(),
+            "attached_files": files.attached,
+            "unchanged_files": files.unchanged,
+            "missing_files": files.missing,
             "deleted": self.deleted,
             "not_recreated": self.not_recreated,
             "skipped": self.skipped,
@@ -2873,7 +2879,7 @@ class ZipImport:
         """
         assert entry.modified is not None
         path, meta = entry.path, self.meta(entry.path)
-        if _modified_utc(doc) > self.options.edits_since:
+        if _modified_utc(doc) > self.edits_since:
             self.saved_before.add(doc.id)
         language_changed = (
             translation_parts(path) is None
@@ -3085,7 +3091,7 @@ class ZipImport:
                 incoming.blocks, incoming.without_id, document.get_paragraphs()
             )
         old_modified = _modified_utc(doc)
-        if not is_new and old_modified > options.edits_since:
+        if not is_new and old_modified > self.edits_since:
             self.saved_before.add(doc.id)
         if is_new or options.force:
             base = None
@@ -3289,27 +3295,22 @@ class ZipImport:
 
     # After the documents
 
-    def attach(self) -> tuple[dict[str, Any], list[str]]:
+    def attach(self) -> tuple[AttachedFiles, list[str]]:
         """Attach the files to the documents, and change the id references of the
         documents to the ids that the items got here.
 
         :return: The result of attach_files, and paths of the documents whose
             references changed.
         """
-        self.file_skips.extend(
-            _file_notes(
-                self.source.get("unavailable_files") or [], _unavailable_file_reason()
-            )
-        )
-        self.file_skips.extend(
-            _file_notes(
-                self.source.get("not_shown_files") or [],
-                _not_shown_file_reason(),
-                self.source,
-            )
-        )
-        conflicts = self.source.get("file_conflicts") or []
-        self.file_skips.extend(_file_conflict_notes(conflicts))
+        source = self.source
+        unavailable = source.get("unavailable_files", [])
+        not_shown = source.get("not_shown_files", [])
+        conflicts = source.get("file_conflicts", [])
+        self.file_skips += [
+            *_file_notes(unavailable, _unavailable_file_reason()),
+            *_file_notes(not_shown, _not_shown_file_reason(), source),
+            *_file_conflict_notes(conflicts),
+        ]
         report_progress(_("Attaching files"))
         files = attach_files(
             self.root.path,
@@ -3327,17 +3328,17 @@ class ZipImport:
             {
                 item["path"]
                 for key in ("left_out_files", "unavailable_files", "file_conflicts")
-                for item in self.source.get(key) or []
+                for item in source.get(key, [])
             },
         )
         db.session.commit()
         if not self.keeps_ids:
-            files["attached"].extend(
+            files.attached.extend(
                 _link_shared_files(
                     self.root.path,
                     self.source,
                     set(self.imported),
-                    files["ids"],
+                    files.ids,
                     self.user,
                 )
             )
@@ -3349,14 +3350,14 @@ class ZipImport:
             self.metadata,
             self.source,
             set(self.imported),
-            files["ids"],
+            files.ids,
             self.partial,
         )
         self.timer.step(
-            f"attached {len(files['attached'])} files of {len(self.attachments)}, "
-            f"{len(files['unchanged'])} unchanged"
+            f"attached {len(files.attached)} files of {len(self.attachments)}, "
+            f"{len(files.unchanged)} unchanged"
         )
-        self.file_skips.extend(files["skipped"])
+        self.file_skips.extend(files.skipped)
         # Marked, so that a skipped file does not stop saving the sync state.
         self.skipped.extend({**item, "kind": "file"} for item in self.file_skips)
         return files, remapped
@@ -3376,7 +3377,7 @@ class ZipImport:
                 "unavailable_files",
                 "not_shown_files",
             )
-            for item in self.source.get(key) or []
+            for item in self.source.get(key, [])
             if type(item.get("id")) is int
         }
 
@@ -3385,7 +3386,7 @@ class ZipImport:
 
         :return: The files by path; the others are attached by their names.
         """
-        files = kept_files(self.source.get("attachments"))
+        files = kept_files(self.source.get("attachments", []))
         if self.keeps_ids:
             return files
         if self.options.as_copy or not comes_back(self.source, self.root.path):
@@ -3510,29 +3511,16 @@ class ZipImport:
             {
                 path
                 for path, doc_id, modified in modified_since(
-                    self.root, self.options.edits_since
+                    self.root, self.edits_since
                 )
                 if doc_id in self.saved_before or self.written.get(doc_id) != modified
             }
         )
 
 
+@profiled_if_configured("ZIP import", "ZIP_TRANSFER_PROFILE")
 def import_zip_result(
-    folder_id: int,
-    stream: IO[bytes],
-    delete_missing: bool = False,
-    force: bool = False,
-    base_time: datetime | None = None,
-    source_name: str | None = None,
-    sync_deletions: bool = False,
-    fetch_left_out: FetchLeftOut | None = None,
-    allow_deletions: bool = False,
-    merge_again: set[str] | None = None,
-    leave_alone: set[str] | None = None,
-    edits_since: datetime | None = None,
-    as_copy: bool = False,
-    offers_copy: bool = False,
-    adopt: bool = False,
+    folder_id: int, stream: IO[bytes], options: ImportOptions | None = None
 ) -> dict[str, Any]:
     """Import a seekable ZIP stream using the current user's permissions.
 
@@ -3540,49 +3528,7 @@ def import_zip_result(
 
     :param folder_id: Existing destination folder ID.
     :param stream: Seekable binary ZIP stream.
-    :param delete_missing: Delete missing non-settings paragraphs instead of marking them.
-    :param force: Make the folder exactly like the ZIP: documents get the ZIP
-        content without merging, and documents and folders not in the ZIP are
-        moved to the trash.
-    :param base_time: Use the version of each existing document at this time
-        as the Base of the 3-way merge, instead of the Base identified by the
-        ZIP metadata. A document without a version at that time has no Base.
-        Documents missing from the ZIP that are unchanged since base_time are
-        moved to the trash, because the ZIP side deleted them. Documents
-        missing here that the ZIP marks unchanged_since_base are not created
-        again, because this side deleted them; they are listed in
-        not_recreated.
-    :param source_name: Name of the folder the ZIP came from, such as
-        tim.jyu.fi/users/me/folder. If given, marker texts name both folders
-        instead of calling them TIM and the ZIP.
-    :param sync_deletions: Propagate document deletions with the Base that
-        the ZIP metadata has for each document, as tim_sync asks: a document listed in the
-        metadata but missing from the ZIP is moved to the trash if unchanged
-        here since the export, and a document deleted here is not created
-        again if the ZIP has it unchanged (see not_recreated).
-    :param fetch_left_out: Fetches files that the ZIP left out for their
-        size, to be attached as if they were in the ZIP.
-    :param allow_deletions: Delete also when a sync would delete a large
-        part of the folder (see deletion_brake).
-    :param merge_again: Paths that the last sync skipped: unchanged_since_base
-        of the ZIP is not trusted for them, so they are merged again, and
-        they are not deleted, as they were not the same at the last sync.
-        The ZIP of a push lists those of the pushing side in its metadata.
-    :param leave_alone: Paths of documents and folders that are neither
-        imported nor deleted, with what is in the folders: those that the
-        push of a sync skipped, so that the other side does not have them as
-        they are here. Those that the ZIP has are listed in skipped.
-    :param edits_since: The time after which a save of a document here was
-        not in what the other side got; by default the start of the import.
-        In a sync it is the time of the push.
-    :param as_copy: Give all items new ids, also from another machine, so
-        that a ZIP can be imported beside the items it came from; id
-        references between the imported items are changed to the new ids.
-    :param offers_copy: Whether the import was asked with the ZIP upload form,
-        which has the option as_copy; the advice of an id collision depends on it.
-    :param adopt: Give a document here the id of the same path in the ZIP,
-        when they differ, instead of stopping (see zip_adopt). An official
-        TIM refuses, as its ids are the right ones.
+    :param options: The options; None for the defaults.
     :return: Import results and source owners, the earliest export time in
         the ZIP metadata as exported_at (or None), and the time when the
         import ended as imported_at, both as ISO 8601 text. edited_meanwhile
@@ -3596,19 +3542,4 @@ def import_zip_result(
     """
     root = get_folder_or_abort(folder_id)
     verify_view_access(root)
-    options = ImportOptions(
-        delete_missing=delete_missing,
-        force=force,
-        base_time=base_time,
-        source_name=source_name,
-        sync_deletions=sync_deletions,
-        fetch_left_out=fetch_left_out,
-        allow_deletions=allow_deletions,
-        merge_again=set(merge_again or ()),
-        leave_alone=set(leave_alone or ()),
-        edits_since=edits_since or get_current_time(),
-        as_copy=as_copy,
-        offers_copy=offers_copy,
-        adopt=adopt,
-    )
-    return ZipImport(root, stream, options).run()
+    return ZipImport(root, stream, options or ImportOptions()).run()

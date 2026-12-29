@@ -15,7 +15,7 @@ from timApp.document.conflict_notes import strip_conflict_notes
 from timApp.auth.accesstype import AccessType
 from timApp.document.docentry import DocEntry
 from timApp.folder.folder import Folder
-from timApp.item.zip_import import MISSING_PAR_ATTR, import_zip_result
+from timApp.item.zip_import import MISSING_PAR_ATTR, ImportOptions, import_zip_result
 from timApp.item.zip_push import skipped_items
 from timApp.item.zip_sync_state import find_sync_state
 from timApp.item.zip_export import transfer_storage
@@ -446,9 +446,9 @@ class ZipPushTest(TimRouteTest):
         self.try_create_doc(f"{dest}/closed", initial_par="My own copy")
         dest_id = self.folder_at(dest).id
         base_time = get_current_time() + timedelta(seconds=1)
-        for options in ({"force": True}, {"base_time": base_time}):
+        for options in (ImportOptions(force=True), ImportOptions(base_time=base_time)):
             with self.subTest(options=options):
-                result = import_zip_result(dest_id, BytesIO(archive), **options)
+                result = import_zip_result(dest_id, BytesIO(archive), options)
                 self.assertEqual([], result["deleted"])
                 self.assertEqual(
                     [("closed", "braked")],
@@ -476,7 +476,7 @@ class ZipPushTest(TimRouteTest):
                     if name != "mine":
                         out.writestr(name, zf.read(name))
         changed.seek(0)
-        result = import_zip_result(folder_id, changed, force=True)
+        result = import_zip_result(folder_id, changed, ImportOptions(force=True))
         self.assertEqual(["mine"], result["deleted"])
         self.assertIsNotNone(DocEntry.find_by_path(f"{path}/closed"))
 
@@ -507,9 +507,13 @@ class ZipPushTest(TimRouteTest):
             with zipfile.ZipFile(only_metadata, "w") as out:
                 out.writestr(".tim-metadata.json", zf.read(".tim-metadata.json"))
         for data in (archive, only_metadata.getvalue()):
-            for options in ({}, {"sync_deletions": True}, {"force": True}):
+            for options in (
+                ImportOptions(),
+                ImportOptions(sync_deletions=True),
+                ImportOptions(force=True),
+            ):
                 with self.subTest(size=len(data), options=options):
-                    result = import_zip_result(folder_id, BytesIO(data), **options)
+                    result = import_zip_result(folder_id, BytesIO(data), options)
                     self.assertEqual([], result["deleted"])
                     # What the user cannot see is not told either.
                     self.assertNotIn("hidden", json.dumps(result))
