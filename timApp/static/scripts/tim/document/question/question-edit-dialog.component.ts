@@ -45,6 +45,9 @@ import {showMessageDialog} from "tim/ui/showMessageDialog";
 import type {IParResponse} from "tim/document/editing/edittypes";
 import {CommonModule} from "@angular/common";
 
+/** How long the question must stay unchanged before a new preview is asked. */
+const PREVIEW_DELAY_MS = 300;
+
 /**
  * Controller for creating and editing questions
  * @author Matias Berg
@@ -256,6 +259,7 @@ export class QuestionEditDialogComponent extends AngularDialogComponent<
     columnHeaders: IHeader[];
     private titleChanged: boolean = false;
     private oldMarkupJson: string;
+    private previewTimer?: number;
     private oldHeaders?: string[];
     previewParams: IPreviewParams;
     customError: string | undefined;
@@ -310,6 +314,11 @@ export class QuestionEditDialogComponent extends AngularDialogComponent<
 
     isNew() {
         return isNewQuestion(this.data);
+    }
+
+    ngOnDestroy() {
+        window.clearTimeout(this.previewTimer);
+        super.ngOnDestroy();
     }
 
     ngOnInit() {
@@ -997,12 +1006,26 @@ export class QuestionEditDialogComponent extends AngularDialogComponent<
         return questionjson;
     }
 
-    private async ngDoCheck() {
+    /**
+     * Ask for a new preview when the question has changed. The first one is
+     * asked at once, the later ones when there is a pause in the changes.
+     */
+    private ngDoCheck() {
         this.createJson();
         const currJson = JSON.stringify(this.question);
-        if (currJson !== this.oldMarkupJson) {
-            this.oldMarkupJson = currJson;
-            await this.updatePreview();
+        if (currJson === this.oldMarkupJson) {
+            return;
+        }
+        const isFirst = this.oldMarkupJson === "";
+        this.oldMarkupJson = currJson;
+        window.clearTimeout(this.previewTimer);
+        if (isFirst) {
+            void this.updatePreview();
+        } else {
+            this.previewTimer = window.setTimeout(
+                () => void this.updatePreview(),
+                PREVIEW_DELAY_MS
+            );
         }
     }
 
