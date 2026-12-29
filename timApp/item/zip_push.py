@@ -44,6 +44,7 @@ from timApp.item.zip_attachments import (
     UploadIndex,
     find_known_upload,
     folder_files,
+    is_shown_to_all,
     read_files_manifest,
     with_translations,
 )
@@ -1073,8 +1074,9 @@ def export_file() -> Response:
 
     The form has the id of the upload, from left_out_files of the pulled
     metadata. The file must belong to a document that has a path in the
-    folder and that the user can view, and the user must see the
-    folder, as for a pull. A translation has the paths of its source.
+    folder and that the user can view, or be one that everyone may see, as
+    those that a pull sends of documents outside the folder. The user must
+    see the folder, as for a pull. A translation has the paths of its source.
 
     :return: The file.
     :raises AccessDenied: If authentication fails or the file is not one of
@@ -1098,7 +1100,7 @@ def export_file() -> Response:
         and any(alias.path.startswith(prefix) for alias in doc.aliases)
         and user.has_view_access(doc) is not None
         for doc in (DocEntry.find_by_id(p.id) for p in upload.block.parents)
-    ):
+    ) and not is_shown_to_all(upload):
         raise AccessDenied("The file is not in this folder.")
     return send_file(
         upload.filesystem_path,

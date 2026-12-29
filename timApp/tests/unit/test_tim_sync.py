@@ -2027,14 +2027,14 @@ class TimSyncCredentialsTest(unittest.TestCase):
             {
                 "missing_files": [
                     {"document": "luennot", "path": "luento.mp4"},
-                    {"document": "luennot", "path": "kuva.png"},
+                    {"document": "luennot", "path": "kuva.png", "reason": "No."},
                 ]
             }
         ).encode()
         with contextlib.redirect_stdout(io.StringIO()) as out:
             tim_sync.print_push_result(result, None, {"sub/luento.mp4"})
         self.assertNotIn("luento.mp4", out.getvalue())
-        self.assertIn("Warning: missing file luennot: kuva.png", out.getvalue())
+        self.assertIn("Warning: missing file luennot: kuva.png (No.)", out.getvalue())
 
     def test_url_is_selected_by_host(self):
         urls = ["https://exam04-01.tim.education", "https://exam04.tim.education"]

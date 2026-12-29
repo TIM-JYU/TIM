@@ -21,7 +21,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Iterable, NamedTuple
 from urllib.parse import urlparse
@@ -55,9 +55,13 @@ from timApp.timdb.exceptions import TimDbException
 from timApp.timdb.newest import newest_first
 from timApp.timdb.sqa import db, run_sql
 from timApp.upload.uploadedfile import UploadedFile
-from timApp.user.user import User
-from timApp.user.usergroup import UserGroup
-from timApp.util.utils import join_location
+from timApp.user.user import User, view_access_set
+from timApp.user.usergroup import (
+    UserGroup,
+    get_anonymous_group_id,
+    get_logged_in_group_id,
+)
+from timApp.util.utils import get_current_time, join_location
 
 try:
     from flask_babel import gettext as _
@@ -84,6 +88,8 @@ DOCPATH_REFERENCE = re.compile(r"/(?:images|files)/%%docpath%%/([\w.-]+)")
 # A reference in expanded markdown: optional host, document path, file name.
 REFERENCE = re.compile(
     r"(?:https?://([^/\s\"'()<>]+))?/(?:images|files)/([^\s\"'()<>?#]+)/([\w.-]+)"
+    # An address that goes on is not that of a file, such as /files/a/b/.
+    r"(?![\w.-]*/)"
 )
 # A reference to an upload by its id, as the editor makes them, also with
 # the path of the document before the id.
@@ -841,12 +847,14 @@ def missing_ids(
     :param by_id: The id and name of the files by the referring document.
     :param told: Ids of the files that the ZIP metadata lists: they are in
         the ZIP, or the import tells why they are not.
-    :return: {document, path} for each missing file, path as <id>/<name>.
+    :return: {document, path, reason} for each missing file, path as
+        <id>/<name>.
     """
     ids = {file_id for files in by_id.values() for file_id, _name in files} - told
     here = set(run_sql(select(Block.id).filter(Block.id.in_(ids))).scalars())
+    reason = _("There is no file with this id here, and the transfer did not have it.")
     return [
-        {"document": doc_path, "path": f"{file_id}/{name}"}
+        {"document": doc_path, "path": f"{file_id}/{name}", "reason": reason}
         for doc_path, files in sorted(by_id.items())
         for file_id, name in sorted(files)
         if file_id in ids and file_id not in here
@@ -859,22 +867,27 @@ def missing_files(
     changed: set[str],
     attachments: list[Attachment],
     index: UploadIndex | None = None,
+    told: set[str] | None = None,
 ) -> list[dict[str, str]]:
     """Find the files that changed documents refer to but that are nowhere.
 
     A file is missing if the ZIP does not have it in the folder of the
     document referred to and that document in TIM has no file of the name.
+    A reference to a document or a folder, such as a macro for the start of
+    addresses, is not a reference to a file.
 
     :param root_path: TIM path of the imported folder.
     :param references: References by the path of the referring document.
     :param changed: Paths of the documents created or changed by the import.
     :param attachments: Attachments of the ZIP.
     :param index: Uploads read before; without it, they are read now.
-    :return: {document, path} for each missing file, path relative to the
-        folder as the file would be in the ZIP.
+    :param told: Paths of the files that the import tells about otherwise,
+        such as those left out for their size.
+    :return: {document, path, reason} for each missing file, path relative to
+        the folder as the file would be in the ZIP.
     """
     index = index or UploadIndex(root_path)
-    in_zip = {attachment.path for attachment in attachments}
+    in_zip = {attachment.path for attachment in attachments} | (told or set())
     missing: list[dict[str, str]] = []
     for doc_path in sorted(changed & references.keys()):
         for target, name in sorted(references[doc_path]):
@@ -885,8 +898,40 @@ def missing_files(
             doc = index.document(join_location(root_path, target))
             if doc is not None and index.newest(doc.block, name):
                 continue
-            missing.append({"document": doc_path, "path": path})
+            item_path = join_location(root_path, f"{target}/{name}")
+            if index.document(item_path) or index.folder(item_path):
+                continue
+            if doc is None:
+                reason = _("There is no document %(document)s.") % {"document": target}
+            else:
+                reason = _("The document %(document)s has no file of this name.") % {
+                    "document": target
+                }
+            missing.append({"document": doc_path, "path": path, "reason": reason})
     return missing
+
+
+def skipped_document_files(
+    left: list[tuple[int | str, str, str]], placed: set[int | str]
+) -> list[dict[str, str]]:
+    """Tell which files are left out because their document was skipped.
+
+    A file that some other document got is not told: nothing is missing.
+
+    :param left: The id of the file, or its path without one, its document
+        that was skipped, and its path in the ZIP.
+    :param placed: The ids or paths of the files that some document has.
+    :return: {path, document, reason} for each file and document once.
+    """
+    reason = _("The document of the file was skipped.")
+    first: dict[tuple[int | str, str], str] = {}
+    for file, document, path in left:
+        if file not in placed:
+            first.setdefault((file, document), path)
+    return [
+        {"path": path, "document": document, "reason": reason}
+        for (_file, document), path in first.items()
+    ]
 
 
 def changed_id_file_reason() -> str:
@@ -914,6 +959,7 @@ def attach_files(
     exclude_re: re.Pattern[str] | None = None,
     kept: dict[str, KeptFile] | None = None,
     told_ids: set[int] | None = None,
+    told_paths: set[str] | None = None,
 ) -> dict[str, Any]:
     """Attach the files of a ZIP to TIM documents.
 
@@ -941,12 +987,14 @@ def attach_files(
     :param told_ids: If the ids of the ZIP are kept, the ids of the files that
         its metadata lists; a reference to another id that is not here is
         reported as missing.
+    :param told_paths: Paths of the files that the ZIP metadata tells to be
+        left out; they are not reported as missing.
     :return: attached and unchanged as lists of {path, document}, skipped
-        as a list of {path, reason}, missing as a list of {document, path}
-        of files that changed documents refer to but that are nowhere, and
-        documents as the paths of the documents that got files, which an
-        import must not delete, and ids as the id here of each file of the
-        ZIP that is in a document.
+        as a list of {path, reason} and maybe the document, missing as a list
+        of {document, path, reason} of files that changed documents refer to
+        but that are nowhere, and documents as the paths of the documents that
+        got files, which an import must not delete, and ids as the id here of
+        each file of the ZIP that is in a document.
     """
     index = index or UploadIndex(root_path)
     attached: list[dict[str, str]] = []
@@ -991,18 +1039,14 @@ def attach_files(
         )
 
     targets = attachment_documents(attachments, references, documents, excluded_in_tim)
+    left: list[tuple[int | str, str, str]] = []
     for attachment in attachments:
         sha1 = attachment.sha1
         for doc_path in targets[attachment.path]:
             if left_out and (attachment.path, doc_path) in left_out:
                 continue
             if doc_path in documents and doc_path not in imported:
-                skipped.append(
-                    {
-                        "path": attachment.path,
-                        "reason": _("The document of the file was skipped."),
-                    }
-                )
+                left.append((attachment.path, doc_path, attachment.path))
                 continue
             target = join_location(root_path, doc_path)
             doc = index.document(target)
@@ -1070,11 +1114,14 @@ def attach_files(
             index.forget(doc.block)
             file_ids.setdefault(attachment.path, block.id)
             attached.append(result)
+    skipped.extend(skipped_document_files(left, set(file_ids)))
     return {
         "attached": attached,
         "unchanged": unchanged,
         "skipped": skipped,
-        "missing": missing_files(root_path, by_document, changed, attachments, index)
+        "missing": missing_files(
+            root_path, by_document, changed, attachments, index, told_paths
+        )
         + (missing_ids(by_id, told_ids) if told_ids is not None else []),
         "documents": used_documents,
         "ids": file_ids,
@@ -1127,13 +1174,15 @@ def _attach_kept_files(
     :param owner: Owner of new uploads.
     :param index: Uploads and documents read before.
     :param results: Gets {path, document} in its lists attached and unchanged,
-        and {path, reason} in skipped.
+        and {path, reason} in skipped, with the document if it was skipped.
     :param used_documents: Gets the paths of the documents that got files.
     :param file_ids: Gets the id of each file by path in the ZIP.
     :return: The attachments that do not keep their ids, to be attached by name.
     """
     rest: list[Attachment] = []
     blocks: dict[int, Block | None] = {}
+    left: list[tuple[int | str, str, str]] = []
+    placed: set[int | str] = set()
     for attachment in attachments:
         file = kept.get(attachment.path)
         if file is None:
@@ -1148,12 +1197,7 @@ def _attach_kept_files(
         for doc_path in file.documents:
             result = {"path": attachment.path, "document": doc_path}
             if doc_path in documents and doc_path not in imported:
-                results["skipped"].append(
-                    {
-                        "path": attachment.path,
-                        "reason": _("The document of the file was skipped."),
-                    }
-                )
+                left.append((file.id, doc_path, attachment.path))
                 continue
             doc = index.document(tim_item_path(root_path, doc_path))
             if doc is None:
@@ -1167,12 +1211,14 @@ def _attach_kept_files(
                 )
                 continue
             used_documents.add(doc_path)
+            placed.add(file.id)
             if block in doc.block.children:
                 results["unchanged"].append(result)
                 continue
             doc.block.children.append(block)
             index.forget(doc.block)
             results["attached"].append(result)
+    results["skipped"].extend(skipped_document_files(left, placed))
     return rest
 
 
@@ -1231,6 +1277,26 @@ def _kept_file_block(
     return upload.block
 
 
+def is_shown_to_all(upload: UploadedFile) -> bool:
+    """Tell whether everyone may see a file, with or without logging in.
+
+    A file shows to those who can view it or a document that it belongs to.
+
+    :param upload: The file.
+    :return: True if anonymous or logged-in users may view it now.
+    """
+    groups = (get_anonymous_group_id(), get_logged_in_group_id())
+    now = get_current_time()
+    latest = datetime.max.replace(tzinfo=timezone.utc)
+    return any(
+        access.usergroup_id in groups
+        and access.type in view_access_set
+        and (access.accessible_from or latest) <= now < (access.accessible_to or latest)
+        for block in (upload.block, *upload.block.parents)
+        for access in block.accesses.values()
+    )
+
+
 def files_to_export(
     root_path: str,
     documents: dict[str, DocInfo],
@@ -1238,14 +1304,19 @@ def files_to_export(
     conflicts: list[dict[str, str]] | None = None,
     known: dict[str, FileInfo] | None = None,
     unavailable: list[dict[str, Any]] | None = None,
+    outside: dict[int, set[str]] | None = None,
+    not_shown: list[dict[str, Any]] | None = None,
 ) -> dict[str, UploadedFile]:
     """Find the files of exported documents that the documents refer to.
 
     A file referred to by the path of an exported document goes to the
     folder of that document with its name. A file referred to by its id
     goes to the folder of the exported document it belongs to, as
-    <id>_<name> if another file has the name there; one that belongs to no
-    exported document stays in TIM only. The ZIP metadata lists the ids.
+    <id>_<name> if another file has the name there. One that belongs to no
+    exported document goes to the first document that refers to it, but only
+    if everyone may see it: in the other TIM, it shows to all who can view
+    that document, and anyone who can edit the document could have written the
+    id of a file that they may not see. The ZIP metadata lists the ids.
 
     :param root_path: TIM path of the exported folder.
     :param documents: Exported documents by path relative to the folder.
@@ -1258,6 +1329,10 @@ def files_to_export(
     :param unavailable: If given, gets {path, id, document} for each file
         that TIM has but whose content is missing from its disk; such a file
         is left out instead of failing the export.
+    :param outside: If given, gets the documents that refer to each file that
+        belongs to none of the exported documents, by the id of the file.
+    :param not_shown: If given, gets {path, id, document} for each such file
+        that is left out because everyone may not see it.
     :return: The files by their path in the ZIP; the first reference wins
         when two files would get the same path.
     """
@@ -1281,6 +1356,8 @@ def files_to_export(
         return False
 
     host = this_host()
+    outside = {} if outside is None else outside
+    shown: dict[int, bool] = {}
     by_id_reference: list[tuple[str, UploadedFile, str]] = []
     by_id = {doc.id: path for path, doc in documents.items()}
     index = UploadIndex()
@@ -1317,6 +1394,22 @@ def files_to_export(
                 continue
             owners = sorted(by_id[p.id] for p in upload.block.parents if p.id in by_id)
             if not owners:
+                if upload.id not in shown:
+                    shown[upload.id] = is_shown_to_all(upload)
+                if not shown[upload.id]:
+                    note = {
+                        "path": f"{upload.id}/{name}",
+                        "id": upload.id,
+                        "document": path,
+                    }
+                    if not_shown is not None and note not in not_shown:
+                        not_shown.append(note)
+                    continue
+                referring = outside.setdefault(upload.id, set())
+                referring.add(path)
+                owners = sorted(referring)
+            if len(outside.get(upload.id, ())) > 1:
+                # One path, whatever the number of documents that refer to it.
                 continue
             owner = path if path in owners else owners[0]
             by_id_reference.append((owner, upload, name))

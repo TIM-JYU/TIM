@@ -12300,6 +12300,14 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
           <context context-type="linenumber">1</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="zipTransferTook" datatype="html">
+        <source>The transfer took <x id="INTERPOLATION" equiv-text="{{transferTook}}"/>.</source>
+        <target state="translated">Överföringen tog <x id="INTERPOLATION" equiv-text="{{transferTook}}"/>.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
       <trans-unit id="zipSyncHelp" datatype="html">
         <source>Sync pushes this folder to the remote TIM and then pulls the merged result back, so both folders end up the same.</source>
         <target state="new">Sync pushes this folder to the remote TIM and then pulls the merged result back, so both folders end up the same.</target>

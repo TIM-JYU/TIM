@@ -305,8 +305,19 @@ def build_folder_zip(
         known: dict[str, FileInfo] = {}
         conflicts: list[dict[str, str]] = []
         unavailable: list[dict[str, Any]] = []
+        outside: dict[int, set[str]] = {}
+        not_shown: list[dict[str, Any]] = []
         files = (
-            files_to_export(f.path, exported, None, conflicts, None, unavailable)
+            files_to_export(
+                f.path,
+                exported,
+                None,
+                conflicts,
+                None,
+                unavailable,
+                outside,
+                not_shown,
+            )
             if with_files
             else {}
         )
@@ -325,7 +336,7 @@ def build_folder_zip(
         # Also the files that the importing side has are listed with their
         # ids: it may have one under another id, as from a transfer before
         # machine ids, and then saves it with this id from its own copy.
-        attachments = attachment_metadata(files, exported)
+        attachments = attachment_metadata(files, exported, outside)
         local_ids = {info.id: info for info in (local_files or {}).values() if info.id}
         for path, upload in list(files.items()):
             for info in ((local_files or {}).get(path), local_ids.get(upload.id)):
@@ -431,6 +442,9 @@ def build_folder_zip(
             metadata["unavailable_files"] = sorted(
                 unavailable, key=lambda item: item["path"]
             )
+        if not_shown:
+            # Files of documents outside the folder that everyone may not see.
+            metadata["not_shown_files"] = not_shown
         # Without an explicit ZipInfo, writestr would use the server's local
         # time (UTC in containers), which clients read as TIM's local time.
         now = get_current_time()
@@ -455,7 +469,9 @@ def build_folder_zip(
 
 
 def attachment_metadata(
-    files: dict[str, UploadedFile], exported: dict[str, DocInfo]
+    files: dict[str, UploadedFile],
+    exported: dict[str, DocInfo],
+    outside: dict[int, set[str]] | None = None,
 ) -> list[dict[str, Any]]:
     """List the id, creation time and documents of each exported file.
 
@@ -465,6 +481,9 @@ def attachment_metadata(
 
     :param files: The exported files by path relative to the exported folder.
     :param exported: The exported documents by path relative to the folder.
+    :param outside: The documents that refer to each file that belongs only to
+        documents outside the folder, by the id of the file. In the other TIM,
+        the file belongs to them.
     :return: One {path, id, created, documents} for each file, by path;
         documents lists the paths of the exported documents it belongs to.
     """
@@ -478,7 +497,7 @@ def attachment_metadata(
             doc_path
             for parent in block.parents
             for doc_path in paths_of.get(parent.id, [])
-        )
+        ) or sorted((outside or {}).get(upload.id, set()))
         items.append(
             {
                 "path": path,

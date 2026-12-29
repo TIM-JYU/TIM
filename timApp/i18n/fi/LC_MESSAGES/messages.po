@@ -569,5 +569,19 @@ msgstr "Jos haluat kopion uusilla id:illä, lataa ZIP ja tuo se kansioon valinna
 msgid "Imported, but the document has errors in its structure, as it has where it came from. Fix them there."
 msgstr "Tuotu, mutta dokumentin rakenteessa on virheitä, samat kuin siellä, mistä se tuli. Korjaa ne siellä."
 
+msgid "There is no file with this id here, and the transfer did not have it."
+msgstr "Tällä ID:llä ei ole tiedostoa täällä, eikä sitä ollut siirrossa."
+
+#, python-format
+msgid "There is no document %(document)s."
+msgstr "Dokumenttia %(document)s ei ole."
+
+#, python-format
+msgid "The document %(document)s has no file of this name."
+msgstr "Dokumentissa %(document)s ei ole tämännimistä tiedostoa."
+
+msgid "Left out by the source TIM: the file belongs only to documents outside the folder, and everyone may not see it. To transfer it, add it to the document that uses it."
+msgstr "Lähde-TIM jätti pois: tiedosto kuuluu vain kansion ulkopuolisiin dokumentteihin, eikä se näy kaikille. Jos haluat siirtää sen, lisää se dokumenttiin, joka käyttää sitä."
+
 msgid "The document of the file was skipped."
 msgstr "Tiedoston dokumenttia ei tuotu."

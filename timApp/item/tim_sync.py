@@ -35,7 +35,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 59
+SCRIPT_VERSION = 60
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -1339,7 +1339,8 @@ def report_left_out_files(
     metadata: dict[str, Any], found: list[dict] | None = None
 ) -> None:
     """Tell which files TIM left out of a pull, and drop the size list
-    and the list of files that TIM could not read.
+    and the lists of files that TIM could not read or that are not shown to
+    everyone.
 
     The files left out for their size are not kept in the local metadata,
     so that the list is not pushed back. The file conflicts (another file
@@ -1359,12 +1360,25 @@ def report_left_out_files(
                 document = item.get("document")
                 own = f" (the own file of {document})" if document else ""
                 print(f"  {item.get('path')}{own}")
-    unavailable = metadata.pop("unavailable_files", None)
-    if isinstance(unavailable, list) and unavailable:
-        print("Left out of the pull, because TIM did not find them on its disk")
-        print("(ask the administrator of TIM to restore them):")
+    for key, why, advice in (
+        (
+            "unavailable_files",
+            "TIM did not find them on its disk",
+            "ask the administrator of TIM to restore them",
+        ),
+        (
+            "not_shown_files",
+            "they are of documents outside the folder and not shown to everyone",
+            "add them to the documents that use them",
+        ),
+    ):
+        listed = metadata.pop(key, None)
+        if not isinstance(listed, list) or not listed:
+            continue
+        print(f"Left out of the pull, because {why}")
+        print(f"({advice}):")
         by_document: dict[str, list[str]] = {}
-        for item in unavailable:
+        for item in listed:
             if isinstance(item, dict):
                 text = f"{item.get('path')} (id {item.get('id')})"
                 by_document.setdefault(str(item.get("document") or ""), []).append(text)
@@ -2407,7 +2421,11 @@ def print_push_result(
             isinstance(item, dict)
             and PurePosixPath(str(item.get("path"))).name not in coming_names
         ):
-            print(f"Warning: missing file {item.get('document')}: {item.get('path')}")
+            reason = f" ({item['reason']})" if item.get("reason") else ""
+            print(
+                f"Warning: missing file {item.get('document')}: "
+                f"{item.get('path')}{reason}"
+            )
     deleted = _result_list(data, "deleted")
     if deleted:
         print("Moved to the TIM trash (not in the local folder):")

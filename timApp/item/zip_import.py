@@ -1061,6 +1061,9 @@ def read_zip(
                     source["unavailable_files"] = _unavailable_files(
                         value.get("unavailable_files")
                     )
+                    source["not_shown_files"] = _unavailable_files(
+                        value.get("not_shown_files")
+                    )
                     # The files with their ids and documents, for an import
                     # that keeps the ids; read by kept_files.
                     listed = value.get("attachments")
@@ -1544,9 +1547,9 @@ def _modified_utc(doc: DocInfo) -> datetime:
 
 def _unavailable_files(value: Any) -> list[dict[str, Any]]:
     """Return the valid entries of the files whose content the source TIM
-    did not find on its disk.
+    did not find on its disk, or that everyone may not see there.
 
-    :param value: The unavailable_files of the ZIP metadata.
+    :param value: The unavailable_files or not_shown_files of the ZIP metadata.
     :return: Entries with a str path.
     """
     if not isinstance(value, list):
@@ -1558,18 +1561,38 @@ def _unavailable_files(value: Any) -> list[dict[str, Any]]:
     ]
 
 
-def _unavailable_file_notes(items: list[dict[str, Any]]) -> list[dict[str, str]]:
-    """Tell which files the source TIM could not read from its disk.
+def _not_shown_file_reason() -> str:
+    """Tell why the source TIM left out a file of a document outside the folder.
+
+    :return: The reason, in the language of the user.
+    """
+    return _(
+        "Left out by the source TIM: the file belongs only to documents "
+        "outside the folder, and everyone may not see it. To transfer it, "
+        "add it to the document that uses it."
+    )
+
+
+def _unavailable_file_reason() -> str:
+    """Tell why the source TIM left out a file that it could not read.
+
+    :return: The reason, in the language of the user.
+    """
+    return _(
+        "Left out by the source TIM: the file is missing from its "
+        "disk. Ask its administrator to restore it."
+    )
+
+
+def _file_notes(items: list[dict[str, Any]], reason: str) -> list[dict[str, str]]:
+    """Tell which files the source TIM left out, by the document that uses them.
 
     :param items: Entries from _unavailable_files.
+    :param reason: Why they were left out.
     :return: Skipped entries for the import result, with the path of the
         document that uses the file, if the source told it, so that the
         files can be listed by document.
     """
-    reason = _(
-        "Left out by the source TIM: the file is missing from its "
-        "disk. Ask its administrator to restore it."
-    )
     notes = []
     for item in items:
         note = {"path": item["path"], "reason": reason}
@@ -3238,7 +3261,14 @@ class ZipImport:
             references changed.
         """
         self.file_skips.extend(
-            _unavailable_file_notes(self.source.get("unavailable_files") or [])
+            _file_notes(
+                self.source.get("unavailable_files") or [], _unavailable_file_reason()
+            )
+        )
+        self.file_skips.extend(
+            _file_notes(
+                self.source.get("not_shown_files") or [], _not_shown_file_reason()
+            )
         )
         conflicts = self.source.get("file_conflicts") or []
         self.file_skips.extend(_file_conflict_notes(conflicts))
@@ -3256,6 +3286,11 @@ class ZipImport:
             self.exclude_re,
             self.files_with_ids(),
             self.told_file_ids() if self.keeps_ids else None,
+            {
+                item["path"]
+                for key in ("left_out_files", "unavailable_files", "file_conflicts")
+                for item in self.source.get(key) or []
+            },
         )
         db.session.commit()
         if not self.keeps_ids:
@@ -3292,12 +3327,17 @@ class ZipImport:
         """List the files that the ZIP metadata tells about.
 
         :return: The ids of the files of the documents, also of those that are
-            not in the ZIP because of their size or because their content is
-            missing; the import tells about them otherwise.
+            not in the ZIP because of their size, because their content is
+            missing or because everyone may not see them; the import tells about them otherwise.
         """
         return {
             item["id"]
-            for key in ("attachments", "left_out_files", "unavailable_files")
+            for key in (
+                "attachments",
+                "left_out_files",
+                "unavailable_files",
+                "not_shown_files",
+            )
             for item in self.source.get(key) or []
             if type(item.get("id")) is int
         }
