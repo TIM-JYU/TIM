@@ -122,6 +122,7 @@ class FastSyncTest(TimRouteTest):
             initial_par=[
                 "![](/images/%%docpath%%/a.png)",
                 f"![](/images/%%{other.id}|docpath%%/o.png)",
+                f"![](/images/%%{other.id}|docpath%%/o.png)",
                 "/images/x/%%noppa[0]%%.png",
             ],
         )
@@ -130,7 +131,7 @@ class FastSyncTest(TimRouteTest):
         self.upload("o.png", PNG + b"o", other.id)
         names, _first = self.exported_files(folder["id"])
         self.assertEqual({"a.png", "o.png"}, names)
-        self.assertEqual(({"a.png", "o.png"}, 2), self.exported_files(folder["id"]))
+        self.assertEqual(({"a.png", "o.png"}, 3), self.exported_files(folder["id"]))
 
         # Blocks that use a changing value through another macro.
         doc = DocEntry.find_by_id(doc.id)

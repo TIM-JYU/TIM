@@ -125,7 +125,8 @@ def watch_filters(macroinfo: MacroInfo) -> Callable[[], bool]:
     :return: Tells whether such a filter has been called after the last question.
     """
     called = False
-    filters = macroinfo.jinja_env.filters
+    env = macroinfo.jinja_env
+    filters = env.filters
 
     def watched(original: Callable[..., Any]) -> Callable[..., Any]:
         """Make a filter that does the same as the original and notes the call.
@@ -160,6 +161,10 @@ def watch_filters(macroinfo: MacroInfo) -> Callable[[], bool]:
         """
         nonlocal called
         result, called = called, False
+        if result:
+            # Jinja may have called the filter when it compiled the text. The
+            # next block with the same text must call it too.
+            env.forget_compiled()
         return result
 
     return was_called

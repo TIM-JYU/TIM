@@ -630,7 +630,6 @@ def get_addforevery_exports(
     env: TimSandboxedEnvironment,
     source: str,
     macros: dict,
-    ctx_key=(),
 ):
     """
     Get the function exports for the CADDFOREVERY macros.
@@ -650,7 +649,12 @@ def get_addforevery_exports(
     makes it easier to convert to use CADDFOREVERY.
     Cache key is based on the settings yaml-block hash, that is calculeted
     from the original md-text when yaml-block is created.
-    Then key includes also the context key, document id and tex macro.
+    Then key includes also document id, tex macro and the context key of the
+    environment. The context key has the users, because the macros may depend
+    on them: the same request can expand a document first without a user and
+    then for one, and a value such as {% set x = 'group'|belongs %} must not
+    go from one user to another. The username macro tells further whether the
+    user macros are preserved for a later expansion.
     Cache is done to global request g object if possible, that way it is
     not dependent on the jinja environment that may change between calls
     in the same request.
@@ -660,13 +664,13 @@ def get_addforevery_exports(
     :param env: environment to use for rendering
     :param source: textual content of the caddforevery macro
     :param macros: current macros to use for rendering
-    :param ctx_key: context key to use for caching
     :return: computed exports for the addforevery macros
     """
     if has_request_context():
         store = g.__dict__.setdefault("_caddforevery_cache", {})
     else:
         store = env.__dict__.setdefault("_caddforevery_cache", {})
+    ctx_key = (env.context_key, macros.get("username"))
     if settings is not None:
         key = (
             settings.settings_hash,
@@ -737,7 +741,7 @@ def expand_macros(
 
         if env.counters:
             env.counters.start_of_block()
-        conv = env.from_string(text).render(macros)
+        conv = env.compiled(text).render(macros)
         if env.counters and env.counters.need_update_labels:
             conv = env.counters.update_labels(conv)
         if env.counters:
@@ -1026,6 +1030,10 @@ def create_environment(
     env.filters["docsetting"] = GetDocumentSettingMacro(doc).get_document_setting
 
     env.globals["viewroute"] = view_ctx.viewroute
+    env.context_key = (
+        view_ctx,
+        (user_ctx.user.id, user_ctx.logged_user.id) if user_ctx else None,
+    )
 
     if macros:
         counters = AutoCounters(macros, doc)
