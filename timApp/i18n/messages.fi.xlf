@@ -12478,6 +12478,10 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
           <context context-type="linenumber">1</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="zipTransferMissingFiles" datatype="html">
+        <source>Files that the documents refer to but that are missing (<x id="INTERPOLATION" equiv-text="{{result.missing_files?.length}}"/>)</source>
+        <target state="translated">Tiedostot, joihin dokumentit viittaavat mutta jotka puuttuvat (<x id="INTERPOLATION" equiv-text="{{result.missing_files?.length}}"/>)</target>
+      </trans-unit>
       <trans-unit id="zipTransferAttachedFiles" datatype="html">
         <source>Attached files</source>
         <target state="translated">Liitetyt tiedostot</target>

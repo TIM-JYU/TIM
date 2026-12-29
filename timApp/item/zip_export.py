@@ -566,6 +566,7 @@ def add_translations_to_zip(
     user: User,
     metadata_items: list[dict],
     base_time: datetime | None,
+    exported: dict[str, DocInfo] | None = None,
 ) -> bool:
     """Add the translations of a document that the user may copy.
 
@@ -576,6 +577,8 @@ def add_translations_to_zip(
     :param user: Exporting user.
     :param metadata_items: Metadata list to which the translations are added.
     :param base_time: Time of the last sync with the importing side, if any.
+    :param exported: Exported documents by their ZIP path, to which the
+        translations are added, so that their files are exported too.
     :return: True if a translation was left out for missing copy access.
     """
     left_out = False
@@ -592,6 +595,8 @@ def add_translations_to_zip(
         meta["translation_of"] = zip_path
         meta["lang"] = tr.lang_id
         metadata_items.append(meta)
+        if exported is not None:
+            exported[tr_path] = tr
     return left_out
 
 
@@ -876,7 +881,7 @@ def add_folder_to_zip(
         if exported is not None:
             exported[zip_path] = doc
         if add_translations_to_zip(
-            zf, doc, zip_path, exclude_re, user, metadata_items, base_time
+            zf, doc, zip_path, exclude_re, user, metadata_items, base_time, exported
         ):
             left_out = True
 

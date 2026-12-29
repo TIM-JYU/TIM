@@ -30,8 +30,10 @@ import commonmark  # type: ignore[import-untyped]
 
 from timApp.document.docentry import DocEntry
 from timApp.document.docinfo import DocInfo
+from timApp.document.docparagraph import DocParagraph
 from timApp.document.document import Document
 from timApp.document.documentparser import DocumentParser
+from timApp.document.translation.translation import Translation
 from sqlalchemy import select
 from sqlalchemy.orm import aliased
 
@@ -42,6 +44,7 @@ from timApp.item.blockassociation import BlockAssociation
 from timApp.item.plain_files import PLAIN_TEMPLATE_KEY, new_plain_source
 from timApp.item.validation import validate_item
 from timApp.item.zip_ids import KeptFile
+from timApp.timdb.exceptions import TimDbException
 from timApp.timdb.newest import newest_first
 from timApp.timdb.sqa import db, run_sql
 from timApp.upload.uploadedfile import UploadedFile
@@ -97,22 +100,27 @@ FILES_MANIFEST_NAME = ".tim-files.json"
 def has_own_uploads(doc_id: int) -> bool:
     """Tell whether a document has uploaded files that no other document has.
 
-    Moving such a document to the trash would break the links to its files,
+    The translations of a document go to the trash with it, so they are not
+    other documents, and their files count as its own. Moving such a document to the trash would break the links to its files,
     so a sync keeps it.
 
     :param doc_id: ID of the document.
-    :return: True if an upload of the document belongs to it alone.
+    :return: True if an upload of the document or of its translation belongs
+        to no other document.
     """
     other = aliased(BlockAssociation)
+    own = {doc_id} | set(
+        run_sql(select(Translation.doc_id).filter_by(src_docid=doc_id)).scalars()
+    )
     return (
         run_sql(
             select(BlockAssociation.child)
             .join(Block, Block.id == BlockAssociation.child)
             .filter(
-                BlockAssociation.parent == doc_id,
+                BlockAssociation.parent.in_(own),
                 Block.type_id.in_((BlockType.Image.value, BlockType.File.value)),
                 ~select(other.child)
-                .filter(other.child == BlockAssociation.child, other.parent != doc_id)
+                .filter(other.child == BlockAssociation.child, other.parent.not_in(own))
                 .exists(),
             )
             .limit(1)
@@ -226,8 +234,8 @@ class UploadIndex:
         self._by_block.pop(block.id, None)
 
     def documents_in(self, path: str) -> list[DocInfo] | None:
-        """Return the documents of a folder, not of its subfolders, with
-        their uploads read.
+        """Return the documents of a folder, not of its subfolders, and
+        their translations, with their uploads read.
 
         :param path: TIM path of the folder.
         :return: The documents, or None if there is no such folder.
@@ -241,9 +249,23 @@ class UploadIndex:
             )
             if docs is None:
                 return None
+            docs = with_translations(docs)
             self.load(doc.block for doc in docs)
             self._folders[path] = docs
         return self._folders[path]
+
+
+def with_translations(documents: Iterable[DocInfo]) -> list[DocInfo]:
+    """Add the translations of documents after each document.
+
+    :param documents: Original documents.
+    :return: The documents and their translations.
+    """
+    result: list[DocInfo] = []
+    for doc in documents:
+        result.append(doc)
+        result.extend(tr for tr in doc.translations if tr.id != doc.id)
+    return result
 
 
 class FileInfo(NamedTuple):
@@ -374,6 +396,20 @@ def translation_parts(path: str) -> tuple[str, str] | None:
     document, language = match["doc"] + (match["md"] or ""), match["lang"]
     is_same = translation_zip_path(document, language) == path
     return (document, language) if is_same else None
+
+
+def tim_item_path(root_path: str, path: str) -> str:
+    """Return the TIM path of an item of a ZIP.
+
+    :param root_path: TIM path of the imported folder.
+    :param path: Path in the ZIP; kissat[en-GB] is the translation
+        kissat/en-GB.
+    :return: The TIM path.
+    """
+    parts = translation_parts(path)
+    if parts is None:
+        return join_location(root_path, path)
+    return f"{join_location(root_path, parts[0])}/{parts[1]}"
 
 
 def is_attachment(
@@ -522,6 +558,24 @@ def without_code(markdown: str) -> str:
     return "\n".join(pieces)
 
 
+def is_yaml_block(par: DocParagraph) -> bool:
+    """Tell whether a block is a plugin or settings, also as a translation.
+
+    A translated block has no plugin attribute of its own: it gets it from
+    the block of the original that it refers to.
+
+    :param par: The block.
+    :return: True if the text of the block is YAML.
+    """
+    if par.is_yaml() or not par.is_translation():
+        return par.is_yaml()
+    try:
+        return any(source.is_yaml() for source in par.get_referenced_pars())
+    except TimDbException:
+        # The block of the original is deleted.
+        return False
+
+
 def expanded_texts(
     doc: DocInfo,
     wanted: Callable[[str], bool],
@@ -555,7 +609,7 @@ def expanded_texts(
     for par in document.get_paragraphs():
         if wanted(par.get_markdown()):
             text = par.get_expanded_markdown(macroinfo, ignore_errors=True)
-            texts.append(text if par.is_yaml() else without_code(text))
+            texts.append(text if is_yaml_block(par) else without_code(text))
     return texts
 
 
@@ -671,6 +725,7 @@ def zip_references(
     names: set[str],
     changed: set[str],
     index: UploadIndex | None = None,
+    by_id: dict[str, set[tuple[int, str]]] | None = None,
 ) -> dict[str, set[tuple[str, str]]]:
     """Find what the imported documents refer to, as they are in TIM.
 
@@ -684,6 +739,8 @@ def zip_references(
     :param changed: Paths of the documents that the import created or
         changed; their references to missing files are reported.
     :param index: Documents read before; without it, they are read now.
+    :param by_id: If given, gets the id and name of the files that the changed
+        documents refer to by id, by the path of the document.
     :return: Pairs of document path relative to the folder and file name
         by the path of the document that refers to them.
     """
@@ -702,12 +759,39 @@ def zip_references(
         wanted = may_refer if path in changed else mentions_name
         if not names and wanted is mentions_name:
             continue
-        doc = index.document(join_location(root_path, path))
+        doc = index.document(tim_item_path(root_path, path))
         if doc is not None:
-            result[path] = document_references(
-                expanded_texts(doc, wanted, preambles), root_path, host
-            )
+            texts = expanded_texts(doc, wanted, preambles)
+            result[path] = document_references(texts, root_path, host)
+            if by_id is not None and path in changed:
+                by_id[path] = {
+                    (int(file_id), name)
+                    for ref_host, file_id, name in ID_REFERENCE.findall(
+                        "\n".join(texts)
+                    )
+                    if not ref_host or ref_host == host
+                }
     return result
+
+
+def missing_ids(
+    by_id: dict[str, set[tuple[int, str]]], told: set[int]
+) -> list[dict[str, str]]:
+    """Find the files that documents refer to by an id that is not here.
+
+    :param by_id: The id and name of the files by the referring document.
+    :param told: Ids of the files that the ZIP metadata lists: they are in
+        the ZIP, or the import tells why they are not.
+    :return: {document, path} for each missing file, path as <id>/<name>.
+    """
+    ids = {file_id for files in by_id.values() for file_id, _name in files} - told
+    here = set(run_sql(select(Block.id).filter(Block.id.in_(ids))).scalars())
+    return [
+        {"document": doc_path, "path": f"{file_id}/{name}"}
+        for doc_path, files in sorted(by_id.items())
+        for file_id, name in sorted(files)
+        if file_id in ids and file_id not in here
+    ]
 
 
 def missing_files(
@@ -770,6 +854,7 @@ def attach_files(
     index: UploadIndex | None = None,
     exclude_re: re.Pattern[str] | None = None,
     kept: dict[str, KeptFile] | None = None,
+    told_ids: set[int] | None = None,
 ) -> dict[str, Any]:
     """Attach the files of a ZIP to TIM documents.
 
@@ -794,6 +879,9 @@ def attach_files(
         that document.
     :param kept: Files that keep their ids, by path in the ZIP: such a file
         gets its id and belongs to its documents, whatever refers to it.
+    :param told_ids: If the ids of the ZIP are kept, the ids of the files that
+        its metadata lists; a reference to another id that is not here is
+        reported as missing.
     :return: attached and unchanged as lists of {path, document}, skipped
         as a list of {path, reason}, missing as a list of {document, path}
         of files that changed documents refer to but that are nowhere, and
@@ -822,8 +910,9 @@ def attach_files(
             used_documents,
             file_ids,
         )
+    by_id: dict[str, set[tuple[int, str]]] = {}
     by_document = zip_references(
-        root_path, documents, {a.name for a in attachments}, changed, index
+        root_path, documents, {a.name for a in attachments}, changed, index, by_id
     )
     references = set().union(*by_document.values())
 
@@ -926,7 +1015,8 @@ def attach_files(
         "attached": attached,
         "unchanged": unchanged,
         "skipped": skipped,
-        "missing": missing_files(root_path, by_document, changed, attachments, index),
+        "missing": missing_files(root_path, by_document, changed, attachments, index)
+        + (missing_ids(by_id, told_ids) if told_ids is not None else []),
         "documents": used_documents,
         "ids": file_ids,
     }
@@ -988,7 +1078,7 @@ def _attach_kept_files(
                     }
                 )
                 continue
-            doc = index.document(join_location(root_path, doc_path))
+            doc = index.document(tim_item_path(root_path, doc_path))
             if doc is None:
                 continue
             if not user.has_edit_access(doc):
@@ -1182,22 +1272,27 @@ def folder_files(root_path: str, documents: Iterable[DocInfo]) -> dict[str, File
     export.
 
     :param root_path: TIM path of the folder.
-    :param documents: Documents under the folder.
+    :param documents: Documents under the folder, also translations, whose
+        files are in the folder of the original.
     :return: SHA-1 and size by path relative to the folder.
     """
     prefix = f"{root_path}/"
     newest: dict[str, UploadedFile] = {}
     for doc in sorted(documents, key=lambda d: d.path):
-        folder = str(PurePosixPath(doc.path.removeprefix(prefix)).parent).lstrip(".")
+        path = PurePosixPath(doc.path.removeprefix(prefix))
+        if isinstance(doc, Translation):
+            # kissat/en-GB is the translation of kissat.
+            path = path.parent
+        folder = str(path.parent).lstrip(".")
         of_document: dict[str, UploadedFile] = {}
         # The newest first.
         for upload in UploadedFile.find_all_children(doc.block):
             if upload.block.type_id in (BlockType.Image.value, BlockType.File.value):
                 of_document.setdefault(upload.filename, upload)
         for name, upload in of_document.items():
-            path = join_location(folder, name) if folder else name
-            if _safe_relative_path(path):
-                newest.setdefault(path, upload)
+            file_path = join_location(folder, name) if folder else name
+            if _safe_relative_path(file_path):
+                newest.setdefault(file_path, upload)
     return {
         path: FileInfo(upload.sha1_digest, upload.size)
         for path, upload in newest.items()

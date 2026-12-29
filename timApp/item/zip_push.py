@@ -41,6 +41,7 @@ from timApp.item.zip_attachments import (
     find_known_upload,
     folder_files,
     read_files_manifest,
+    with_translations,
 )
 from timApp.item.zip_export import (
     ImporterLimits,
@@ -546,7 +547,9 @@ def pull_from_remote(
         destination.path,
         [
             doc
-            for doc in destination.get_all_documents(include_subdirs=True)
+            for doc in with_translations(
+                destination.get_all_documents(include_subdirs=True)
+            )
             if user.has_view_access(doc)
         ],
     )

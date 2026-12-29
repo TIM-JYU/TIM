@@ -58,6 +58,8 @@ interface ImportResult {
     // Files by their path and the document they were attached to.
     attached_files?: {path: string; document: string}[];
     unchanged_files?: {path: string; document: string}[];
+    // Files that a document refers to but that are not in this TIM.
+    missing_files?: {path: string; document: string}[];
     source_owners: {path: string; owners: string[]}[];
     // Set by sync and force transfers between TIM instances.
     sync_state_saved?: boolean;
@@ -210,6 +212,12 @@ interface RemoteConnection {
                 unchanged: {{ result.unchanged_documents.length }}.
                 Folders created: {{ result.created_folders.length }}.</p>
             <p *ngIf="result.attached_files?.length || result.unchanged_files?.length" i18n="@@zipTransferFilesResult">Files attached: {{result.attached_files?.length ?? 0}}; unchanged: {{result.unchanged_files?.length ?? 0}}.</p>
+            <details *ngIf="result.missing_files?.length">
+                <summary i18n="@@zipTransferMissingFiles">Files that the documents refer to but that are missing ({{result.missing_files?.length}})</summary>
+                <ul>
+                    <li *ngFor="let file of result.missing_files">{{file.document}}: {{file.path}}</li>
+                </ul>
+            </details>
             <details *ngIf="result.attached_files?.length">
                 <summary i18n="@@zipTransferAttachedFiles">Attached files</summary>
                 <ul>
@@ -448,6 +456,12 @@ interface RemoteConnection {
                     <ul><li *ngFor="let path of t.result.adopted_documents">{{path}}</li></ul>
                 </details>
                 <p *ngIf="t.result.attached_files?.length || t.result.unchanged_files?.length" i18n="@@zipTransferFilesResult">Files attached: {{t.result.attached_files?.length ?? 0}}; unchanged: {{t.result.unchanged_files?.length ?? 0}}.</p>
+                <details *ngIf="t.result.missing_files?.length">
+                    <summary i18n="@@zipTransferMissingFiles">Files that the documents refer to but that are missing ({{t.result.missing_files?.length}})</summary>
+                    <ul>
+                        <li *ngFor="let file of t.result.missing_files">{{file.document}}: {{file.path}}</li>
+                    </ul>
+                </details>
                 <details *ngIf="t.result.attached_files?.length">
                     <summary i18n="@@zipTransferAttachedFiles">Attached files</summary>
                     <ul>
