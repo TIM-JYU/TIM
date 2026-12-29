@@ -7,7 +7,7 @@ import re
 import stat
 import struct
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
 from typing import IO, Any, Callable, Collection, Iterable
@@ -593,8 +593,8 @@ def _same_in_zip(
     :param meta: Metadata item of the document from the ZIP.
     :param content: Document text in the ZIP.
     :param exists: Whether the document is here.
-    :param base_time: See import_zip_result.
-    :param sync_deletions: See import_zip_result.
+    :param base_time: See ImportOptions.
+    :param sync_deletions: See ImportOptions.
     :return: True if the ZIP side has not changed the document since the Base.
         If the document is not here, this is told only in a sync, where it
         means that the document was deleted here.
@@ -1379,32 +1379,31 @@ def import_zip(folder_id: int, offers_copy: bool = True) -> Response:
     source_name = request.form.get("source_name") or None
     if source_name is not None and len(source_name) > MAX_SOURCE_NAME_LENGTH:
         raise RouteException("Invalid source_name option.")
-    options = {}
-    for name in (
-        "delete_missing",
-        "force",
-        "sync_deletions",
-        "allow_deletions",
-        "copy",
-        "adopt",
-    ):
+
+    def flag(name: str) -> bool:
+        """Read an option of the form.
+
+        :param name: Name of the option.
+        :return: Whether it is on.
+        :raises RouteException: If the value is invalid.
+        """
         value = request.form.get(name, "false")
         if value not in ("true", "false"):
             raise RouteException(f"Invalid {name} option.")
-        options[name] = value == "true"
-    result = import_zip_result(
-        folder_id,
-        file.stream,
+        return value == "true"
+
+    options = ImportOptions(
+        delete_missing=flag("delete_missing"),
+        force=flag("force"),
         base_time=parse_base_time(request.form.get("base_time")),
         source_name=source_name,
+        sync_deletions=flag("sync_deletions"),
+        allow_deletions=flag("allow_deletions"),
+        as_copy=flag("copy"),
         offers_copy=offers_copy,
-        delete_missing=options["delete_missing"],
-        force=options["force"],
-        sync_deletions=options["sync_deletions"],
-        allow_deletions=options["allow_deletions"],
-        as_copy=options["copy"],
-        adopt=options["adopt"],
+        adopt=flag("adopt"),
     )
+    result = import_zip_result(folder_id, file.stream, options)
     return json_response(result)
 
 
@@ -2209,21 +2208,73 @@ def _refer_to_new_ids(
 
 @dataclass(frozen=True)
 class ImportOptions:
-    """The options of an import; see the parameters of import_zip_result."""
+    """The options of an import."""
 
-    delete_missing: bool
-    force: bool
-    base_time: datetime | None
-    source_name: str | None
-    sync_deletions: bool
-    fetch_left_out: FetchLeftOut | None
-    allow_deletions: bool
-    merge_again: set[str]
-    leave_alone: set[str]
-    edits_since: datetime
-    as_copy: bool
-    offers_copy: bool
-    adopt: bool
+    delete_missing: bool = False
+    """Delete missing non-settings paragraphs instead of marking them."""
+
+    force: bool = False
+    """Make the folder exactly like the ZIP: documents get the ZIP content without
+    merging, and documents and folders not in the ZIP are moved to the trash."""
+
+    base_time: datetime | None = None
+    """Use the version of each existing document at this time as the Base of the
+    3-way merge, instead of the Base identified by the ZIP metadata. A document
+    without a version at that time has no Base. Documents missing from the ZIP
+    that are unchanged since base_time are moved to the trash, because the ZIP
+    side deleted them. Documents missing here that the ZIP marks
+    unchanged_since_base are not created again, because this side deleted them;
+    they are listed in not_recreated."""
+
+    source_name: str | None = None
+    """Name of the folder the ZIP came from, such as tim.jyu.fi/users/me/folder. If
+    given, marker texts name both folders instead of calling them TIM and the ZIP."""
+
+    sync_deletions: bool = False
+    """Propagate document deletions with the Base that the ZIP metadata has for
+    each document, as tim_sync asks: a document listed in the metadata but missing
+    from the ZIP is moved to the trash if unchanged here since the export, and a
+    document deleted here is not created again if the ZIP has it unchanged (see
+    not_recreated)."""
+
+    fetch_left_out: FetchLeftOut | None = None
+    """Fetches files that the ZIP left out for their size, to be attached as if
+    they were in the ZIP."""
+
+    allow_deletions: bool = False
+    """Delete also when a sync would delete a large part of the folder (see
+    deletion_brake)."""
+
+    merge_again: set[str] = field(default_factory=set)
+    """Paths that the last sync skipped: unchanged_since_base of the ZIP is not
+    trusted for them, so they are merged again, and they are not deleted, as they
+    were not the same at the last sync. The ZIP of a push lists those of the
+    pushing side in its metadata."""
+
+    leave_alone: set[str] = field(default_factory=set)
+    """Paths of documents and folders that are neither imported nor deleted, with
+    what is in the folders: those that the push of a sync skipped, so that the
+    other side does not have them as they are here. Those that the ZIP has are
+    listed in skipped."""
+
+    edits_since: datetime | None = None
+    """The time after which a save of a document here was not in what the other
+    side got; by default the start of the import. In a sync it is the time of the
+    push."""
+
+    as_copy: bool = False
+    """Give all items new ids, also from another machine, so that a ZIP can be
+    imported beside the items it came from; id references between the imported
+    items are changed to the new ids."""
+
+    offers_copy: bool = False
+    """Whether the import was asked with the ZIP upload form, which has the option
+    as_copy; the advice of an id collision depends on it."""
+
+    adopt: bool = False
+    """Give a document here the id of the same path in the ZIP, when they differ,
+    instead of stopping (see zip_adopt). An official TIM refuses, as its ids are the
+    right ones."""
 
 
 @dataclass(frozen=True)
@@ -2327,6 +2378,7 @@ class ZipImport:
         """
         self.root = root
         self.options = options
+        self.edits_since = options.edits_since or get_current_time()
         self.alone = {path.rstrip("/") for path in options.leave_alone}
         # Another TIM names its folder as host/path; a ZIP of a person, such as
         # from tim_sync or an upload, has no name.
@@ -2863,7 +2915,7 @@ class ZipImport:
         """
         assert entry.modified is not None
         path, meta = entry.path, self.meta(entry.path)
-        if _modified_utc(doc) > self.options.edits_since:
+        if _modified_utc(doc) > self.edits_since:
             self.saved_before.add(doc.id)
         language_changed = (
             translation_parts(path) is None
@@ -3075,7 +3127,7 @@ class ZipImport:
                 incoming.blocks, incoming.without_id, document.get_paragraphs()
             )
         old_modified = _modified_utc(doc)
-        if not is_new and old_modified > options.edits_since:
+        if not is_new and old_modified > self.edits_since:
             self.saved_before.add(doc.id)
         if is_new or options.force:
             base = None
@@ -3500,7 +3552,7 @@ class ZipImport:
             {
                 path
                 for path, doc_id, modified in modified_since(
-                    self.root, self.options.edits_since
+                    self.root, self.edits_since
                 )
                 if doc_id in self.saved_before or self.written.get(doc_id) != modified
             }
@@ -3509,21 +3561,7 @@ class ZipImport:
 
 @profiled_if_configured("ZIP import", "ZIP_TRANSFER_PROFILE")
 def import_zip_result(
-    folder_id: int,
-    stream: IO[bytes],
-    delete_missing: bool = False,
-    force: bool = False,
-    base_time: datetime | None = None,
-    source_name: str | None = None,
-    sync_deletions: bool = False,
-    fetch_left_out: FetchLeftOut | None = None,
-    allow_deletions: bool = False,
-    merge_again: set[str] | None = None,
-    leave_alone: set[str] | None = None,
-    edits_since: datetime | None = None,
-    as_copy: bool = False,
-    offers_copy: bool = False,
-    adopt: bool = False,
+    folder_id: int, stream: IO[bytes], options: ImportOptions | None = None
 ) -> dict[str, Any]:
     """Import a seekable ZIP stream using the current user's permissions.
 
@@ -3531,49 +3569,7 @@ def import_zip_result(
 
     :param folder_id: Existing destination folder ID.
     :param stream: Seekable binary ZIP stream.
-    :param delete_missing: Delete missing non-settings paragraphs instead of marking them.
-    :param force: Make the folder exactly like the ZIP: documents get the ZIP
-        content without merging, and documents and folders not in the ZIP are
-        moved to the trash.
-    :param base_time: Use the version of each existing document at this time
-        as the Base of the 3-way merge, instead of the Base identified by the
-        ZIP metadata. A document without a version at that time has no Base.
-        Documents missing from the ZIP that are unchanged since base_time are
-        moved to the trash, because the ZIP side deleted them. Documents
-        missing here that the ZIP marks unchanged_since_base are not created
-        again, because this side deleted them; they are listed in
-        not_recreated.
-    :param source_name: Name of the folder the ZIP came from, such as
-        tim.jyu.fi/users/me/folder. If given, marker texts name both folders
-        instead of calling them TIM and the ZIP.
-    :param sync_deletions: Propagate document deletions with the Base that
-        the ZIP metadata has for each document, as tim_sync asks: a document listed in the
-        metadata but missing from the ZIP is moved to the trash if unchanged
-        here since the export, and a document deleted here is not created
-        again if the ZIP has it unchanged (see not_recreated).
-    :param fetch_left_out: Fetches files that the ZIP left out for their
-        size, to be attached as if they were in the ZIP.
-    :param allow_deletions: Delete also when a sync would delete a large
-        part of the folder (see deletion_brake).
-    :param merge_again: Paths that the last sync skipped: unchanged_since_base
-        of the ZIP is not trusted for them, so they are merged again, and
-        they are not deleted, as they were not the same at the last sync.
-        The ZIP of a push lists those of the pushing side in its metadata.
-    :param leave_alone: Paths of documents and folders that are neither
-        imported nor deleted, with what is in the folders: those that the
-        push of a sync skipped, so that the other side does not have them as
-        they are here. Those that the ZIP has are listed in skipped.
-    :param edits_since: The time after which a save of a document here was
-        not in what the other side got; by default the start of the import.
-        In a sync it is the time of the push.
-    :param as_copy: Give all items new ids, also from another machine, so
-        that a ZIP can be imported beside the items it came from; id
-        references between the imported items are changed to the new ids.
-    :param offers_copy: Whether the import was asked with the ZIP upload form,
-        which has the option as_copy; the advice of an id collision depends on it.
-    :param adopt: Give a document here the id of the same path in the ZIP,
-        when they differ, instead of stopping (see zip_adopt). An official
-        TIM refuses, as its ids are the right ones.
+    :param options: The options; None for the defaults.
     :return: Import results and source owners, the earliest export time in
         the ZIP metadata as exported_at (or None), and the time when the
         import ended as imported_at, both as ISO 8601 text. edited_meanwhile
@@ -3587,19 +3583,4 @@ def import_zip_result(
     """
     root = get_folder_or_abort(folder_id)
     verify_view_access(root)
-    options = ImportOptions(
-        delete_missing=delete_missing,
-        force=force,
-        base_time=base_time,
-        source_name=source_name,
-        sync_deletions=sync_deletions,
-        fetch_left_out=fetch_left_out,
-        allow_deletions=allow_deletions,
-        merge_again=set(merge_again or ()),
-        leave_alone=set(leave_alone or ()),
-        edits_since=edits_since or get_current_time(),
-        as_copy=as_copy,
-        offers_copy=offers_copy,
-        adopt=adopt,
-    )
-    return ZipImport(root, stream, options).run()
+    return ZipImport(root, stream, options or ImportOptions()).run()

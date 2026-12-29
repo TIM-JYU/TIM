@@ -67,6 +67,7 @@ from timApp.item.zip_import import (
     import_zip,
     compile_exclude,
     import_zip_result,
+    ImportOptions,
     parse_base_time,
 )
 from timApp.item.zip_push_network import RemoteTim
@@ -648,20 +649,19 @@ def pull_from_remote(
         size = archive.seek(0, 2)
         timer.step(f"received {size / (1024 * 1024):.1f} MB")
         archive.seek(0)
-        result = import_zip_result(
-            destination.id,
-            archive,
+        options = ImportOptions(
             force=force,
             base_time=base_time,
             source_name=display_location(req.url, req.folder),
             fetch_left_out=left_out_fetcher(remote, Path(directory), req.large_files),
-            merge_again=state.skipped_paths if state else None,
+            merge_again=state.skipped_paths if state else set(),
             allow_deletions=req.allow_deletions,
-            leave_alone=leave_alone,
+            leave_alone=leave_alone or set(),
             # In a sync, saves after the push are not on the remote TIM.
             edits_since=local_base_time,
             adopt=req.adopt,
         )
+        result = import_zip_result(destination.id, archive, options)
     if record:
         _record_sync(
             destination,
@@ -1016,12 +1016,9 @@ def sync_with_local_folder() -> Response:
         local = read_files_manifest(json.loads(request.form.get("files") or "[]"))
     except (json.JSONDecodeError, ValueError) as e:
         raise RouteException(f"Invalid file list: {e}") from e
-    result = import_zip_result(
-        folder.id,
-        file.stream,
-        sync_deletions=True,
-        allow_deletions=request.form.get("allow_deletions") == "true",
-    )
+    allow_deletions = request.form.get("allow_deletions") == "true"
+    options = ImportOptions(sync_deletions=True, allow_deletions=allow_deletions)
+    result = import_zip_result(folder.id, file.stream, options)
     exclude = request.form.get("exclude") or None
     since = parse_base_time(request.form.get("files_since")) if fast else None
     if since is not None:
