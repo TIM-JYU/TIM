@@ -1110,7 +1110,12 @@ export class ImportFolderComponent {
         const url = this.remote.url.trim();
         const folder = this.remote.folder.trim();
         this.syncedAt = undefined;
-        if (!this.canManage || !url || !folder || this.remoteUrls().length > 1) {
+        if (
+            !this.canManage ||
+            !url ||
+            !folder ||
+            this.remoteUrls().length > 1
+        ) {
             return;
         }
         const response = await toPromise(
