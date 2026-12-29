@@ -1482,6 +1482,70 @@ class TimSyncWorkDocumentsTest(unittest.TestCase):
             saved = json.loads((root / ".tim-metadata.json").read_text("utf-8"))
             self.assertEqual(["a", "b"], sorted(i["path"] for i in saved["items"]))
 
+    def saved_attachments(self, work: list[str], fast: bool) -> dict[str, int]:
+        """Pull into a folder that knows the ids of four files.
+
+        TIM lists only the file of a, or none with --fast.
+
+        :param work: The documents to synchronize; empty for all.
+        :param fast: Whether TIM leaves the files out.
+        :return: The id of each file in the metadata after the pull.
+        """
+
+        def entry(path: str, number: int, document: str) -> dict:
+            """Make an attachment of metadata.
+
+            :param path: Path of the file.
+            :param number: Its id.
+            :param document: The document it belongs to.
+            :return: The attachment.
+            """
+            return {"path": path, "id": number, "documents": [document]}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.make_folder(root)
+            (root / "12_kuva.png").write_bytes(b"\x89b")
+            (root / "vanha.png").write_bytes(b"\x89a")
+            metadata = json.loads((root / ".tim-metadata.json").read_text("utf-8"))
+            metadata["attachments"] = [
+                entry("kuva.png", 11, "a"),
+                entry("12_kuva.png", 12, "b"),
+                entry("poistettu.png", 13, "b"),
+                entry("vanha.png", 14, "a"),
+            ]
+            (root / ".tim-metadata.json").write_text(
+                json.dumps(metadata), encoding="utf-8"
+            )
+            if work:
+                tim_sync.set_work_documents(root, work)
+            pulled: dict = {
+                "version": 1,
+                "items": [{"path": "a", "type": "document"}],
+            }
+            if not fast:
+                pulled["attachments"] = [entry("kuva.png", 21, "a")]
+            saved = json.loads(
+                tim_sync.metadata_to_save(
+                    root, json.dumps(pulled).encode(), set(), set(), fast, None
+                )
+            )
+            tim_sync._outside_work.clear()
+            return {a["path"]: a["id"] for a in saved.get("attachments", [])}
+
+    def test_pull_keeps_the_ids_of_files_that_it_did_not_cover(self):
+        """The files of other documents keep their ids, so that <id>_<name>
+        is not pushed as a new file; one that a no longer has does not, nor
+        one that is not here."""
+        self.assertEqual(
+            {"kuva.png": 21, "12_kuva.png": 12}, self.saved_attachments(["a"], False)
+        )
+        self.assertEqual(
+            {"kuva.png": 11, "12_kuva.png": 12, "vanha.png": 14},
+            self.saved_attachments([], True),
+        )
+        self.assertEqual({"kuva.png": 21}, self.saved_attachments([], False))
+
 
 class TimSyncCredentialsTest(unittest.TestCase):
     """Keys are kept by folder, because a key works only in its folder."""

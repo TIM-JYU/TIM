@@ -35,7 +35,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 54
+SCRIPT_VERSION = 55
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -2151,6 +2151,55 @@ def keep_ignored_items(
     ]
 
 
+def keep_attachment_ids(
+    root: Path, local: dict[str, Any], pulled: dict[str, Any], without_files: bool
+) -> None:
+    """Keep the local metadata of the attachments that a pull did not cover.
+
+    TIM lists only the files of the documents that it sent, and none with
+    --fast. Without its id, a file that an export named <id>_<name> would go
+    to TIM as a new file of that name at the next push.
+
+    :param root: Root directory of the local TIM folder.
+    :param local: The local metadata.
+    :param pulled: The pulled metadata; changed in place.
+    :param without_files: Whether TIM left all files out (--fast).
+    """
+
+    def entries(metadata: dict[str, Any]) -> list[dict[str, Any]]:
+        """Give the valid attachments of metadata.
+
+        :param metadata: The metadata.
+        :return: The attachments that have a path and documents.
+        """
+        value = metadata.get("attachments")
+        return [
+            item
+            for item in (value if isinstance(value, list) else [])
+            if isinstance(item, dict)
+            and isinstance(item.get("path"), str)
+            and isinstance(item.get("documents"), list)
+        ]
+
+    listed = entries(pulled)
+    present = {item["path"] for item in listed}
+    kept = [
+        item
+        for item in entries(local)
+        if item["path"] not in present
+        and (root / item["path"]).is_file()
+        and (
+            without_files
+            or any(
+                isinstance(path, str) and is_ignored_by_rules(root, path, False)
+                for path in item["documents"]
+            )
+        )
+    ]
+    if kept:
+        pulled["attachments"] = listed + kept
+
+
 def metadata_to_save(
     root: Path,
     data: bytes,
@@ -2190,6 +2239,7 @@ def metadata_to_save(
     keep_local_urls(local, pulled)
     keep_local_exclude(local, pulled)
     keep_ignored_items(root, local, pulled)
+    keep_attachment_ids(root, local, pulled, without_files)
     keep_protected_items(local, pulled, protected)
     return json.dumps(pulled, ensure_ascii=False, indent=2).encode("utf-8")
 
