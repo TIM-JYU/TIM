@@ -968,6 +968,10 @@ class TimSandboxedEnvironment(SandboxedEnvironment):
             undefined=undefined,
         )
         self.counters: AutoCounters | None = None
+        self.context_key: tuple = ()
+        """What the filters and macros depend on besides the document: the view
+        and the users. Results may be shared only between environments that
+        have the same key."""
 
     def set_counters(self, counters: AutoCounters) -> None:
         self.counters = counters

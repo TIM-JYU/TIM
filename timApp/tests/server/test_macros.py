@@ -9,7 +9,7 @@ from timApp.document.specialnames import (
 )
 from timApp.document.usercontext import UserContext
 from timApp.document.viewcontext import default_view_ctx
-from timApp.markdown.markdownconverter import md_to_html
+from timApp.markdown.markdownconverter import expand_macros, md_to_html
 from timApp.plugin.plugin import Plugin
 from timApp.tests.db.timdbtest import TEST_USER_1_ID, TEST_USER_2_ID
 from timApp.tests.server.timroutetest import TimRouteTest, get_content
@@ -199,6 +199,51 @@ stem: this is a %%x()%%
 
     def test_globalmacros_with_cached_and_reference(self):
         self.assert_globalmacros_with_reference("CADDFOREVERY")
+
+    def test_cached_globalmacros_and_users(self):
+        """The macros of CADDFOREVERY that depend on the user are not taken from
+        an expansion for someone else or without a user in the same request."""
+        source = """
+{% set member = 'testuser1'|belongs %}
+{% macro who() %}{% if member %}member{% else %}other{% endif %}{% endmacro %}
+"""
+        for name in ("ADDFOREVERY", "CADDFOREVERY"):
+            self.login_test1()
+            # The first block is expanded without a user, for the HTML cache.
+            d = self.try_create_doc(
+                initial_par="""
+All: %%1+1%%
+
+#- {nocache=true}
+You: %%who()%% %%username%%""",
+                settings={"globalmacros": {name: source}},
+            )
+            grant_access(UserGroup.get_logged_in_group(), d, AccessType.view)
+            db.session.commit()
+            self.assert_content(
+                self.get(d.url, as_tree=True),
+                ["", "All: 2", "You: member testuser1"],
+            )
+            self.login_test2()
+            d.document.clear_mem_cache()
+            for query in ({}, {"nocache": "true"}):
+                self.assert_content(
+                    self.get(d.url, as_tree=True, query_string=query),
+                    ["", "All: 2", "You: other testuser2"],
+                )
+
+            settings = d.document.get_settings()
+            texts = []
+            with app.test_request_context("/"):
+                for user in (None, self.test_user_1, self.test_user_2):
+                    ctx = UserContext.from_one_user(user) if user else None
+                    info = settings.get_macroinfo(default_view_ctx, ctx)
+                    texts.append(
+                        expand_macros(
+                            "%%who()%%", info.get_macros(), settings, info.jinja_env
+                        ).strip()
+                    )
+            self.assertEqual(["member", "other"], texts[1:])
 
     def test_usermacro_in_plugin(self):
         """User-specific macros in plugins."""
