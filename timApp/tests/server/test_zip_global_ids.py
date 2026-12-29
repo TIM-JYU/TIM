@@ -7,8 +7,10 @@ import zipfile
 from datetime import datetime
 from io import BytesIO
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
+from timApp.auth.accesstype import AccessType
+from timApp.auth.auth_models import BlockAccess
 from timApp.document.docentry import DocEntry
 from timApp.folder.folder import Folder
 from timApp.item.block import Block, BlockType, insert_block
@@ -356,6 +358,146 @@ class ZipImportKeepsIdsTest(TimRouteTest):
         moved = DocEntry.find_by_path(f"{path}/sub/new")
         assert moved is not None
         self.assertEqual(doc_id, moved.id)
+
+    def try_move(self, root: dict, doc_id: int) -> str:
+        """Import a ZIP that has a document of the folder at another path, as
+        test user 2, who may not move it.
+
+        :param root: The folder.
+        :param doc_id: The id of the document.
+        :return: The error of the import.
+        """
+        self.login_test2()
+        error = self.try_import(
+            root["id"],
+            other_machine_zip({"new": "N\n"}, {"new": doc_id}),
+            expect_status=400,
+        )["error"]
+        self.login_test1()
+        return error
+
+    def test_move_needs_the_rights_of_the_manage_page(self):
+        """The id of a document gives no right to move it: that needs manage
+        access to it and edit access to the folder."""
+        self.login_test1()
+        path = self.get_personal_item_path("zip-move-rights")
+        root = self.create_folder(path)
+        doc_id = self.create_doc(f"{path}/old", initial_par="mine").id
+
+        def grant(item_path: str, access: AccessType) -> None:
+            """Give test user 2 a right.
+
+            :param item_path: Path of the folder or the document.
+            :param access: The right.
+            """
+            item = Folder.find_by_path(item_path) or DocEntry.find_by_path(item_path)
+            assert item is not None
+            self.test_user_2.grant_access(item, access)
+            db.session.commit()
+
+        grant(path, AccessType.view)
+        # The path of a document that the user cannot see is not told.
+        error = self.try_move(root, doc_id)
+        self.assertIn("do not have the right to move it", error)
+        self.assertNotIn(f"{path}/old", error)
+        grant(f"{path}/old", AccessType.view)
+        self.assertIn(f"{path}/old", self.try_move(root, doc_id))
+        # The folder alone is not enough, nor the document alone.
+        grant(path, AccessType.edit)
+        self.try_move(root, doc_id)
+        folder = Folder.find_by_path(path)
+        assert folder is not None
+        db.session.execute(
+            delete(BlockAccess).filter(
+                BlockAccess.block_id == folder.id,
+                BlockAccess.type == AccessType.edit.value,
+            )
+        )
+        db.session.commit()
+        grant(f"{path}/old", AccessType.manage)
+        self.try_move(root, doc_id)
+        self.assertIsNotNone(DocEntry.find_by_path(f"{path}/old"))
+        self.assertIsNone(DocEntry.find_by_path(f"{path}/new"))
+        grant(path, AccessType.edit)
+        self.login_test2()
+        result = self.try_import(
+            root["id"], other_machine_zip({"new": "N\n"}, {"new": doc_id})
+        )
+        self.assertEqual(["new"], result["moved_documents"])
+
+    def test_collision_tells_no_hidden_path(self):
+        """The path of a document elsewhere is told only to those who see it."""
+        self.login_test1()
+        hidden = self.create_doc(self.get_personal_item_path("zip-hidden-name"))
+        hidden_id, hidden_path = hidden.id, hidden.path
+        self.login_test2()
+        root = self.create_folder(self.get_personal_item_path("zip-hidden-asks"))
+        self.create_doc(self.get_personal_item_path("zip-hidden-asks/b"))
+        for name, extra in (("a", {}), ("b", {"adopt": "true"})):
+            with self.subTest(name=name):
+                error = self.try_import(
+                    root["id"],
+                    other_machine_zip({name: "A\n"}, {name: hidden_id}),
+                    extra,
+                    expect_status=400,
+                )["error"]
+                self.assertIn(str(hidden_id), error)
+                self.assertNotIn(hidden_path, error)
+
+    def test_zip_cannot_take_new_ids_of_this_machine(self):
+        """New items never get an id of the range of this machine, nor one that
+        no machine gives; the ids of any other machine are kept."""
+        self.login_test1()
+        path = self.get_personal_item_path("zip-own-range")
+        root = self.create_folder(path)
+        self.create_doc(f"{path}/tr")
+        own, third = 100 * 10**11 + 700, 8 * 10**11 + 700
+        names = ("own", "last", "huge", "third", "tr/en")
+        ids = (own, 101 * 10**11 - 1, 10**30, third, own + 1)
+        source = other_machine_zip(
+            {**{name: "text\n" for name in names}, "own": "![](/images/k.png)\n"},
+            dict(zip(names, ids)),
+            {"sub": own + 2},
+            langs={"tr/en": "en"},
+        )
+        with zipfile.ZipFile(source) as zf:
+            files = {name: zf.read(name) for name in zf.namelist()}
+        metadata = json.loads(files[ZIP_METADATA_NAME])
+        metadata["attachments"] = [
+            {"path": "k.png", "id": own + 3, "documents": ["own"]}
+        ]
+        files[ZIP_METADATA_NAME] = json.dumps(metadata).encode()
+        result = self.try_import(
+            root["id"], make_zip({**files, "k.png": PNG, "sub/d": "text\n"})
+        )
+        self.assertLessEqual(
+            {"own", "last", "huge", "third", "sub/d"}, set(result["created_documents"])
+        )
+        self.assertIsNotNone(Folder.find_by_path(f"{path}/sub"))
+        in_range = select(Block.id).filter(
+            Block.id >= 100 * 10**11, Block.id < 101 * 10**11
+        )
+        self.assertEqual([], db.session.execute(in_range).scalars().all())
+        doc = DocEntry.find_by_path(f"{path}/third")
+        assert doc is not None
+        self.assertEqual(third, doc.id)
+
+    def test_adoption_cannot_take_new_ids_of_this_machine(self):
+        """A document here does not get an unused id of this machine either."""
+        self.login_test1()
+        path = self.get_personal_item_path("zip-own-adopt")
+        root = self.create_folder(path)
+        doc_id = self.create_doc(f"{path}/a").id
+        error = self.try_import(
+            root["id"],
+            other_machine_zip({"a": "A\n"}, {"a": 100 * 10**11 + 800}),
+            {"adopt": "true"},
+            expect_status=400,
+        )["error"]
+        self.assertIn("belongs to this machine", error)
+        doc = DocEntry.find_by_path(f"{path}/a")
+        assert doc is not None
+        self.assertEqual(doc_id, doc.id)
 
     def test_kept_items_keep_their_creation_time(self):
         """Items that keep their ids are created when they were in the other

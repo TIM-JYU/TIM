@@ -475,6 +475,13 @@ msgid "%(path)s is here at %(other)s."
 msgstr "%(path)s on täällä kohdassa %(other)s."
 
 #, python-format
+msgid ""
+"%(path)s is here at %(other)s, and you do not have the right to move it."
+msgstr ""
+"%(path)s on täällä kohdassa %(other)s, eikä sinulla ole oikeutta siirtää "
+"sitä."
+
+#, python-format
 msgid "…and %(count)s more."
 msgstr "…ja %(count)s muuta."
 
@@ -498,6 +505,14 @@ msgstr "%(count)s täkäläistä dokumenttia ei voi saada toisen koneen ID:itä:
 #, python-format
 msgid "%(path)s: its id in the ZIP is used here by %(other)s."
 msgstr "%(path)s: sen ZIPissä oleva ID on täällä käytössä kohteella %(other)s."
+
+#, python-format
+msgid ""
+"%(path)s: its id %(id)s in the ZIP belongs to this machine, but no document "
+"has it here."
+msgstr ""
+"%(path)s: sen ZIPissä oleva ID %(id)s kuuluu tälle koneelle, mutta millään "
+"täkäläisellä dokumentilla ei ole sitä."
 
 #, python-format
 msgid "%(path)s: you do not have the right to manage it here."

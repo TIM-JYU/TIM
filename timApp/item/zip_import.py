@@ -2679,6 +2679,7 @@ class ZipImport:
             self.metadata,
             self.upload_index.document,
             self.tim_path_of,
+            user,
             self.options.offers_copy,
             (lambda d: user.has_manage_access(d) is not None)
             if self.options.adopt
