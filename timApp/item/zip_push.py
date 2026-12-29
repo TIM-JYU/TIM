@@ -13,6 +13,8 @@ from typing import Any, Mapping
 
 from flask import Blueprint, Response, current_app, g, request, send_file
 
+from sqlalchemy import distinct, func, select
+
 from timApp.auth.accesshelper import (
     AccessDenied,
     get_folder_or_abort,
@@ -67,7 +69,7 @@ from timApp.item.zip_import import (
     parse_base_time,
 )
 from timApp.item.zip_push_network import RemoteTim
-from timApp.item.zip_sync_state import find_sync_state, save_sync_state
+from timApp.item.zip_sync_state import ZipSyncState, find_sync_state, save_sync_state
 from timApp.tim_app import csrf
 from timApp.timdb.sqa import db
 from timApp.item.block import BlockType
@@ -146,6 +148,10 @@ class TransferRequest:
     # Whether the receiving machine gives its documents the ids of the sending
     # one at the same paths (see zip_adopt): here in a pull, there in a push.
     adopt: bool = False
+    # What a sync does if the folders were synced before but all the documents of
+    # one side are gone (see empty_side): "restore" takes them from the other
+    # side as in a first sync, "delete" deletes them there too, None asks.
+    when_empty: str | None = None
 
 
 def read_transfer_request(name: str) -> TransferRequest:
@@ -178,7 +184,11 @@ def read_transfer_request(name: str) -> TransferRequest:
                 "sync."
             )
         )
+    when_empty = data.get("when_empty")
+    if when_empty not in (None, "restore", "delete"):
+        raise RouteException("Invalid when_empty option.")
     return TransferRequest(
+        when_empty=when_empty,
         url=required_text(data.get("url"), "address", 2048),
         folder=folder_path(data.get("folder")),
         username=required_text(data.get("username"), "username", 256),
@@ -189,6 +199,66 @@ def read_transfer_request(name: str) -> TransferRequest:
         allow_deletions=allow_deletions,
         adopt=adopt,
     )
+
+
+def last_sync(folder: Folder, req: TransferRequest, force: bool) -> ZipSyncState | None:
+    """Find the last sync, whose version is the Base of a transfer.
+
+    :param folder: Local folder.
+    :param req: Validated transfer request.
+    :param force: Whether the destination becomes like the source.
+    :return: The state, or None if there is no Base: in a forced transfer, in a
+        first sync, or if a sync must act as the first.
+    """
+    if force or req.when_empty == "restore":
+        return None
+    return find_sync_state(folder.id, req.url, req.folder)
+
+
+def count_documents(folder: Folder) -> int:
+    """Count the documents of a folder and its subfolders.
+
+    :param folder: The folder.
+    :return: The number of the documents, without translations.
+    """
+    return (
+        db.session.scalar(
+            select(func.count(distinct(DocEntry.id))).filter(
+                DocEntry.name.startswith(folder.path + "/", autoescape=True)
+            )
+        )
+        or 0
+    )
+
+
+def empty_side(
+    folder: Folder, req: TransferRequest, remote: RemoteTim
+) -> dict[str, Any] | None:
+    """Tell whether a sync cannot know what the user means with an empty folder.
+
+    A sync deletes what the other side deleted since the last sync. If one side
+    has no documents left, it looks the same as a new folder, but it would
+    empty the other side too. So the user is asked first.
+
+    :param folder: Local folder.
+    :param req: Validated transfer request.
+    :param remote: The remote TIM of the request.
+    :return: The empty side ("here" or "remote") as empty_side, the number of
+        documents on the other side as documents, and the time of the last
+        sync as synced_at; or None if there is nothing to ask.
+    """
+    state = find_sync_state(folder.id, req.url, req.folder)
+    if state is None or req.when_empty is not None:
+        return None
+    here = count_documents(folder)
+    there = remote.ask_files("[]").documents
+    if there is None or bool(here) == bool(there):
+        return None
+    return {
+        "empty_side": "remote" if here else "here",
+        "documents": here or there,
+        "synced_at": state.local_synced_at,
+    }
 
 
 def remote_tim(req: TransferRequest) -> RemoteTim:
@@ -328,7 +398,7 @@ def push_to_remote(
     :raises RouteException: If the transfer fails.
     """
     # Force ignores the last sync: the destination becomes like the source.
-    state = None if force else find_sync_state(source.id, req.url, req.folder)
+    state = last_sync(source, req, force)
     exported_at = get_current_time()
     upload_limit: int | None = None
 
@@ -546,7 +616,7 @@ def pull_from_remote(
     :return: Local import result.
     :raises RouteException: If the transfer or import fails.
     """
-    state = None if force else find_sync_state(destination.id, req.url, req.folder)
+    state = last_sync(destination, req, force)
     base_time = (local_base_time or state.local_synced_at) if state else None
     user = get_current_user_object()
     files = folder_files(
@@ -706,7 +776,8 @@ def sync_folder(folder_id: int) -> Response:
 
     :param folder_id: Local folder ID.
     :return: JSON with the remote import result as push and the local import
-        result as pull.
+        result as pull; or what empty_side tells, if the user must choose
+        first. Then nothing was changed.
     :raises AccessDenied: If the user lacks required access.
     :raises RouteException: If the request or a transfer fails.
     """
@@ -717,7 +788,12 @@ def sync_folder(folder_id: int) -> Response:
         raise RouteException("Force is not allowed in sync; use push or pull.")
     folder = get_folder_or_abort(folder_id)
     verify_manage_access(folder)
+    if req.when_empty == "delete":
+        req.allow_deletions = True
     with remote_tim(req) as remote:
+        question = empty_side(folder, req, remote)
+        if question is not None:
+            return json_response(question)
         pushed, pushed_at = push_to_remote(folder, req, remote, False)
         pulled = pull_from_remote(
             folder,
@@ -730,6 +806,25 @@ def sync_folder(folder_id: int) -> Response:
             not_imported_items(pushed),
         )
     return json_response({"push": pushed, "pull": pulled})
+
+
+@zip_push.get("/manage/zip-push/<int:folder_id>/state")
+def sync_state(folder_id: int) -> Response:
+    """Tell when a folder was last synced with a remote folder.
+
+    The address has the remote TIM as url and its folder as folder.
+
+    :param folder_id: Local folder ID.
+    :return: JSON with the time as synced_at, or null if never.
+    :raises AccessDenied: If the user cannot manage the folder.
+    """
+    verify_logged_in()
+    folder = get_folder_or_abort(folder_id)
+    verify_manage_access(folder)
+    state = find_sync_state(
+        folder.id, request.args.get("url", ""), request.args.get("folder", "")
+    )
+    return json_response({"synced_at": state.local_synced_at if state else None})
 
 
 def authenticate_transfer(credentials: Mapping[str, Any] | None = None) -> None:
@@ -843,8 +938,8 @@ def known_files() -> Response:
     The form has the files as JSON, a list of {path, sha1, size, id}, paths
     relative to the folder.
 
-    :return: JSON with the paths of the files that TIM has as known, and the
-        size limits of TIM for a push.
+    :return: JSON with the paths of the files that TIM has as known, the size
+        limits of TIM for a push, and the number of the documents of the folder.
     :raises AccessDenied: If authentication fails.
     :raises RouteException: If the list is invalid.
     """
@@ -873,6 +968,7 @@ def known_files() -> Response:
             # The whole request of a push, and the content of its ZIP.
             "max_request_size": current_app.config["MAX_CONTENT_LENGTH"],
             "max_unpacked_size": MAX_UNCOMPRESSED_SIZE,
+            "documents": count_documents(folder),
         }
     )
 

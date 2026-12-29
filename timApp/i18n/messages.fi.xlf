@@ -12322,6 +12322,78 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
           <context context-type="linenumber">229,230</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="zipLastSync" datatype="html">
+        <source>Last synced with this remote folder <x id="INTERPOLATION" equiv-text="{{syncedAt | date:'short'}}"/>. Documents deleted on one side after that are deleted on the other too, unless they were edited there.</source>
+        <target state="translated">Synkronoitu tämän etäkansion kanssa viimeksi <x id="INTERPOLATION" equiv-text="{{syncedAt | date:'short'}}"/>. Sen jälkeen toisella puolella poistetut dokumentit poistetaan toiseltakin, ellei niitä ole muokattu siellä.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipNeverSynced" datatype="html">
+        <source>Not synced with this remote folder before: the first sync deletes nothing.</source>
+        <target state="translated">Ei vielä synkronoitu tämän etäkansion kanssa: ensimmäinen synkronointi ei poista mitään.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipEmptyHere" datatype="html">
+        <source>Nothing was transferred yet. This folder has no documents left, but the remote folder has <x id="INTERPOLATION" equiv-text="{{emptySide.documents}}"/>. The folders were last synced <x id="INTERPOLATION_1" equiv-text="{{emptySide.synced_at | date:'short'}}"/>. What do you want to do?</source>
+        <target state="translated">Mitään ei ole vielä siirretty. Tässä kansiossa ei ole enää yhtään dokumenttia, mutta etäkansiossa niitä on <x id="INTERPOLATION" equiv-text="{{emptySide.documents}}"/>. Kansiot on synkronoitu viimeksi <x id="INTERPOLATION_1" equiv-text="{{emptySide.synced_at | date:'short'}}"/>. Mitä haluat tehdä?</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipEmptyRemote" datatype="html">
+        <source>Nothing was transferred yet. The remote folder has no documents left, but this folder has <x id="INTERPOLATION" equiv-text="{{emptySide.documents}}"/>. The folders were last synced <x id="INTERPOLATION_1" equiv-text="{{emptySide.synced_at | date:'short'}}"/>. What do you want to do?</source>
+        <target state="translated">Mitään ei ole vielä siirretty. Etäkansiossa ei ole enää yhtään dokumenttia, mutta tässä kansiossa niitä on <x id="INTERPOLATION" equiv-text="{{emptySide.documents}}"/>. Kansiot on synkronoitu viimeksi <x id="INTERPOLATION_1" equiv-text="{{emptySide.synced_at | date:'short'}}"/>. Mitä haluat tehdä?</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipEmptyHereRestore" datatype="html">
+        <source>Bring the documents back here</source>
+        <target state="translated">Hae dokumentit takaisin tänne</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipEmptyHereDelete" datatype="html">
+        <source>Delete them on the remote TIM too</source>
+        <target state="translated">Poista ne myös etä-TIMistä</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipEmptyRemoteRestore" datatype="html">
+        <source>Send the documents to the remote TIM again</source>
+        <target state="translated">Vie dokumentit uudelleen etä-TIMiin</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipEmptyRemoteDelete" datatype="html">
+        <source>Delete them here too</source>
+        <target state="translated">Poista ne myös täältä</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipEmptyCancel" datatype="html">
+        <source>Cancel</source>
+        <target state="translated">Peruuta</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
       <trans-unit id="zipSyncHelp" datatype="html">
         <source>Sync pushes this folder to the remote TIM and then pulls the merged result back, so both folders end up the same.</source>
         <target state="translated">Synkronointi siirtää tämän kansion etä-TIMiin ja hakee sitten yhdistetyn tuloksen takaisin, jolloin kansiot ovat lopuksi samat.</target>

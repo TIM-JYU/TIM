@@ -101,6 +101,15 @@ interface SyncResult {
     pull: ImportResult;
 }
 
+// A sync that did nothing, as one side has no documents left.
+interface EmptySide {
+    empty_side: "here" | "remote";
+    documents: number;
+    synced_at: string;
+}
+
+type WhenEmpty = "restore" | "delete";
+
 type TransferDirection = "push" | "pull" | "sync";
 
 interface TransferResult {
@@ -349,7 +358,7 @@ interface RemoteConnection {
                 <span id="remote-tim-urls-help" i18n="@@zipPushAddressesHelp"> Several addresses, such as exam machines, can be separated by commas; they get a force push.</span>
                 <input id="remote-tim-url" type="url" class="form-control"
                        [(ngModel)]="remote.url"
-                       (blur)="onRemoteUrlChange(remote.url)"
+                       (blur)="onRemoteUrlChange(remote.url); readSyncState()"
                        (paste)="onRemoteUrlPaste($event)"
                        placeholder="https://example.tim.education"
                        aria-describedby="remote-tim-url-help remote-tim-urls-help">
@@ -361,7 +370,7 @@ interface RemoteConnection {
                     /manage/ or /view/ and without leading or trailing slashes.</span>
                 <input id="remote-tim-folder" type="text" class="form-control"
                        [(ngModel)]="remote.folder"
-                       (blur)="onRemoteFolderChange(remote.folder)"
+                       (blur)="onRemoteFolderChange(remote.folder); readSyncState()"
                        (paste)="onRemoteFolderPaste($event)"
                        placeholder="users/username/folder"
                        aria-describedby="remote-tim-folder-help">
@@ -432,6 +441,26 @@ interface RemoteConnection {
                 {{ transferProgress }} ({{ transferSeconds }} s)</span>
             </div>
             <p class="help-block" i18n="@@zipSyncHelp">Sync pushes this folder to the remote TIM and then pulls the merged result back, so both folders end up the same.</p>
+            <p *ngIf="canManage && syncedAt" class="help-block" i18n="@@zipLastSync">Last synced with this remote folder {{syncedAt | date:'short'}}. Documents deleted on one side after that are deleted on the other too, unless they were edited there.</p>
+            <p *ngIf="canManage && syncedAt === null" class="help-block" i18n="@@zipNeverSynced">Not synced with this remote folder before: the first sync deletes nothing.</p>
+            <div *ngIf="emptySide" class="alert alert-warning" role="alert">
+                <ng-container *ngIf="emptySide.empty_side === 'here'">
+                    <p i18n="@@zipEmptyHere">Nothing was transferred yet. This folder has no documents left, but the remote folder has {{emptySide.documents}}. The folders were last synced {{emptySide.synced_at | date:'short'}}. What do you want to do?</p>
+                    <div class="transfer-buttons">
+                    <button type="button" class="timButton" (click)="syncEmpty('restore')" i18n="@@zipEmptyHereRestore">Bring the documents back here</button>
+                    <button type="button" class="timButton" (click)="syncEmpty('delete')" i18n="@@zipEmptyHereDelete">Delete them on the remote TIM too</button>
+                    <button type="button" class="timButton" (click)="emptySide = undefined" i18n="@@zipEmptyCancel">Cancel</button>
+                    </div>
+                </ng-container>
+                <ng-container *ngIf="emptySide.empty_side === 'remote'">
+                    <p i18n="@@zipEmptyRemote">Nothing was transferred yet. The remote folder has no documents left, but this folder has {{emptySide.documents}}. The folders were last synced {{emptySide.synced_at | date:'short'}}. What do you want to do?</p>
+                    <div class="transfer-buttons">
+                    <button type="button" class="timButton" (click)="syncEmpty('restore')" i18n="@@zipEmptyRemoteRestore">Send the documents to the remote TIM again</button>
+                    <button type="button" class="timButton" (click)="syncEmpty('delete')" i18n="@@zipEmptyRemoteDelete">Delete them here too</button>
+                    <button type="button" class="timButton" (click)="emptySide = undefined" i18n="@@zipEmptyCancel">Cancel</button>
+                    </div>
+                </ng-container>
+            </div>
             <p *ngIf="remoteSaved" role="status" i18n>
                 Connection saved in this browser; the PIN was not saved.
             </p>
@@ -650,6 +679,11 @@ export class ImportFolderComponent {
     transferSeconds = 0;
     private activeProgress = "";
     transferResults: TransferResult[] = [];
+    // Set when a sync asks what to do with a side that has no documents left.
+    emptySide?: EmptySide;
+    // The last sync with the remote folder of the fields: null if there was
+    // none, undefined if it is not known.
+    syncedAt?: string | null;
     transferFailures: {url: string; message: string}[] = [];
 
     private readonly remoteStorageKey = `tim.remote-connection.${
@@ -667,6 +701,7 @@ export class ImportFolderComponent {
 
     ngOnInit() {
         window.addEventListener("hashchange", this.openOnHash);
+        void this.readSyncState();
     }
 
     ngOnDestroy() {
@@ -1070,7 +1105,44 @@ export class ImportFolderComponent {
         this.onRemoteFolderChange(this.remote.folder);
     }
 
-    async transferRemote(direction: TransferDirection) {
+    /** Read when this folder was last synced with the remote folder. */
+    async readSyncState() {
+        const url = this.remote.url.trim();
+        const folder = this.remote.folder.trim();
+        this.syncedAt = undefined;
+        if (
+            !this.canManage ||
+            !url ||
+            !folder ||
+            this.remoteUrls().length > 1
+        ) {
+            return;
+        }
+        const response = await toPromise(
+            this.http.get<{synced_at: string | null}>(
+                `/manage/zip-push/${itemglobals().curr_item.id}/state`,
+                {params: {url, folder}}
+            )
+        );
+        if (
+            response.ok &&
+            url === this.remote.url.trim() &&
+            folder === this.remote.folder.trim()
+        ) {
+            this.syncedAt = response.result.synced_at;
+        }
+    }
+
+    /**
+     * Sync folders one of which has no documents left.
+     * @param whenEmpty Whether to restore them there or to delete them on the
+     * other side too.
+     */
+    async syncEmpty(whenEmpty: WhenEmpty) {
+        await this.transferRemote("sync", whenEmpty);
+    }
+
+    async transferRemote(direction: TransferDirection, whenEmpty?: WhenEmpty) {
         this.normalizeRemoteFields();
         if (!this.canTransfer()) {
             return;
@@ -1085,16 +1157,18 @@ export class ImportFolderComponent {
             return;
         }
         this.pushing = true;
+        this.emptySide = undefined;
         this.transferResults = [];
         this.transferFailures = [];
         if (urls.length > 1) {
             for (const url of urls) {
-                await this.transferOne(direction, url, force, urls.length > 1);
+                await this.transferOne(direction, url, force, true);
             }
         } else {
-            await this.transferOne(direction, urls[0], force, false);
+            await this.transferOne(direction, urls[0], force, false, whenEmpty);
         }
         this.pushing = false;
+        await this.readSyncState();
     }
 
     /**
@@ -1123,12 +1197,14 @@ export class ImportFolderComponent {
      * @param force Whether the destination becomes exactly like the source.
      * @param several Whether this is one of several pushes: then a failure is
      * shown with the others instead of in a dialog.
+     * @param whenEmpty What a sync does if one side has no documents left.
      */
     private async transferOne(
         direction: TransferDirection,
         remoteUrl: string,
         force: boolean,
-        several: boolean
+        several: boolean,
+        whenEmpty?: WhenEmpty
     ) {
         const remoteFolder = this.remote.folder.trim();
         const suffix = direction === "push" ? "" : `/${direction}`;
@@ -1145,10 +1221,10 @@ export class ImportFolderComponent {
             void this.readProgress(progress);
         }, 2000);
         const response = await toPromise<
-            ImportResult | SyncResult,
+            ImportResult | SyncResult | EmptySide,
             AngularError
         >(
-            this.http.post<ImportResult | SyncResult>(
+            this.http.post<ImportResult | SyncResult | EmptySide>(
                 `/manage/zip-push/${itemglobals().curr_item.id}${suffix}`,
                 {
                     url: remoteUrl,
@@ -1161,6 +1237,7 @@ export class ImportFolderComponent {
                     allow_deletions: this.remoteAllowDeletions,
                     adopt: this.remoteAdopt,
                     progress: progress,
+                    when_empty: whenEmpty,
                 }
             )
         );
@@ -1199,6 +1276,10 @@ export class ImportFolderComponent {
             folder: itemglobals().curr_item.path,
         });
         const result = response.result;
+        if ("empty_side" in result) {
+            this.emptySide = result;
+            return;
+        }
         if (direction === "sync") {
             const sync = result as SyncResult;
             this.transferResults.push(pushed(sync.push), pulled(sync.pull));
