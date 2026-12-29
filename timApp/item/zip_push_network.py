@@ -200,6 +200,9 @@ class RemoteFiles:
     max_unpacked_size: int | None
     max_file_size: int | None
     max_upload_size: int | None
+    documents: int | None = None
+    """How many documents the remote folder has; None if an older TIM does not
+    tell."""
 
 
 def file_chunks(file: IO[bytes]) -> Iterator[bytes]:
@@ -480,12 +483,14 @@ class RemoteTim:
             value = result.get(name)
             return value if type(value) is int and value > 0 else None
 
+        documents = result.get("documents")
         return RemoteFiles(
             set(known),
             limit("max_request_size"),
             limit("max_unpacked_size"),
             limit("max_file_size"),
             limit("max_upload_size"),
+            documents if type(documents) is int and documents >= 0 else None,
         )
 
     def upload_file(

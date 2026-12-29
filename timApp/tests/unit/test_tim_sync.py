@@ -2255,6 +2255,7 @@ class FindRootTest(unittest.TestCase):
 
             # The nearest one, not the topmost.
             (sub.parent / tim_sync.METADATA_FILE).write_text(text, encoding="utf-8")
+            (sub.parent / "b").write_text("b\n", encoding="utf-8")
             sync, _, _ = self.run_in(sub)
             self.assertEqual(sub.parent, sync.call_args.args[0])
 
@@ -2304,6 +2305,62 @@ class TimSyncMainTest(unittest.TestCase):
         push.assert_not_called()
         pull.assert_not_called()
         ask.assert_not_called()
+
+    def run_emptied(self, args: list[str], answer: str, terminal: bool = True):
+        """Run main in a folder whose documents of the last sync are gone.
+
+        :param args: The arguments of the command line.
+        :param answer: The answer to the question.
+        :param terminal: Whether somebody can answer.
+        :return: The mock of do_sync, and what run_main returns.
+        """
+        sync = mock.Mock()
+        with (
+            mock.patch.object(tim_sync, "count_missing_documents", return_value=3),
+            mock.patch("sys.stdin.isatty", return_value=terminal),
+        ):
+            return sync, *self.run_main(args, answer=answer, sync=sync)
+
+    def test_emptied_folder_asks_before_it_deletes_in_tim(self):
+        """The documents are fetched, or deleted in TIM, only as the user says."""
+        for answer in ("", "f", "d", "c"):
+            with self.subTest(answer=answer):
+                sync, push, pull, ask, error, out = self.run_emptied([], answer)
+                ask.assert_called_once()
+                self.assertIn("had 3 documents", out)
+                push.assert_not_called()
+                self.assertEqual(answer in ("", "f"), pull.called)
+                self.assertEqual(answer == "d", sync.called)
+                self.assertEqual("Cancelled." if answer == "c" else None, error)
+                if answer == "d":
+                    self.assertTrue(sync.call_args.args[5])
+
+    def test_emptied_folder_without_a_question(self):
+        """Nothing is guessed if nobody can answer. The options tell it alone."""
+        sync, _, pull, ask, error, _ = self.run_emptied([], "", terminal=False)
+        assert error is not None
+        self.assertIn("--pull", error)
+        self.assertIn("--allow-deletions", error)
+        for untouched in (sync, pull, ask):
+            untouched.assert_not_called()
+        sync, _, pull, ask, _, _ = self.run_emptied(["--allow-deletions"], "")
+        sync.assert_called_once()
+        ask.assert_not_called()
+        _, _, pull, ask, _, _ = self.run_emptied(["--pull"], "")
+        pull.assert_called_once()
+        ask.assert_not_called()
+
+    def test_missing_documents_are_counted_only_if_none_is_left(self):
+        """A new folder and one that has a document left are synced as before."""
+        items = [{"path": p, "type": "document"} for p in ("a", "sub/b")]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(0, tim_sync.count_missing_documents(root))
+            tim_sync.save_metadata(root, {"items": items})
+            (root / "kuva.png").write_bytes(b"x")
+            self.assertEqual(2, tim_sync.count_missing_documents(root))
+            (root / "a").write_text("x", encoding="utf-8")
+            self.assertEqual(0, tim_sync.count_missing_documents(root))
 
     def test_several_urls_force_push_to_all_without_pull(self):
         """Only the pulled-from TIM shares a base, so the others get a force push."""

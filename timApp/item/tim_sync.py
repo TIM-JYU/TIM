@@ -35,7 +35,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 58
+SCRIPT_VERSION = 59
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -2919,6 +2919,49 @@ def document_hashes(metadata: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def count_missing_documents(root: Path) -> int:
+    """Count the documents of the last sync if none of them is here any more.
+
+    :param root: Root directory of the local TIM folder.
+    :return: The number of the documents, or 0 if at least one is here, or if
+        there was no sync.
+    """
+    paths = [
+        path
+        for path in document_hashes(read_metadata(root))
+        if not is_ignored_by_rules(root, path, False)
+    ]
+    return 0 if any((root / path).is_file() for path in paths) else len(paths)
+
+
+def ask_about_empty_folder(count: int) -> bool:
+    """Ask what to do when all the documents of the last sync are gone.
+
+    A new folder looks the same, but a sync would delete the documents in TIM.
+
+    :param count: How many documents there were.
+    :return: True to fetch the documents again, False to delete them in TIM too.
+    :raises SystemExit: If the user cancels, or there is nobody to answer.
+    """
+    print(f"This folder had {count} documents after the last sync. None is left.")
+    if not sys.stdin.isatty():
+        raise SystemExit(
+            "Nothing was changed. Fetch them again with --pull, or delete them in "
+            "TIM too with --allow-deletions."
+        )
+    print("  [f] fetch them again from TIM (default)")
+    print("  [d] delete them in TIM too")
+    print("  [c] cancel")
+    while True:
+        answer = input("Your choice [f]: ").strip().lower()
+        if answer in ("", "f"):
+            return True
+        if answer == "d":
+            return False
+        if answer == "c":
+            raise SystemExit("Cancelled.")
+
+
 def edited_files(root: Path, names: set[str]) -> set[str]:
     """Find the local files that may have been edited after the last pull.
 
@@ -3725,6 +3768,13 @@ def main() -> None:
             and not confirm_force(root, config, urls, pull=args.pull)
         ):
             raise SystemExit("Cancelled.")
+
+        # Documents named by the user are deleted on purpose.
+        if not (args.pull or args.force or args.allow_deletions or args.documents):
+            missing = count_missing_documents(root)
+            if missing:
+                args.pull = ask_about_empty_folder(missing)
+                args.allow_deletions = not args.pull
 
         if args.pull:
             run_with_key(

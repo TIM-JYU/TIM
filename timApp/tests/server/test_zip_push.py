@@ -7,6 +7,7 @@ import threading
 import uuid
 import zipfile
 from unittest.mock import patch
+from urllib.parse import urlencode
 
 from werkzeug.serving import make_server
 from timApp.auth.api_key import PersonalApiKey
@@ -1314,7 +1315,7 @@ class ZipPushTest(TimRouteTest):
         self.login_test1()
         local = self.get_personal_item_path("own-files-local")
         remote = self.get_personal_item_path("own-files-remote")
-        for name in ("files", "plain"):
+        for name in ("files", "plain", "stays"):
             self.try_create_doc(f"{local}/{name}", initial_par=name)
         self.upload_file(
             DocEntry.try_find_by_path(f"{local}/files"), b"only here", "only.txt"
@@ -1461,6 +1462,72 @@ class ZipPushTest(TimRouteTest):
         for path in (local, remote):
             par = DocEntry.try_find_by_path(f"{path}/doc").document.get_paragraphs()[0]
             self.assertTrue(par.has_class("tim-conflict-from-localhost"), path)
+
+    def test_sync_asks_about_a_side_without_documents(self):
+        """A folder emptied after the last sync looks like a new one. The sync
+        changes nothing before the user tells which is meant."""
+        for side in ("here", "remote"):
+            for choice in ("restore", "delete"):
+                with self.subTest(side=side, choice=choice):
+                    self.check_empty_side(side, choice)
+
+    def check_empty_side(self, side: str, choice: str) -> None:
+        """Sync, delete all the documents of one side, sync and answer.
+
+        :param side: The side that is emptied: here or remote.
+        :param choice: The answer: restore or delete.
+        """
+        local, remote, folder_id, key = self.sync_setup(f"empty-{side}-{choice}")
+        for name in ("a", "sub/b"):
+            self.try_create_doc(f"{local}/{name}", initial_par=name)
+        data = {
+            "url": f"http://127.0.0.1:{self.http_sync_server()}",
+            "folder": remote,
+            "username": "testuser1",
+            "key": key,
+            "pin": "test",
+        }
+        url = f"/manage/zip-push/{folder_id}"
+        query = urlencode({"url": data["url"], "folder": remote})
+
+        def documents() -> list[int]:
+            """Count the documents of both sides, first here."""
+            db.session.expire_all()
+            return [
+                len(self.folder_at(path).get_all_documents(include_subdirs=True))
+                for path in (local, remote)
+            ]
+
+        with self.temp_config(
+            {"ZIP_PUSH_ALLOW_HTTP": True, "ZIP_PUSH_ALLOWED_NETWORKS": ["127.0.0.1"]}
+        ):
+            self.assertIsNone(self.get(f"{url}/state?{query}")["synced_at"])
+            self.assertIn("push", self.json_post(f"{url}/sync", data))
+            synced_at = self.get(f"{url}/state?{query}")["synced_at"]
+            self.assertIsNotNone(synced_at)
+            emptied = local if side == "here" else remote
+            for name in ("a", "sub/b"):
+                doc = DocEntry.try_find_by_path(f"{emptied}/{name}")
+                self.json_delete(f"/documents/{doc.id}")
+            before = documents()
+            self.assertEqual([0, 2] if side == "here" else [2, 0], before)
+
+            self.assertEqual(
+                {"empty_side": side, "documents": 2, "synced_at": synced_at},
+                self.json_post(f"{url}/sync", data),
+            )
+            self.assertEqual(before, documents())
+            self.assertEqual(synced_at, self.get(f"{url}/state?{query}")["synced_at"])
+
+            answer = {**data, "when_empty": choice}
+            self.assertIn("push", self.json_post(f"{url}/sync", answer))
+            self.assertEqual([2, 2] if choice == "restore" else [0, 0], documents())
+            # Nothing more to ask or do.
+            self.assertIn("push", self.json_post(f"{url}/sync", data))
+            self.assertEqual([2, 2] if choice == "restore" else [0, 0], documents())
+            self.json_post(
+                f"{url}/sync", {**data, "when_empty": "x"}, expect_status=400
+            )
 
     def test_pull_does_not_recreate_document_deleted_here(self):
         self.login_test1()
@@ -1828,6 +1895,7 @@ class ZipPushTest(TimRouteTest):
                 "max_upload_size": 2 * 1024 * 1024 * 1024,
                 "max_request_size": 50 * 1024 * 1024,
                 "max_unpacked_size": 100 * 1024 * 1024,
+                "documents": 1,
             },
             result,
         )
