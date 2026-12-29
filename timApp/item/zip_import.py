@@ -120,14 +120,16 @@ from timApp.document.in_block_conflicts import (
 from timApp.document.block_merge import (
     build_merged_blocks,
     same_blocks,
+    same_contents,
     summarize_merge,
 )
 from timApp.document.block_merge_warnings import MergeSides, missing_block_message
 from timApp.document.version import Version
 from timApp.util.logger import StepTimer, profiled_if_configured
 from timApp.document.version_blocks import (
-    get_base_blocks,
-    get_version_blocks,
+    VersionBlocks,
+    get_base,
+    read_version,
     is_unchanged_since,
 )
 
@@ -479,9 +481,7 @@ def parse_zip_base_info(item: dict[str, Any]) -> None:
     )
 
 
-def get_zip_base_blocks(
-    doc: DocInfo, meta: dict[str, Any]
-) -> list[dict[str, Any]] | None:
+def get_zip_base(doc: DocInfo, meta: dict[str, Any]) -> VersionBlocks | None:
     """Return the Base blocks of a document as they were when the ZIP was exported.
 
     Base is used only when the metadata identifies this same document on this
@@ -489,12 +489,12 @@ def get_zip_base_blocks(
 
     :param doc: Existing target document.
     :param meta: Metadata item of the document from the ZIP.
-    :return: Base block dictionaries, or None when no usable Base exists.
+    :return: The Base blocks, or None when no usable Base exists.
     """
     exported = _exported_from_here(meta)
     if exported is None or exported.doc_id != doc.id:
         return None
-    return exported.base_blocks() or None
+    return exported.base()
 
 
 @dataclass(frozen=True)
@@ -504,9 +504,9 @@ class ExportedVersion:
     doc_id: int
     version: Version
 
-    def base_blocks(self) -> list[dict[str, Any]]:
-        """Return the blocks of the exported version, or [] if unknown."""
-        return get_version_blocks(self.doc_id, self.version)
+    def base(self) -> VersionBlocks:
+        """Return the blocks of the exported version, NO_BLOCKS if unknown."""
+        return read_version(self.doc_id, self.version)
 
     def unchanged_since(self) -> bool:
         """Return whether the document has not changed since the export."""
@@ -546,9 +546,12 @@ def deleted_here_unchanged_in_zip(meta: dict[str, Any], content: str) -> bool:
     exported = _exported_from_here(meta)
     if exported is None:
         return False
-    base = exported.base_blocks()
+    base = exported.base()
+    if base.missing:
+        # It is not known what the ZIP should be compared with.
+        return False
     incoming = DocumentParser(content).get_blocks()
-    return bool(base) and same_blocks(base, incoming)
+    return base.found and same_blocks(base.blocks, incoming)
 
 
 def kept_with_files(path: str, doc: DocInfo) -> dict[str, str]:
@@ -1423,6 +1426,30 @@ def parse_base_time(value: str | None) -> datetime | None:
     return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
 
 
+def _count_different(
+    par_ids: frozenset[str],
+    incoming_blocks: list[dict[str, Any]],
+    existing_pars: list[DocParagraph],
+) -> int:
+    """Count the blocks that are not the same in the ZIP and here.
+
+    :param par_ids: Ids of the blocks to compare.
+    :param incoming_blocks: Blocks of the ZIP.
+    :param existing_pars: Current paragraphs of the document.
+    :return: How many of them differ or are on one side only.
+    """
+    if not par_ids:
+        return 0
+    incoming = {b["id"]: b for b in incoming_blocks if b.get("id") in par_ids}
+    here = {p.get_id(): p.dict() for p in existing_pars if p.get_id() in par_ids}
+    return sum(
+        par_id not in incoming
+        or par_id not in here
+        or not same_contents([incoming[par_id]], [here[par_id]])
+        for par_id in incoming.keys() | here.keys()
+    )
+
+
 def _merge_incoming_paragraphs(
     incoming_blocks: list[dict[str, Any]],
     existing_pars: list[DocParagraph],
@@ -1747,7 +1774,7 @@ def _delete_items_missing_from_zip(
             action = decide(False, side_state(True, False, False), 0, force=True)
         else:
             unchanged = is_unchanged_since(doc.id, base_time)
-            has_base = unchanged or bool(get_base_blocks(doc.id, base_time))
+            has_base = unchanged or get_base(doc.id, base_time).found
             action = decide(has_base, side_state(True, has_base, unchanged), 0)
         only_path = action is Action.TRASH and _has_path_outside(doc, prefix)
         doc_id = doc.id
@@ -2204,7 +2231,9 @@ class PreparedDocument:
 
     old_modified: datetime
     action: Action
-    base_blocks: list[dict[str, Any]] | None
+    base: VersionBlocks | None
+    """The common version, or None if there is none or it is not known."""
+
     older: bool
     """Whether the ZIP is older and there is no Base: then only new blocks are taken."""
 
@@ -2227,6 +2256,9 @@ class MergedDocument:
     blocks: list[dict[str, Any]]
     has_conflicts: bool
     summary: dict[str, int] | None
+    without_base: int
+    """How many blocks differ, but it is not known which side changed them,
+    because their text in the Base is missing from the disk."""
 
 
 class ZipImport:
@@ -2954,15 +2986,17 @@ class ZipImport:
         if not is_new and old_modified > options.edits_since:
             self.saved_before.add(doc.id)
         if is_new or options.force:
-            base_blocks = None
+            base = None
         elif options.base_time is not None:
-            base_blocks = get_base_blocks(doc.id, options.base_time) or None
+            base = get_base(doc.id, options.base_time)
         else:
-            base_blocks = get_zip_base_blocks(doc, self.meta(entry.path))
+            base = get_zip_base(doc, self.meta(entry.path))
+        if base is not None and not base.found:
+            base = None
         # A document here counts as changed, because it is not known whether it
         # is: a merge gives the same result if it is not.
         here = side_state(not is_new, False, False)
-        action = decide(base_blocks is not None, here, 2, options.force)
+        action = decide(base is not None, here, 2, options.force)
         return PreparedDocument(
             doc,
             is_new,
@@ -2972,7 +3006,7 @@ class ZipImport:
             original,
             old_modified,
             action,
-            base_blocks,
+            base,
             older=action is Action.MERGE_WITHOUT_BASE
             and original != incoming.text
             and entry.modified < old_modified,
@@ -3030,14 +3064,20 @@ class ZipImport:
             {str(p.get_attr("rd")) for p in old_pars if p.get_attr("rd")},
         )
         has_conflicts = False
+        without_base = 0
         summary: dict[str, int] | None = None
         if self.options.force:
             content = DocumentWriter(incoming.parser.get_blocks()).get_text()  # type: ignore[no-untyped-call]
-        elif prepared.action is Action.MERGE and prepared.base_blocks is not None:
+        elif prepared.action is Action.MERGE and prepared.base is not None:
             # Same document exported from this TIM: real 3-way merge.
             # Deletions follow MERGE_TABLE, so delete_missing is not applied.
+            # A block whose Base text is missing is merged as a block without
+            # a Base: a difference is a conflict, and it is never deleted.
             content, has_conflicts, summary = _merge_incoming_paragraphs(
-                incoming.blocks, old_pars, prepared.base_blocks, self.sides
+                incoming.blocks, old_pars, prepared.base.blocks, self.sides
+            )
+            without_base = _count_different(
+                prepared.base.missing, incoming.blocks, old_pars
             )
         elif prepared.older:
             content, _marked = add_new_paragraphs(incoming.blocks, old_pars, self.sides)
@@ -3058,7 +3098,14 @@ class ZipImport:
         if broken:
             raise ValidationException(broken)
         return MergedDocument(
-            content, original, pars, issues, parser.get_blocks(), has_conflicts, summary
+            content,
+            original,
+            pars,
+            issues,
+            parser.get_blocks(),
+            has_conflicts,
+            summary,
+            without_base,
         )
 
     def save(
@@ -3103,6 +3150,17 @@ class ZipImport:
                     "reason": _(
                         "ZIP is older; only new blocks were imported. Existing blocks were not modified or removed."
                     ),
+                }
+            )
+        if merged.without_base:
+            self.partial.append(
+                {
+                    "path": path,
+                    "url": doc.url_relative,
+                    "reason": _(
+                        "The text of %(count)s blocks at the last transfer is missing from the disk of this TIM. Their differences are marked as conflicts, and a block deleted on one side was kept."
+                    )
+                    % {"count": merged.without_base},
                 }
             )
         if is_new:

@@ -6,6 +6,7 @@ import struct
 import zipfile
 from datetime import datetime, timedelta
 from io import BytesIO
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -116,6 +117,61 @@ class ZipMergeTest(TimRouteTest):
         )
         self.assertEqual([p1.id, p2.id], [p.id for p in pars[:2]])
         self.assertNotIn(p3.get_id(), [p.id for p in pars])
+
+    def test_old_text_missing_from_disk(self) -> None:
+        """If the exported text of a block is not on the disk, its difference is
+        a conflict and it is not deleted. The other blocks are merged as usual,
+        and the result tells about it."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-merge-missing")
+        doc = self.try_create_doc(f"{root_path}/doc")
+        document = doc.document
+        pars = [
+            document.add_paragraph(text)
+            for text in ("changed here", "changed there", "deleted here", "same")
+        ]
+        here, there, deleted, same = pars
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        root_id, doc_id = root.id, doc.id
+        par_ids = {p.get_id() for p in pars}
+        archive = self.json_post(f"/zip/{root_id}", {"exclude": ""})
+        assert isinstance(archive, bytes)
+        text = doc_zip_text(
+            [
+                (here.get_id(), "changed here"),
+                (there.get_id(), "changed there: ZIP"),
+                (deleted.get_id(), "deleted here"),
+                (same.get_id(), "same"),
+            ]
+        )
+        document.modify_paragraph(here.get_id(), "changed here: TIM")
+        document.delete_paragraph(deleted.get_id())
+        for par in (here, deleted):
+            Path(par.get_path()).unlink()
+
+        result = self.post(
+            f"/unzip/{root_id}",
+            data={
+                "file": (BytesIO(replace_zip_entry(archive, "doc", text)), "test.zip")
+            },
+        )
+        self.assertEqual([], result["skipped"])
+        self.assertEqual(["doc"], result["marked"])
+        self.assertEqual(["doc"], [item["path"] for item in result["partial"]])
+        self.assertIn("The text of 2 blocks", result["partial"][0]["reason"])
+
+        merged = {
+            p.get_id(): p.get_markdown() for p in Document(doc_id).get_paragraphs()
+        }
+        self.assertEqual("changed there: ZIP", merged[there.get_id()])
+        self.assertEqual("deleted here", merged[deleted.get_id()])
+        self.assertEqual("same", merged[same.get_id()])
+        # Without the original text, the conflict is told in a block of its own.
+        self.assertEqual("changed here: TIM", merged[here.get_id()])
+        [note] = [md for par_id, md in merged.items() if par_id not in par_ids]
+        self.assertIn(f'#- {{id="{here.get_id()}"}}\nchanged here\n', note)
+        self.assertNotIn("Lost par", "".join(merged.values()))
 
     def test_base_is_the_exported_version_not_the_export_time(self):
         """A change saved right after the export is not taken as reverted by the ZIP.

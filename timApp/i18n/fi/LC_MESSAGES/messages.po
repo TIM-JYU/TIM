@@ -294,6 +294,9 @@ msgstr "ZIP on vanhempi ja sisältää lohkoja ilman tunnisteita; lisäyksiä ei
 msgid "ZIP is older; only new blocks were imported. Existing blocks were not modified or removed."
 msgstr "ZIP on vanhempi; vain uudet lohkot tuotiin. Olemassa olevia lohkoja ei muutettu eikä poistettu."
 
+msgid "The text of %(count)s blocks at the last transfer is missing from the disk of this TIM. Their differences are marked as conflicts, and a block deleted on one side was kept."
+msgstr "%(count)s lohkon teksti edellisen siirron ajalta puuttuu tämän TIMin levyltä. Niiden erot merkittiin konflikteiksi, ja toisella puolella poistettu lohko säilytettiin."
+
 msgid "References to the old ids were not changed: %(error)s"
 msgstr "Viittauksia vanhoihin ID:ihin ei muutettu: %(error)s"
 
