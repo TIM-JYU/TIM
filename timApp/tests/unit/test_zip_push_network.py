@@ -31,6 +31,8 @@ class ZipPushNetworkTest(unittest.TestCase):
         "created_folders": [],
         "skipped": [],
         "marked": [],
+        "deleted": [],
+        "not_recreated": [],
         "partial": [],
         "rights_issues": [],
         "source_owners": [],

@@ -96,6 +96,8 @@ def valid_import_result(result: object) -> bool:
         "unchanged_documents",
         "created_folders",
         "marked",
+        "deleted",
+        "not_recreated",
     ):
         values = result.get(name)
         if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
@@ -109,11 +111,6 @@ def valid_import_result(result: object) -> bool:
             and ("url" not in v or isinstance(v["url"], str))
             for v in values
         ):
-            return False
-    # Fields that older TIM versions do not return are checked only if present.
-    for name in ("deleted", "not_recreated"):
-        values = result.get(name, [])
-        if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
             return False
     summary = result.get("summary", {})
     if not isinstance(summary, dict) or not all(

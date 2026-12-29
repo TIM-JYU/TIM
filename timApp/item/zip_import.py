@@ -566,29 +566,19 @@ def get_zip_base_blocks(
 
 @dataclass(frozen=True)
 class ExportedVersion:
-    """The version of a document of this TIM that a ZIP was exported from.
-
-    The version is exact; ZIPs from before it was saved have only the export
-    time, and then the version active at that time is used.
-    """
+    """The version of a document of this TIM that a ZIP was exported from."""
 
     doc_id: int
-    version: Version | None
-    exported_at: datetime | None
+    version: Version
 
     def base_blocks(self) -> list[dict[str, Any]]:
         """Return the blocks of the exported version, or [] if unknown."""
-        if self.version is not None:
-            return get_version_blocks(self.doc_id, self.version)
-        return get_base_blocks(self.doc_id, self.exported_at)
+        return get_version_blocks(self.doc_id, self.version)
 
     def unchanged_since(self) -> bool:
         """Return whether the document has not changed since the export."""
-        if self.version is not None:
-            doc = Document(self.doc_id)
-            return doc.exists() and doc.get_version() == self.version
-        assert self.exported_at is not None
-        return is_unchanged_since(self.doc_id, self.exported_at)
+        doc = Document(self.doc_id)
+        return doc.exists() and doc.get_version() == self.version
 
 
 def _exported_from_here(meta: dict[str, Any]) -> ExportedVersion | None:
@@ -597,26 +587,15 @@ def _exported_from_here(meta: dict[str, Any]) -> ExportedVersion | None:
     :param meta: Metadata item of a document from the ZIP.
     :return: The exported version, or None.
     """
-    doc_id, exported_at = meta.get("doc_id"), meta.get("exported_at")
-    version = meta.get("version")
-    if not isinstance(exported_at, datetime):
-        exported_at = None
-    # A version is a pair of integers; anything else is not used.
-    if not (
-        isinstance(version, tuple)
-        and len(version) == 2
-        and all(isinstance(v, int) for v in version)
-    ):
-        version = None
-    else:
-        version = (version[0], version[1])
+    doc_id, version = meta.get("doc_id"), meta.get("version")
+    # parse_zip_base_info has made the version a pair of integers.
     if (
         not isinstance(doc_id, int)
-        or (exported_at is None and version is None)
+        or not isinstance(version, tuple)
         or meta.get("origin") != get_tim_origin()
     ):
         return None
-    return ExportedVersion(doc_id, version, exported_at)
+    return ExportedVersion(doc_id, (version[0], version[1]))
 
 
 def deleted_here_unchanged_in_zip(meta: dict[str, Any], content: str) -> bool:

@@ -687,6 +687,8 @@ class ZipPushTest(TimRouteTest):
                 "unchanged_documents",
                 "created_folders",
                 "marked",
+                "deleted",
+                "not_recreated",
                 "skipped",
                 "partial",
                 "rights_issues",

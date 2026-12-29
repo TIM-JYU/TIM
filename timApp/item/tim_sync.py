@@ -34,7 +34,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 50
+SCRIPT_VERSION = 51
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -1116,9 +1116,29 @@ def manifest_json(files: dict[str, tuple[str, int]]) -> str:
     )
 
 
+def check_answer(what: str, status: int, body: bytes) -> None:
+    """Stop if TIM refused a request.
+
+    :param what: What was asked, for the message.
+    :param status: HTTP status of the answer.
+    :param body: The answer.
+    :raises SystemExit: If the request failed.
+    """
+    if status == 404 and b"Remote folder" not in body:
+        raise SystemExit(
+            f"{what} failed (HTTP 404): this TIM does not know the request. Update "
+            f"TIM to a version that this {Path(__file__).name} works with, or check "
+            "the URL."
+        )
+    if status >= 400:
+        raise SystemExit(
+            f"{what} failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
+        )
+
+
 def known_files(
     config: dict[str, str], key: str, pin: str, files: dict[str, tuple[str, int]]
-) -> tuple[set[str], int | None, int | None] | None:
+) -> tuple[set[str], int | None, int | None]:
     """Ask TIM which files it has already with the same content.
 
     :param config: Sync configuration dictionary with a single URL.
@@ -1126,8 +1146,8 @@ def known_files(
     :param pin: Key PIN.
     :param files: SHA-1 and size by relative path.
     :return: Paths that TIM has, the largest file that TIM takes in a push
-        and the largest that it takes alone (None: no limit), or None if TIM
-        cannot tell (an older TIM).
+        and the largest that it takes alone (None: no limit).
+    :raises SystemExit: If TIM refuses the request.
     """
     status, body = post_multipart(
         config["url"],
@@ -1140,19 +1160,14 @@ def known_files(
             "files": manifest_json(files),
         },
     )
-    if status == 404:
-        return None
-    if status >= 400:
-        raise SystemExit(
-            f"Checking files failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
-        )
+    check_answer("Checking files", status, body)
     try:
         answer = json.loads(body.decode("utf-8"))
         known = answer.get("known", [])
         limit = answer.get("max_file_size")
         upload_limit = answer.get("max_upload_size")
-    except (UnicodeDecodeError, json.JSONDecodeError, AttributeError):
-        return None
+    except (UnicodeDecodeError, json.JSONDecodeError, AttributeError) as e:
+        raise SystemExit(f"Checking files failed: invalid response ({e})") from e
     paths = {path for path in known if isinstance(path, str)} & files.keys()
     return paths, positive_or_none(limit), positive_or_none(upload_limit)
 
@@ -1265,9 +1280,6 @@ def upload_large_files(
         except (OSError, http.client.HTTPException) as e:
             print(f"  {path}: failed: {e or type(e).__name__}")
             continue
-        if status == 404 and b"Remote folder" not in body:
-            print("  This TIM cannot receive large files.")
-            return
         if status >= 400:
             print(
                 f"  {path}: failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
@@ -1506,8 +1518,8 @@ def _push_metadata(root: Path, data: bytes, exclude: str | None) -> bytes:
     It gets the given exclusion pattern, and each document whose local file
     has the SHA-1 that TIM gave it in the last pull gets unchanged_since_base,
     so that TIM does not merge it. The mark is removed from the others. The
-    items that .timignore leaves out are dropped, so that TIM, also an older
-    one, does not take them for items deleted here.
+    items that .timignore leaves out are dropped, so that TIM does not
+    take them for items deleted here.
 
     :param root: Root directory of the local TIM folder.
     :param data: The local metadata file.
@@ -2445,7 +2457,7 @@ def do_push(
     force: bool = False,
     large_files: bool = False,
     allow_deletions: bool = False,
-) -> tuple[set[str], set[str], set[str]]:
+) -> None:
     """Package and push the local folder to TIM.
 
     :param root: Root directory of the extracted TIM folder.
@@ -2462,24 +2474,19 @@ def do_push(
         alone after it.
     :param allow_deletions: Let TIM delete also when the push would move
         a large part of the folder to the trash.
-    :return: Tuple of (skipped paths, partially imported paths, paths
-        deleted in TIM whose local files are unchanged).
+    :raises SystemExit: If the push fails.
     """
     # Files that TIM has already with the same content are not sent.
     files = local_files(root)
-    answer = known_files(config, key, pin, files) if files else None
-    large: dict[str, tuple[str, int]] = {}
-    upload_limit = None
-    if answer is not None:
-        known, limit, upload_limit = answer
-        all_files = dict(files)
-        too_large = drop_large_files(files, limit, known, large_files)
-        large = {path: all_files[path] for path in too_large if large_files}
-        archive = build_push_zip(
-            root, known | too_large, files, push_exclude(root, config["folder"])
-        )
-    else:
-        archive = build_push_zip(root, exclude=push_exclude(root, config["folder"]))
+    known, limit, upload_limit = (
+        known_files(config, key, pin, files) if files else (set(), None, None)
+    )
+    all_files = dict(files)
+    too_large = drop_large_files(files, limit, known, large_files)
+    large = {path: all_files[path] for path in too_large if large_files}
+    archive = build_push_zip(
+        root, known | too_large, files, push_exclude(root, config["folder"])
+    )
     fields = {
         "username": config["username"],
         "key": key,
@@ -2499,15 +2506,10 @@ def do_push(
             {**fields, "progress": progress},
             {"file": ("transfer.zip", archive)},
         )
-    if status >= 400:
-        raise SystemExit(
-            f"Push failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
-        )
+    check_answer("Push", status, body)
     print_push_result(body, config, set(large))
     if large:
         upload_large_files(root, config, key, pin, large, upload_limit)
-    skipped, partial = not_fully_pushed_paths(body)
-    return skipped, partial, deleted_in_tim_paths(body)
 
 
 # Seconds between the questions of what TIM is doing in a long request.
@@ -2568,8 +2570,6 @@ def watch_progress(config: dict[str, str], key: str, pin: str) -> Iterator[str]:
                 text = json.loads(body).get("text", "") if status == 200 else ""
             except (OSError, ValueError, AttributeError):
                 continue
-            if status == 404:
-                return  # An older TIM does not tell.
             line = progress_line(
                 str(text), time.monotonic() - started, interactive, last
             )
@@ -2593,28 +2593,21 @@ def do_pull(
     config: dict[str, str],
     key: str,
     pin: str,
-    protected: set[str] | None = None,
-    backup: set[str] | None = None,
     force: bool = False,
-    deleted_in_tim: set[str] | None = None,
     large_files: bool = False,
-    only_pull: bool = False,
 ) -> None:
     """Pull the latest folder ZIP from TIM and extract it locally.
+
+    The files edited locally are backed up before updating.
 
     :param root: Root directory of the extracted TIM folder.
     :param config: Sync configuration dictionary.
     :param key: Personal API key.
     :param pin: Key PIN.
-    :param protected: Paths whose local files are kept (skipped by the push).
-    :param backup: Paths whose local files are backed up before updating.
     :param force: Make the local folder exactly like TIM. Differing and
         local-only files are moved under LOCAL_BACKUP_DIR.
-    :param deleted_in_tim: Paths that the push reported deleted in TIM; their
-        local files are moved under LOCAL_BACKUP_DIR if TIM still lacks them.
     :param large_files: Fetch the files left out for their size one at a time.
-    :param only_pull: Whether nothing was pushed before this, so that the
-        files edited locally are backed up before updating.
+    :raises SystemExit: If the pull fails.
     """
     with watch_progress(config, key, pin) as progress:
         status, body = post_multipart(
@@ -2631,21 +2624,9 @@ def do_pull(
                 **exclude_fields(root, config["folder"]),
             },
         )
-    if status >= 400:
-        raise SystemExit(
-            f"Pull failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
-        )
+    check_answer("Pull", status, body)
     fetch = large_file_fetcher(root, config, key, pin) if large_files else None
-    apply_pull(
-        root,
-        body,
-        protected,
-        backup,
-        force,
-        deleted_in_tim,
-        fetch,
-        only_pull=only_pull,
-    )
+    apply_pull(root, body, force=force, fetch=fetch, only_pull=True)
 
 
 def do_sync(
@@ -2656,7 +2637,7 @@ def do_sync(
     large_files: bool = False,
     allow_deletions: bool = False,
     fast: bool = False,
-) -> bool:
+) -> None:
     """Push the local folder and pull the result in one request to TIM.
 
     Like do_push followed by do_pull, but TIM authenticates once and the
@@ -2675,17 +2656,15 @@ def do_sync(
         unchanged documents to find them. The local files that are new or
         changed since the last sync without fast are listed, as they are
         not sent.
-    :return: False if TIM has no sync request (an older TIM); then nothing
-        was done.
-    :raises SystemExit: If the sync fails, or TIM is too old for fast.
+    :raises SystemExit: If the sync fails.
     """
     if fast:
-        return do_fast_sync(root, config, key, pin, allow_deletions)
+        do_fast_sync(root, config, key, pin, allow_deletions)
+        return
     files = local_files(root)
-    answer = known_files(config, key, pin, files) if files else (set(), None, None)
-    if answer is None:
-        return False
-    known, limit, upload_limit = answer
+    known, limit, upload_limit = (
+        known_files(config, key, pin, files) if files else (set(), None, None)
+    )
     all_files = dict(files)
     too_large = drop_large_files(files, limit, known, large_files)
     known |= too_large
@@ -2707,12 +2686,7 @@ def do_sync(
             },
             {"file": ("transfer.zip", archive)},
         )
-    if status == 404:
-        return False
-    if status >= 400:
-        raise SystemExit(
-            f"Sync failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
-        )
+    check_answer("Sync", status, body)
     try:
         with zipfile.ZipFile(io.BytesIO(body), "r") as zf:
             result = zf.read(SYNC_RESULT_NAME)
@@ -2731,7 +2705,6 @@ def do_sync(
         fetch=large_file_fetcher(root, config, key, pin) if large_files else None,
         sent=SentFiles(archive, all_files),
     )
-    return True
 
 
 def do_fast_sync(
@@ -2740,7 +2713,7 @@ def do_fast_sync(
     key: str,
     pin: str,
     allow_deletions: bool = False,
-) -> bool:
+) -> None:
     """Synchronize only the documents and folders (do_sync with fast).
 
     The local files that are new or changed since the last sync without
@@ -2751,8 +2724,7 @@ def do_fast_sync(
     :param key: Personal API key.
     :param pin: Key PIN.
     :param allow_deletions: As in do_sync.
-    :return: True.
-    :raises SystemExit: If the sync fails, or TIM is too old for --fast.
+    :raises SystemExit: If the sync fails.
     """
     unsent = unsent_files(root)
     if unsent:
@@ -2780,12 +2752,7 @@ def do_fast_sync(
             },
             {"file": ("transfer.zip", archive)},
         )
-    if status == 404:
-        raise SystemExit("This TIM is too old for --fast; run without it.")
-    if status >= 400:
-        raise SystemExit(
-            f"Sync failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
-        )
+    check_answer("Sync", status, body)
     try:
         with zipfile.ZipFile(io.BytesIO(body), "r") as zf:
             result = zf.read(SYNC_RESULT_NAME)
@@ -2803,7 +2770,6 @@ def do_fast_sync(
         without_files=True,
         sent=SentFiles(archive, {}),
     )
-    return True
 
 
 def print_new_files_in_tim(raw: bytes) -> None:
@@ -3726,21 +3692,17 @@ def main() -> None:
                     pin,
                     force=args.force,
                     large_files=args.large_files,
-                    only_pull=True,
                 ),
             )
             return
 
         if not (args.push or args.force or several):
             target = dict(config, url=urls[0])
-
-            def sync(key: str, pin: str) -> None:
-                """Sync in one request, or push and pull with an older TIM.
-
-                :param key: Personal API key.
-                :param pin: Key PIN.
-                """
-                if do_sync(
+            run_with_key(
+                urls[0],
+                config,
+                creds,
+                lambda key, pin: do_sync(
                     root,
                     target,
                     key,
@@ -3748,28 +3710,8 @@ def main() -> None:
                     args.large_files,
                     args.allow_deletions,
                     args.fast,
-                ):
-                    return
-                skipped, partial, deleted_in_tim = do_push(
-                    root,
-                    target,
-                    key,
-                    pin,
-                    large_files=args.large_files,
-                    allow_deletions=args.allow_deletions,
-                )
-                do_pull(
-                    root,
-                    target,
-                    key,
-                    pin,
-                    skipped,
-                    partial,
-                    deleted_in_tim=deleted_in_tim,
-                    large_files=args.large_files,
-                )
-
-            run_with_key(urls[0], config, creds, sync)
+                ),
+            )
             return
 
         failed: list[str] = []

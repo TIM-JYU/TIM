@@ -206,9 +206,7 @@ class EditDuringSyncTest(TimRouteTest):
             edited.read_text(encoding="utf-8") + "\n#-\nmine\n", encoding="utf-8"
         )
         with contextlib.redirect_stdout(io.StringIO()) as out:
-            tim_sync.do_pull(
-                self.root, self.remote, self.remote["key"], "test", only_pull=True
-            )
+            tim_sync.do_pull(self.root, self.remote, self.remote["key"], "test")
         self.assertIn("Moved files that are not in TIM", out.getvalue())
         self.assertIn("Deleted in TIM, but edited here", out.getvalue())
         self.assertFalse(self.file.exists())
