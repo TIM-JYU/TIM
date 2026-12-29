@@ -1660,44 +1660,39 @@ class TimSyncCredentialsTest(unittest.TestCase):
         self.assertEqual("", out.getvalue())
 
     def test_left_out_files_are_told_and_not_kept(self):
-        data = json.dumps(
-            {
-                "version": 1,
-                "items": [],
-                "left_out_files": [
-                    {"path": "luento.mp4", "size": 280 * 1024 * 1024, "limit": "file"}
-                ],
-            }
-        ).encode()
+        kept = {
+            "version": 1,
+            "items": [],
+            "left_out_files": [
+                {"path": "luento.mp4", "size": 280 * 1024 * 1024, "limit": "file"}
+            ],
+        }
         with contextlib.redirect_stdout(io.StringIO()) as out:
-            kept = json.loads(tim_sync.report_left_out_files(data))
+            tim_sync.report_left_out_files(kept)
         self.assertNotIn("left_out_files", kept)
         self.assertIn("luento.mp4 (280.0 MB)", out.getvalue())
-        plain = b'{"version": 1}'
-        self.assertEqual(plain, tim_sync.report_left_out_files(plain))
+        plain = {"version": 1}
+        tim_sync.report_left_out_files(plain)
+        self.assertEqual({"version": 1}, plain)
 
     def test_unavailable_files_are_told_and_not_kept(self):
         """Files missing from the disk of TIM are listed with their id."""
-        data = json.dumps(
-            {
-                "version": 1,
-                "items": [],
-                "unavailable_files": [{"path": "A1-1.mp4", "id": 630696}],
-            }
-        ).encode()
+        kept = {
+            "version": 1,
+            "items": [],
+            "unavailable_files": [{"path": "A1-1.mp4", "id": 630696}],
+        }
         with contextlib.redirect_stdout(io.StringIO()) as out:
-            kept = json.loads(tim_sync.report_left_out_files(data))
+            tim_sync.report_left_out_files(kept)
         self.assertNotIn("unavailable_files", kept)
         self.assertIn("A1-1.mp4 (id 630696)", out.getvalue())
 
     def test_file_conflicts_are_told_and_kept(self):
         """A push sends the conflicts back, so that TIM keeps the own files."""
         conflicts = [{"path": "kuva.png", "document": "y"}]
-        data = json.dumps(
-            {"version": 1, "items": [], "file_conflicts": conflicts}
-        ).encode()
+        kept = {"version": 1, "items": [], "file_conflicts": conflicts}
         with contextlib.redirect_stdout(io.StringIO()) as out:
-            kept = json.loads(tim_sync.report_left_out_files(data))
+            tim_sync.report_left_out_files(kept)
         self.assertEqual(conflicts, kept["file_conflicts"])
         self.assertIn("kuva.png (the own file of y)", out.getvalue())
 
@@ -1944,21 +1939,14 @@ class TimSyncCredentialsTest(unittest.TestCase):
             select(urls, "kyber")
 
     def test_pull_keeps_the_local_urls(self):
-        import tempfile
-
         pulled = {"version": 1, "source": {"url": "https://a", "folder": "f"}}
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            data = json.dumps(pulled).encode()
-            # A new folder takes the address of TIM.
-            self.assertEqual(data, tim_sync.keep_local_urls(root, data))
-            (root / tim_sync.METADATA_FILE).write_text(
-                json.dumps({"source": {"url": "https://a,https://b"}}),
-                encoding="utf-8",
-            )
-            kept = json.loads(tim_sync.keep_local_urls(root, data))
-            self.assertEqual("https://a,https://b", kept["source"]["url"])
-            self.assertEqual("f", kept["source"]["folder"])
+        # A new folder takes the address of TIM.
+        tim_sync.keep_local_urls({"version": 1, "items": []}, pulled)
+        self.assertEqual({"url": "https://a", "folder": "f"}, pulled["source"])
+        tim_sync.keep_local_urls({"source": {"url": "https://a,https://b"}}, pulled)
+        self.assertEqual(
+            {"url": "https://a,https://b", "folder": "f"}, pulled["source"]
+        )
 
     def test_key_is_shown_only_by_its_start(self):
         key = "2_556E61BD59755664AA492CBA8AA8EC514271AE1946FF1849243A6B9215B3969F"
