@@ -721,8 +721,9 @@ export class ImportFolderComponent {
     transferTook?: string;
     private activeProgress = "";
     transferResults: TransferResult[] = [];
-    // Set when a sync asks what to do with a side that has no documents left.
-    emptySide?: EmptySide;
+    // Set when a sync asks what to do with a side that has no documents left,
+    // with the address and folder that it asks about.
+    emptySide?: EmptySide & {url: string; folder: string};
     // The last sync with the remote folder of the fields: null if there was
     // none, undefined if it is not known.
     syncedAt?: string | null;
@@ -1172,6 +1173,7 @@ export class ImportFolderComponent {
         const url = this.remote.url.trim();
         const folder = this.remote.folder.trim();
         this.syncedAt = undefined;
+        this.forgetOldQuestion();
         if (
             !this.canManage ||
             !url ||
@@ -1195,13 +1197,27 @@ export class ImportFolderComponent {
         }
     }
 
+    /** Remove the question of an empty folder if the fields name another one. */
+    private forgetOldQuestion() {
+        if (
+            this.emptySide?.url !== this.remoteUrls().join() ||
+            this.emptySide.folder !== this.remote.folder.trim()
+        ) {
+            this.emptySide = undefined;
+        }
+    }
+
     /**
      * Sync folders one of which has no documents left.
      * @param whenEmpty Whether to restore them there or to delete them on the
      * other side too.
      */
     async syncEmpty(whenEmpty: WhenEmpty) {
-        await this.transferRemote("sync", whenEmpty);
+        this.normalizeRemoteFields();
+        this.forgetOldQuestion();
+        if (this.emptySide) {
+            await this.transferRemote("sync", whenEmpty);
+        }
     }
 
     async transferRemote(direction: TransferDirection, whenEmpty?: WhenEmpty) {
@@ -1344,7 +1360,7 @@ export class ImportFolderComponent {
         });
         const result = response.result;
         if ("empty_side" in result) {
-            this.emptySide = result;
+            this.emptySide = {...result, url: remoteUrl, folder: remoteFolder};
             return;
         }
         if (direction === "sync") {
