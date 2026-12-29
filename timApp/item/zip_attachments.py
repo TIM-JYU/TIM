@@ -1081,6 +1081,24 @@ def attach_files(
     }
 
 
+def file_counts(files: dict[str, Any]) -> dict[str, int]:
+    """Count the files of an import, each once.
+
+    The lists of the result have a file once for each of its paths in the ZIP
+    and documents, which are many when documents share files.
+
+    :param files: The result of attach_files.
+    :return: all, the files in the documents, and attached, those of them that
+        some document got.
+    """
+    ids = files["ids"]
+    attached = {item["path"] for item in files["attached"]}
+    return {
+        "all": len(set(ids.values())),
+        "attached": len({ids[path] for path in attached if path in ids}),
+    }
+
+
 def _attach_kept_files(
     root_path: str,
     attachments: list[Attachment],

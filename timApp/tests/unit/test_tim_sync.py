@@ -455,9 +455,10 @@ class TimSyncTest(unittest.TestCase):
             {
                 "attached_files": [{"path": "sub/kuva.png", "document": "sub/doc"}],
                 "unchanged_files": [{"path": "a.pdf", "document": "files"}],
+                "file_counts": {"all": 2, "attached": 1},
             }
         )
-        self.assertIn("Files: 1 attached, 1 unchanged.\n", output)
+        self.assertIn("Files: 2, of which attached now 1.\n", output)
         self.assertIn("  sub/kuva.png -> sub/doc\n", output)
         self.assertNotIn("a.pdf", output)
         output = self._push_output(

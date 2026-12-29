@@ -441,6 +441,10 @@ def send_separate_files(
             for item in missing
             if not isinstance(item, dict) or item.get("path") not in arrived
         ]
+    counts = result.get("file_counts")
+    if isinstance(counts, dict):
+        counts["all"] += len(arrived)
+        counts["attached"] += len({item["path"] for item in attached})
     for name, items in (
         ("attached_files", attached),
         ("unchanged_files", unchanged),
