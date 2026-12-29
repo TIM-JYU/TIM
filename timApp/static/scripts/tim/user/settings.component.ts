@@ -699,8 +699,8 @@ type StyleSelectionType =
             <bootstrap-form-panel title="Personal TIM API keys" i18n-title="@@personalApiKeysTitle"
                                   anchorId="prefs_personalApiKeys" [showHeadingAnchors]="true">
                 <p i18n="@@personalApiKeysZipTransfer">These keys can be used for ZIP push and pull in the key's folder and its subfolders, with the key owner's normal permissions. Keep the key and PIN secret.</p>
-                <button class="timButton" *ngIf="!personalKeys" [disabled]="personalKeyBusy"
-                        (click)="loadPersonalKeys()" i18n="@@personalApiKeysShow">Show API keys</button>
+                <details class="personal-keys" [open]="personalKeysOpen" (toggle)="onPersonalKeysToggle($event)">
+                <summary i18n="@@personalApiKeysShow">API keys</summary>
                 <ng-container *ngIf="personalKeys as keyInfo">
                     <p *ngIf="keyInfo.keys.length === 0" i18n="@@personalApiKeysEmpty">You have no personal TIM API keys.</p>
                     <p *ngIf="keyInfo.keys.length && !createdPersonalKey" i18n="@@personalApiKeysRenameHelp">Select a key to edit its name and folders. A change applies only on this TIM; copies of the key on other TIMs keep their folders.</p>
@@ -809,6 +809,7 @@ type StyleSelectionType =
                         </div>
                     </div>
                 </ng-container>
+                </details>
             </bootstrap-form-panel>
             <bootstrap-form-panel [disabled]="saving" title="Delete your account" i18n-title anchorId="prefs_delAcc"
                                   [showHeadingAnchors]="true">
@@ -850,6 +851,7 @@ export class SettingsComponent implements DoCheck, AfterViewInit {
     userContacts = new Map<Channel, IUserContact[]>();
     userAPIKeys: IUserApiKey[] = [];
     personalKeys?: PersonalApiKeys;
+    personalKeysOpen = false;
     personalKeyBusy = false;
     personalKeyName = "";
     personalKeyPin = "";
@@ -929,6 +931,25 @@ export class SettingsComponent implements DoCheck, AfterViewInit {
     }
 
     // region Styles tab
+
+    /**
+     * Load the keys when their section is opened for the first time.
+     *
+     * @param event Toggle event of the section.
+     */
+    async onPersonalKeysToggle(event: Event) {
+        this.personalKeysOpen = (event.target as HTMLDetailsElement).open;
+        if (
+            this.personalKeysOpen &&
+            !this.personalKeys &&
+            !this.personalKeyBusy
+        ) {
+            await this.loadPersonalKeys();
+            // After an error, opening the section again tries again.
+            this.personalKeysOpen = !!this.personalKeys;
+            this.cdr.detectChanges();
+        }
+    }
 
     async loadPersonalKeys() {
         this.personalKeyBusy = true;
@@ -1685,6 +1706,7 @@ export class SettingsComponent implements DoCheck, AfterViewInit {
         if (!this.personalKeys) {
             return;
         }
+        this.personalKeysOpen = true;
         const scope = params.get("apiKeyScope");
         if (scope && this.personalKeys.scopes.some((s) => s.name === scope)) {
             this.personalKeyScope = scope;

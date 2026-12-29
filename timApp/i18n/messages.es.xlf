@@ -12111,8 +12111,8 @@ Separate multiple addresses with commas or write each address on a new line.</so
         <target state="translated">Claves API personales de TIM</target>
       </trans-unit>
       <trans-unit id="personalApiKeysShow" datatype="html">
-        <source>Show API keys</source>
-        <target state="translated">Mostrar claves API</target>
+        <source>API keys</source>
+        <target state="translated">Claves API</target>
       </trans-unit>
       <trans-unit id="personalApiKeysEmpty" datatype="html">
         <source>You have no personal TIM API keys.</source>

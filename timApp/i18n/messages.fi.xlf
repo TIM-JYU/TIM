@@ -12103,8 +12103,8 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
         <target state="translated">Henkilökohtaiset TIMin API-avaimet</target>
       </trans-unit>
       <trans-unit id="personalApiKeysShow" datatype="html">
-        <source>Show API keys</source>
-        <target state="translated">Näytä API-avaimet</target>
+        <source>API keys</source>
+        <target state="translated">API-avaimet</target>
       </trans-unit>
       <trans-unit id="personalApiKeysEmpty" datatype="html">
         <source>You have no personal TIM API keys.</source>
