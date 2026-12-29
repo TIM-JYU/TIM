@@ -38,6 +38,7 @@ from timApp.item.zip_attachments import (
     files_added_since,
     files_manifest_json,
     FileInfo,
+    UploadIndex,
     find_known_upload,
     folder_files,
     read_files_manifest,
@@ -823,8 +824,8 @@ def receive_folder() -> Response:
 def known_files() -> Response:
     """Tell which files of a push TIM has already, so they need not be sent.
 
-    The form has the files as JSON, a list of {path, sha1}, paths relative
-    to the folder.
+    The form has the files as JSON, a list of {path, sha1, size, id}, paths
+    relative to the folder.
 
     :return: JSON with the paths of the files that TIM has as known, and the
         size limits of TIM for a push.
@@ -841,12 +842,14 @@ def known_files() -> Response:
     if len(files) > MAX_ENTRIES:
         raise RouteException("Too many files.")
     user = get_current_user_object()
+    # The documents and uploads are read once, not for each file.
+    index = UploadIndex(folder.path)
     return json_response(
         {
             "known": [
                 path
                 for path, info in sorted(files.items())
-                if find_known_upload(folder.path, path, info, user) is not None
+                if find_known_upload(folder.path, path, info, user, index) is not None
             ],
             # The client leaves larger files out of the push.
             "max_file_size": current_app.config.get("ZIP_TRANSFER_MAX_FILE_SIZE"),

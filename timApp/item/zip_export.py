@@ -326,16 +326,18 @@ def build_folder_zip(
         # ids: it may have one under another id, as from a transfer before
         # machine ids, and then saves it with this id from its own copy.
         attachments = attachment_metadata(files, exported)
+        local_ids = {info.id: info for info in (local_files or {}).values() if info.id}
         for path, upload in list(files.items()):
-            info = (local_files or {}).get(path)
-            if info is not None and same_content(upload, info):
-                known[path] = info
-                del files[path]
+            for info in ((local_files or {}).get(path), local_ids.get(upload.id)):
+                if info is not None and same_content(upload, info):
+                    known[path] = info
+                    del files[path]
+                    break
         max_file_size = current_app.config.get("ZIP_TRANSFER_MAX_FILE_SIZE")
         manifest: dict[str, FileInfo] = {}
         if target is not None and files:
             manifest = {
-                path: FileInfo(upload.sha1_digest, upload.size)
+                path: FileInfo(upload.sha1_digest, upload.size, upload.id)
                 for path, upload in files.items()
             }
             importer = target.ask(manifest)
