@@ -46,7 +46,8 @@ ZIP_PUSH_SCOPE = "zip_push"
 KEY_PATTERN = re.compile(r"([1-9][0-9]{0,9})[-_]([0-9A-F]{64})\Z")
 TRANSFER_VERSION = 1
 PREFIX_PATTERN = re.compile(r"[0-9A-F]{%d}\Z" % KEY_PREFIX_LENGTH)
-BCRYPT_PATTERN = re.compile(r"\$2[aby]\$[0-9]{2}\$[./A-Za-z0-9]{53}\Z")
+# The cost is limited, as each step of it doubles the time of a check. TIM uses 12.
+BCRYPT_PATTERN = re.compile(r"\$2[aby]\$1[0-4]\$[./A-Za-z0-9]{53}\Z")
 MAX_TRANSFER_TEXT_LENGTH = 2000
 MAX_TARGET_LENGTH = 1024
 MAX_ORIGIN_LENGTH = 512

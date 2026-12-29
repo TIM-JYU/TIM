@@ -1147,6 +1147,91 @@ class TimSyncWritesTest(unittest.TestCase):
                 tim_sync.read_metadata(self.root)["items"],
             )
 
+    def pull_names(self, *names: str) -> str:
+        """Pull a ZIP whose documents have their names as their texts, to a disk
+        that ignores the case of letters.
+
+        :param names: Paths of the documents.
+        :return: What the script printed.
+        """
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            for name in names:
+                zf.writestr(name, name)
+            items = [{"path": n, "type": "document"} for n in names]
+            zf.writestr(".tim-metadata.json", json.dumps({"items": items}))
+        with (
+            mock.patch.object(tim_sync, "ignores_case", return_value=True),
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            tim_sync.apply_pull(self.root, buf.getvalue())
+        return out.getvalue()
+
+    def pushed_names(self) -> set[str]:
+        """List what a push would send and what it would tell TIM to be known.
+
+        :return: The paths of the files and of the items of the metadata.
+        """
+        with zipfile.ZipFile(io.BytesIO(tim_sync.build_push_zip(self.root))) as zf:
+            metadata = json.loads(zf.read(".tim-metadata.json"))
+            names = {n for n in zf.namelist() if not n.endswith(("/", ".json"))}
+        self.assertEqual(names, {item["path"] for item in metadata["items"]})
+        return names
+
+    def test_names_that_differ_in_case(self):
+        """Of Koti and koti only one is brought here, always the same, and the
+        other is not told to TIM as deleted."""
+        out = self.pull_names("Koti", "Sub/x", "koti", "sub/y")
+        self.assertIn("  koti\n  sub/y\n", out)
+        self.assertEqual({"Koti", "Sub/x"}, self.pushed_names())
+        self.assertEqual("Koti", (self.root / "Koti").read_text(encoding="utf-8"))
+        # The one here keeps its place although the other comes first.
+        self.pull_names("koti", "Koti", "sub/y", "Sub/x")
+        self.assertEqual({"Koti", "Sub/x"}, self.pushed_names())
+        self.assertEqual("Koti", (self.root / "Koti").read_text(encoding="utf-8"))
+
+    def test_case_of_a_name_changed_in_tim(self):
+        """A document and a folder renamed in TIM only by case are renamed here."""
+        self.pull_names("koti", "sub/x")
+        out = self.pull_names("Koti", "Sub/X")
+        self.assertNotIn("Not brought here", out)
+        self.assertEqual({"Koti", "Sub/X"}, self.pushed_names())
+
+    def test_disk_that_ignores_case_is_found(self):
+        """The check agrees with the disk and leaves no files."""
+        found = tim_sync.ignores_case(self.root)
+        self.assertEqual([], list(self.root.iterdir()))
+        (self.root / "A").write_text("x", encoding="utf-8")
+        self.assertEqual((self.root / "a").exists(), found)
+
+    def test_old_file_can_be_sent(self):
+        """A ZIP has no times before 1980, but a file may."""
+        for modified in (0, 5_000_000_000):
+            (self.root / "a").write_text("x", encoding="utf-8")
+            os.utime(self.root / "a", (modified, modified))
+            info = tim_sync.zip_entry("a", self.root / "a")
+            self.assertTrue(1980 <= info.date_time[0] <= 2107)
+        os.utime(self.root / "a", (0, 0))
+        with zipfile.ZipFile(io.BytesIO(tim_sync.build_push_zip(self.root))) as zf:
+            self.assertEqual(0, tim_sync.zip_entry_time(zf.getinfo("a")))
+
+    def test_forced_pull_removes_local_documents_with_a_dot(self):
+        """A local document with an extension is moved away, but not a file that
+        may be an attachment."""
+        for name in ("own.md", "known.sh", "picture.png", "own.txt"):
+            (self.root / name).write_text("x", encoding="utf-8")
+        item = {"path": "known.sh", "type": "document"}
+        (self.root / ".tim-metadata.json").write_text(
+            json.dumps({"items": [item]}), encoding="utf-8"
+        )
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr(".tim-metadata.json", '{"items": []}')
+        with contextlib.redirect_stdout(io.StringIO()):
+            tim_sync.apply_pull(self.root, buf.getvalue(), force=True)
+        left = {p.name for p in self.root.iterdir() if not p.name.startswith(".")}
+        self.assertEqual({"picture.png", "own.txt"}, left)
+
     def test_broken_metadata_is_told(self):
         """Broken metadata stops the script with advice."""
         (self.root / ".tim-metadata.json").write_text('{"ite', encoding="utf-8")

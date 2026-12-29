@@ -13,6 +13,7 @@ from pathlib import PurePosixPath
 from typing import IO, Any, Callable, Collection, Iterable
 
 from flask import Response, current_app, request
+from filelock import Timeout
 from sqlalchemy import select
 
 from timApp.auth.accesshelper import (
@@ -100,6 +101,7 @@ from timApp.item.zip_ids import (
     plan_kept_ids,
 )
 from timApp.util.flask.responsehelper import json_response
+from timApp.util.safe_regex import compile_user_regex
 from timApp.util.utils import get_current_time, join_location, local_timezone, slugify
 
 try:
@@ -134,6 +136,8 @@ MISSING_PAR_ATTR = "tim_missing_par"
 # How many times a document is read and merged again if another write
 # changes it while it is being imported.
 MAX_MERGE_ATTEMPTS = 3
+# How many seconds an import waits for another one that writes the same document.
+LOCK_TIMEOUT = 30
 
 
 # The kind of a skip that only refused to delete an item: the item is
@@ -1694,7 +1698,7 @@ def compile_exclude(exclude: Any) -> re.Pattern[str] | None:
     if not isinstance(exclude, str) or not exclude:
         return None
     try:
-        return re.compile(exclude)
+        return compile_user_regex(exclude)
     except re.error as e:
         raise RouteException(f"Invalid exclusion pattern in ZIP metadata: {e}") from e
 
@@ -2359,6 +2363,9 @@ class PreparedDocument:
     source_issues: Any
     """The structure errors that the text has in the ZIP."""
 
+    version: Version
+    """The version of the text here, read before the text."""
+
     original: str
     """The text here."""
 
@@ -2963,12 +2970,25 @@ class ZipImport:
         """Create or merge a document and save it. If that fails, nothing is left
         of a new document, so that it can be imported again.
 
+        Two imports do not write the same document at the same time. The editor
+        does not use the lock; its saves are noticed until this begins to save.
+
         :param entry: The document in the ZIP.
         :param target: Where it goes.
         """
         self.unsaved_id = None
         try:
-            self.merge_and_save(entry, target)
+            if target.doc is None:
+                self.merge_and_save(entry, target)
+            else:
+                with target.doc.document.get_lock().acquire(timeout=LOCK_TIMEOUT):
+                    self.merge_and_save(entry, target)
+        except Timeout:
+            self.skip(
+                entry.path,
+                _("Another transfer is changing the document; try again."),
+                target.doc,
+            )
         except Exception:
             db.session.rollback()
             self.remove_unsaved()
@@ -3088,6 +3108,7 @@ class ZipImport:
             keep_zip_language(doc, self.meta(entry.path).get("lang"))
         document = doc.document_as_current_user
         document.preload_option = PreloadOption.all
+        version = document.get_version()
         original = document.export_markdown()
         paired = 0
         if not is_new:
@@ -3116,6 +3137,7 @@ class ZipImport:
             is_new,
             incoming,
             source_issues,
+            version,
             original,
             old_modified,
             action,
@@ -3138,12 +3160,12 @@ class ZipImport:
         :raises TimDbException: If the document changes all the time.
         """
         document = prepared.doc.document_as_current_user
-        original = prepared.original
+        original, read_version = prepared.original, prepared.version
         for attempt in range(MAX_MERGE_ATTEMPTS):
             if attempt:
                 document.clear_mem_cache()
+                read_version = document.get_version()
                 original = document.export_markdown()
-            read_version = document.get_version()
             merged = self.merge(prepared, original)
             if Document(prepared.doc.id).get_version() == read_version:
                 return merged

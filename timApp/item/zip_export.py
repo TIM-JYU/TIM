@@ -46,6 +46,7 @@ from timApp.upload.uploadedfile import UploadedFile, get_storage_path
 from timApp.user.user import User
 from timApp.timdb.sqa import run_sql
 from timApp.util.flask.requesthelper import RouteException
+from timApp.util.safe_regex import compile_user_regex
 from timApp.util.utils import get_current_time, join_location, local_timezone
 from timApp.util.logger import StepTimer, profiled
 
@@ -72,9 +73,9 @@ def get_pattern(exclude: str | None) -> Pattern[str]:
     if not exclude:
         exclude = "a^"
     try:
-        return re.compile(exclude)
-    except re.error:
-        raise RouteException(f"Wrong pattern format: {exclude}")
+        return compile_user_regex(exclude)
+    except re.error as e:
+        raise RouteException(f"Wrong pattern format: {exclude} ({e})") from e
 
 
 # Files whose content is compressed already: stored as they are, because
