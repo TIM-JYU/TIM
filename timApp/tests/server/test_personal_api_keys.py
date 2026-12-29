@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import json
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 from timApp.auth.api_key import (
@@ -70,6 +71,32 @@ class PersonalApiKeyTest(TimRouteTest):
         self.assertIsNone(verify_api_key("testuser1", key, "kissa", ZIP_PUSH_SCOPE))
         self.delete(f"/settings/personalApiKeys/{key_id}")
         self.assertIsNone(verify_api_key("testuser1", key, "kissa", ZIP_PUSH_SCOPE))
+
+    def test_requests_at_the_same_time(self):
+        """Requests with the same key at the same time wait for each other, as
+        the progress query and the next request of tim_sync."""
+        self.login_test1()
+        key = self.json_post(
+            "/settings/personalApiKeys",
+            {
+                "name": "same time",
+                "pin": "kissa",
+                "target": self.get_personal_item_path("").rstrip("/"),
+            },
+        )["key"]
+
+        def verify(_number: int) -> bool:
+            """Check the key in a thread of its own.
+
+            :param _number: Not used.
+            :return: Whether it was accepted.
+            """
+            with app.app_context():
+                verified = verify_api_key("testuser1", key, "kissa", ZIP_PUSH_SCOPE)
+                return verified is not None
+
+        with ThreadPoolExecutor(3) as pool:
+            self.assertEqual([True] * 9, list(pool.map(verify, range(9))))
 
     def test_folder_target_from_address(self):
         parse = SCOPES[ZIP_PUSH_SCOPE].parse_target

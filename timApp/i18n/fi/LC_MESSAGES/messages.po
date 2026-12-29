@@ -474,6 +474,13 @@ msgstr "%(path)s: sen id %(id)s on täällä jokin muu kuin dokumentti."
 msgid "%(path)s is here at %(other)s."
 msgstr "%(path)s on täällä kohdassa %(other)s."
 
+msgid ""
+"TIM has on its disk the files of another document with the same id. Ask the "
+"administrator of TIM to remove them."
+msgstr ""
+"TIMin levyllä on toisen dokumentin tiedostot samalla ID:llä. Pyydä TIMin "
+"ylläpitäjää poistamaan ne."
+
 #, python-format
 msgid ""
 "%(path)s is here at %(other)s, and you do not have the right to move it."

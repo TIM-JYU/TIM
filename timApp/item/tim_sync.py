@@ -34,7 +34,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 48
+SCRIPT_VERSION = 49
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -2836,6 +2836,23 @@ def edited_files(root: Path, names: set[str]) -> set[str]:
     }
 
 
+def documents_not_in_zip(root: Path, names: set[str]) -> set[str]:
+    """Find the local files of the documents that a ZIP of TIM no longer has.
+
+    :param root: Root directory of the local TIM folder, with the metadata of
+        the pull before the ZIP.
+    :param names: Paths in the ZIP.
+    :return: Relative paths, without those left out on purpose by the ignore rules.
+    """
+    return {
+        path
+        for path in document_hashes(read_metadata(root))
+        if path not in names
+        and (root / path).is_file()
+        and not is_ignored_by_rules(root, path)
+    }
+
+
 def remove_remote_copies(root: Path, paths: set[str]) -> None:
     """Remove the copies of TIM versions that a pull made earlier.
 
@@ -2911,6 +2928,16 @@ def apply_pull(
         }
     if only_pull:
         backup = (backup or set()) | edited_files(root, in_zip - {METADATA_FILE})
+    # A document deleted in TIM goes here too, as in a sync, but not an edited
+    # one, nor any if TIM may still have it. Those keep their old Base, so that
+    # the next sync knows that they were in TIM.
+    gone = documents_not_in_zip(root, in_zip) if only_pull and not force else set()
+    gone_kept: set[str] = set()
+    if gone:
+        with zipfile.ZipFile(io.BytesIO(body), "r") as zf:
+            gone_kept = gone if is_incomplete(zf) else edited_files(root, gone)
+        deleted_in_tim = (deleted_in_tim or set()) | (gone - gone_kept)
+    protected |= gone_kept
     for path in sorted((deleted_in_tim or set()) - in_zip):
         file = root / path
         if sent is not None and file.is_file() and sent.edited(path, file.read_bytes()):
@@ -2930,7 +2957,7 @@ def apply_pull(
         sent,
         edited,
     )
-    protected -= set(edited)
+    protected -= set(edited) | gone_kept
     remove_remote_copies(root, in_zip - protected - set(edited))
     if fetch is not None and left_out:
         fetch(left_out)
@@ -2974,6 +3001,14 @@ def apply_pull(
         print("to send the edits and to get the changes of TIM:")
         for path in sorted(edited):
             print(f"  {path}")
+    if gone_kept and incomplete:
+        print("TIM left out items that you may not copy, so these may still be there;")
+        print("the local files were kept:")
+    elif gone_kept:
+        print("Deleted in TIM, but edited here, so the local files were kept. The next")
+        print("sync creates them in TIM again; delete them here if that is not wanted:")
+    for path in sorted(gone_kept):
+        print(f"  {path}")
     where_backups = backups.relative_to(root).as_posix()
     if backed_up:
         reason = (
@@ -3333,7 +3368,7 @@ def read_zip_file(root: Path, name: str) -> None:
         raise SystemExit(
             f"The ZIP is of the TIM folder {folders[1]}, but this is {folders[0]}."
         )
-    documents = document_hashes(old)
+    gone = documents_not_in_zip(root, names)
     backups = new_backup_folder(root)
     updated, backed_up = extract_pull_zip(
         root, body, backup=edited_files(root, names), backups=backups
@@ -3350,13 +3385,6 @@ def read_zip_file(root: Path, name: str) -> None:
         for path in backed_up:
             print(f"  {path}")
         delete_old_backups(root)
-    gone = [
-        path
-        for path in documents
-        if path not in names
-        and (root / path).is_file()
-        and not is_ignored_by_rules(root, path)
-    ]
     if gone:
         print(
             "Not in the ZIP. Delete these here if they were deleted in TIM; "

@@ -1119,6 +1119,34 @@ class TimSyncWritesTest(unittest.TestCase):
         self.assertTrue((self.root / "a").is_file())
         self.assertNotIn("new", tim_sync.read_metadata(self.root))
 
+    def test_pull_of_an_incomplete_zip_moves_nothing(self):
+        """A document missing from an incomplete ZIP may still be in TIM, so its
+        file and its Base are kept."""
+        (self.root / "a").write_bytes(b"text")
+        item = {
+            "path": "a",
+            "type": "document",
+            "sha1": hashlib.sha1(b"text").hexdigest(),
+        }
+        for incomplete in (True, False):
+            (self.root / ".tim-metadata.json").write_text(
+                json.dumps({"items": [item]}), encoding="utf-8"
+            )
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr(
+                    ".tim-metadata.json",
+                    json.dumps({"items": [], "incomplete": incomplete}),
+                )
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                tim_sync.apply_pull(self.root, buf.getvalue(), only_pull=True)
+            self.assertEqual(incomplete, (self.root / "a").is_file())
+            self.assertEqual(incomplete, "may still be there" in out.getvalue())
+            self.assertEqual(
+                [item] if incomplete else [],
+                tim_sync.read_metadata(self.root)["items"],
+            )
+
     def test_broken_metadata_is_told(self):
         """Broken metadata stops the script with advice."""
         (self.root / ".tim-metadata.json").write_text('{"ite', encoding="utf-8")
