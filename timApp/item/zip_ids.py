@@ -326,8 +326,7 @@ def collision_message(
             _(
                 "%(count)s documents are on both machines at the same path, but "
                 "they are not the same documents: each machine made its own, for "
-                "example when the folder was copied before the machines had "
-                "machine ids."
+                "example when the folder was imported as a copy."
             )
             % {"count": len(separate)}
             + " "

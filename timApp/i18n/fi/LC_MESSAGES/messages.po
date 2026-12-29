@@ -517,8 +517,8 @@ msgid "Nothing was imported."
 msgstr "Mitään ei tuotu."
 
 #, python-format
-msgid "%(count)s documents are on both machines at the same path, but they are not the same documents: each machine made its own, for example when the folder was copied before the machines had machine ids."
-msgstr "%(count)s dokumenttia on kummallakin koneella samassa polussa, mutta ne eivät ole samoja dokumentteja: kumpikin kone on tehnyt omansa, esimerkiksi kun kansio kopioitiin ennen kuin koneilla oli konetunnukset."
+msgid "%(count)s documents are on both machines at the same path, but they are not the same documents: each machine made its own, for example when the folder was imported as a copy."
+msgstr "%(count)s dokumenttia on kummallakin koneella samassa polussa, mutta ne eivät ole samoja dokumentteja: kumpikin kone on tehnyt omansa, esimerkiksi kun kansio on tuotu kopiona."
 
 msgid "On the other machine, pull the folder from this machine with the option Match the same paths by id, or push it from here with the same option: the documents there keep their answers and get the ids of this machine, and transfers work both ways after that. Or rename or delete the folder on one of the machines."
 msgstr "Hae kansio tältä koneelta toisella koneella valinnalla Yhdistä samat polut ID:n mukaan, tai lähetä se täältä samalla valinnalla: siellä dokumentit säilyttävät vastauksensa ja saavat tämän koneen ID:t, ja sen jälkeen siirrot toimivat kumpaankin suuntaan. Tai nimeä kansio uudelleen tai poista se toiselta koneelta."

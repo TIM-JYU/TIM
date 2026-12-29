@@ -12421,8 +12421,8 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
         </context-group>
       </trans-unit>
       <trans-unit id="zipImportAdoptTitle" datatype="html">
-        <source>A document here at the path of a document of the ZIP with another id gets the id of the ZIP and keeps its answers. For folders that were copied between machines before they had machine ids.</source>
-        <target state="translated">Ett dokument här på samma sökväg som ett dokument i ZIP-filen men med annat id får ZIP-filens id och behåller sina svar. För mappar som kopierades mellan maskiner innan de hade maskin-id.</target>
+        <source>A document here at the path of a document of the ZIP with another id gets the id of the ZIP and keeps its answers.</source>
+        <target state="translated">Ett dokument här på samma sökväg som ett dokument i ZIP-filen men med annat id får ZIP-filens id och behåller sina svar.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">1</context>
@@ -12445,8 +12445,8 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
         </context-group>
       </trans-unit>
       <trans-unit id="zipTransferAdoptHelp" datatype="html">
-        <source>For a folder that was copied between machines before they had machine ids, so that its documents have the same paths with other ids. Pull: this machine gets the ids of the remote TIM. Push: the remote TIM gets the ids of this machine. The documents keep their answers and other data, and transfers work both ways after that. Sync is not possible with this option. An official TIM, such as tim.jyu.fi, keeps its ids.</source>
-        <target state="translated">För en mapp som kopierades mellan maskiner innan de hade maskin-id, så att dess dokument har samma sökvägar med andra id. Hämta: den här maskinen får fjärr-TIM:s id. Skicka: fjärr-TIM får den här maskinens id. Dokumenten behåller sina svar och andra uppgifter, och överföringar fungerar sedan åt båda hållen. Synkronisering går inte med detta val. En officiell TIM, som tim.jyu.fi, behåller sina id.</target>
+        <source>Use this if a transfer stopped because the same paths have different documents. In a pull, the documents of this machine get the ids of the remote TIM, in a push the other way round, and they keep their answers. Does not work in a sync, and does not change the ids of an official TIM, such as tim.jyu.fi.</source>
+        <target state="translated">Använd detta om en överföring stannade för att samma sökvägar har olika dokument. Vid hämtning får den här maskinens dokument fjärr-TIM:s id, vid sändning tvärtom, och svaren behålls. Fungerar inte vid synkronisering och ändrar inte id i en officiell TIM, som tim.jyu.fi.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">1</context>
