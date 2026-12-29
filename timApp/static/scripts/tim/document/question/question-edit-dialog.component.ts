@@ -46,7 +46,7 @@ import type {IParResponse} from "tim/document/editing/edittypes";
 import {CommonModule} from "@angular/common";
 
 /** How long the question must stay unchanged before a new preview is asked. */
-const PREVIEW_DELAY_MS = 300;
+const PREVIEW_DELAY_MS = 500;
 
 /**
  * Controller for creating and editing questions
