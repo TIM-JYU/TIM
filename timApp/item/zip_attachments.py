@@ -42,6 +42,13 @@ from timApp.folder.folder import Folder
 from timApp.item.block import Block, BlockType
 from timApp.item.blockassociation import BlockAssociation
 from timApp.item.plain_files import PLAIN_TEMPLATE_KEY, new_plain_source
+from timApp.item.reference_cache import (
+    FileReferences,
+    find_dependencies,
+    read_references,
+    save_references,
+    watch_filters,
+)
 from timApp.item.validation import validate_item
 from timApp.item.zip_ids import KeptFile
 from timApp.timdb.exceptions import TimDbException
@@ -510,11 +517,12 @@ def referred_names(content: str) -> set[str]:
 
 
 def document_references(
-    texts: Iterable[str], root_path: str, host: str
+    found: Iterable[tuple[str, str, str]], root_path: str, host: str
 ) -> set[tuple[str, str]]:
-    """Find the references to documents of a folder in expanded markdown.
+    """Find the references to documents of a folder among references by path.
 
-    :param texts: Markdown with macros expanded.
+    :param found: Host, path and file name of the references, as REFERENCE
+        finds them in markdown with macros expanded.
     :param root_path: TIM path of the folder.
     :param host: Host name of this TIM; a reference with another host is
         not to this TIM.
@@ -522,16 +530,15 @@ def document_references(
     """
     prefix = f"{root_path}/" if root_path else ""
     result: set[tuple[str, str]] = set()
-    for text in texts:
-        for ref_host, path, name in REFERENCE.findall(text):
-            if ref_host and ref_host != host:
-                continue
-            path = path.strip("/")
-            # /images/<document>/<id>/name refers to an upload by its id.
-            if path.rsplit("/", 1)[-1].isdigit():
-                continue
-            if path.startswith(prefix) and len(path) > len(prefix):
-                result.add((path[len(prefix) :], name))
+    for ref_host, path, name in found:
+        if ref_host and ref_host != host:
+            continue
+        path = path.strip("/")
+        # /images/<document>/<id>/name refers to an upload by its id.
+        if path.rsplit("/", 1)[-1].isdigit():
+            continue
+        if path.startswith(prefix) and len(path) > len(prefix):
+            result.add((path[len(prefix) :], name))
     return result
 
 
@@ -576,12 +583,12 @@ def is_yaml_block(par: DocParagraph) -> bool:
         return False
 
 
-def expanded_texts(
+def file_references(
     doc: DocInfo,
     wanted: Callable[[str], bool],
     preambles: dict[tuple[str, str, str | None], list[DocInfo]] | None = None,
-) -> list[str]:
-    """Return the expanded markdown of the wanted blocks of a document.
+) -> FileReferences:
+    """Find the references to files in the wanted blocks of a document.
 
     Macros are expanded as in viewing the document, with its preambles
     but without a user; blocks with nomacros keep their text. Code in
@@ -593,7 +600,8 @@ def expanded_texts(
     :param preambles: Preamble documents by DocInfo.preamble_key, found for
         the documents before; this document's are added. The documents of
         a folder share them, so they are found and read once.
-    :return: Expanded markdown of each such block.
+    :return: The references; those of may_refer_to_file are remembered, see
+        reference_cache.
     """
     if preambles is not None:
         key = doc.preamble_key()
@@ -604,13 +612,44 @@ def expanded_texts(
     # A new Document, so that nothing cached before the import is used.
     document = Document(doc.id)
     document.docinfo = doc
-    macroinfo = document.get_settings().get_macroinfo(default_view_ctx)
-    texts = []
-    for par in document.get_paragraphs():
-        if wanted(par.get_markdown()):
+    pars = [
+        (par, is_yaml_block(par))
+        for par in document.get_paragraphs()
+        if wanted(par.get_markdown())
+    ]
+    if not pars:
+        return FileReferences([], [])
+    settings = document.get_settings()
+    macroinfo = settings.get_macroinfo(default_view_ctx)
+    dependencies = (
+        find_dependencies(pars, settings, macroinfo)
+        if wanted is may_refer_to_file
+        else None
+    )
+    remembered = (
+        read_references(doc.id, dependencies.key) if dependencies is not None else {}
+    )
+    asked_outside = watch_filters(macroinfo)
+    result = FileReferences([], [])
+    to_save: dict[str, FileReferences] = {}
+    for par, is_yaml in pars:
+        found = remembered.get(par.get_id())
+        if found is None:
             text = par.get_expanded_markdown(macroinfo, ignore_errors=True)
-            texts.append(text if is_yaml_block(par) else without_code(text))
-    return texts
+            if not is_yaml:
+                text = without_code(text)
+            found = FileReferences(REFERENCE.findall(text), ID_REFERENCE.findall(text))
+            if (
+                dependencies is not None
+                and not asked_outside()
+                and par.get_id() not in dependencies.changing
+            ):
+                to_save[par.get_id()] = found
+        result.by_path.extend(found.by_path)
+        result.by_id.extend(found.by_id)
+    if dependencies is not None and to_save:
+        save_references(doc.id, dependencies.key, {**remembered, **to_save})
+    return result
 
 
 def may_refer_to_file(markdown: str) -> bool:
@@ -761,14 +800,12 @@ def zip_references(
             continue
         doc = index.document(tim_item_path(root_path, path))
         if doc is not None:
-            texts = expanded_texts(doc, wanted, preambles)
-            result[path] = document_references(texts, root_path, host)
+            found = file_references(doc, wanted, preambles)
+            result[path] = document_references(found.by_path, root_path, host)
             if by_id is not None and path in changed:
                 by_id[path] = {
                     (int(file_id), name)
-                    for ref_host, file_id, name in ID_REFERENCE.findall(
-                        "\n".join(texts)
-                    )
+                    for ref_host, file_id, name in found.by_id
                     if not ref_host or ref_host == host
                 }
     return result
@@ -1211,8 +1248,8 @@ def files_to_export(
     result: dict[str, UploadedFile] = {}
     preambles: dict[tuple[str, str, str | None], list[DocInfo]] = {}
     for path, doc in sorted(documents.items()):
-        texts = expanded_texts(doc, may_refer_to_file, preambles)
-        for target, name in sorted(document_references(texts, root_path, host)):
+        found = file_references(doc, may_refer_to_file, preambles)
+        for target, name in sorted(document_references(found.by_path, root_path, host)):
             target_doc = documents.get(target)
             if target_doc is None:
                 continue
@@ -1232,7 +1269,7 @@ def files_to_export(
                 and (kept.size != upload.size or kept.sha1_digest != upload.sha1_digest)
             ):
                 conflicts.append(conflict)
-        for ref_host, block_id, name in ID_REFERENCE.findall("\n".join(texts)):
+        for ref_host, block_id, name in found.by_id:
             if ref_host and ref_host != host:
                 continue
             upload = UploadedFile.find_by_id(int(block_id))
