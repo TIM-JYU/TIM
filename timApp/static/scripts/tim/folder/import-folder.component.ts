@@ -105,12 +105,18 @@ function messageAsHtml(message: string): string {
     return element.innerHTML.replace(/\n/g, "<br>");
 }
 
+// A file that was left out: its path, size and address in the source TIM.
+interface SkippedFile {
+    text: string;
+    url?: string;
+}
+
 interface SkipGroup {
     reason: string;
     items: SkippedItem[];
-    documents: {document: string; files: string[]}[];
+    documents: {document: string; files: SkippedFile[]}[];
     // Files that are told without a document, with their sizes if known.
-    files: string[];
+    files: SkippedFile[];
     // Documents that a sync kept on purpose, shown as one list.
     kept: SkippedItem[];
 }
@@ -324,7 +330,7 @@ interface RemoteConnection {
                     <li *ngFor="let group of groups.grouped">{{ group.reason }}
                         <details *ngIf="group.files.length" open>
                             <summary i18n="@@zipSkipFiles">Files ({{group.files.length}})</summary>
-                            <ul><li *ngFor="let file of group.files">{{file}}</li></ul>
+                            <ul><li *ngFor="let file of group.files"><a *ngIf="file.url; else plainFileName" [href]="file.url" target="_blank" rel="noopener">{{file.text}}</a><ng-template #plainFileName>{{file.text}}</ng-template></li></ul>
                         </details>
                         <details *ngFor="let item of group.items">
                             <summary>
@@ -340,7 +346,7 @@ interface RemoteConnection {
                                 <a [href]="documentUrl(doc.document)" target="_blank"
                                    rel="noopener">{{ doc.document }}</a> ({{ doc.files.length }})
                             </summary>
-                            <ul><li *ngFor="let file of doc.files">{{ file }}</li></ul>
+                            <ul><li *ngFor="let file of doc.files"><a *ngIf="file.url; else plainFileName" [href]="file.url" target="_blank" rel="noopener">{{file.text}}</a><ng-template #plainFileName>{{file.text}}</ng-template></li></ul>
                         </details>
                         <details *ngIf="group.kept.length">
                             <summary i18n="@@zipSkipKeptDocuments">Documents ({{group.kept.length}})</summary>
@@ -565,7 +571,7 @@ interface RemoteConnection {
                     <li *ngFor="let group of groups.grouped">{{group.reason}}
                         <details *ngIf="group.files.length" open>
                             <summary i18n="@@zipSkipFiles">Files ({{group.files.length}})</summary>
-                            <ul><li *ngFor="let file of group.files">{{file}}</li></ul>
+                            <ul><li *ngFor="let file of group.files"><a *ngIf="file.url; else plainFileName" [href]="file.url" target="_blank" rel="noopener">{{file.text}}</a><ng-template #plainFileName>{{file.text}}</ng-template></li></ul>
                         </details>
                         <details *ngFor="let item of group.items">
                             <summary>
@@ -581,7 +587,7 @@ interface RemoteConnection {
                                 <a [href]="transferUrl(t, doc.document)" target="_blank" rel="noopener">{{doc.document}}</a>
                                 ({{doc.files.length}})
                             </summary>
-                            <ul><li *ngFor="let file of doc.files">{{file}}</li></ul>
+                            <ul><li *ngFor="let file of doc.files"><a *ngIf="file.url; else plainFileName" [href]="file.url" target="_blank" rel="noopener">{{file.text}}</a><ng-template #plainFileName>{{file.text}}</ng-template></li></ul>
                         </details>
                         <details *ngIf="group.kept.length">
                             <summary i18n="@@zipSkipKeptDocuments">Documents ({{group.kept.length}})</summary>
@@ -1102,16 +1108,18 @@ export class ImportFolderComponent {
                     doc = {document: item.document, files: []};
                     group.documents.push(doc);
                 }
-                doc.files.push(item.path);
+                doc.files.push({text: item.path, url: item.source_url});
             } else if (
                 item.size !== undefined ||
                 (fileCounts.get(item.reason) ?? 0) > 1
             ) {
-                groupOf(item.reason).files.push(
-                    item.size === undefined
-                        ? item.path
-                        : `${item.path} (${megabytes(item.size)})`
-                );
+                groupOf(item.reason).files.push({
+                    text:
+                        item.size === undefined
+                            ? item.path
+                            : `${item.path} (${megabytes(item.size)})`,
+                    url: item.source_url,
+                });
             } else {
                 plain.push(item);
             }

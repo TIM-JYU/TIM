@@ -99,6 +99,10 @@ class ZipOutsideFilesTest(TimRouteTest):
             {(s["document"], s["path"]) for s in result["skipped"]},
         )
         self.assertIn("outside the folder", result["skipped"][0]["reason"])
+        self.assertEqual(
+            f"https://other.example/files/{FOREIGN + image.id}/logo.png",
+            result["skipped"][0]["source_url"],
+        )
         # It is told once.
         self.assertEqual([], result["missing_files"])
 
@@ -243,6 +247,12 @@ class ZipOutsideFilesTest(TimRouteTest):
             [(s["path"], s["size"]) for s in result["skipped"]],
         )
         self.assertNotIn("MB", result["skipped"][0]["reason"])
+        # The file can be seen where it came from.
+        (large,) = uploads(f"{path}/a")
+        self.assertEqual(
+            f"https://other.example/files/{large.id}/iso.png",
+            result["skipped"][0]["source_url"],
+        )
         self.assertEqual(["pois.png"], [m["path"] for m in result["missing_files"]])
         self.assertIn("a has no file", result["missing_files"][0]["reason"])
 
