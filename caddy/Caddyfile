@@ -18,6 +18,11 @@
 (common) {
 	encode gzip
 
+	# Browsers ask for this address when a page does not give its own icon.
+	handle /favicon.ico {
+		rewrite * /images/favicon.ico
+		import static
+	}
 	handle_path /static/* {
 		import static
 	}
