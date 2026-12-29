@@ -44,6 +44,7 @@ from timApp.markdown.markdownconverter import (
 from timApp.timdb.exceptions import TimDbException, InvalidReferenceException
 from timApp.user.special_group_names import ANONYMOUS_USERNAME
 from timApp.util.logger import log_error, log_warning
+from timApp.util.disk_sync import flush_or_postpone
 from timApp.util.rndutils import get_rands_as_dict, SeedType
 from timApp.util.utils import (
     count_chars_from_beginning,
@@ -104,7 +105,7 @@ def write_atomic(path: str, data: str, encoding: str = "utf-8") -> None:
     ) as tmp:
         tmp.write(data)
         tmp.flush()
-        os.fsync(tmp.fileno())
+        flush_or_postpone(tmp.fileno(), path)
         tmp_path = tmp.name
 
     # atomic replace of the original file with the new file

@@ -16,6 +16,7 @@ from timApp.document.conflict_notes import CONFLICT_CLASS, strip_conflict_notes
 from timApp.document.docentry import DocEntry
 from timApp.document.document import Document
 from timApp.document.documentwriter import DocumentWriter
+from timApp.document.randutils import random_id
 from timApp.folder.folder import Folder
 from timApp.item import zip_import
 from timApp.item.zip_export import ZIP_METADATA_NAME
@@ -24,6 +25,7 @@ from timApp.plugin.plugin import Plugin
 from timApp.plugin.pluginexception import PluginException
 from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.timdb.sqa import db
+from timApp.util import disk_sync
 from timApp.util.utils import get_current_time, local_timezone
 
 
@@ -117,6 +119,42 @@ class ZipMergeTest(TimRouteTest):
         )
         self.assertEqual([p1.id, p2.id], [p.id for p in pars[:2]])
         self.assertNotIn(p3.get_id(), [p.id for p in pars])
+
+    def test_new_document_is_flushed_at_once(self) -> None:
+        """The blocks of a new document are flushed to the disk together before
+        its commit, but those of an old document one by one."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-flush")
+        self.try_create_doc(f"{root_path}/doc", initial_par="old")
+        root = Folder.find_by_path(root_path)
+        assert root is not None
+        root_id = root.id
+        archive = BytesIO()
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("new", doc_zip_text([(random_id(), f"n{i}") for i in range(9)]))
+            zf.writestr("doc", doc_zip_text([(random_id(), f"d{i}") for i in range(2)]))
+        flush_all = disk_sync._flush_file_system
+        with (
+            patch.object(disk_sync.os, "fsync") as fsync,
+            patch.object(
+                disk_sync, "_flush_file_system", side_effect=flush_all
+            ) as together,
+        ):
+            result = self.post(
+                f"/unzip/{root_id}",
+                data={"file": (BytesIO(archive.getvalue()), "test.zip")},
+            )
+        self.assertEqual(["new"], result["created_documents"])
+        self.assertEqual(["doc"], result["updated_documents"])
+        together.assert_called_once()
+        self.assertLess(fsync.call_count, 9)
+        self.assertGreaterEqual(fsync.call_count, 2)
+        new = DocEntry.find_by_path(f"{root_path}/new")
+        assert new is not None
+        self.assertEqual(
+            [f"n{i}" for i in range(9)],
+            [p.get_markdown() for p in new.document.get_paragraphs()],
+        )
 
     def test_old_text_missing_from_disk(self) -> None:
         """If the exported text of a block is not on the disk, its difference is
