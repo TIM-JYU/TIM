@@ -1007,12 +1007,17 @@ export class QuestionEditDialogComponent extends AngularDialogComponent<
     }
 
     private async updatePreview() {
+        const markupJson = this.oldMarkupJson;
         const mdStr = JSON.stringify(this.question, null, 4);
         const response = await toPromise(
             this.http.post<{md: IAskedJsonJson}>("/qst/getQuestionMD/", {
                 text: mdStr,
             })
         );
+        if (markupJson !== this.oldMarkupJson) {
+            // The question has changed since, so a newer preview is coming.
+            return;
+        }
         if (!response.ok) {
             throw Error("getQuestionMD failed");
         }

@@ -24,6 +24,7 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.remote.webelement import WebElement
 from selenium.webdriver.support import expected_conditions as ec
 from selenium.webdriver.support.wait import WebDriverWait
+from sqlalchemy.orm import close_all_sessions
 from wand.exceptions import BaseError
 from wand.image import Image
 
@@ -66,6 +67,19 @@ class BrowserTest(LiveServerTestCase, TimRouteTestBase):
         from timApp.tim_app import app
 
         return app
+
+    def _spawn_live_server(self) -> None:
+        """
+        Start the server process without sharing database connections with it.
+
+        The server is forked from this process and would inherit the open
+        connections of the pool. Two processes that use the same connection
+        read each other's results, which fails with errors such as
+        "error with status PGRES_TUPLES_OK and no message from the libpq".
+        """
+        close_all_sessions()
+        db.engine.dispose()
+        super()._spawn_live_server()
 
     def _init_client(self) -> FlaskClient:
         return self.app.test_client()
@@ -124,35 +138,40 @@ class BrowserTest(LiveServerTestCase, TimRouteTestBase):
         res = requests.get(f"{self.get_browser_url()}/testing/sentEmails")
         return res.json()
 
-    def login_browser_quick_test1(self):
-        """Logs testuser 1 in quickly by directly adding the session cookie to the browser."""
-        self.goto("/empty")
-        self.drv.delete_all_cookies()
-        self.drv.add_cookie(
+    def set_session_cookie(self, value: str) -> None:
+        """Replaces all cookies of the browser with a session cookie.
+
+        The cookie is set without opening a page of TIM first. The browser would
+        fetch /favicon.ico for the page, and if the response came after
+        the cookie was set, its new session would replace the cookie.
+
+        :param value: The value of the session cookie.
+        """
+        # Stops also the requests of the page that is open.
+        self.drv.get("about:blank")
+        self.drv.execute_cdp_cmd("Network.clearBrowserCookies", {})
+        result = self.drv.execute_cdp_cmd(
+            "Network.setCookie",
             {
-                "expiry": 7544144177,
-                "hCode": 1984987798,
-                "httpOnly": True,
                 "name": "session",
+                "value": value,
+                "url": self.get_browser_url(),
                 "path": "/",
-                "secure": False,
-                "value": "eyJfcGVybWFuZW50Ijp0cnVlLCJhbmNob3IiOiIiLCJjYW1lX2Zyb20iOiIvIiwidXNlcl9pZCI6Mn0.DowETw.cyvyDZcvHWr2aKC5agfIW5sUVrU",
-            }
+                "httpOnly": True,
+            },
+        )
+        self.assertTrue(result["success"], "The session cookie was not set.")
+
+    def login_browser_quick_test1(self) -> None:
+        """Logs testuser 1 in quickly by directly adding the session cookie to the browser."""
+        self.set_session_cookie(
+            "eyJfcGVybWFuZW50Ijp0cnVlLCJhbmNob3IiOiIiLCJjYW1lX2Zyb20iOiIvIiwidXNlcl9pZCI6Mn0.DowETw.cyvyDZcvHWr2aKC5agfIW5sUVrU"
         )
 
-    def login_browser_quick_test2(self):
+    def login_browser_quick_test2(self) -> None:
         """Logs testuser 2 in quickly by directly adding the session cookie to the browser."""
-        self.goto("/empty")
-        self.drv.delete_all_cookies()
-        self.drv.add_cookie(
-            {
-                "expiry": 7648167488,
-                "httpOnly": True,
-                "name": "session",
-                "path": "/",
-                "secure": False,
-                "value": ".eJwVy0EOhCAMQNG7dG0yahGFy5BaS2ZigEnFlfHu4vL95F8Q_qKJsuQKvuopHVDmb1HwAB0wJQlRS2r8vD40hlp2yS2YwTGamceerWXkaR0nIiTroiFaNtsPy-oitu88RMNvA4_3A1Q0I10.X2nYwA.BJgc6wYpvsB9yFWybREPHUKbCeU",
-            }
+        self.set_session_cookie(
+            ".eJwVy0EOhCAMQNG7dG0yahGFy5BaS2ZigEnFlfHu4vL95F8Q_qKJsuQKvuopHVDmb1HwAB0wJQlRS2r8vD40hlp2yS2YwTGamceerWXkaR0nIiTroiFaNtsPy-oitu88RMNvA4_3A1Q0I10.X2nYwA.BJgc6wYpvsB9yFWybREPHUKbCeU"
         )
 
     def login_browser_test1(self):
@@ -222,6 +241,7 @@ class BrowserTest(LiveServerTestCase, TimRouteTestBase):
             # to get the element fully visible, so we have to use JS.
             self.scroll_into_view(element)
             # ActionChains(self.drv).move_to_element(element).perform()
+        self.wait_for_animations()
         src_base64 = self.drv.get_screenshot_as_base64()
         im = Image(blob=b64decode(src_base64))
 
@@ -246,6 +266,30 @@ class BrowserTest(LiveServerTestCase, TimRouteTestBase):
             im.save(file=filename_or_file)
         return im
 
+    def wait_for_animations(self) -> None:
+        """Waits until the CSS transitions and animations of the page have ended.
+
+        For example, the border of a text field changes its color gradually when the field gets or loses the focus.
+        Animations that never end are not waited for. Two frames are waited too, so that the result is drawn.
+        """
+        self.drv.execute_async_script(
+            """
+            const done = arguments[arguments.length - 1];
+            const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+            (async () => {
+                await frame();
+                await Promise.allSettled(
+                    document
+                        .getAnimations()
+                        .filter((a) => a.playState === "running" && a.effect?.getComputedTiming().endTime < 5000)
+                        .map((a) => a.finished)
+                );
+                await frame();
+                await frame();
+            })().then(done, done);
+            """
+        )
+
     def scroll_into_view(self, element: WebElement):
         self.drv.execute_script("arguments[0].scrollIntoView();", element)
 
@@ -268,7 +312,7 @@ class BrowserTest(LiveServerTestCase, TimRouteTestBase):
     ):
         """Asserts that the provided element looks the same as in the provided screenshot.
 
-        :param attempts: Number of comparison attempts.
+        :param attempts: Number of comparison attempts, half a second between them.
         :param element: The element to check.
         :param filename: The filename of the expected screenshot.
         :param move_to_element: Whether to move to the element before taking the screenshot.
@@ -280,6 +324,8 @@ class BrowserTest(LiveServerTestCase, TimRouteTestBase):
         im = None
         f = None
         for i in range(attempts):
+            if i > 0:
+                sleep(0.5)
             if im:
                 im.close()
             try:
@@ -354,6 +400,9 @@ class BrowserTest(LiveServerTestCase, TimRouteTestBase):
         #   ephemeral. The proper fix is likely update to the LiveServerTestCase.
         if self._process:
             self._process.kill()
+            # The next test starts its server on the same port. If this one still
+            # holds the port, the new server exits and the test has no server.
+            self._process.join(10)
 
     def goto_document(self, d: DocInfo, view="view", query=None):
         params = ""
