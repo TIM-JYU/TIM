@@ -6,6 +6,7 @@ import zipfile
 from io import BytesIO
 from unittest.mock import patch
 
+from timApp.auth.accesstype import AccessType
 from timApp.document.docentry import DocEntry
 from timApp.document.docparagraph import DocParagraph
 from timApp.item.block import Block, BlockType
@@ -24,6 +25,8 @@ from timApp.tests.server.test_zip_attachments import PNG
 from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.timdb.sqa import db
 from timApp.upload.uploadedfile import UploadedFile
+from timApp.user.usergroup import UserGroup
+from timApp.user.userutils import grant_access
 
 
 class FastSyncTest(TimRouteTest):
@@ -142,6 +145,35 @@ class FastSyncTest(TimRouteTest):
         _names, first = self.exported_files(folder["id"])
         _names, again = self.exported_files(folder["id"])
         self.assertEqual(first, again)
+
+    def test_images_drawn_at_random(self):
+        """The images of a random reference are found from a hidden block, which
+        the readers do not see. Without it, only the image drawn is found."""
+        self.login_test1()
+        path = self.get_personal_item_path("fast-drawn")
+        folder = self.create_folder(path)
+        names = {f"kuva{i}.png" for i in (1, 2, 3)}
+        drawn = """#- {rnd="[1,3]"}
+![Guess](/images/%%docpath%%/kuva%%rnd[0]%%.png)
+"""
+        hidden = '#- {visible="false"}\n' + "\n".join(
+            f"![](/images/%%docpath%%/{name})" for name in sorted(names)
+        )
+        doc = self.create_doc(f"{path}/doc")
+        for name in names:
+            self.upload(name, PNG + name.encode(), doc.id)
+        doc.document.add_text(drawn)
+        self.assertEqual(1, len(self.exported_files(folder["id"])[0]))
+        doc.document.add_text(hidden)
+        self.assertEqual(names, self.exported_files(folder["id"])[0])
+        self.assertEqual((names, 1), self.exported_files(folder["id"]))
+
+        grant_access(UserGroup.get_logged_in_group(), doc, AccessType.view)
+        db.session.commit()
+        self.login_test2()
+        shown = self.get(doc.url, as_tree=True).cssselect(".par img")
+        self.assertEqual(1, len(shown))
+        self.assertRegex(shown[0].get("src"), r"/kuva[123]\.png$")
 
     def test_empty_random_macros(self):
         """An empty rndmacros setting does not prevent an export."""
