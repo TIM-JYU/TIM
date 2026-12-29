@@ -2477,6 +2477,11 @@ def not_fully_pushed_paths(raw: bytes) -> tuple[set[str], set[str]]:
     data = json_object(raw) or {}
 
     def paths(key: str) -> set[str]:
+        """Give the paths of a list of the answer.
+
+        :param key: Name of the list.
+        :return: The paths.
+        """
         return {
             item["path"]
             for item in dicts_in(data, key)

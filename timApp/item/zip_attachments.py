@@ -1554,7 +1554,11 @@ def find_known_upload(
 
 
 def safe_relative_path(path: str) -> bool:
-    """Tell whether a path stays inside the folder it is relative to."""
+    """Tell whether a path stays inside the folder it is relative to.
+
+    :param path: The path.
+    :return: True if it does.
+    """
     parts = path.split("/")
     return (
         bool(path)
