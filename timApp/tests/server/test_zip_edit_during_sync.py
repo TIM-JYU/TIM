@@ -69,7 +69,7 @@ class EditDuringSyncTest(TimRouteTest):
     def pull(self) -> None:
         """Make the local folder from TIM."""
         with contextlib.redirect_stdout(io.StringIO()):
-            tim_sync.do_pull(self.root, self.remote, self.remote["key"], "test")
+            tim_sync.do_pull(self.root, self.remote)
 
     def sync(
         self, during: Callable[[], None] = lambda: None, fast: bool = False
@@ -101,9 +101,7 @@ class EditDuringSyncTest(TimRouteTest):
             patch.object(tim_sync, "post_multipart", post_and_edit),
             contextlib.redirect_stdout(io.StringIO()) as out,
         ):
-            tim_sync.do_sync(
-                self.root, self.remote, self.remote["key"], "test", fast=fast
-            )
+            tim_sync.do_sync(self.root, self.remote, fast=fast)
         return out.getvalue()
 
     def check_both(self, words: tuple[str, ...]) -> None:
@@ -206,7 +204,7 @@ class EditDuringSyncTest(TimRouteTest):
             edited.read_text(encoding="utf-8") + "\n#-\nmine\n", encoding="utf-8"
         )
         with contextlib.redirect_stdout(io.StringIO()) as out:
-            tim_sync.do_pull(self.root, self.remote, self.remote["key"], "test")
+            tim_sync.do_pull(self.root, self.remote)
         self.assertIn("Moved files that are not in TIM", out.getvalue())
         self.assertIn("Deleted in TIM, but edited here", out.getvalue())
         self.assertFalse(self.file.exists())

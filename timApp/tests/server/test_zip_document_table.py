@@ -200,7 +200,9 @@ class DocumentTableTest(TimRouteTest):
         for states in ROWS:
             if states[0]:
                 self.try_create_doc(f"{self.here}/{doc_name(states)}", initial_par=BASE)
-        config = {k: self.remote[k] for k in ("url", "folder", "username")}
+        config = {
+            k: self.remote[k] for k in ("url", "folder", "username", "key", "pin")
+        }
         reported: set[str] = set()
         show = tim_sync.print_push_result
 
@@ -215,7 +217,7 @@ class DocumentTableTest(TimRouteTest):
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            tim_sync.do_pull(root, config, self.remote["key"], "test")
+            tim_sync.do_pull(root, config)
             for states in ROWS:
                 name = doc_name(states)
                 self.change_in(self.here, name, states[0], states[1], HERE)
@@ -228,7 +230,7 @@ class DocumentTableTest(TimRouteTest):
                     # The times in a ZIP are to two seconds.
                     os.utime(file, (time.time() + 10,) * 2)
             with patch.object(tim_sync, "print_push_result", print_result):
-                tim_sync.do_sync(root, config, self.remote["key"], "test")
+                tim_sync.do_sync(root, config)
             files = {n: root / n for n in map(doc_name, ROWS)}
             texts = {
                 n: f.read_text(encoding="utf-8") if f.is_file() else None

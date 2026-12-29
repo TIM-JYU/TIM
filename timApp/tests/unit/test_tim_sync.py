@@ -41,6 +41,10 @@ def sent_metadata(root: Path, items: list[dict]) -> dict:
         return json.loads(zf.read(".tim-metadata.json"))
 
 
+# The key in the configuration of a transfer.
+KEY = {"key": "k", "pin": "p"}
+
+
 class TimSyncTest(unittest.TestCase):
     def test_build_push_zip_marks_documents_unchanged_since_pull(self):
         """A document whose file has the SHA-1 of the pull is marked."""
@@ -528,13 +532,13 @@ class TimSyncTest(unittest.TestCase):
         self.assertEqual("https://a.example,https://b.example", cfg["url"])
 
     def test_do_push_sends_force_only_when_given(self):
-        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        config = {"url": "https://a.example", "folder": "f", "username": "u", **KEY}
         with tempfile.TemporaryDirectory() as tmp:
             for force in (False, True):
                 with mock.patch.object(
                     tim_sync, "post_multipart", return_value=(200, b"{}")
                 ) as post, contextlib.redirect_stdout(io.StringIO()):
-                    tim_sync.do_push(Path(tmp), config, "k", "p", force)
+                    tim_sync.do_push(Path(tmp), config, force)
                 fields = post.call_args.args[2]
                 self.assertEqual(force, fields.get("force") == "true")
                 self.assertEqual(force, "force" in fields)
@@ -543,18 +547,18 @@ class TimSyncTest(unittest.TestCase):
 
     def test_do_push_sends_allow_deletions_only_when_given(self):
         """TIM may delete a large part of the folder only when asked."""
-        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        config = {"url": "https://a.example", "folder": "f", "username": "u", **KEY}
         with tempfile.TemporaryDirectory() as tmp:
             for allow in (False, True):
                 with mock.patch.object(
                     tim_sync, "post_multipart", return_value=(200, b"{}")
                 ) as post, contextlib.redirect_stdout(io.StringIO()):
-                    tim_sync.do_push(Path(tmp), config, "k", "p", allow_deletions=allow)
+                    tim_sync.do_push(Path(tmp), config, allow_deletions=allow)
                 fields = post.call_args.args[2]
                 self.assertEqual(allow, "allow_deletions" in fields)
 
     def test_do_push_leaves_out_files_that_tim_has(self):
-        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        config = {"url": "https://a.example", "folder": "f", "username": "u", **KEY}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / tim_sync.METADATA_FILE).write_text(
@@ -580,7 +584,7 @@ class TimSyncTest(unittest.TestCase):
             with mock.patch.object(
                 tim_sync, "post_multipart", side_effect=responses
             ) as post, contextlib.redirect_stdout(io.StringIO()):
-                tim_sync.do_push(root, config, "k", "p")
+                tim_sync.do_push(root, config)
             self.assertEqual("/api/zip-transfer/files", post.call_args_list[0].args[1])
             archive = post.call_args_list[1].args[3]["file"][1]
             with zipfile.ZipFile(io.BytesIO(archive)) as zf:
@@ -598,7 +602,7 @@ class TimSyncTest(unittest.TestCase):
 
     def test_pull_sends_local_files_and_keeps_those_left_out(self):
         """A forced pull keeps attachments that TIM left out of the ZIP."""
-        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        config = {"url": "https://a.example", "folder": "f", "username": "u", **KEY}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "kuva.png").write_bytes(b"png")
@@ -610,7 +614,7 @@ class TimSyncTest(unittest.TestCase):
             with mock.patch.object(
                 tim_sync, "post_multipart", return_value=(200, buf.getvalue())
             ) as post, contextlib.redirect_stdout(io.StringIO()):
-                tim_sync.do_pull(root, config, "k", "p", force=True)
+                tim_sync.do_pull(root, config, force=True)
             sent = json.loads(post.call_args.args[2]["files"])
             self.assertEqual(["1901_kuva", "kuva.png"], [f["path"] for f in sent])
             self.assertTrue((root / "kuva.png").exists())
@@ -660,7 +664,7 @@ class TimSyncTest(unittest.TestCase):
             }
             for name in ("edited", "unedited", "same")
         ]
-        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        config = {"url": "https://a.example", "folder": "f", "username": "u", **KEY}
         for only_pull in (True, False):
             with (
                 self.subTest(only_pull=only_pull),
@@ -685,7 +689,7 @@ class TimSyncTest(unittest.TestCase):
                     contextlib.redirect_stdout(output),
                 ):
                     if only_pull:
-                        tim_sync.do_pull(root, config, "k", "p")
+                        tim_sync.do_pull(root, config)
                     else:
                         tim_sync.apply_pull(root, buf.getvalue())
                 copies = root / tim_sync.LOCAL_BACKUP_DIR
@@ -717,7 +721,7 @@ class TimSyncTest(unittest.TestCase):
             self.assertIn("were not removed", output.getvalue())
 
     def test_do_sync_pushes_and_pulls_in_one_request(self):
-        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        config = {"url": "https://a.example", "folder": "f", "username": "u", **KEY}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "doc").write_text("local", encoding="utf-8")
@@ -737,7 +741,7 @@ class TimSyncTest(unittest.TestCase):
             with mock.patch.object(
                 tim_sync, "post_multipart", side_effect=responses
             ) as post, contextlib.redirect_stdout(io.StringIO()) as out:
-                tim_sync.do_sync(root, config, "k", "p")
+                tim_sync.do_sync(root, config)
             self.assertEqual("/api/zip-transfer/sync", post.call_args.args[1])
             self.assertIn("files", post.call_args.args[2])
             self.assertEqual("merged", (root / "doc").read_text(encoding="utf-8"))
@@ -765,7 +769,7 @@ class TimSyncTest(unittest.TestCase):
             self.assertEqual(["k.png", "uusi.png"], tim_sync.unsent_files(root))
 
     def test_fast_sync_sends_and_gets_only_documents(self):
-        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        config = {"url": "https://a.example", "folder": "f", "username": "u", **KEY}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             conflicts = [{"path": "k.png", "document": "doc"}]
@@ -806,7 +810,7 @@ class TimSyncTest(unittest.TestCase):
             with mock.patch.object(
                 tim_sync, "post_multipart", return_value=(200, buf.getvalue())
             ) as post, contextlib.redirect_stdout(io.StringIO()) as out:
-                tim_sync.do_sync(root, config, "k", "p", fast=True)
+                tim_sync.do_sync(root, config, fast=True)
             self.assertEqual(1, post.call_count)
             self.assertEqual("/api/zip-transfer/sync", post.call_args.args[1])
             fields = post.call_args.args[2]
@@ -830,15 +834,15 @@ class TimSyncTest(unittest.TestCase):
 
     def test_request_that_tim_does_not_know(self):
         """A TIM without a request is told of; another way is not tried."""
-        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        config = {"url": "https://a.example", "folder": "f", "username": "u", **KEY}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "kuva.png").write_bytes(b"png")
             for run in (
-                lambda: tim_sync.do_sync(root, config, "k", "p"),
-                lambda: tim_sync.do_sync(root, config, "k", "p", fast=True),
-                lambda: tim_sync.do_push(root, config, "k", "p"),
-                lambda: tim_sync.do_pull(root, config, "k", "p"),
+                lambda: tim_sync.do_sync(root, config),
+                lambda: tim_sync.do_sync(root, config, fast=True),
+                lambda: tim_sync.do_push(root, config),
+                lambda: tim_sync.do_pull(root, config),
             ):
                 for body, wanted in (
                     (b"Not found", "Update TIM"),
@@ -856,13 +860,13 @@ class TimSyncTest(unittest.TestCase):
                     self.assertEqual(1, post.call_count)
 
     def test_do_push_tells_documents_deleted_in_tim(self):
-        config = {"url": "https://a.example", "folder": "f", "username": "u"}
+        config = {"url": "https://a.example", "folder": "f", "username": "u", **KEY}
         body = json.dumps({"not_recreated": ["gone"], "skipped": []}).encode()
         with tempfile.TemporaryDirectory() as tmp:
             with mock.patch.object(
                 tim_sync, "post_multipart", return_value=(200, body)
             ), contextlib.redirect_stdout(io.StringIO()) as out:
-                tim_sync.do_push(Path(tmp), config, "k", "p")
+                tim_sync.do_push(Path(tmp), config)
         self.assertIn("Not created again in TIM", out.getvalue())
 
     def test_pull_moves_files_deleted_in_tim_to_backup(self):
@@ -1820,7 +1824,7 @@ class TimSyncCredentialsTest(unittest.TestCase):
             sink.write(b"video")
             return 200, b""
 
-        config = {"url": "https://t", "username": "u", "folder": "f"}
+        config = {"url": "https://t", "username": "u", "folder": "f", **KEY}
         items = [
             {"path": "sub/luento.mp4", "size": 5, "limit": "file", "id": 1},
             {"path": "poistettu.mp4", "size": 5, "limit": "file", "id": 2},
@@ -1835,7 +1839,7 @@ class TimSyncCredentialsTest(unittest.TestCase):
             root = Path(tmp)
             (root / "oma.mp4").write_bytes(b"local")
             with self.assertRaises(SystemExit):
-                tim_sync.fetch_large_files(root, config, "k", "p", items)
+                tim_sync.fetch_large_files(root, config, items)
             self.assertEqual(b"video", (root / "sub/luento.mp4").read_bytes())
             self.assertFalse((root / "poistettu.mp4").exists())
             self.assertFalse((root / "poistettu.mp4.part").exists())
@@ -1864,7 +1868,7 @@ class TimSyncCredentialsTest(unittest.TestCase):
                 ).encode(),
             )
 
-        config = {"url": "https://t", "username": "u", "folder": "f"}
+        config = {"url": "https://t", "username": "u", "folder": "f", **KEY}
         large = {
             "sub/luento.mp4": ("a" * 40, 300),
             "rikki.mp4": ("b" * 40, 300),
@@ -1874,7 +1878,7 @@ class TimSyncCredentialsTest(unittest.TestCase):
             mock.patch.object(tim_sync, "post_file", side_effect=post),
             contextlib.redirect_stdout(io.StringIO()) as out,
         ):
-            tim_sync.upload_large_files(Path("."), config, "k", "p", large, 1000)
+            tim_sync.upload_large_files(Path("."), config, large, 1000)
         self.assertEqual(
             [
                 ({"folder": "f", "path": "rikki.mp4", "sha1": "b" * 40}, "rikki.mp4"),
@@ -1911,13 +1915,13 @@ class TimSyncCredentialsTest(unittest.TestCase):
             (root / tim_sync.METADATA_FILE).write_text(
                 json.dumps({"version": 1, "items": [], "file_conflicts": conflicts})
             )
-            config = {"url": "https://t", "username": "u", "folder": "f"}
+            config = {"url": "https://t", "username": "u", "folder": "f", **KEY}
             large = {"video.mp4": ("a" * 40, 5), "vapaa.mp4": ("b" * 40, 5)}
             with (
                 mock.patch.object(tim_sync, "post_file", side_effect=post),
                 contextlib.redirect_stdout(io.StringIO()),
             ):
-                tim_sync.upload_large_files(root, config, "k", "p", large, None)
+                tim_sync.upload_large_files(root, config, large, None)
         self.assertEqual(
             {"vapaa.mp4": None, "video.mp4": '["y"]'},
             {q["path"]: q.get("not_to") for q in sent},
@@ -1943,14 +1947,14 @@ class TimSyncCredentialsTest(unittest.TestCase):
             ):
                 root = Path(tmp)
                 (root / "iso.mp4").write_bytes(b"\0" * 300)
-                config = {"url": "https://t", "username": "u", "folder": "f"}
-                tim_sync.do_push(root, config, "k", "p", large_files=large_files)
+                config = {"url": "https://t", "username": "u", "folder": "f", **KEY}
+                tim_sync.do_push(root, config, large_files=large_files)
                 self.assertEqual(large_files, upload.called)
 
     def test_broken_connections_skip_only_one_large_file(self):
         import tempfile
 
-        config = {"url": "https://t", "username": "u", "folder": "f"}
+        config = {"url": "https://t", "username": "u", "folder": "f", **KEY}
 
         # The signature of the replaced function.
         # noinspection PyUnusedParameter
@@ -1964,7 +1968,7 @@ class TimSyncCredentialsTest(unittest.TestCase):
             contextlib.redirect_stdout(io.StringIO()) as out,
         ):
             large = {"a.mp4": ("a" * 40, 5), "b.mp4": ("b" * 40, 5)}
-            tim_sync.upload_large_files(Path("."), config, "k", "p", large, None)
+            tim_sync.upload_large_files(Path("."), config, large, None)
         self.assertIn("a.mp4: failed: reset", out.getvalue())
         self.assertIn("b.mp4 (0.0 MB) -> d", out.getvalue())
 
@@ -1992,7 +1996,7 @@ class TimSyncCredentialsTest(unittest.TestCase):
             contextlib.redirect_stdout(io.StringIO()) as out,
         ):
             root = Path(tmp)
-            tim_sync.fetch_large_files(root, config, "k", "p", items)
+            tim_sync.fetch_large_files(root, config, items)
             self.assertEqual(["tuli.mp4"], sorted(p.name for p in root.iterdir()))
             self.assertIn("katkesi.mp4: failed: timed out", out.getvalue())
             self.assertIn("ohjattu.mp4: failed (HTTP 302)", out.getvalue())
@@ -2348,7 +2352,7 @@ class TimSyncMainTest(unittest.TestCase):
                 self.assertEqual(answer == "d", sync.called)
                 self.assertEqual("Cancelled." if answer == "c" else None, error)
                 if answer == "d":
-                    self.assertTrue(sync.call_args.args[5])
+                    self.assertTrue(sync.call_args.args[3])
 
     def test_emptied_folder_without_a_question(self):
         """Nothing is guessed if nobody can answer. The options tell it alone."""
@@ -2386,7 +2390,7 @@ class TimSyncMainTest(unittest.TestCase):
         self.assertEqual(
             ["https://a.example", "https://b.example"], self.pushed_urls(push)
         )
-        self.assertTrue(all(c.args[4] for c in push.call_args_list))
+        self.assertTrue(all(c.args[2] for c in push.call_args_list))
         ask.assert_called_once()
         pull.assert_not_called()
         self.assertIn("the push is forced", out)
@@ -2451,7 +2455,7 @@ class TimSyncMainTest(unittest.TestCase):
         push, pull, ask, error, _ = self.run_main(["--force"])
         self.assertIsNone(error)
         ask.assert_called_once()
-        self.assertTrue(push.call_args.args[4])
+        self.assertTrue(push.call_args.args[2])
         pull.assert_not_called()
 
     def test_force_cancelled(self):
@@ -2661,13 +2665,13 @@ class TimSyncProgressTest(unittest.TestCase):
             return 200, b'{"text": "Importing documents: 1/2"}'
 
         out = io.StringIO()
-        config = {"url": "https://tim.example", "username": "u"}
+        config = {"url": "https://tim.example", "username": "u", **KEY}
         with (
             mock.patch.object(tim_sync, "PROGRESS_INTERVAL", 0.01),
             mock.patch.object(tim_sync, "post_multipart", side_effect=answer),
             contextlib.redirect_stdout(out),
         ):
-            with tim_sync.watch_progress(config, "k", "p") as progress:
+            with tim_sync.watch_progress(config) as progress:
                 for _ in range(200):
                     if "Importing" in out.getvalue():
                         break
