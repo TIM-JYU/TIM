@@ -100,7 +100,10 @@ class ZipExportIdsTest(TimRouteTest):
             metadata["attachments"],
         )
         # Without a machine id, the ids are not global.
-        self.assertNotIn("machine_id", metadata["source"])
+        with self.temp_config({"TIM_MACHINE_ID": -1}):
+            self.assertNotIn(
+                "machine_id", self.try_export_metadata(root["id"])["source"]
+            )
         with self.temp_config({"TIM_MACHINE_ID": 100}):
             metadata = self.try_export_metadata(root["id"])
         self.assertEqual(100, metadata["source"]["machine_id"])

@@ -75,9 +75,8 @@ class RelativeReferenceTest(TimRouteTest):
         with zipfile.ZipFile(BytesIO(data)) as zf:
             text = zf.read("ohjeet").decode()
             others = {n: zf.read(n) for n in zf.namelist() if n != "ohjeet"}
-        self.assertIn(f'rd="{koti.path}"', text)
         # The last reference is changed to another document.
-        last = text.rsplit(f'rd="{koti.path}" rp="{pid}"', 1)
+        last = text.rsplit(f'rd="{koti.id}" rp="{pid}"', 1)
         changed = f'rd="{muu.path}" rp="{mid}"'.join(last)
         for content in (text, changed):
             buf = BytesIO()

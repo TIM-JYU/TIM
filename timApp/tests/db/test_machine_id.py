@@ -242,6 +242,8 @@ class OtherMachineRowsTest(TimDbTest):
         old_last = conn.execute(
             text("SELECT last_value FROM answer_id_seq")
         ).scalar_one()
+        # The tests have a machine id, which limits the sequence to its range.
+        conn.exec_driver_sql("ALTER SEQUENCE answer_id_seq NO MAXVALUE")
         conn.exec_driver_sql(f"SELECT setval('answer_id_seq', {100 * K + 4})")
         try:
             older = save_answer(
@@ -254,9 +256,9 @@ class OtherMachineRowsTest(TimDbTest):
             assert older is not None
             db.session.commit()
         finally:
-            db.session.connection().exec_driver_sql(
-                f"SELECT setval('answer_id_seq', {old_last})"
-            )
+            conn = db.session.connection()
+            conn.exec_driver_sql(f"SELECT setval('answer_id_seq', {old_last})")
+            conn.exec_driver_sql(f"ALTER SEQUENCE answer_id_seq MAXVALUE {K - 1}")
             db.session.commit()
         self.assertEqual(100 * K + 5, older.id)
         self.assertEqual(
