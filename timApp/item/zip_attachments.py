@@ -1297,17 +1297,33 @@ def is_shown_to_all(upload: UploadedFile) -> bool:
     )
 
 
+@dataclass
+class ExportedFiles:
+    """The files that an export finds, and those that it leaves out."""
+
+    files: dict[str, UploadedFile] = field(default_factory=dict)
+    """The files by their path in the ZIP."""
+
+    conflicts: list[dict[str, str]] = field(default_factory=list)
+    """{path, document} for each document whose own file of a name is left out
+    because another document of the folder has a different file of that name."""
+
+    unavailable: list[dict[str, Any]] = field(default_factory=list)
+    """{path, id, document} for each file that TIM has but whose content is
+    missing from its disk; it is left out instead of failing the export."""
+
+    outside: dict[int, set[str]] = field(default_factory=dict)
+    """The documents that refer to each file that belongs to none of the exported
+    documents, by the id of the file."""
+
+    not_shown: list[dict[str, Any]] = field(default_factory=list)
+    """{path, id, document} for each such file that is left out because everyone
+    may not see it."""
+
+
 def files_to_export(
-    root_path: str,
-    documents: dict[str, DocInfo],
-    local: dict[str, FileInfo] | None = None,
-    conflicts: list[dict[str, str]] | None = None,
-    known: dict[str, FileInfo] | None = None,
-    unavailable: list[dict[str, Any]] | None = None,
-    outside: dict[int, set[str]] | None = None,
-    not_shown: list[dict[str, Any]] | None = None,
-    items: Iterable[str] = (),
-) -> dict[str, UploadedFile]:
+    root_path: str, documents: dict[str, DocInfo], items: Iterable[str] = ()
+) -> ExportedFiles:
     """Find the files of exported documents that the documents refer to.
 
     A file referred to by the path of an exported document goes to the
@@ -1322,23 +1338,12 @@ def files_to_export(
 
     :param root_path: TIM path of the exported folder.
     :param documents: Exported documents by path relative to the folder.
-    :param local: Files that the importing side has, by path; a file with
-        the same content there is left out.
-    :param conflicts: If given, gets {path, document} for each document
-        whose own file of a name is left out because another document of
-        the folder has a different file of that name.
-    :param known: If given, gets the files left out because of local.
-    :param unavailable: If given, gets {path, id, document} for each file
-        that TIM has but whose content is missing from its disk; such a file
-        is left out instead of failing the export.
-    :param outside: If given, gets the documents that refer to each file that
-        belongs to none of the exported documents, by the id of the file.
-    :param not_shown: If given, gets {path, id, document} for each such file
-        that is left out because everyone may not see it.
     :param items: The paths of the documents and folders in the ZIP.
-    :return: The files by their path in the ZIP; the first reference wins
-        when two files would get the same path.
+    :return: The files; the first reference wins when two files would get the
+        same path.
     """
+    found_files = ExportedFiles()
+    result, outside = found_files.files, found_files.outside
     missing_ids: set[int] = set()
 
     def readable(file: UploadedFile, path_in_zip: str, document: str) -> bool:
@@ -1351,21 +1356,19 @@ def files_to_export(
         """
         if file.filesystem_path.is_file():
             return True
-        if unavailable is not None and file.id not in missing_ids:
+        if file.id not in missing_ids:
             missing_ids.add(file.id)
-            unavailable.append(
+            found_files.unavailable.append(
                 {"path": path_in_zip, "id": file.id, "document": document}
             )
         return False
 
     host = this_host()
-    outside = {} if outside is None else outside
     shown: dict[int, bool] = {}
     by_id_reference: list[tuple[str, UploadedFile, str]] = []
     by_id = {doc.id: path for path, doc in documents.items()}
     index = UploadIndex()
     index.load(doc.block for doc in documents.values())
-    result: dict[str, UploadedFile] = {}
     # Names that differ only in case are the same file in Windows.
     item_paths = {path.lower() for path in items}
     preambles: dict[tuple[str, str, str | None], list[DocInfo]] = {}
@@ -1387,12 +1390,11 @@ def files_to_export(
             kept = result.setdefault(zip_path, upload)
             conflict = {"path": zip_path, "document": target}
             if (
-                conflicts is not None
-                and kept.id != upload.id
-                and conflict not in conflicts
+                kept.id != upload.id
+                and conflict not in found_files.conflicts
                 and (kept.size != upload.size or kept.sha1_digest != upload.sha1_digest)
             ):
-                conflicts.append(conflict)
+                found_files.conflicts.append(conflict)
         for ref_host, block_id, name in found.by_id:
             if ref_host and ref_host != host:
                 continue
@@ -1409,8 +1411,8 @@ def files_to_export(
                         "id": upload.id,
                         "document": path,
                     }
-                    if not_shown is not None and note not in not_shown:
-                        not_shown.append(note)
+                    if note not in found_files.not_shown:
+                        found_files.not_shown.append(note)
                     continue
                 referring = outside.setdefault(upload.id, set())
                 referring.add(path)
@@ -1434,14 +1436,7 @@ def files_to_export(
         if readable(upload, zip_path, owner):
             result.setdefault(zip_path, upload)
             path_of.setdefault(zip_path.lower(), zip_path)
-    if local:
-        for path, upload in list(result.items()):
-            info = local.get(path)
-            if info is not None and same_content(upload, info):
-                del result[path]
-                if known is not None:
-                    known[path] = info
-    return result
+    return found_files
 
 
 def folder_files(root_path: str, documents: Iterable[DocInfo]) -> dict[str, FileInfo]:

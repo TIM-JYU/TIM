@@ -25,6 +25,7 @@ from timApp.folder.folder import Folder
 from timApp.item.block import BlockType
 from timApp.item.item import Item
 from timApp.item.zip_attachments import (
+    ExportedFiles,
     FILES_MANIFEST_NAME,
     FileInfo,
     same_content,
@@ -303,41 +304,28 @@ def build_folder_zip(
             if meta.get("path") in merge_again:
                 meta.pop("unchanged_since_base", None)
         known: dict[str, FileInfo] = {}
-        conflicts: list[dict[str, str]] = []
-        unavailable: list[dict[str, Any]] = []
-        outside: dict[int, set[str]] = {}
-        not_shown: list[dict[str, Any]] = []
-        files = (
-            files_to_export(
-                f.path,
-                exported,
-                None,
-                conflicts,
-                None,
-                unavailable,
-                outside,
-                not_shown,
-                [item["path"] for item in metadata_items],
-            )
+        item_paths = {item["path"] for item in metadata_items}
+        found = (
+            files_to_export(f.path, exported, item_paths)
             if with_files
-            else {}
+            else ExportedFiles()
         )
         # Files that the pattern matches stay in TIM, as its documents do;
         # tim_sync does not list them as local, so they would go every time.
         files = {
             path: upload
-            for path, upload in files.items()
+            for path, upload in found.files.items()
             if not compiled.search(join_location(f.path, path))
         }
         unavailable = [
             note
-            for note in unavailable
+            for note in found.unavailable
             if not compiled.search(join_location(f.path, note["path"]))
         ]
         # Also the files that the importing side has are listed with their
         # ids: it may have one under another id, as from a transfer before
         # machine ids, and then saves it with this id from its own copy.
-        attachments = attachment_metadata(files, exported, outside)
+        attachments = attachment_metadata(files, exported, found.outside)
         local_ids = {info.id: info for info in (local_files or {}).values() if info.id}
         for path, upload in list(files.items()):
             for info in ((local_files or {}).get(path), local_ids.get(upload.id)):
@@ -382,8 +370,8 @@ def build_folder_zip(
         left_out = add_files_to_zip(
             zf,
             files,
-            {item["path"] for item in metadata_items},
-            conflicts,
+            item_paths,
+            found.conflicts,
             max_file_size,
             min(rooms, default=None),
         )
@@ -400,7 +388,7 @@ def build_folder_zip(
                     files[path].size,
                     [
                         c["document"]
-                        for c in conflicts
+                        for c in found.conflicts
                         if c["path"] == path and "document" in c
                     ],
                 )
@@ -435,17 +423,17 @@ def build_folder_zip(
             metadata["merge_again"] = sorted(merge_again)
         if left_out:
             metadata["left_out_files"] = left_out
-        if conflicts:
-            metadata["file_conflicts"] = conflicts
+        if found.conflicts:
+            metadata["file_conflicts"] = found.conflicts
         if unavailable:
             # Missing from the disk of this TIM, so not in the ZIP; told to
             # the importer so that it can list them.
             metadata["unavailable_files"] = sorted(
                 unavailable, key=lambda item: item["path"]
             )
-        if not_shown:
+        if found.not_shown:
             # Files of documents outside the folder that everyone may not see.
-            metadata["not_shown_files"] = not_shown
+            metadata["not_shown_files"] = found.not_shown
         # Without an explicit ZipInfo, writestr would use the server's local
         # time (UTC in containers), which clients read as TIM's local time.
         now = get_current_time()
@@ -472,7 +460,7 @@ def build_folder_zip(
 def attachment_metadata(
     files: dict[str, UploadedFile],
     exported: dict[str, DocInfo],
-    outside: dict[int, set[str]] | None = None,
+    outside: dict[int, set[str]],
 ) -> list[dict[str, Any]]:
     """List the id, creation time and documents of each exported file.
 
@@ -498,7 +486,7 @@ def attachment_metadata(
             doc_path
             for parent in block.parents
             for doc_path in paths_of.get(parent.id, [])
-        ) or sorted((outside or {}).get(upload.id, set()))
+        ) or sorted(outside.get(upload.id, set()))
         items.append(
             {
                 "path": path,
