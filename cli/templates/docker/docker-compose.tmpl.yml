@@ -145,6 +145,7 @@ services:
    TIM_MACHINE_ID: ${tim.machine_id}
    CASSANDRA_ENABLED: ${ "1" if csplugin.is_cassandra_enabled else "0" }
    MONGODB_ENABLED: ${ "1" if csplugin.is_mongodb_enabled else "0" }
+   CSPLUGIN_SKIP_DOWNLOADS: ${ "1" if compose.profile == "test" else "0" }
    XDG_RUNTIME_DIR: /run/csplugin
    ${"CS_UHOME_BASE: " + jsonify(csplugin.get("uhome_base")) if csplugin.get("uhome_base") else ""}
   ${"security_opt:\n   - seccomp=unconfined" if csplugin.get("is_seccomp_unconfined", False) else ""}
