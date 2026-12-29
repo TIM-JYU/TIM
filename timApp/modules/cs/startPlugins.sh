@@ -8,8 +8,8 @@ DATA_PATH="/cs_data"
 
 #setfacl  -R -d -m m::rwx -m group::rwx -m other::rwx /tmp
 
-# The tests need only the .NET packages. In them, a slow server must not delay
-# the start of csplugin by downloads that no test uses.
+# Of the downloads, the tests need only the .NET packages. In them, a slow server
+# must not delay the start of csplugin by files that no test uses.
 if [ "$CSPLUGIN_SKIP_DOWNLOADS" != "1" ]; then
 
 MIR_PATH="$DATA_PATH/MIRToolbox"
@@ -76,6 +76,9 @@ if [ "$CSPLUGIN_SKIP_DOWNLOADS" != "1" ]; then
 
     cd cs
     wget https://kurssit.it.jyu.fi/npo/ComTest/ComTest.jar -O ComTest.jar.tmp -nv -T 10 && mv ComTest.jar.tmp ComTest.jar
+else
+    # javac warns about the missing files of the class path, and a warning takes the points of a run.
+    cp /cs/java/{comtest,comtestcpp,Graphics,Ali,fxgui,gui}.jar "$DATA_PATH/java"
 fi
 
 cd /cs
