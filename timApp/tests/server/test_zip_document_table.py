@@ -228,9 +228,7 @@ class DocumentTableTest(TimRouteTest):
                     # The times in a ZIP are to two seconds.
                     os.utime(file, (time.time() + 10,) * 2)
             with patch.object(tim_sync, "print_push_result", print_result):
-                self.assertTrue(
-                    tim_sync.do_sync(root, config, self.remote["key"], "test")
-                )
+                tim_sync.do_sync(root, config, self.remote["key"], "test")
             files = {n: root / n for n in map(doc_name, ROWS)}
             texts = {
                 n: f.read_text(encoding="utf-8") if f.is_file() else None

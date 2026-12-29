@@ -6,12 +6,14 @@ import struct
 import zipfile
 from datetime import datetime, timedelta
 from io import BytesIO
+from typing import Any
 from unittest.mock import patch
 
 from timApp.auth.accesstype import AccessType
 from timApp.document.block_merge_warnings import CONFLICT_ATTR, CONFLICT_TYPE_ATTR
 from timApp.document.conflict_notes import CONFLICT_CLASS, strip_conflict_notes
 from timApp.document.docentry import DocEntry
+from timApp.document.document import Document
 from timApp.document.documentwriter import DocumentWriter
 from timApp.folder.folder import Folder
 from timApp.item import zip_import
@@ -161,6 +163,59 @@ class ZipMergeTest(TimRouteTest):
             ["one TIM", "two ZIP"],
             [p.get_markdown() for p in doc.document.get_paragraphs()],
         )
+
+    def test_zip_without_base(self) -> None:
+        """Files alone, or metadata without a version, go to an empty folder and
+        over documents. It is not known which side changed, so a newer file
+        replaces the block here, and an older one does not."""
+        self.login_test1()
+        for with_metadata in (False, True):
+            with self.subTest(with_metadata=with_metadata):
+                root_path = self.get_personal_item_path(f"zip-bare-{with_metadata}")
+                root = self.create_folder(root_path)
+
+                def send(texts: dict[str, str], days: int = 1) -> dict[str, Any]:
+                    """Import files.
+
+                    :param texts: Texts by path.
+                    :param days: How much newer than now the files are.
+                    :return: The result of the import.
+                    """
+                    buf = BytesIO()
+                    with zipfile.ZipFile(buf, "w") as zf:
+                        for path, text in texts.items():
+                            modified = get_current_time() + timedelta(days=days)
+                            info = zipfile.ZipInfo(path, modified.timetuple()[:6])
+                            zf.writestr(info, text)
+                        if with_metadata:
+                            zf.writestr(ZIP_METADATA_NAME, json.dumps(metadata))
+                    return self.post(
+                        f"/unzip/{root['id']}",
+                        data={"file": (BytesIO(buf.getvalue()), "x.zip")},
+                    )
+
+                metadata: dict[str, Any] = {"version": 1, "items": []}
+                result = send({"a": "yksi\n", "sub/b": "kaksi\n"})
+                self.assertEqual({"a", "sub/b"}, set(result["created_documents"]))
+
+                archive = self.json_post(f"/zip/{root['id']}", {"exclude": ""})
+                with zipfile.ZipFile(BytesIO(archive)) as zf:
+                    metadata = json.loads(zf.read(ZIP_METADATA_NAME))
+                    text = zf.read("a").decode()
+                for item in metadata["items"]:
+                    item.pop("version", None)
+                result = send({"a": text})
+                self.assertEqual(["a"], result["unchanged_documents"])
+
+                doc = DocEntry.find_by_path(f"{root_path}/a")
+                assert doc is not None
+                par = doc.document.get_paragraphs()[0]
+                doc.document.modify_paragraph(par.get_id(), "yksi TIMissä")
+                for days, wanted in ((-1, "yksi TIMissä"), (1, "yksi muualla")):
+                    send({"a": text.replace("yksi", "yksi muualla")}, days)
+                    pars = Document(doc.id).get_paragraphs()
+                    self.assertEqual([wanted], [p.get_markdown() for p in pars])
+                    self.assertEqual(par.get_id(), pars[0].get_id())
 
     def test_invalid_version_in_metadata_is_refused(self):
         self.login_test1()

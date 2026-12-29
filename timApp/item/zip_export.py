@@ -802,8 +802,7 @@ def zip_item_metadata(
     else:
         meta["last_modified"] = get_item_modified_utc(item).isoformat()
         # Identify the exported document version for a later 3-way merge:
-        # version of document doc_id on origin is Base. Without version, as
-        # in older ZIPs, the version active at exported_at is Base.
+        # version of document doc_id on origin is Base.
         meta["doc_id"] = item.id
         meta["exported_at"] = get_current_time().isoformat()
         meta["origin"] = get_tim_origin()
