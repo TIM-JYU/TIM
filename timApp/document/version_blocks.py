@@ -6,8 +6,6 @@ from typing import Any
 
 from dateutil import parser as date_parser
 
-from timApp.document.changelog import Changelog
-from timApp.document.changelogentry import ChangelogEntry
 from timApp.document.document import Document
 from timApp.document.documentversion import DocumentVersion
 from timApp.document.version import Version
@@ -42,17 +40,6 @@ def _parse_version(ver_raw: Any) -> Version:
     return 0, 0
 
 
-def _parse_group_id(group_raw: Any) -> int:
-    """Parse a raw group ID from a changelog JSON entry into an integer.
-
-    :param group_raw: Raw group_id value from a changelog JSON entry.
-    :return: Parsed group ID integer, or 0 if unavailable.
-    """
-    if isinstance(group_raw, (int, str)):
-        return int(group_raw)
-    return 0
-
-
 def _copy_attrs(attrs: Any) -> dict[str, str]:
     """Return a shallow copy of paragraph attributes as a string dictionary.
 
@@ -68,64 +55,35 @@ def _copy_attrs(attrs: Any) -> dict[str, str]:
     return copied
 
 
-def _load_changelog(doc: Document) -> Changelog:
-    """Load changelog entries from the document's changelog file.
+def _version_at(doc: Document, timestamp: datetime | str | None) -> Version | None:
+    """Find the document version that was the newest one at a given time.
+
+    The changelog has the newest change first, so it is read only down to the
+    first change that is not after the given time, however old that is. The logs
+    of old documents are long, and usually the first lines are enough.
 
     :param doc: Target Document instance.
-    :return: Populated Changelog object.
-    """
-    changelog = Changelog()
-    log_path: Path = doc.getlogfilename()
-    if not log_path.is_file():
-        return changelog
-
-    with log_path.open("r", encoding="utf-8") as f:
-        for line in f:
-            raw = line.strip()
-            if not raw:
-                continue
-            data = json.loads(raw)
-            op_params_raw = data.get("op_params")
-            op_params = op_params_raw if isinstance(op_params_raw, dict) else {}
-            entry = ChangelogEntry(
-                par_id=str(data.get("par_id") or ""),
-                ver=_parse_version(data.get("ver")),
-                op=str(data["op"]),
-                time=str(data["time"]),
-                group_id=_parse_group_id(data.get("group_id")),
-                op_params=op_params,
-            )
-            changelog.append(entry)
-    return changelog
-
-
-def _resolve_version_for_timestamp(
-    doc: Document,
-    changelog: Changelog,
-    timestamp: datetime | str | None,
-) -> Version | None:
-    """Resolve the document version active at or before the given timestamp.
-
-    :param doc: Target Document instance.
-    :param changelog: Loaded document changelog.
     :param timestamp: Reference timestamp, or None to use the latest version.
     :return: Active (major, minor) Version tuple, or None if none applies.
     """
     if timestamp is None:
         return doc.get_version()
 
-    target_time = _parse_utc_timestamp(timestamp)
-    matching_entries = [
-        entry
-        for entry in changelog.entries
-        if entry.time <= target_time
-        and Document.version_exists(doc.doc_id, entry.version)
-    ]
-    if not matching_entries:
+    log_path: Path = doc.getlogfilename()
+    if not log_path.is_file():
         return None
-
-    latest = max(matching_entries, key=lambda e: (e.time, e.version))
-    return latest.version
+    target_time = _parse_utc_timestamp(timestamp)
+    with log_path.open("r", encoding="utf-8") as f:
+        for line in f:
+            if not line.strip():
+                continue
+            data = json.loads(line)
+            if _parse_utc_timestamp(str(data["time"])) > target_time:
+                continue
+            version = _parse_version(data.get("ver"))
+            if Document.version_exists(doc.doc_id, version):
+                return version
+    return None
 
 
 def is_unchanged_since(doc_id: int, timestamp: datetime) -> bool:
@@ -138,7 +96,7 @@ def is_unchanged_since(doc_id: int, timestamp: datetime) -> bool:
     doc = Document(doc_id)
     if not doc.exists():
         return False
-    version = _resolve_version_for_timestamp(doc, _load_changelog(doc), timestamp)
+    version = _version_at(doc, timestamp)
     return version is not None and version == doc.get_version()
 
 
@@ -158,8 +116,7 @@ def get_base_blocks(
     if not doc.exists():
         return []
 
-    changelog = _load_changelog(doc)
-    version = _resolve_version_for_timestamp(doc, changelog, timestamp)
+    version = _version_at(doc, timestamp)
     if version is None:
         return []
     return get_version_blocks(doc_id, version, par_ids)
