@@ -2,6 +2,7 @@ import re
 import time
 from time import sleep
 
+from selenium.common.exceptions import StaleElementReferenceException
 from selenium.webdriver.common.by import By
 
 from timApp.tests.browser.browsertest import BrowserTest, PREV_ANSWER
@@ -194,6 +195,29 @@ stem: ""
             button.click()
             self.wait_until_hidden("tim-loading")
 
+        def wait_for_text(selector: str, text: str) -> None:
+            """
+            Wait until an element has exactly the given text.
+
+            TIM replaces the elements of the task when it loads another answer,
+            so an element that was found may be gone before its text is read.
+
+            :param selector: CSS selector of the element.
+            :param text: The expected text.
+            :raises AssertionError: If the text does not appear in time.
+            """
+            found = None
+            end = time.monotonic() + 30
+            while time.monotonic() < end:
+                try:
+                    found = self.find_element(selector).text
+                except StaleElementReferenceException:
+                    continue
+                if found == text:
+                    return
+                sleep(0.1)
+            self.assertEqual(text, found)
+
         self.login_browser_quick_test1()
         self.login_test1()
         # Do not change id below because the sequence of question will be with that id:
@@ -228,82 +252,67 @@ postprogram: |!!
         )
         # Pick document
         self.goto_document(d)
-        stem = self.find_element(".stem")
-        self.assertEqual("Laske: -6 + -3", stem.text)
+        wait_for_text(".stem", "Laske: -6 + -3")
         # how to test that there is no new button
 
         # answer to first (new) question
         input_and_send("-9")
         button_new = self.find_element_by_text("Uusi")
-        count = self.find_element(".answer-index-count")
-        self.assertEqual("1/1", count.text)
-        self.assertEqual("-6 + -3 = -9; -9 on OK", self.find_element(".console").text)
+        wait_for_text(".answer-index-count", "1/1")
+        wait_for_text(".console", "-6 + -3 = -9; -9 on OK")
 
         # make a new answer, that is not saved (see later)
         input_and_send("3")
-        self.assertEqual("1/1", count.text)
-        self.assertEqual(
-            "-6 + -3 = -9; 3 on väärin!", self.find_element(".console").text
-        )
+        wait_for_text(".answer-index-count", "1/1")
+        wait_for_text(".console", "-6 + -3 = -9; 3 on väärin!")
 
         # Answer to new task 2
         button_new.click()
-        sleep(0.3)
-        self.assertEqual("2/1", count.text)
-        stem = self.find_element(".stem")
-        self.assertEqual("Laske: 1 + -5", stem.text)
+        wait_for_text(".answer-index-count", "2/1")
+        wait_for_text(".stem", "Laske: 1 + -5")
 
         input_and_send("-4")
-        self.assertEqual("2/2", count.text)
-        self.assertEqual("Laske: 1 + -5", stem.text)
-        self.assertEqual("1 + -5 = -4; -4 on OK", self.find_element(".console").text)
+        wait_for_text(".answer-index-count", "2/2")
+        wait_for_text(".stem", "Laske: 1 + -5")
+        wait_for_text(".console", "1 + -5 = -4; -4 on OK")
 
         # Make new answer to same task => no changes
         input_and_send("-4")
-        self.assertEqual("2/2", count.text)
-        self.assertEqual("1 + -5 = -4; -4 on OK", self.find_element(".console").text)
+        wait_for_text(".answer-index-count", "2/2")
+        wait_for_text(".console", "1 + -5 = -4; -4 on OK")
 
         # got to task 1/2 there should be the first correct answer -9
         self.find_element(".nextAnswer").click()
-        sleep(0.3)
-        cs_input = self.find_element(".csEditArea")
-        self.assertEqual("-9", cs_input.get_attribute("value"))
+        self.wait_until_val_present(".csEditArea", "-9")
 
         # answer again to task 1/2
-        self.assertEqual("1/2", count.text)
-        self.assertEqual("Laske: -6 + -3", self.find_element(".stem").text)
+        wait_for_text(".answer-index-count", "1/2")
+        wait_for_text(".stem", "Laske: -6 + -3")
 
         input_and_send("4")
-        self.assertEqual("1/2", count.text)
-        self.assertEqual("Laske: -6 + -3", self.find_element(".stem").text)
-        self.assertEqual(
-            "-6 + -3 = -9; 4 on väärin!", self.find_element(".console").text
-        )
-        sleep(0.3)
+        wait_for_text(".answer-index-count", "1/2")
+        wait_for_text(".stem", "Laske: -6 + -3")
+        wait_for_text(".console", "-6 + -3 = -9; 4 on väärin!")
 
         # Answer to new task 3
         button_new = self.find_element_by_text("Uusi")
         button_new.click()
-        sleep(0.3)
         # how to test that there is no new button
-        self.assertEqual("3/2", count.text)
-        self.assertEqual("Laske: -2 + -1", self.find_element(".stem").text)
+        wait_for_text(".answer-index-count", "3/2")
+        wait_for_text(".stem", "Laske: -2 + -1")
 
         input_and_send("-3")
-        self.assertEqual("3/3", count.text)
-        self.assertEqual("Laske: -2 + -1", self.find_element(".stem").text)
-        self.assertEqual("-2 + -1 = -3; -3 on OK", self.find_element(".console").text)
+        wait_for_text(".answer-index-count", "3/3")
+        wait_for_text(".stem", "Laske: -2 + -1")
+        wait_for_text(".console", "-2 + -1 = -3; -3 on OK")
 
         # Let's refresh, should be 4/3 and Uusi button visible and new task
         self.goto_document(d)
-        time.sleep(0.5)
-        self.wait_until_present(".csEditArea")
-        cs_input = self.find_element(".csEditArea")
-        cs_input.click()
+        self.find_element_avoid_staleness(".csEditArea", click=True)
         self.wait_until_present_and_vis(".answer-index-count")
         # self.assertEqual("Uusi", button_new.text) # how to test that there is no new button
-        self.assertEqual("Laske: 10 + -3", self.find_element(".stem").text)
-        self.assertEqual("4/3", self.find_element(".answer-index-count").text)
+        wait_for_text(".stem", "Laske: 10 + -3")
+        wait_for_text(".answer-index-count", "4/3")
 
     def test_missing_taskid_warning(self):
         self.login_browser_quick_test1()
