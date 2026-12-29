@@ -55,9 +55,9 @@ from timApp.item.zip_attachments import (
     FILES_MANIFEST_NAME,
     FileInfo,
     TRANSLATION_PATH,
+    AttachedFiles,
     attach_files,
     decoded,
-    file_counts,
     find_known_upload,
     has_own_uploads,
     UploadIndex,
@@ -65,6 +65,7 @@ from timApp.item.zip_attachments import (
     is_plain_file,
     read_files_manifest,
     referred_file_names,
+    safe_relative_path,
     tim_item_path,
     translation_parts,
     translation_zip_path,
@@ -810,17 +811,6 @@ def _valid_item_path(path: str, directory: bool) -> bool:
     )
 
 
-def _is_unsafe_path(path: str) -> bool:
-    """Tell whether a path is not one that a file of a folder can have.
-
-    Such a path, like ../a, is an error in the ZIP or an attack.
-
-    :param path: Path in the ZIP.
-    :return: True if the whole ZIP must be refused.
-    """
-    return "\\" in path or any(part in ("", ".", "..") for part in path.split("/"))
-
-
 def _suggested_name(name: str, directory: bool) -> str:
     """Make a name that TIM accepts, like the one it suggests for a title.
 
@@ -1107,7 +1097,8 @@ def read_zip(
                 continue
             path = name[:-1] if info.is_dir() else name
             if not _valid_item_path(path, info.is_dir()):
-                if bad_names is None or _is_unsafe_path(path):
+                # A path like ../a is an error in the ZIP or an attack.
+                if bad_names is None or not safe_relative_path(path):
                     raise RouteException(f"Invalid TIM path in ZIP: {name}")
                 bad_names[path] = _bad_name_skip(path, info.is_dir())
                 continue
@@ -2500,7 +2491,7 @@ class ZipImport:
             f"imported {len(self.docs)} documents, added {len(aliases)} other paths"
         )
         files, remapped = self.attach()
-        self.delete_missing(files["documents"])
+        self.delete_missing(files.documents)
         self.timer.done(
             f"{len(self.created_documents)} created, "
             f"{len(self.updated_documents)} updated, "
@@ -2517,10 +2508,10 @@ class ZipImport:
             "adopted_documents": adopted,
             "remapped_documents": remapped,
             "added_aliases": aliases,
-            "file_counts": file_counts(files),
-            "attached_files": files["attached"],
-            "unchanged_files": files["unchanged"],
-            "missing_files": files["missing"],
+            "file_counts": files.counts(),
+            "attached_files": files.attached,
+            "unchanged_files": files.unchanged,
+            "missing_files": files.missing,
             "deleted": self.deleted,
             "not_recreated": self.not_recreated,
             "skipped": self.skipped,
@@ -3288,7 +3279,7 @@ class ZipImport:
 
     # After the documents
 
-    def attach(self) -> tuple[dict[str, Any], list[str]]:
+    def attach(self) -> tuple[AttachedFiles, list[str]]:
         """Attach the files to the documents, and change the id references of the
         documents to the ids that the items got here.
 
@@ -3331,12 +3322,12 @@ class ZipImport:
         )
         db.session.commit()
         if not self.keeps_ids:
-            files["attached"].extend(
+            files.attached.extend(
                 _link_shared_files(
                     self.root.path,
                     self.source,
                     set(self.imported),
-                    files["ids"],
+                    files.ids,
                     self.user,
                 )
             )
@@ -3348,14 +3339,14 @@ class ZipImport:
             self.metadata,
             self.source,
             set(self.imported),
-            files["ids"],
+            files.ids,
             self.partial,
         )
         self.timer.step(
-            f"attached {len(files['attached'])} files of {len(self.attachments)}, "
-            f"{len(files['unchanged'])} unchanged"
+            f"attached {len(files.attached)} files of {len(self.attachments)}, "
+            f"{len(files.unchanged)} unchanged"
         )
-        self.file_skips.extend(files["skipped"])
+        self.file_skips.extend(files.skipped)
         # Marked, so that a skipped file does not stop saving the sync state.
         self.skipped.extend({**item, "kind": "file"} for item in self.file_skips)
         return files, remapped

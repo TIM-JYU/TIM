@@ -36,7 +36,7 @@ from timApp.document.docentry import DocEntry
 from timApp.folder.folder import Folder
 from timApp.item.zip_attachments import (
     Attachment,
-    _safe_relative_path,
+    safe_relative_path,
     attach_files,
     files_added_since,
     files_manifest_json,
@@ -1147,7 +1147,7 @@ def receive_file() -> Response:
     verify_view_access(folder)
     path = request.args.get("path") or ""
     sha1 = (request.args.get("sha1") or "").lower()
-    if not _safe_relative_path(path) or len(path) > 1024:
+    if not safe_relative_path(path) or len(path) > 1024:
         raise RouteException("Invalid file path.")
     if len(sha1) != 40 or any(c not in "0123456789abcdef" for c in sha1):
         raise RouteException("Invalid SHA-1.")
@@ -1211,9 +1211,9 @@ def receive_file() -> Response:
         received.unlink(missing_ok=True)
     return json_response(
         {
-            "attached": result["attached"],
-            "unchanged": result["unchanged"],
-            "skipped": result["skipped"],
+            "attached": result.attached,
+            "unchanged": result.unchanged,
+            "skipped": result.skipped,
         }
     )
 
