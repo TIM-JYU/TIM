@@ -1306,11 +1306,13 @@ def files_to_export(
     unavailable: list[dict[str, Any]] | None = None,
     outside: dict[int, set[str]] | None = None,
     not_shown: list[dict[str, Any]] | None = None,
+    items: Iterable[str] = (),
 ) -> dict[str, UploadedFile]:
     """Find the files of exported documents that the documents refer to.
 
     A file referred to by the path of an exported document goes to the
-    folder of that document with its name. A file referred to by its id
+    folder of that document with its name, or as <id>_<name> if a document or
+    a folder has that path. A file referred to by its id
     goes to the folder of the exported document it belongs to, as
     <id>_<name> if another file has the name there. One that belongs to no
     exported document goes to the first document that refers to it, but only
@@ -1333,6 +1335,7 @@ def files_to_export(
         belongs to none of the exported documents, by the id of the file.
     :param not_shown: If given, gets {path, id, document} for each such file
         that is left out because everyone may not see it.
+    :param items: The paths of the documents and folders in the ZIP.
     :return: The files by their path in the ZIP; the first reference wins
         when two files would get the same path.
     """
@@ -1363,6 +1366,8 @@ def files_to_export(
     index = UploadIndex()
     index.load(doc.block for doc in documents.values())
     result: dict[str, UploadedFile] = {}
+    # Names that differ only in case are the same file in Windows.
+    item_paths = {path.lower() for path in items}
     preambles: dict[tuple[str, str, str | None], list[DocInfo]] = {}
     for path, doc in sorted(documents.items()):
         found = file_references(doc, may_refer_to_file, preambles)
@@ -1375,6 +1380,8 @@ def files_to_export(
                 continue
             folder = str(PurePosixPath(target).parent).lstrip(".")
             zip_path = join_location(folder, name) if folder else name
+            if zip_path.lower() in item_paths:
+                zip_path = join_location(folder, f"{upload.id}_{name}")
             if not readable(upload, zip_path, target):
                 continue
             kept = result.setdefault(zip_path, upload)
@@ -1413,14 +1420,15 @@ def files_to_export(
                 continue
             owner = path if path in owners else owners[0]
             by_id_reference.append((owner, upload, name))
-    # After the files referred to by path, which keep their names. Names that
-    # differ only in case are the same file in Windows.
+    # After the files referred to by path, which keep their names.
     path_of = {path.lower(): path for path in result}
     for owner, upload, name in by_id_reference:
         folder = str(PurePosixPath(owner).parent).lstrip(".")
         zip_path = join_location(folder, name) if folder else name
         taken = path_of.get(zip_path.lower())
-        if taken is not None and result[taken].id != upload.id:
+        if zip_path.lower() in item_paths or (
+            taken is not None and result[taken].id != upload.id
+        ):
             name = f"{upload.id}_{name}"
             zip_path = join_location(folder, name) if folder else name
         if readable(upload, zip_path, owner):

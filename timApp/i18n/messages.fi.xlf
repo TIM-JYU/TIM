@@ -12402,6 +12402,14 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
           <context context-type="linenumber">1</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="zipSkipFiles" datatype="html">
+        <source>Files (<x id="INTERPOLATION" equiv-text="{{group.files.length}}"/>)</source>
+        <target state="translated">Tiedostot (<x id="INTERPOLATION" equiv-text="{{group.files.length}}"/>)</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
       <trans-unit id="zipSyncHelp" datatype="html">
         <source>Sync pushes this folder to the remote TIM and then pulls the merged result back, so both folders end up the same.</source>
         <target state="translated">Synkronointi siirtää tämän kansion etä-TIMiin ja hakee sitten yhdistetyn tuloksen takaisin, jolloin kansiot ovat lopuksi samat.</target>

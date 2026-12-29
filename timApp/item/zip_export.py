@@ -317,6 +317,7 @@ def build_folder_zip(
                 unavailable,
                 outside,
                 not_shown,
+                [item["path"] for item in metadata_items],
             )
             if with_files
             else {}

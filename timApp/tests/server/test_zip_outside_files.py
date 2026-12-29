@@ -102,14 +102,11 @@ class ZipOutsideFilesTest(TimRouteTest):
         # It is told once.
         self.assertEqual([], result["missing_files"])
 
-    def import_as_other_machine(
-        self, name: str, data: bytes, broken: str | None = None
-    ) -> dict:
+    def import_as_other_machine(self, name: str, data: bytes) -> dict:
         """Import a ZIP as if its items were made in another TIM.
 
         :param name: Name of a new folder to import to.
         :param data: The ZIP.
-        :param broken: A document whose content cannot be imported.
         :return: The result.
         """
         target = self.create_folder(self.get_personal_item_path(name))
@@ -124,25 +121,32 @@ class ZipOutsideFilesTest(TimRouteTest):
             ids: dict[int, int] = {}
             for item in [
                 *metadata["items"],
-                *metadata["attachments" if "attachments" in metadata else "items"],
+                *metadata.get("attachments", []),
                 *metadata.get("not_shown_files", []),
             ]:
                 for key in ("id", "doc_id", "folder_id", "block_id"):
                     old = item.get(key)
                     if type(old) is int and old < FOREIGN:
                         item[key] = ids.setdefault(old, FOREIGN + old)
+            # An export names a file by its id if its path is taken.
+            renamed: dict[str, str] = {}
+            for item in metadata.get("attachments", []):
+                folder, _, name = item["path"].rpartition("/")
+                old = item["id"] - FOREIGN
+                if name.startswith(f"{old}_"):
+                    new_name = f"{item['id']}_{name.removeprefix(f'{old}_')}"
+                    new_path = f"{folder}/{new_name}" if folder else new_name
+                    renamed[item["path"]] = item["path"] = new_path
             for info in source.infolist():
                 text = source.read(info)
                 if info.filename == METADATA:
                     text = json.dumps(metadata).encode()
-                elif info.filename == broken:
-                    text = b'#- {area="x"}\n\nno end\n\n#- {area="x"}\n'
                 elif not info.filename.endswith(".png"):
                     for old, new in ids.items():
                         text = text.replace(
                             f"/images/{old}/".encode(), f"/images/{new}/".encode()
                         )
-                out.writestr(info, text)
+                out.writestr(renamed.get(info.filename, info.filename), text)
         moved.seek(0)
         with self.temp_config({"TIM_MACHINE_ID": 100}):
             return self.post(f"/unzip/{target['id']}", data={"file": (moved, "t.zip")})
@@ -233,6 +237,47 @@ class ZipOutsideFilesTest(TimRouteTest):
         with self.temp_config({"ZIP_TRANSFER_MAX_FILE_SIZE": 100}):
             data, _metadata, _names = self.export(root["id"])
         result = self.import_as_other_machine("outside-large-to", data)
-        self.assertEqual(["iso.png"], [s["path"] for s in result["skipped"]])
+        # The reason is the same for all such files, and the size is beside it.
+        self.assertEqual(
+            [("iso.png", len(PNG * 40))],
+            [(s["path"], s["size"]) for s in result["skipped"]],
+        )
+        self.assertNotIn("MB", result["skipped"][0]["reason"])
         self.assertEqual(["pois.png"], [m["path"] for m in result["missing_files"]])
         self.assertIn("a has no file", result["missing_files"][0]["reason"])
+
+    def test_file_of_the_same_path_as_a_document(self):
+        """The file goes as <id>_<name>, and gets its own name in the other
+        TIM. A ZIP that comes back makes no copy of it."""
+        self.login_test1()
+        path = self.get_personal_item_path("same-path")
+        root = self.create_folder(path)
+        archive = {
+            "a": "![k](/images/%%docpath%%/k.svg)\n",
+            "b": f"![k](/images/{path}/a/k.svg)\n",
+            "k.svg": b"<svg></svg>",
+        }
+        self.post(f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")})
+        (image,) = uploads(f"{path}/a")
+        self.create_doc(f"{path}/k.svg", initial_par="document")
+        data, metadata, names = self.export(root["id"])
+        name = f"{image.id}_k.svg"
+        self.assertTrue({name, "k.svg"} <= names)
+        self.assertNotIn("file_conflicts", metadata)
+
+        result = self.import_as_other_machine("same-path-to", data)
+        self.assertEqual([], result["skipped"])
+        self.assertEqual([], result["missing_files"])
+        target = self.get_personal_item_path("same-path-to")
+        self.assertEqual(
+            [(FOREIGN + image.id, "k.svg", image.data)],
+            [(f.id, f.filename, f.data) for f in uploads(f"{target}/a")],
+        )
+
+        blocks = db.session.query(Block).count()
+        with self.temp_config({"TIM_MACHINE_ID": 100}):
+            result = self.post(
+                f"/unzip/{root['id']}", data={"file": (BytesIO(data), "t.zip")}
+            )
+        self.assertEqual([], result["skipped"])
+        self.assertEqual(blocks, db.session.query(Block).count())

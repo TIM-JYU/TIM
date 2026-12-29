@@ -39,6 +39,8 @@ interface ImportResult {
         source_url?: string;
         // The document that uses a file left out.
         document?: string;
+        // The size in bytes of a file left out for it.
+        size?: number;
         // "file" for a file, "kept" for a document kept on purpose, and
         // "braked" for one that the deletion brake kept.
         kind?: string;
@@ -67,6 +69,15 @@ interface ImportResult {
 }
 
 type SkippedItem = ImportResult["skipped"][number];
+
+/**
+ * Tells a size as megabytes.
+ * @param bytes The size in bytes.
+ * @returns Such as "32.4 MB".
+ */
+function megabytes(bytes: number) {
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 /**
  * Tells a duration as minutes and seconds.
@@ -98,6 +109,8 @@ interface SkipGroup {
     reason: string;
     items: SkippedItem[];
     documents: {document: string; files: string[]}[];
+    // Files that are told without a document, with their sizes if known.
+    files: string[];
     // Documents that a sync kept on purpose, shown as one list.
     kept: SkippedItem[];
 }
@@ -309,6 +322,10 @@ interface RemoteConnection {
                         <ng-template #plainPath>{{ item.path }}</ng-template>: {{ item.reason }}
                     </li>
                     <li *ngFor="let group of groups.grouped">{{ group.reason }}
+                        <details *ngIf="group.files.length" open>
+                            <summary i18n="@@zipSkipFiles">Files ({{group.files.length}})</summary>
+                            <ul><li *ngFor="let file of group.files">{{file}}</li></ul>
+                        </details>
                         <details *ngFor="let item of group.items">
                             <summary>
                                 <a *ngIf="item.url; else plainName" [href]="item.url"
@@ -542,9 +559,14 @@ interface RemoteConnection {
                 <ul>
                     <ng-container *ngIf="skipGroups(t.result.skipped) as groups">
                     <li *ngFor="let item of groups.plain">
-                        <a [href]="transferUrl(t, item.path, item.url)" target="_blank" rel="noopener">{{item.path}}</a>: {{item.reason}}
+                        <a *ngIf="item.kind !== 'file'; else plainFile" [href]="transferUrl(t, item.path, item.url)" target="_blank" rel="noopener">{{item.path}}</a>
+                        <ng-template #plainFile>{{item.path}}</ng-template>: {{item.reason}}
                     </li>
                     <li *ngFor="let group of groups.grouped">{{group.reason}}
+                        <details *ngIf="group.files.length" open>
+                            <summary i18n="@@zipSkipFiles">Files ({{group.files.length}})</summary>
+                            <ul><li *ngFor="let file of group.files">{{file}}</li></ul>
+                        </details>
                         <details *ngFor="let item of group.items">
                             <summary>
                                 <a [href]="transferUrl(t, item.path, item.url)" target="_blank" rel="noopener">{{item.path}}</a>
@@ -1036,8 +1058,8 @@ export class ImportFolderComponent {
 
     /**
      * Group the skipped items for showing: the documents with structure
-     * errors and the files left out by their document, each under its
-     * reason said once. The groups are made once for each result, so that
+     * errors and the files left out, by their document if it is told, each
+     * under its reason said once. The groups are made once for each result, so that
      * the open state of their details stays when the view is checked.
      * @param skipped The skipped items of a result.
      * @returns The items shown alone, and the groups.
@@ -1052,11 +1074,20 @@ export class ImportFolderComponent {
         const groupOf = (reason: string) => {
             let group = byReason.get(reason);
             if (!group) {
-                group = {reason, items: [], documents: [], kept: []};
+                group = {reason, items: [], documents: [], files: [], kept: []};
                 byReason.set(reason, group);
             }
             return group;
         };
+        const fileCounts = new Map<string, number>();
+        for (const item of skipped) {
+            if (item.kind === "file" && !item.document) {
+                fileCounts.set(
+                    item.reason,
+                    (fileCounts.get(item.reason) ?? 0) + 1
+                );
+            }
+        }
         for (const item of skipped) {
             if (item.kind === "kept" || item.kind === "braked") {
                 groupOf(item.reason).kept.push(item);
@@ -1072,6 +1103,15 @@ export class ImportFolderComponent {
                     group.documents.push(doc);
                 }
                 doc.files.push(item.path);
+            } else if (
+                item.size !== undefined ||
+                (fileCounts.get(item.reason) ?? 0) > 1
+            ) {
+                groupOf(item.reason).files.push(
+                    item.size === undefined
+                        ? item.path
+                        : `${item.path} (${megabytes(item.size)})`
+                );
             } else {
                 plain.push(item);
             }

@@ -1510,26 +1510,26 @@ def _left_out_files(value: Any) -> list[dict[str, Any]]:
     ]
 
 
-def _left_out_file_notes(left_out: list[dict[str, Any]]) -> list[dict[str, str]]:
+def _left_out_file_notes(left_out: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Tell which files the source TIM left out of the ZIP for their size.
 
     :param left_out: Entries from _left_out_files.
-    :return: Skipped entries for the import result.
+    :return: Skipped entries for the import result, with the size in bytes.
+        The reason is the same for all, so that they can be listed under it.
     """
     notes = []
     for item in left_out:
-        size = f"{float(item['size']) / (1024 * 1024):.1f} MB"
         if item["limit"] == "file":
             reason = _(
-                "Left out by the source TIM: the file (%(size)s) is larger "
-                "than its limit for one file."
-            ) % {"size": size}
+                "Left out by the source TIM: the file is larger than its limit "
+                "for one file."
+            )
         else:
             reason = _(
                 "Left out by the source TIM: the files of the transfer "
-                "together exceed its limit (this file %(size)s)."
-            ) % {"size": size}
-        notes.append({"path": item["path"], "reason": reason})
+                "together exceed its limit."
+            )
+        notes.append({"path": item["path"], "reason": reason, "size": item["size"]})
     return notes
 
 
