@@ -584,7 +584,9 @@ class Document:
     ):
         logname = self.getlogfilename()
         src = logname.open("r") if logname.exists() else None
-        destfd, tmpname = mkstemp()
+        # Made in the same folder, so that it can replace the old changelog.
+        # Writing over the old one would make XFS write it to the disk each time.
+        destfd, tmpname = mkstemp(prefix="changelog.", dir=self.get_doc_dir())
         dest = os.fdopen(destfd, "w")
 
         # Always UTC, because ChangelogEntry reads the naive timestamp as UTC.
@@ -609,8 +611,8 @@ class Document:
                 src = None
 
         dest.close()
-        shutil.copyfile(tmpname, logname)
-        os.unlink(tmpname)
+        os.chmod(tmpname, 0o664)
+        os.replace(tmpname, logname)
 
     def __increment_version(
         self, op: str, par_id: str, increment_major: bool, op_params: dict | None = None
@@ -727,13 +729,9 @@ class Document:
         p.store()
         p.set_latest()
         old_ver = self.get_version()
+        # The file of the new version has already the lines of the old one.
         new_ver = self.__increment_version("Added", p.get_id(), increment_major=True)
-        old_path = self.get_version_path(old_ver)
-        new_path = self.get_version_path(new_ver)
-        if old_path.exists():
-            shutil.copyfile(old_path, new_path)
-
-        with new_path.open("a") as f:
+        with self.get_version_path(new_ver).open("a") as f:
             f.write(get_p_as_docline(p))
         if update_meta:
             self.__update_metadata([p], old_ver, new_ver)

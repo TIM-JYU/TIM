@@ -25,6 +25,25 @@ class DocumentTest(TimDbTest):
         self.assertEqual((num_docs, 0), d.get_version())
         return pars
 
+    def test_files_after_adding_paragraphs(self):
+        """Every version has the blocks added until then, the changelog has all
+        the changes, and no temporary files are left. A block added meanwhile
+        through another object is not lost."""
+        d = self.create_doc().document
+        other = Document(d.doc_id)
+        other.get_version()
+        ids = [d.add_paragraph(f"par {i}").get_id() for i in range(3)]
+        ids.append(other.add_paragraph("other").get_id())
+        for i in range(1, 5):
+            lines = d.get_doc_lines((i, 0))
+            self.assertEqual(ids[:i], [line.split("/")[0].strip() for line in lines])
+        entries = d.get_changelog().entries
+        self.assertEqual(ids[::-1], [e.par_id for e in entries])
+        self.assertEqual(
+            {"1", "2", "3", "4", "changelog"},
+            {f.name for f in d.get_doc_dir().iterdir()},
+        )
+
     def test_document_create(self):
         d = self.create_doc().document
         self.assertTrue(d.exists())
