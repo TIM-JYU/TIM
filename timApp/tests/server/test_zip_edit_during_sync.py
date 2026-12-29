@@ -190,3 +190,32 @@ class EditDuringSyncTest(TimRouteTest):
         self.sync()
         self.assertIn("during", self.file.read_text(encoding="utf-8"))
         self.assertIn("during", self.text_in_tim())
+
+    def test_pull_takes_the_deletions_of_tim(self) -> None:
+        """A pull alone moves the files of the documents deleted in TIM away, so
+        that the next sync does not create them again; an edited one is kept."""
+        for name in ("a", "edited", "stays"):
+            self.create_doc(f"{self.folder}/{name}", initial_par="alku")
+        self.pull()
+        for name in ("a", "edited"):
+            doc = DocEntry.find_by_path(f"{self.folder}/{name}")
+            assert doc is not None
+            self.json_delete(f"/documents/{doc.id}")
+        edited = self.root / "edited"
+        edited.write_text(
+            edited.read_text(encoding="utf-8") + "\n#-\nmine\n", encoding="utf-8"
+        )
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            tim_sync.do_pull(
+                self.root, self.remote, self.remote["key"], "test", only_pull=True
+            )
+        self.assertIn("Moved files that are not in TIM", out.getvalue())
+        self.assertIn("Deleted in TIM, but edited here", out.getvalue())
+        self.assertFalse(self.file.exists())
+        self.assertEqual(1, len(list(self.root.glob(".tim-local/*/a"))))
+        self.assertTrue(edited.is_file() and (self.root / "stays").is_file())
+        self.sync()
+        db.session.expire_all()
+        self.assertIsNone(DocEntry.find_by_path(f"{self.folder}/a"))
+        self.assertIsNotNone(DocEntry.find_by_path(f"{self.folder}/edited"))
+        self.assertIn("mine", edited.read_text(encoding="utf-8"))

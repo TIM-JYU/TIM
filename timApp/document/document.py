@@ -151,7 +151,7 @@ class Document:
 
         return get_files_path() / "docs"
 
-    def get_doc_dir(self):
+    def get_doc_dir(self) -> Path:
         return self.get_documents_dir() / str(self.doc_id)
 
     def __repr__(self):

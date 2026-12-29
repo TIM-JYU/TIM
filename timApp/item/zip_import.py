@@ -1,5 +1,6 @@
 """Import documents and folders from a ZIP archive."""
 
+import contextlib
 import html
 import json
 import re
@@ -34,7 +35,7 @@ from timApp.document.editing.editrequest import (
     verify_reference_access,
 )
 from timApp.document.editing.routes import verify_par_edit_access
-from timApp.document.exceptions import ValidationException
+from timApp.document.exceptions import DocExistsError, ValidationException
 from timApp.document.preloadoption import PreloadOption
 from timApp.document.randutils import random_id
 from timApp.document.renameids import check_and_rename_pluginnamehere
@@ -2473,6 +2474,8 @@ class ZipImport:
         """Documents imported with the errors of their structure."""
         self.summary: dict[str, dict[str, int]] = {}
         self.blocked: set[str] = set()
+        self.unsaved_id: int | None = None
+        """The id of the document that write_document has created, if any."""
         """Folders that were skipped, with all that is in them."""
         self.imported_from: dict[int, str] = {}
         """The ZIP path that each document of this TIM was imported from."""
@@ -2957,7 +2960,30 @@ class ZipImport:
         return True
 
     def write_document(self, entry: ZipEntry, target: ImportTarget) -> None:
-        """Create or merge a document and save it.
+        """Create or merge a document and save it. If that fails, nothing is left
+        of a new document, so that it can be imported again.
+
+        :param entry: The document in the ZIP.
+        :param target: Where it goes.
+        """
+        self.unsaved_id = None
+        try:
+            self.merge_and_save(entry, target)
+        except Exception:
+            db.session.rollback()
+            self.remove_unsaved()
+            raise
+
+    def remove_unsaved(self) -> None:
+        """Remove the files of a new document that a rollback removed from the
+        database. A later document with the same id could not be created else.
+        """
+        doc_id, self.unsaved_id = self.unsaved_id, None
+        if doc_id is not None and db.session.get(Block, doc_id) is None:
+            Document.remove(doc_id, ignore_exists=True)
+
+    def merge_and_save(self, entry: ZipEntry, target: ImportTarget) -> None:
+        """Do write_document; what prevents the import of a document is reported.
 
         :param entry: The document in the ZIP.
         :param target: Where it goes.
@@ -2975,9 +3001,23 @@ class ZipImport:
                 )
                 return
             merged = self.merge_until_stable(prepared)
-        except (AccessDenied, ValidationException, TimDbException) as e:
+        except (
+            AccessDenied,
+            ValidationException,
+            TimDbException,
+            DocExistsError,
+        ) as e:
             db.session.rollback()
-            if isinstance(e, StructureIssues):
+            self.remove_unsaved()
+            if isinstance(e, DocExistsError):
+                self.skip(
+                    path,
+                    _(
+                        "TIM has on its disk the files of another document with the "
+                        "same id. Ask the administrator of TIM to remove them."
+                    ),
+                )
+            elif isinstance(e, StructureIssues):
                 self.skipped.append(structure_skip(path, e, self.source))
             else:
                 self.skip(path, str(e))
@@ -2992,8 +3032,13 @@ class ZipImport:
         """
         path, meta = target.path, self.meta(target.path)
         doc: DocInfo
+        is_original = target.lang is None
+        ids = self.kept_ids.documents if is_original else self.kept_ids.translations
+        if path in ids:
+            # An interrupted import may have left an empty folder of the document.
+            with contextlib.suppress(OSError):
+                Document(ids[path]).get_doc_dir().rmdir()
         if target.lang is not None:
-            ids = self.kept_ids.translations
             doc = create_zip_translation(
                 target.item_path,
                 target.lang,
@@ -3002,7 +3047,6 @@ class ZipImport:
                 ids.get(path),
             )
         else:
-            ids = self.kept_ids.documents
             validate_item(target.tim_path, BlockType.Document)
             doc = DocEntry.create(
                 target.tim_path,
@@ -3013,6 +3057,7 @@ class ZipImport:
                 title=meta.get("title") or path.rsplit("/", 1)[-1].removesuffix(".md"),
                 block_id=ids.get(path),
             )
+        self.unsaved_id = doc.id
         created = given_time(meta)
         if path in ids and created is not None:
             # The same document as in the other TIM, so created then.

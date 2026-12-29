@@ -6,12 +6,15 @@ import json
 import zipfile
 from datetime import datetime
 from io import BytesIO
+from pathlib import Path
+from unittest.mock import patch
 
 from sqlalchemy import delete, func, select
 
 from timApp.auth.accesstype import AccessType
 from timApp.auth.auth_models import BlockAccess
 from timApp.document.docentry import DocEntry
+from timApp.document.document import Document
 from timApp.folder.folder import Folder
 from timApp.item.block import Block, BlockType, insert_block
 from timApp.item.zip_attachments import FILES_MANIFEST_NAME
@@ -19,6 +22,7 @@ from timApp.item.zip_export import ZIP_METADATA_NAME
 from timApp.item.zip_import import import_zip_result
 from timApp.tests.server.test_zip_attachments import PNG, make_zip, uploads
 from timApp.tests.server.timroutetest import TimRouteTest
+from timApp.timdb.dbaccess import get_files_path
 from timApp.timdb.sqa import db
 from timApp.upload.uploadedfile import UploadedFile
 from timApp.util.flask.requesthelper import RouteException
@@ -498,6 +502,68 @@ class ZipImportKeepsIdsTest(TimRouteTest):
         doc = DocEntry.find_by_path(f"{path}/a")
         assert doc is not None
         self.assertEqual(doc_id, doc.id)
+
+    def test_failed_import_leaves_no_files(self):
+        """A new document whose import fails can be imported when the reason is
+        gone; files of a deleted document at the id skip only that document."""
+        self.login_test1()
+        hidden = self.create_doc(self.get_personal_item_path("zip-fail-hidden"))
+        hidden_id = hidden.id
+        self.login_test2()
+        path = self.get_personal_item_path("zip-fail")
+        root = self.create_folder(path)
+        ids = {"a": OTHER_MACHINE_ID + 801, "b": OTHER_MACHINE_ID + 802}
+
+        def folder_of(name: str) -> Path:
+            """Give the folder of a document on the disk.
+
+            :param name: Name of the document.
+            :return: The folder.
+            """
+            return get_files_path() / "docs" / str(ids[name])
+
+        def skipped(text: str) -> list[str]:
+            """Import both documents.
+
+            :param text: Text of the document a.
+            :return: Paths of the skipped documents.
+            """
+            result = self.try_import(
+                root["id"], other_machine_zip({"a": text, "b": "B\n"}, ids)
+            )
+            return [item["path"] for item in result["skipped"]]
+
+        reference = f'#- {{r="p" rd="{hidden_id}" rp="x"}}\n'
+        self.assertEqual(["a"], skipped(reference))
+        self.assertFalse(folder_of("a").exists())
+        # As left by an import that was interrupted.
+        folder_of("a").mkdir()
+        self.assertEqual([], skipped("A\n"))
+        a = DocEntry.find_by_path(f"{path}/a")
+        assert a is not None
+        self.assertEqual(ids["a"], a.id)
+
+        # Files that are not of this import are never removed.
+        ids["a"] += 10
+        ids["b"] += 10
+        root = self.create_folder(f"{path}-2")
+        folder_of("a").mkdir()
+        (folder_of("a") / "old").write_text("old", encoding="utf-8")
+        self.assertEqual(["a"], skipped("A\n"))
+        self.assertTrue((folder_of("a") / "old").is_file())
+        self.assertIsNotNone(DocEntry.find_by_path(f"{path}-2/b"))
+
+    def test_error_in_saving_leaves_no_files(self):
+        """An unexpected error stops the import but leaves no files either."""
+        self.login_test1()
+        root = self.create_folder(self.get_personal_item_path("zip-save-fail"))
+        doc_id = OTHER_MACHINE_ID + 821
+        with (
+            patch.object(Document, "update", side_effect=OSError("disk full")),
+            self.assertRaises(OSError),
+        ):
+            self.try_import(root["id"], other_machine_zip({"a": "A\n"}, {"a": doc_id}))
+        self.assertFalse((get_files_path() / "docs" / str(doc_id)).exists())
 
     def test_kept_items_keep_their_creation_time(self):
         """Items that keep their ids are created when they were in the other

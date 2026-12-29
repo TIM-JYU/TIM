@@ -7,6 +7,7 @@ import json
 import os
 import re
 import secrets
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Callable
@@ -21,6 +22,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     String,
+    and_,
     func,
     or_,
     select,
@@ -38,6 +40,8 @@ MAX_PIN_LENGTH = 128
 MAX_KEY_NAME_LENGTH = 200
 KEY_PREFIX_LENGTH = 5
 MIN_AUTH_ATTEMPT_INTERVAL_SECONDS = 5
+AUTH_SLOT_WAIT_SECONDS = 2.0
+"""How long a request waits while another one is checked with the same key."""
 ZIP_PUSH_SCOPE = "zip_push"
 KEY_PATTERN = re.compile(r"([1-9][0-9]{0,9})[-_]([0-9A-F]{64})\Z")
 TRANSFER_VERSION = 1
@@ -566,6 +570,10 @@ def verify_api_key(
     rate-limited even when the PIN is incorrect. The hash includes the
     username, so a key added to another user's account does not match.
 
+    A right attempt frees its slot at once, so a request made at the same time
+    with the same key, such as the progress query of a transfer, waits for it a
+    moment. After a wrong attempt the slot stays reserved and the wait ends in vain.
+
     :param username: Key owner's TIM username.
     :param presented_key: Full key in ID-secret format.
     :param pin: PIN supplied with the key.
@@ -578,28 +586,41 @@ def verify_api_key(
     secret = match[2]
     now = func.clock_timestamp()
     user_id = select(User.id).where(User.name == username).scalar_subquery()
-    with db.engine.begin() as conn:
-        rows = conn.execute(
-            update(PersonalApiKey)
-            .where(
-                PersonalApiKey.user_id == user_id,
-                PersonalApiKey.scope == scope,
-                PersonalApiKey.prefix == secret[:KEY_PREFIX_LENGTH],
-                or_(
-                    PersonalApiKey.last_auth_attempt.is_(None),
-                    PersonalApiKey.last_auth_attempt
-                    <= now - timedelta(seconds=MIN_AUTH_ATTEMPT_INTERVAL_SECONDS),
-                ),
-            )
-            .values(last_auth_attempt=now)
-            .returning(
-                PersonalApiKey.id,
-                PersonalApiKey.user_id,
-                PersonalApiKey.secret_hash,
-                PersonalApiKey.target,
-                PersonalApiKey.origin,
-            )
-        ).all()
+    is_candidate = and_(
+        PersonalApiKey.user_id == user_id,
+        PersonalApiKey.scope == scope,
+        PersonalApiKey.prefix == secret[:KEY_PREFIX_LENGTH],
+    )
+    give_up = time.monotonic() + AUTH_SLOT_WAIT_SECONDS
+    while True:
+        with db.engine.begin() as conn:
+            rows = conn.execute(
+                update(PersonalApiKey)
+                .where(
+                    is_candidate,
+                    or_(
+                        PersonalApiKey.last_auth_attempt.is_(None),
+                        PersonalApiKey.last_auth_attempt
+                        <= now - timedelta(seconds=MIN_AUTH_ATTEMPT_INTERVAL_SECONDS),
+                    ),
+                )
+                .values(last_auth_attempt=now)
+                .returning(
+                    PersonalApiKey.id,
+                    PersonalApiKey.user_id,
+                    PersonalApiKey.secret_hash,
+                    PersonalApiKey.target,
+                    PersonalApiKey.origin,
+                )
+            ).all()
+            if rows or time.monotonic() >= give_up:
+                break
+            if (
+                conn.execute(select(PersonalApiKey.id).where(is_candidate)).first()
+                is None
+            ):
+                return None
+        time.sleep(0.05)
     digest = _digest(username, secret, pin)
     row = next((r for r in rows if check_password_hash(digest, r.secret_hash)), None)
     if row is None:
