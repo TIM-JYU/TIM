@@ -697,10 +697,10 @@ type StyleSelectionType =
                 </settings-button-panel>
             </bootstrap-form-panel>
             <bootstrap-form-panel title="Personal TIM API keys" i18n-title="@@personalApiKeysTitle"
-                                  anchorId="prefs_personalApiKeys" [showHeadingAnchors]="true">
+                                  anchorId="prefs_personalApiKeys" [showHeadingAnchors]="true"
+                                  [collapsible]="true" [open]="personalKeysOpen"
+                                  (openChange)="onPersonalKeysToggle($event)">
                 <p i18n="@@personalApiKeysZipTransfer">These keys can be used for ZIP push and pull in the key's folder and its subfolders, with the key owner's normal permissions. Keep the key and PIN secret.</p>
-                <details class="personal-keys" [open]="personalKeysOpen" (toggle)="onPersonalKeysToggle($event)">
-                <summary i18n="@@personalApiKeysShow">API keys</summary>
                 <ng-container *ngIf="personalKeys as keyInfo">
                     <p *ngIf="keyInfo.keys.length === 0" i18n="@@personalApiKeysEmpty">You have no personal TIM API keys.</p>
                     <p *ngIf="keyInfo.keys.length && !createdPersonalKey" i18n="@@personalApiKeysRenameHelp">Select a key to edit its name and folders. A change applies only on this TIM; copies of the key on other TIMs keep their folders.</p>
@@ -809,10 +809,15 @@ type StyleSelectionType =
                         </div>
                     </div>
                 </ng-container>
-                </details>
             </bootstrap-form-panel>
             <bootstrap-form-panel [disabled]="saving" title="Delete your account" i18n-title anchorId="prefs_delAcc"
-                                  [showHeadingAnchors]="true">
+                                  [showHeadingAnchors]="true" [collapsible]="true">
+                <ul>
+                    <li i18n="@@deleteAccountSignIn">You are logged out at once, and you cannot log in with this account any more. Your password and API keys stop working.</li>
+                    <li i18n="@@deleteAccountContent">Your documents, answers and name are not removed from TIM. If you do not want your documents to stay, delete them before you delete the account.</li>
+                    <li i18n="@@deleteAccountRestore">You cannot restore the account yourself. A new account does not get the documents, answers or rights of the old one.</li>
+                    <li i18n="@@deleteAccountEmailOnly">Only an account registered by email can be deleted here, not one that comes from your organization.</li>
+                </ul>
                 <button class="timButton btn-danger"
                         (click)="beginDeleteAccount()"
                         *ngIf="!deletingAccount" i18n>Delete account...
@@ -933,19 +938,19 @@ export class SettingsComponent implements DoCheck, AfterViewInit {
     // region Styles tab
 
     /**
-     * Load the keys when their section is opened for the first time.
+     * Load the keys when their panel is opened for the first time.
      *
-     * @param event Toggle event of the section.
+     * @param open Whether the panel is now open.
      */
-    async onPersonalKeysToggle(event: Event) {
-        this.personalKeysOpen = (event.target as HTMLDetailsElement).open;
+    async onPersonalKeysToggle(open: boolean) {
+        this.personalKeysOpen = open;
         if (
             this.personalKeysOpen &&
             !this.personalKeys &&
             !this.personalKeyBusy
         ) {
             await this.loadPersonalKeys();
-            // After an error, opening the section again tries again.
+            // After an error, opening the panel again tries again.
             this.personalKeysOpen = !!this.personalKeys;
             this.cdr.detectChanges();
         }

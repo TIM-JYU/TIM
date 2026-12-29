@@ -12102,9 +12102,21 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
         <source>Personal TIM API keys</source>
         <target state="translated">Henkilökohtaiset TIMin API-avaimet</target>
       </trans-unit>
-      <trans-unit id="personalApiKeysShow" datatype="html">
-        <source>API keys</source>
-        <target state="translated">API-avaimet</target>
+      <trans-unit id="deleteAccountSignIn" datatype="html">
+        <source>You are logged out at once, and you cannot log in with this account any more. Your password and API keys stop working.</source>
+        <target state="translated">Sinut kirjataan heti ulos, etkä voi enää kirjautua tällä tilillä. Salasanasi ja API-avaimesi lakkaavat toimimasta.</target>
+      </trans-unit>
+      <trans-unit id="deleteAccountContent" datatype="html">
+        <source>Your documents, answers and name are not removed from TIM. If you do not want your documents to stay, delete them before you delete the account.</source>
+        <target state="translated">Dokumenttejasi, vastauksiasi ja nimeäsi ei poisteta TIMistä. Jos et halua, että dokumenttisi jäävät, poista ne ennen tilin poistamista.</target>
+      </trans-unit>
+      <trans-unit id="deleteAccountRestore" datatype="html">
+        <source>You cannot restore the account yourself. A new account does not get the documents, answers or rights of the old one.</source>
+        <target state="translated">Et voi palauttaa tiliä itse. Uusi tili ei saa vanhan tilin dokumentteja, vastauksia eikä oikeuksia.</target>
+      </trans-unit>
+      <trans-unit id="deleteAccountEmailOnly" datatype="html">
+        <source>Only an account registered by email can be deleted here, not one that comes from your organization.</source>
+        <target state="translated">Täällä voi poistaa vain sähköpostilla rekisteröidyn tilin, ei organisaatiosi kautta tullutta tiliä.</target>
       </trans-unit>
       <trans-unit id="personalApiKeysEmpty" datatype="html">
         <source>You have no personal TIM API keys.</source>

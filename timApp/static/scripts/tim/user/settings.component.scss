@@ -118,22 +118,6 @@
   cursor: default;
 }
 
-// The same arrow as in the sections of the manage page.
-.personal-keys > summary {
-  display: list-item;
-  list-style: inside disclosure-closed;
-  cursor: pointer;
-  margin-bottom: 0.5em;
-
-  &:hover {
-    text-decoration: underline;
-  }
-}
-
-.personal-keys[open] > summary {
-  list-style-type: disclosure-open;
-}
-
 .personal-key-name {
   padding: 0;
   text-align: left;

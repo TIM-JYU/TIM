@@ -12110,9 +12110,21 @@ Separate multiple addresses with commas or write each address on a new line.</so
         <source>Personal TIM API keys</source>
         <target state="translated">Claves API personales de TIM</target>
       </trans-unit>
-      <trans-unit id="personalApiKeysShow" datatype="html">
-        <source>API keys</source>
-        <target state="translated">Claves API</target>
+      <trans-unit id="deleteAccountSignIn" datatype="html">
+        <source>You are logged out at once, and you cannot log in with this account any more. Your password and API keys stop working.</source>
+        <target state="translated">Se cerrará tu sesión de inmediato y ya no podrás iniciar sesión con esta cuenta. Tu contraseña y tus claves API dejarán de funcionar.</target>
+      </trans-unit>
+      <trans-unit id="deleteAccountContent" datatype="html">
+        <source>Your documents, answers and name are not removed from TIM. If you do not want your documents to stay, delete them before you delete the account.</source>
+        <target state="translated">Tus documentos, respuestas y nombre no se eliminan de TIM. Si no quieres que tus documentos permanezcan, elimínalos antes de eliminar la cuenta.</target>
+      </trans-unit>
+      <trans-unit id="deleteAccountRestore" datatype="html">
+        <source>You cannot restore the account yourself. A new account does not get the documents, answers or rights of the old one.</source>
+        <target state="translated">No puedes restaurar la cuenta por tu cuenta. Una cuenta nueva no recibe los documentos, las respuestas ni los permisos de la anterior.</target>
+      </trans-unit>
+      <trans-unit id="deleteAccountEmailOnly" datatype="html">
+        <source>Only an account registered by email can be deleted here, not one that comes from your organization.</source>
+        <target state="translated">Aquí solo se puede eliminar una cuenta registrada por correo electrónico, no una que provenga de tu organización.</target>
       </trans-unit>
       <trans-unit id="personalApiKeysEmpty" datatype="html">
         <source>You have no personal TIM API keys.</source>
