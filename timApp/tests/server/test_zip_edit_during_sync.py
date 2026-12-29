@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from timApp.document.docentry import DocEntry
 from timApp.document.document import Document
-from timApp.item import tim_sync
+from timApp.item import tim_sync, zip_import
 from timApp.tests.server import test_zip_push
 from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.timdb.sqa import db
@@ -219,3 +219,40 @@ class EditDuringSyncTest(TimRouteTest):
         self.assertIsNone(DocEntry.find_by_path(f"{self.folder}/a"))
         self.assertIsNotNone(DocEntry.find_by_path(f"{self.folder}/edited"))
         self.assertIn("mine", edited.read_text(encoding="utf-8"))
+
+    def test_document_locked_by_another_import(self) -> None:
+        """A document that another import writes is skipped after a wait, and the
+        next sync imports it."""
+        self.create_doc(f"{self.folder}/a", initial_par="alku")
+        self.pull()
+        self.edit_local("alku", "before")
+        doc = DocEntry.find_by_path(f"{self.folder}/a")
+        assert doc is not None
+        with (
+            patch.object(zip_import, "LOCK_TIMEOUT", 0.1),
+            doc.document.get_lock(),
+        ):
+            self.assertIn("1 skipped", self.sync())
+        self.assertNotIn("before", self.text_in_tim())
+        self.check_both(("before",))
+
+    def test_save_in_tim_during_the_merge(self) -> None:
+        """A save after the text was read is merged too, not overwritten."""
+        self.create_doc(f"{self.folder}/a", initial_par="alku")
+        self.pull()
+        self.edit_local("alku", "before")
+        prepare = zip_import.ZipImport.prepare
+
+        def prepare_and_save(*args: Any) -> Any:
+            """Read the texts, and save another change after that.
+
+            :param args: Passed on.
+            :return: What the merge needs.
+            """
+            prepared = prepare(*args)
+            Document(prepared.doc.id).add_paragraph("intim")
+            return prepared
+
+        with patch.object(zip_import.ZipImport, "prepare", prepare_and_save):
+            self.sync()
+        self.check_both(("before", "intim"))

@@ -34,7 +34,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 49
+SCRIPT_VERSION = 50
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -1422,7 +1422,11 @@ def zip_entry(name: str, path: Path) -> zipfile.ZipInfo:
     :return: The entry.
     """
     modified = path.stat().st_mtime
-    local = datetime.fromtimestamp(modified)
+    # The normal time is of the years 1980-2107; a file may be from 1970.
+    local = min(
+        max(datetime.fromtimestamp(modified), datetime(1980, 1, 1)),
+        datetime(2107, 12, 31, 23, 59, 58),
+    )
     info = zipfile.ZipInfo(name)
     info.date_time = (
         local.year,
@@ -1778,6 +1782,84 @@ def without_block_ids(text: bytes) -> list[bytes]:
     return lines[1:] if lines[:1] == [b"#-"] else lines
 
 
+def ignores_case(root: Path) -> bool:
+    """Tell whether the names Koti and koti are the same file, as in Windows.
+
+    :param root: An existing folder.
+    :return: True if the case of the letters does not matter there.
+    """
+    # The suffix is one of IGNORED_SUFFIXES.
+    with tempfile.NamedTemporaryFile(prefix=".TIM-", suffix=".part", dir=root) as f:
+        path = Path(f.name)
+        return path.with_name(path.name.lower()).exists()
+
+
+def with_parents(name: str) -> list[str]:
+    """List a path of a ZIP and the folders above it, the topmost first.
+
+    :param name: The path; that of a folder may end with a slash.
+    :return: The paths without a trailing slash.
+    """
+    parts = name.rstrip("/").split("/")
+    return ["/".join(parts[: i + 1]) for i in range(len(parts))]
+
+
+def settle_letter_case(root: Path, names: list[str]) -> set[str]:
+    """Fit the paths of TIM to a disk that ignores the case of letters.
+
+    A file or folder here whose name TIM has only in another case is renamed as
+    in TIM. If TIM has both Koti and koti, only one can be here: the one
+    that is here already, or else the first.
+
+    :param root: Root directory of the local TIM folder.
+    :param names: Paths in the ZIP.
+    :return: The paths that cannot be here, as another one has their place.
+    """
+    if not ignores_case(root):
+        return set()
+    in_zip = list(dict.fromkeys(p for name in names for p in with_parents(name)))
+    known = set(in_zip)
+    chosen: dict[str, str] = {}
+    here: list[str] = []
+    for current, dirs, files in os.walk(root):
+        rel_dir = Path(current).relative_to(root)
+        dirs[:] = sorted(d for d in dirs if not should_ignore(rel_dir / d, root, True))
+        here.extend((rel_dir / name).as_posix() for name in (*dirs, *sorted(files)))
+    for path in here:
+        if path in known:
+            chosen[path.lower()] = path
+    for path in in_zip:
+        chosen.setdefault(path.lower(), path)
+    for path in here:
+        wanted = chosen.get(path.lower())
+        if wanted is not None and wanted != path:
+            # The folders above it were renamed already.
+            target = root / wanted
+            os.rename(target.with_name(path.rsplit("/", 1)[-1]), target)
+    return {
+        name
+        for name in names
+        if any(chosen[path.lower()] != path for path in with_parents(name))
+    }
+
+
+def without_items(data: bytes, paths: set[str]) -> bytes:
+    """Leave items out of pulled metadata.
+
+    A push then does not tell TIM that they were deleted here.
+
+    :param data: The metadata file.
+    :param paths: Paths of the items; those of folders may end with a slash.
+    :return: The metadata without them.
+    """
+    metadata = json.loads(data.decode("utf-8"))
+    left_out = {path.rstrip("/") for path in paths}
+    metadata["items"] = [
+        item for item in metadata.get("items", []) if item.get("path") not in left_out
+    ]
+    return json.dumps(metadata, ensure_ascii=False, indent=2).encode("utf-8")
+
+
 class SentFiles:
     """The local files as they were sent to TIM, to find those edited since."""
 
@@ -1870,18 +1952,23 @@ def _back_up(folder: Path, name: str, data: bytes) -> None:
 
 
 def remove_local_only_files(
-    root: Path, keep: set[str], backups: Path | None = None
+    root: Path,
+    keep: set[str],
+    backups: Path | None = None,
+    documents: set[str] | None = None,
 ) -> list[str]:
     """Move synchronized local files that are not in keep under LOCAL_BACKUP_DIR.
 
     Only files that a push would send are considered, and not files that
-    may be attachments (see local_files). Folders left empty
+    may be attachments (see local_files): those are moved only if they are
+    known as documents or are Markdown. Folders left empty
     and not in keep are removed.
 
     :param root: Root directory of the local TIM folder.
     :param keep: Relative paths of the pulled files and folders (folders
         without a trailing slash).
     :param backups: The backup folder of this run; a new one if None.
+    :param documents: Relative paths of the documents of the earlier metadata.
     :return: Relative paths of the moved files.
     """
     backups = backups or new_backup_folder(root)
@@ -1899,7 +1986,8 @@ def remove_local_only_files(
                 continue
             # A pull does not bring a file that the local folder has with
             # the same content, so an attachment is kept.
-            if (
+            is_document = rel.as_posix() in (documents or ()) or name.endswith(".md")
+            if not is_document and (
                 "." in name
                 or ID_FILE_NAME.fullmatch(name)
                 or is_binary(cur_path / name)
@@ -1989,11 +2077,17 @@ def extract_pull_zip(
     written: dict[str, str] = {}
     resolved_root = root.resolve()
     with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+        no_place = settle_letter_case(root, zf.namelist())
+        if no_place:
+            print("Not brought here, because this disk does not tell the names from")
+            print("others that differ only in upper and lower case (rename in TIM):")
+            for name in sorted(no_place):
+                print(f"  {name}")
         # The metadata is written last: if this is interrupted, the old Base
         # stays, and the next sync finds the files already written the same.
         for info in sorted(zf.infolist(), key=lambda i: i.filename == METADATA_FILE):
             name = info.filename
-            if name in (SCRIPT_FILE, SYNC_RESULT_NAME):
+            if name in (SCRIPT_FILE, SYNC_RESULT_NAME) or name in no_place:
                 continue
             target = (root / name).resolve()
             if target != resolved_root and resolved_root not in target.parents:
@@ -2008,6 +2102,8 @@ def extract_pull_zip(
                 target.mkdir(parents=True, exist_ok=True)
                 continue
             data = zf.read(info)
+            if name == METADATA_FILE and no_place:
+                data = without_items(data, no_place)
             if name == METADATA_FILE and without_files:
                 data = keep_local_file_metadata(root, data)
             if name == METADATA_FILE:
@@ -2912,6 +3008,7 @@ def apply_pull(
         after that are kept.
     """
     backups = new_backup_folder(root)
+    documents = set(document_hashes(read_metadata(root)))
     edited: list[str] = []
     # TIM kept these, so the local folder shows them again.
     missing = {path for path in protected or set() if not (root / path).exists()}
@@ -2973,7 +3070,7 @@ def apply_pull(
             "not in TIM were not removed."
         )
     elif force:
-        removed = remove_local_only_files(root, keep, backups)
+        removed = remove_local_only_files(root, keep, backups, documents)
     elif deleted_in_tim:
         removed = remove_local_files(root, deleted_in_tim - keep - set(edited), backups)
     print(

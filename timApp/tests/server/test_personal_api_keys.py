@@ -307,6 +307,15 @@ class PersonalApiKeyTest(TimRouteTest):
             + ":"
             + base64.urlsafe_b64encode(json.dumps(data).encode()).decode().rstrip("=")
         )
+        # A hash whose check would take minutes or hours is not accepted.
+        slow = {**data, "hash": data["hash"].replace("$12$", "$31$", 1)}
+        self.assertNotEqual(data["hash"], slow["hash"])
+        slow_text = base64.urlsafe_b64encode(json.dumps(slow).encode()).decode()
+        self.json_post(
+            "/settings/personalApiKeys/import",
+            {"text": f"{label}:{slow_text.rstrip('=')}"},
+            expect_status=400,
+        )
         stolen = self.json_post("/settings/personalApiKeys/import", {"text": forged})
         self.assertIsNone(verify_api_key("testuser2", key, "kissa", ZIP_PUSH_SCOPE))
         self.delete(f"/settings/personalApiKeys/{stolen['id']}")
