@@ -102,7 +102,9 @@ from timApp.item.zip_ids import (
     comes_back,
     keeps_ids,
     kept_files,
+    may_move,
     plan_kept_ids,
+    plan_restores,
     renamed_copies,
 )
 from timApp.util.flask.responsehelper import json_response
@@ -2333,6 +2335,7 @@ class ZipImport:
 
         self.imported: list[str] = []
         self.created_documents: list[str] = []
+        self.restored_documents: list[str] = []
         self.updated_documents: list[str] = []
         self.unchanged_documents: list[str] = []
         self.created_folders: list[str] = []
@@ -2452,6 +2455,7 @@ class ZipImport:
             "unchanged_documents": self.unchanged_documents,
             "created_folders": self.created_folders,
             "moved_documents": moved,
+            "restored_documents": self.restored_documents,
             "adopted_documents": adopted,
             "remapped_documents": remapped,
             "added_aliases": aliases,
@@ -2548,6 +2552,13 @@ class ZipImport:
         :raises RouteException: If ids collide.
         """
         if not self.keeps_ids:
+            if not self.options.as_copy and comes_back(self.source, self.root.path):
+                self.kept_ids = plan_restores(
+                    [d.path for d in self.docs if translation_parts(d.path) is None],
+                    self.metadata,
+                    self.upload_index.document,
+                    self.tim_path_of,
+                )
             return []
         user = self.user
         self.kept_ids = plan_kept_ids(
@@ -2957,6 +2968,31 @@ class ZipImport:
             )
         return doc
 
+    def restore_document(self, target: ImportTarget, doc: DocEntry) -> DocInfo:
+        """Move a document from the trash to its path in the ZIP. It keeps its id,
+        answers, rights and history. If the import of the document fails, the
+        rollback leaves it in the trash.
+
+        :param target: Where it goes.
+        :param doc: The document in the trash.
+        :return: The document.
+        :raises AccessDenied: If the user may not move the document.
+        """
+        if not may_move(doc, target.tim_path, self.user):
+            raise AccessDenied(
+                _(
+                    "The document is in the trash of this TIM, and you do not have "
+                    "the right to restore it."
+                )
+            )
+        validate_item(target.tim_path, BlockType.Document)
+        doc.name = target.tim_path
+        title = self.meta(target.path).get("title")
+        if title is not None:
+            doc.title = title
+        db.session.flush()
+        return doc
+
     def prepare(self, entry: ZipEntry, target: ImportTarget) -> PreparedDocument:
         """Read both texts of a document and decide how they are merged. A new
         document is created.
@@ -2971,7 +3007,13 @@ class ZipImport:
         incoming = IncomingText(entry.content)
         source_issues = check_structure(incoming.parser)
         is_new = target.doc is None
-        doc = self.create_document(target) if target.doc is None else target.doc
+        trashed = self.kept_ids.trashed.get(entry.path) if is_new else None
+        if trashed is not None:
+            doc: DocInfo = self.restore_document(target, trashed)
+        elif target.doc is None:
+            doc = self.create_document(target)
+        else:
+            doc = target.doc
         if target.lang is None and isinstance(doc, DocEntry):
             keep_zip_language(doc, self.meta(entry.path).get("lang"))
         document = doc.document_as_current_user
@@ -3067,7 +3109,9 @@ class ZipImport:
         has_conflicts = False
         without_base = 0
         summary: dict[str, int] | None = None
-        if self.options.force:
+        if self.options.force or (prepared.is_new and original):
+            # A document restored from the trash gets the text of the ZIP too: it
+            # was deleted here, so its text here is not kept.
             content = DocumentWriter(incoming.parser.get_blocks()).get_text()  # type: ignore[no-untyped-call]
         elif prepared.action is Action.MERGE and prepared.base is not None:
             # Same document exported from this TIM: real 3-way merge.
@@ -3169,6 +3213,8 @@ class ZipImport:
             )
         if is_new:
             self.created_documents.append(path)
+            if path in self.kept_ids.trashed:
+                self.restored_documents.append(path)
         elif not result.empty or title_changed:
             self.updated_documents.append(path)
         else:

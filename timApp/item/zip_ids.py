@@ -7,7 +7,9 @@ references in the text, such as rd="..." and /view/<id>, work in both TIMs.
 A document is identified by its id: one at the same path with another id,
 or one whose id is elsewhere here, is a collision, and the import stops
 before it changes anything. The same id at another path inside the imported
-folder is a move. A folder is identified by its path, as TIM finds folders
+folder is a move. A document in the trash is not a collision: if the import
+would create it, it is restored with its answers, rights and history, and gets
+the text of the ZIP. A folder is identified by its path, as TIM finds folders
 by path: an existing folder is used whatever its id, and a new one gets the
 id of the ZIP if it is free. A file keeps its id too and belongs to the same
 documents as in the other TIM, so that references to it by id work.
@@ -37,6 +39,7 @@ from timApp.document.docentry import DocEntry
 from timApp.document.docinfo import DocInfo
 from timApp.folder.folder import Folder
 from timApp.item.block import Block, BlockType
+from timApp.item.deleting import TRASH_FOLDER_PATH
 from timApp.item.zip_adopt import Adoption
 from timApp.timdb.machine_id import (
     MAX_GLOBAL_ID,
@@ -77,6 +80,10 @@ class KeptIds:
 
     translations: dict[str, int] = field(default_factory=dict)
     """Ids of the new translations, by path in the ZIP."""
+
+    trashed: dict[str, DocEntry] = field(default_factory=dict)
+    """Documents in the trash, by path in the ZIP. They are restored only if the
+    import creates them: one that the ZIP side has not changed stays deleted."""
 
 
 def machine_of(source: dict[str, Any]) -> int:
@@ -187,6 +194,48 @@ def visible_path(doc_id: int, user: User) -> str | None:
     """
     doc = DocEntry.find_by_id(doc_id)
     return doc.path if doc is not None and user.has_view_access(doc) else None
+
+
+def find_in_trash(doc_id: int) -> DocEntry | None:
+    """Find a document that was moved to the trash.
+
+    :param doc_id: The id of the document.
+    :return: The document, or None if it is not in the trash or has a path
+        elsewhere too.
+    """
+    entries = DocEntry.find_all_by_id(doc_id)
+    trash = TRASH_FOLDER_PATH + "/"
+    if not entries or not all(e.name.startswith(trash) for e in entries):
+        return None
+    return entries[0]
+
+
+def plan_restores(
+    doc_paths: list[str],
+    metadata: dict[str, dict[str, Any]],
+    find_document: Callable[[str], DocInfo | None],
+    item_path: Callable[[str], str],
+) -> KeptIds:
+    """Find the documents of a ZIP that comes back to its folder in the trash.
+
+    :param doc_paths: Paths of the documents in the ZIP, without translations.
+    :param metadata: The metadata of the ZIP by path.
+    :param find_document: Finds a document by its TIM path.
+    :param item_path: Gives the TIM path of a ZIP path.
+    :return: A plan with only the documents in the trash.
+    """
+    kept = KeptIds()
+    seen: set[int] = set()
+    for path in doc_paths:
+        doc_id = given_id(metadata.get(path), "doc_id")
+        if doc_id is None or doc_id in seen:
+            continue
+        seen.add(doc_id)
+        if find_document(item_path(path)) is None:
+            trashed = find_in_trash(doc_id)
+            if trashed is not None:
+                kept.trashed[path] = trashed
+    return kept
 
 
 def may_move(doc: DocInfo, target: str, user: User) -> bool:
@@ -427,6 +476,10 @@ def plan_kept_ids(
             .scalars()
             .first()
         )
+        trashed = find_in_trash(doc_id) if inside is None else None
+        if trashed is not None:
+            kept.trashed[path] = trashed
+            continue
         old_path = inside.name[len(root_path) + 1 :] if inside is not None else None
         if inside is None or old_path in in_zip:
             collisions.append(

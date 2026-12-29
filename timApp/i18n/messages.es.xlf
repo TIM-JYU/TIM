@@ -12490,6 +12490,14 @@ Separate multiple addresses with commas or write each address on a new line.</so
           <context context-type="linenumber">1</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="zipRestoredDocumentsCount" datatype="html">
+        <source>Documents restored from the trash: <x id="INTERPOLATION" equiv-text="{{t.result.restored_documents?.length}}"/></source>
+        <target state="translated">Documentos restaurados de la papelera: <x id="INTERPOLATION" equiv-text="{{t.result.restored_documents?.length}}"/></target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
       <trans-unit id="zipAdoptedDocumentsCount" datatype="html">
         <source>Documents that got the ids of the other machine: <x id="INTERPOLATION" equiv-text="{{t.result.adopted_documents?.length}}"/></source>
         <target state="translated">Documentos que recibieron los id de la otra máquina: <x id="INTERPOLATION" equiv-text="{{t.result.adopted_documents?.length}}"/></target>

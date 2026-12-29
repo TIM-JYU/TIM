@@ -35,7 +35,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 57
+SCRIPT_VERSION = 58
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -2412,6 +2412,11 @@ def print_push_result(
     if deleted:
         print("Moved to the TIM trash (not in the local folder):")
         for path in deleted:
+            print(f"  {path}")
+    restored = _result_list(data, "restored_documents")
+    if restored:
+        print("Restored from the TIM trash, because they were changed here:")
+        for path in restored:
             print(f"  {path}")
     not_recreated = _result_list(data, "not_recreated")
     if not_recreated:
