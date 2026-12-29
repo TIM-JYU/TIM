@@ -100,13 +100,13 @@ class DocInfo(Item):
 
     @property
     def document_as_current_user(self) -> Document:
-        doc = getattr(self, "_doc", None)
-        if doc is None:
-            from timApp.auth.sessioninfo import get_current_user_group
+        """Returns the corresponding Document object, whose changes are logged
+        as made by the current user."""
+        from timApp.auth.sessioninfo import get_current_user_group
 
-            doc = Document(self.id, modifier_group_id=get_current_user_group())
-            doc.docinfo = self
-            self._doc = doc
+        # The object may have been made before by the document property.
+        doc = self.document
+        doc.modifier_group_id = get_current_user_group()
         return doc
 
     @property

@@ -1320,16 +1320,19 @@ def files_to_export(
                 continue
             owner = path if path in owners else owners[0]
             by_id_reference.append((owner, upload, name))
-    # After the files referred to by path, which keep their names.
+    # After the files referred to by path, which keep their names. Names that
+    # differ only in case are the same file in Windows.
+    path_of = {path.lower(): path for path in result}
     for owner, upload, name in by_id_reference:
         folder = str(PurePosixPath(owner).parent).lstrip(".")
         zip_path = join_location(folder, name) if folder else name
-        taken = result.get(zip_path)
-        if taken is not None and taken.id != upload.id:
+        taken = path_of.get(zip_path.lower())
+        if taken is not None and result[taken].id != upload.id:
             name = f"{upload.id}_{name}"
             zip_path = join_location(folder, name) if folder else name
         if readable(upload, zip_path, owner):
             result.setdefault(zip_path, upload)
+            path_of.setdefault(zip_path.lower(), zip_path)
     if local:
         for path, upload in list(result.items()):
             info = local.get(path)

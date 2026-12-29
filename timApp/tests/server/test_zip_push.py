@@ -1640,6 +1640,22 @@ class ZipPushTest(TimRouteTest):
         self.assertIsNotNone(DocEntry.find_by_path(f"{path}/changed"))
         self.assertIsNotNone(DocEntry.find_by_path(f"{path}/keep"))
 
+    def test_import_is_logged_as_made_by_the_user(self):
+        """The changelog of a changed document tells who imported the ZIP."""
+        self.login_test1()
+        path = self.get_personal_item_path("sync-changer")
+        self.try_create_doc(f"{path}/a", initial_par="old")
+        folder_id = self.folder_at(path).id
+        archive = self.json_post(f"/zip/{folder_id}", {"exclude": ""})
+        with zipfile.ZipFile(BytesIO(archive)) as zf:
+            text = zf.read("a").replace(b"old", b"new")
+        self.tim_sync_upload(folder_id, archive, replace={"a": text})
+        document = DocEntry.try_find_by_path(f"{path}/a").document
+        self.assertIn("new", document.export_markdown())
+        entry = document.get_changelog().entries[0]
+        self.assertEqual("Modified", entry.op.op.value)
+        self.assertEqual(self.test_user_1.get_personal_group().id, entry.group_id)
+
     def test_zip_upload_without_sync_deletions_deletes_nothing(self):
         self.login_test1()
         path = self.get_personal_item_path("upload-no-delete")
