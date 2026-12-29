@@ -26,6 +26,7 @@ from sqlalchemy import (
     func,
     or_,
     select,
+    true,
     update,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -220,6 +221,10 @@ def _digest(username: str, secret: str, pin: str) -> str:
     return hashlib.sha256(f"{username}:{secret}:{pin}".encode("utf-8")).hexdigest()
 
 
+class ApiKeyDisabled(Exception):
+    """A right key and PIN were given, but the owner has disabled the key."""
+
+
 class PersonalApiKey(db.Model):
     """A user's named API key, storing only a prefix and a PIN-bound hash."""
 
@@ -245,6 +250,8 @@ class PersonalApiKey(db.Model):
     # When the home TIM last answered.
     origin_checked: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_auth_attempt: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # A disabled key is refused until its owner enables it again.
+    enabled: Mapped[bool] = mapped_column(default=True, server_default=true())
     created: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=get_current_time
     )
@@ -397,7 +404,8 @@ def import_api_key(user: User, name: str, data: dict[str, str]) -> PersonalApiKe
             )
         if not status:
             raise ValueError(
-                f"{origin}, where the key was made, does not have this key."
+                f"{origin}, where the key was made, does not have this key "
+                "or it is disabled there."
             )
         target = status
         checked = get_current_time()
@@ -466,7 +474,7 @@ def key_status(owner: str, prefix: str, secret_hash: str, scope: str) -> str | N
     :param prefix: Prefix of the key.
     :param secret_hash: Stored hash of the key.
     :param scope: Scope of the key.
-    :return: The target, or None if there is no such key.
+    :return: The target, or None if there is no such key or it is disabled.
     """
     return db.session.scalar(
         select(PersonalApiKey.target)
@@ -477,6 +485,7 @@ def key_status(owner: str, prefix: str, secret_hash: str, scope: str) -> str | N
             PersonalApiKey.secret_hash == secret_hash,
             PersonalApiKey.scope == scope,
             PersonalApiKey.origin.is_(None),
+            PersonalApiKey.enabled,
         )
     )
 
@@ -580,6 +589,8 @@ def verify_api_key(
     :param pin: PIN supplied with the key.
     :param scope: Required key scope.
     :return: Owner's user ID and the key's target on success, otherwise None.
+    :raises ApiKeyDisabled: If the key and PIN are right but the key is
+        disabled. Others are not told about the state of the key.
     """
     match = KEY_PATTERN.fullmatch(presented_key)
     if not match or len(pin) > MAX_PIN_LENGTH:
@@ -612,6 +623,7 @@ def verify_api_key(
                     PersonalApiKey.secret_hash,
                     PersonalApiKey.target,
                     PersonalApiKey.origin,
+                    PersonalApiKey.enabled,
                 )
             ).all()
             if rows or time.monotonic() >= give_up:
@@ -630,7 +642,7 @@ def verify_api_key(
     if user is None or user.is_deleted:
         return None
     target = row.target
-    if row.origin is not None:
+    if row.enabled and row.origin is not None:
         key = db.session.get(PersonalApiKey, row.id)
         assert key is not None
         db.session.refresh(key)
@@ -643,4 +655,6 @@ def verify_api_key(
             .where(PersonalApiKey.id == row.id)
             .values(last_auth_attempt=None)
         )
+    if not row.enabled:
+        raise ApiKeyDisabled()
     return row.user_id, target

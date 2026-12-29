@@ -13117,6 +13117,18 @@ Separate multiple addresses with commas or write each address on a new line.</so
         <source>borrowed from <x id="INTERPOLATION" equiv-text="{{key.origin}}"/></source>
         <target state="translated">presa in prestito da <x id="INTERPOLATION" equiv-text="{{key.origin}}"/></target>
       </trans-unit>
+      <trans-unit id="personalApiKeysEnabled" datatype="html">
+        <source>Enabled</source>
+        <target state="translated">Attiva</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysDisabled" datatype="html">
+        <source>disabled</source>
+        <target state="translated">disattivata</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysEnabledTitle" datatype="html">
+        <source>A disabled key is refused until you enable it again. TIMs that borrow the key follow in about 10 minutes; disable other copies of the key on their own TIMs.</source>
+        <target state="translated">Una chiave disattivata viene rifiutata finché non la riattivi. I TIM che prendono in prestito la chiave si aggiornano in circa 10 minuti; disattiva le altre copie della chiave nei rispettivi TIM.</target>
+      </trans-unit>
       <trans-unit id="personalApiKeysBorrowedEdit" datatype="html">
         <source>This key is borrowed from <x id="INTERPOLATION" equiv-text="{{origin}}"/>. Change its folders there.</source>
         <target state="translated">Questa chiave è presa in prestito da <x id="INTERPOLATION" equiv-text="{{origin}}"/>. Modifica le sue cartelle lì.</target>

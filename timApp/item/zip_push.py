@@ -21,6 +21,7 @@ from timApp.auth.accesshelper import (
     verify_view_access,
 )
 from timApp.auth.api_key import (
+    ApiKeyDisabled,
     ORIGIN_STATUS_ROUTE,
     ZIP_PUSH,
     ZIP_PUSH_SCOPE,
@@ -735,14 +736,25 @@ def authenticate_transfer(credentials: Mapping[str, Any] | None = None) -> None:
     """Authenticate form credentials and set the request-local API user.
 
     :param credentials: username, key and pin; by default the request form.
-    :raises AccessDenied: If authentication fails or the attempt is rate-limited.
+    :raises AccessDenied: If authentication fails, the key is disabled or the
+        attempt is rate-limited.
     :raises RouteException: If a credential field is invalid.
     """
     values = request.form if credentials is None else credentials
     username = required_text(values.get("username"), "username", 256)
     key = required_text(values.get("key"), "key", 80)
     pin = required_text(values.get("pin"), "PIN", 128)
-    verified = verify_api_key(username, key, pin, ZIP_PUSH_SCOPE)
+    try:
+        verified = verify_api_key(username, key, pin, ZIP_PUSH_SCOPE)
+    except ApiKeyDisabled as e:
+        # The settings of the caller are right, so tim_sync must not take
+        # this as one of its WRONG_SETTINGS_ERRORS.
+        raise AccessDenied(
+            _(
+                "This API key is disabled. Its owner can enable it again in the "
+                "TIM settings."
+            )
+        ) from e
     if verified is None:
         raise AccessDenied("Invalid API credentials or attempt rate exceeded.")
     user_id, target = verified

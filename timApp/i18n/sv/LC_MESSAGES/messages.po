@@ -310,6 +310,9 @@ msgstr "Ogiltig mapp för API-nyckeln."
 msgid "Folder %(folder)s not found, or you do not have access to it."
 msgstr "Mappen %(folder)s hittades inte, eller så har du inte tillgång till den."
 
+msgid "This API key is disabled. Its owner can enable it again in the TIM settings."
+msgstr "Den här API-nyckeln är inaktiverad. Nyckelns ägare kan aktivera den igen i TIM-inställningarna."
+
 #, python-format
 msgid "%(folder)s is a document, not a folder. Give the folder that contains it, or move the document into a folder of its own."
 msgstr "%(folder)s är ett dokument, inte en mapp. Ange mappen där det finns, eller flytta dokumentet till en egen mapp."

@@ -100,6 +100,7 @@ def list_personal_api_keys() -> Response:
                     "scope": k.scope,
                     "target": k.target,
                     "origin": k.origin,
+                    "enabled": k.enabled,
                 }
                 for k in keys
             ],
@@ -160,6 +161,7 @@ def add_personal_api_key(
             "scope": key.scope,
             "target": key.target,
             "origin": key.origin,
+            "enabled": key.enabled,
             "key": secret,
         }
     )
@@ -224,6 +226,31 @@ def edit_personal_api_key(
     return json_response({"name": key.name, "target": key.target})
 
 
+@settings_page.put("/personalApiKeys/<int:key_id>/enabled")
+def enable_personal_api_key(key_id: int, enabled: bool) -> Response:
+    """Enable or disable a key owned by the current user.
+
+    A disabled key keeps its secret and PIN, so it works as before when it
+    is enabled again. The TIMs that borrow the key follow this within
+    ORIGIN_CHECK_INTERVAL; other copies of the key are not affected.
+
+    :param key_id: Key ID.
+    :param enabled: Whether the key may be used.
+    :return: The new state.
+    :raises NotExist: If the user does not own the key or it does not exist.
+    """
+    key = db.session.scalar(
+        select(PersonalApiKey).filter_by(
+            id=key_id, user_id=get_current_user_object().id
+        )
+    )
+    if key is None:
+        raise NotExist()
+    key.enabled = enabled
+    db.session.commit()
+    return json_response({"enabled": key.enabled})
+
+
 @settings_page.get("/personalApiKeys/<int:key_id>/export")
 def export_personal_api_key(key_id: int) -> Response:
     """Return the text that adds the same key to another TIM.
@@ -273,6 +300,7 @@ def import_personal_api_key(text: str, name: str = "") -> Response:
             "scope": key.scope,
             "target": key.target,
             "origin": key.origin,
+            "enabled": key.enabled,
         }
     )
 

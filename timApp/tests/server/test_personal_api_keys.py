@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 from timApp.auth.api_key import (
+    ApiKeyDisabled,
     MAX_KEY_NAME_LENGTH,
     MAX_PIN_LENGTH,
     PersonalApiKey,
@@ -209,6 +210,7 @@ class PersonalApiKeyTest(TimRouteTest):
                     "scope": "zip_push",
                     "target": root,
                     "origin": None,
+                    "enabled": True,
                 }
             ],
         )
@@ -246,6 +248,7 @@ class PersonalApiKeyTest(TimRouteTest):
                     "scope": "zip_push",
                     "target": root,
                     "origin": None,
+                    "enabled": True,
                 }
             ],
         )
@@ -370,6 +373,48 @@ class PersonalApiKeyTest(TimRouteTest):
         for key in (first, second):
             db.session.delete(key)
         db.session.commit()
+
+    def test_disabled_key_works_again_when_enabled(self):
+        """A disabled key is refused, but told so only with the right PIN."""
+        self.login_test1()
+        target = self.get_personal_item_path("").rstrip("/")
+        created = self.json_post(
+            "/settings/personalApiKeys",
+            {"name": "Loan", "pin": "kissa", "target": target},
+        )
+        key_id, key = created["id"], created["key"]
+        url = f"/settings/personalApiKeys/{key_id}/enabled"
+
+        def is_enabled() -> bool:
+            """Return the state of the key in the list of keys."""
+            keys = self.get("/settings/personalApiKeys")["keys"]
+            return next(k["enabled"] for k in keys if k["id"] == key_id)
+
+        def pull(pin: str, **expected):
+            """Make a pull request with the key."""
+            form = {"username": "testuser1", "key": key, "pin": pin, "folder": target}
+            self.post("/api/zip-transfer/pull", data=form, **expected)
+
+        self.assertTrue(is_enabled())
+        # Only the owner may change the state.
+        self.login_test2()
+        self.json_put(url, {"enabled": False}, expect_status=404)
+        self.login_test1()
+        self.json_put(url, {"enabled": False}, expect_content={"enabled": False})
+        self.assertFalse(is_enabled())
+        # A right attempt frees its slot, so the next one need not wait.
+        for _ in range(2):
+            with self.assertRaises(ApiKeyDisabled):
+                verify_api_key("testuser1", key, "kissa", ZIP_PUSH_SCOPE)
+        pull("kissa", expect_status=403, expect_contains="This API key is disabled.")
+        self.json_put(url, {"enabled": True}, expect_content={"enabled": True})
+        self.assertEqual(
+            (self.test_user_1.id, target),
+            verify_api_key("testuser1", key, "kissa", ZIP_PUSH_SCOPE),
+        )
+        self.json_put(url, {"enabled": False})
+        pull("wrong", expect_status=403, expect_contains="Invalid API credentials")
+        self.delete(f"/settings/personalApiKeys/{key_id}")
 
     def test_export_label_is_one_word(self):
         self.login_test1()
@@ -595,6 +640,13 @@ class PersonalApiKeyTest(TimRouteTest):
             expect_content={"target": None},
         )
         self.json_post("/api/personal-key/status", {"owner": 1}, expect_status=400)
+        # A disabled key is not valid for the TIMs that borrow it either.
+        url = f"/settings/personalApiKeys/{created['id']}/enabled"
+        for enabled, target in ((False, None), (True, created["target"])):
+            self.json_put(url, {"enabled": enabled})
+            self.json_post(
+                "/api/personal-key/status", query, expect_content={"target": target}
+            )
         self.delete(f"/settings/personalApiKeys/{created['id']}")
         self.json_post(
             "/api/personal-key/status", query, expect_content={"target": None}

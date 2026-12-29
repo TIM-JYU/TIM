@@ -1617,6 +1617,13 @@ class TimSyncCredentialsTest(unittest.TestCase):
                 raise SystemExit(f'Sync failed (HTTP 400): {{"error":"{error}"}}')
             return "done"
 
+        # The settings are right also when the owner has disabled the key.
+        self.assertFalse(
+            tim_sync.is_wrong_settings(
+                "This API key is disabled. Its owner can enable it again in the "
+                "TIM settings."
+            )
+        )
         one = {"username": "u", "folder": "f", "url": "https://t"}
         two = {**one, "url": "https://t,https://o"}
         for error in (

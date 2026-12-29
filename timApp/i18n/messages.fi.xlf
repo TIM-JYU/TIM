@@ -13094,6 +13094,18 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
         <source>borrowed from <x id="INTERPOLATION" equiv-text="{{key.origin}}"/></source>
         <target state="translated">lainattu kohteesta <x id="INTERPOLATION" equiv-text="{{key.origin}}"/></target>
       </trans-unit>
+      <trans-unit id="personalApiKeysEnabled" datatype="html">
+        <source>Enabled</source>
+        <target state="translated">Käytössä</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysDisabled" datatype="html">
+        <source>disabled</source>
+        <target state="translated">ei käytössä</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysEnabledTitle" datatype="html">
+        <source>A disabled key is refused until you enable it again. TIMs that borrow the key follow in about 10 minutes; disable other copies of the key on their own TIMs.</source>
+        <target state="translated">Käytöstä poistettu avain ei kelpaa, ennen kuin otat sen uudelleen käyttöön. Avainta lainaavat TIMit seuraavat perässä noin 10 minuutissa; poista muut avaimen kopiot käytöstä niiden omissa TIMeissä.</target>
+      </trans-unit>
       <trans-unit id="personalApiKeysBorrowedEdit" datatype="html">
         <source>This key is borrowed from <x id="INTERPOLATION" equiv-text="{{origin}}"/>. Change its folders there.</source>
         <target state="translated">Avain on lainattu kohteesta <x id="INTERPOLATION" equiv-text="{{origin}}"/>. Muuta sen hakemistot siellä.</target>

@@ -13000,6 +13000,18 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
         <source>borrowed from <x id="INTERPOLATION" equiv-text="{{key.origin}}"/></source>
         <target state="translated">lånad från <x id="INTERPOLATION" equiv-text="{{key.origin}}"/></target>
       </trans-unit>
+      <trans-unit id="personalApiKeysEnabled" datatype="html">
+        <source>Enabled</source>
+        <target state="translated">Aktiverad</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysDisabled" datatype="html">
+        <source>disabled</source>
+        <target state="translated">inaktiverad</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysEnabledTitle" datatype="html">
+        <source>A disabled key is refused until you enable it again. TIMs that borrow the key follow in about 10 minutes; disable other copies of the key on their own TIMs.</source>
+        <target state="translated">En inaktiverad nyckel avvisas tills du aktiverar den igen. TIM-servrar som lånar nyckeln följer efter inom cirka 10 minuter; inaktivera andra kopior av nyckeln i deras egna TIM.</target>
+      </trans-unit>
       <trans-unit id="personalApiKeysBorrowedEdit" datatype="html">
         <source>This key is borrowed from <x id="INTERPOLATION" equiv-text="{{origin}}"/>. Change its folders there.</source>
         <target state="translated">Nyckeln är lånad från <x id="INTERPOLATION" equiv-text="{{origin}}"/>. Ändra dess mappar där.</target>

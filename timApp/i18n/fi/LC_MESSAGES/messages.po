@@ -349,6 +349,9 @@ msgstr "Virheellinen hakemisto API-avaimelle."
 msgid "Folder %(folder)s not found, or you do not have access to it."
 msgstr "Hakemistoa %(folder)s ei löydy, tai sinulla ei ole siihen oikeutta."
 
+msgid "This API key is disabled. Its owner can enable it again in the TIM settings."
+msgstr "Tämä API-avain on poistettu käytöstä. Avaimen omistaja voi ottaa sen uudelleen käyttöön TIMin asetuksissa."
+
 #, python-format
 msgid "%(folder)s is a document, not a folder. Give the folder that contains it, or move the document into a folder of its own."
 msgstr "%(folder)s on dokumentti eikä hakemisto. Anna hakemisto, jossa se on, tai siirrä dokumentti omaan hakemistoonsa."

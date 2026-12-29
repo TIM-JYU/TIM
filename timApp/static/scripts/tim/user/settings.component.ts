@@ -117,6 +117,8 @@ interface PersonalApiKey {
     // The TIM where a borrowed key was made, which tells its target; null
     // for a key made or copied here.
     origin: string | null;
+    // A disabled key is refused until it is enabled again.
+    enabled: boolean;
 }
 
 /**
@@ -705,13 +707,21 @@ type StyleSelectionType =
                     <div class="personal-key-list" *ngIf="keyInfo.keys.length">
                         <ng-container *ngFor="let key of keyInfo.keys">
                             <button class="btn btn-link personal-key-name" type="button"
+                                    [class.personal-key-disabled]="!key.enabled"
                                     [disabled]="personalKeyBusy || !!createdPersonalKey"
-                                    (click)="editPersonalKey(key)">{{key.id}} - {{key.name}} ({{key.prefix}}…, <ng-container *ngIf="key.target">{{key.target}}</ng-container><ng-container *ngIf="!key.target" i18n="@@personalApiKeysNoTarget">no target, does not work</ng-container><ng-container *ngIf="key.origin">, <ng-container i18n="@@personalApiKeysBorrowed">borrowed from {{key.origin}}</ng-container></ng-container>, {{key.created | date:'short'}})</button>
+                                    (click)="editPersonalKey(key)">{{key.id}} - {{key.name}} ({{key.prefix}}…, <ng-container *ngIf="key.target">{{key.target}}</ng-container><ng-container *ngIf="!key.target" i18n="@@personalApiKeysNoTarget">no target, does not work</ng-container><ng-container *ngIf="key.origin">, <ng-container i18n="@@personalApiKeysBorrowed">borrowed from {{key.origin}}</ng-container></ng-container>, {{key.created | date:'short'}})<ng-container *ngIf="!key.enabled"> – <ng-container i18n="@@personalApiKeysDisabled">disabled</ng-container></ng-container></button>
                             <button class="btn btn-default btn-xs" type="button" [disabled]="personalKeyBusy"
                                     (click)="exportPersonalKey(key)"
                                     aria-label="Copy to another TIM" i18n-aria-label="@@personalApiKeysExport"
                                     title="Copy to another TIM: gives a text that adds the same key to another TIM"
                                     i18n-title="@@personalApiKeysExportTitle"><i class="glyphicon glyphicon-duplicate"></i></button>
+                            <label class="personal-key-enabled"
+                                   title="A disabled key is refused until you enable it again. TIMs that borrow the key follow in about 10 minutes; disable other copies of the key on their own TIMs."
+                                   i18n-title="@@personalApiKeysEnabledTitle">
+                                <input type="checkbox" [checked]="key.enabled" [disabled]="personalKeyBusy"
+                                       (change)="enablePersonalKey(key, $event)">
+                                <ng-container i18n="@@personalApiKeysEnabled">Enabled</ng-container>
+                            </label>
                             <button class="btn btn-danger btn-xs" type="button" [disabled]="personalKeyBusy"
                                     (click)="deletePersonalKey(key)" aria-label="Delete"
                                     i18n-aria-label="@@personalApiKeysDelete" title="Delete"
@@ -1206,6 +1216,32 @@ export class SettingsComponent implements DoCheck, AfterViewInit {
         return (
             scopes.find((s) => s.name === this.personalKeyScope) ?? scopes[0]
         );
+    }
+
+    /**
+     * Enable or disable a key at once when its checkbox is changed.
+     *
+     * @param key The key.
+     * @param event Change event of the checkbox.
+     */
+    async enablePersonalKey(key: PersonalApiKey, event: Event) {
+        const box = event.target as HTMLInputElement;
+        this.personalKeyBusy = true;
+        const r = await toPromise(
+            this.http.put<{enabled: boolean}>(
+                `/settings/personalApiKeys/${key.id}/enabled`,
+                {enabled: box.checked}
+            )
+        );
+        this.personalKeyBusy = false;
+        if (r.ok) {
+            key.enabled = r.result.enabled;
+        } else {
+            // The binding does not change, so it would not reset the box.
+            box.checked = key.enabled;
+            await showMessageDialog(r.result.error.error);
+        }
+        this.cdr.detectChanges();
     }
 
     async deletePersonalKey(key: PersonalApiKey) {

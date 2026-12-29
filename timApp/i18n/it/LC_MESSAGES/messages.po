@@ -309,6 +309,9 @@ msgstr "Cartella non valida per la chiave API."
 msgid "Folder %(folder)s not found, or you do not have access to it."
 msgstr "Cartella %(folder)s non trovata, oppure non hai accesso ad essa."
 
+msgid "This API key is disabled. Its owner can enable it again in the TIM settings."
+msgstr "Questa chiave API è disattivata. Il proprietario può riattivarla nelle impostazioni di TIM."
+
 #, python-format
 msgid "%(folder)s is a document, not a folder. Give the folder that contains it, or move the document into a folder of its own."
 msgstr "%(folder)s è un documento, non una cartella. Indica la cartella che lo contiene oppure sposta il documento in una cartella a sé."
