@@ -42,8 +42,15 @@ from timApp.folder.folder import Folder
 from timApp.item.block import Block, BlockType
 from timApp.item.blockassociation import BlockAssociation
 from timApp.item.plain_files import PLAIN_TEMPLATE_KEY, new_plain_source
+from timApp.item.reference_cache import (
+    FileReferences,
+    find_dependencies,
+    read_references,
+    save_references,
+    watch_filters,
+)
 from timApp.item.validation import validate_item
-from timApp.item.zip_ids import KeptFile
+from timApp.item.zip_ids import KeptFile, valid_id
 from timApp.timdb.exceptions import TimDbException
 from timApp.timdb.newest import newest_first
 from timApp.timdb.sqa import db, run_sql
@@ -149,6 +156,25 @@ class UploadIndex:
         self._root_path = root_path
         self._documents: dict[str, DocEntry] | None = None
         self._folder_by_path: dict[str, Folder] = {}
+        self._ids_in_folder: set[int] | None = None
+
+    def in_folder(self, doc_id: int) -> bool:
+        """Tell whether a document was in the transferred folder when first asked.
+
+        :param doc_id: ID of the document or translation.
+        :return: True if it was under the folder, also in its subfolders.
+        """
+        if self._ids_in_folder is None:
+            under = DocEntry.name.startswith(f"{self._root_path}/", autoescape=True)
+            originals = select(DocEntry.id).filter(under)
+            self._ids_in_folder = set(run_sql(originals).scalars()) | set(
+                run_sql(
+                    select(Translation.doc_id).filter(
+                        Translation.src_docid.in_(originals)
+                    )
+                ).scalars()
+            )
+        return doc_id in self._ids_in_folder
 
     def document(self, path: str) -> DocInfo | None:
         """Find a document by its TIM path, as DocEntry.find_by_path does.
@@ -269,11 +295,14 @@ def with_translations(documents: Iterable[DocInfo]) -> list[DocInfo]:
 
 
 class FileInfo(NamedTuple):
-    """SHA-1 and size of a file of the other side, from a files manifest."""
+    """SHA-1, size and id of a file of the other side, from a files manifest."""
 
     sha1: str
     # None in a manifest without sizes.
     size: int | None = None
+    # The id in the TIM that has the file; None if it is not told. With global
+    # ids, the same file has the same id in every TIM.
+    id: int | None = None
 
 
 def same_content(upload: UploadedFile, info: FileInfo) -> bool:
@@ -510,11 +539,12 @@ def referred_names(content: str) -> set[str]:
 
 
 def document_references(
-    texts: Iterable[str], root_path: str, host: str
+    found: Iterable[tuple[str, str, str]], root_path: str, host: str
 ) -> set[tuple[str, str]]:
-    """Find the references to documents of a folder in expanded markdown.
+    """Find the references to documents of a folder among references by path.
 
-    :param texts: Markdown with macros expanded.
+    :param found: Host, path and file name of the references, as REFERENCE
+        finds them in markdown with macros expanded.
     :param root_path: TIM path of the folder.
     :param host: Host name of this TIM; a reference with another host is
         not to this TIM.
@@ -522,16 +552,15 @@ def document_references(
     """
     prefix = f"{root_path}/" if root_path else ""
     result: set[tuple[str, str]] = set()
-    for text in texts:
-        for ref_host, path, name in REFERENCE.findall(text):
-            if ref_host and ref_host != host:
-                continue
-            path = path.strip("/")
-            # /images/<document>/<id>/name refers to an upload by its id.
-            if path.rsplit("/", 1)[-1].isdigit():
-                continue
-            if path.startswith(prefix) and len(path) > len(prefix):
-                result.add((path[len(prefix) :], name))
+    for ref_host, path, name in found:
+        if ref_host and ref_host != host:
+            continue
+        path = path.strip("/")
+        # /images/<document>/<id>/name refers to an upload by its id.
+        if path.rsplit("/", 1)[-1].isdigit():
+            continue
+        if path.startswith(prefix) and len(path) > len(prefix):
+            result.add((path[len(prefix) :], name))
     return result
 
 
@@ -576,12 +605,12 @@ def is_yaml_block(par: DocParagraph) -> bool:
         return False
 
 
-def expanded_texts(
+def file_references(
     doc: DocInfo,
     wanted: Callable[[str], bool],
     preambles: dict[tuple[str, str, str | None], list[DocInfo]] | None = None,
-) -> list[str]:
-    """Return the expanded markdown of the wanted blocks of a document.
+) -> FileReferences:
+    """Find the references to files in the wanted blocks of a document.
 
     Macros are expanded as in viewing the document, with its preambles
     but without a user; blocks with nomacros keep their text. Code in
@@ -593,7 +622,8 @@ def expanded_texts(
     :param preambles: Preamble documents by DocInfo.preamble_key, found for
         the documents before; this document's are added. The documents of
         a folder share them, so they are found and read once.
-    :return: Expanded markdown of each such block.
+    :return: The references; those of may_refer_to_file are remembered, see
+        reference_cache.
     """
     if preambles is not None:
         key = doc.preamble_key()
@@ -604,13 +634,44 @@ def expanded_texts(
     # A new Document, so that nothing cached before the import is used.
     document = Document(doc.id)
     document.docinfo = doc
-    macroinfo = document.get_settings().get_macroinfo(default_view_ctx)
-    texts = []
-    for par in document.get_paragraphs():
-        if wanted(par.get_markdown()):
+    pars = [
+        (par, is_yaml_block(par))
+        for par in document.get_paragraphs()
+        if wanted(par.get_markdown())
+    ]
+    if not pars:
+        return FileReferences([], [])
+    settings = document.get_settings()
+    macroinfo = settings.get_macroinfo(default_view_ctx)
+    dependencies = (
+        find_dependencies(pars, settings, macroinfo)
+        if wanted is may_refer_to_file
+        else None
+    )
+    remembered = (
+        read_references(doc.id, dependencies.key) if dependencies is not None else {}
+    )
+    asked_outside = watch_filters(macroinfo)
+    result = FileReferences([], [])
+    to_save: dict[str, FileReferences] = {}
+    for par, is_yaml in pars:
+        found = remembered.get(par.get_id())
+        if found is None:
             text = par.get_expanded_markdown(macroinfo, ignore_errors=True)
-            texts.append(text if is_yaml_block(par) else without_code(text))
-    return texts
+            if not is_yaml:
+                text = without_code(text)
+            found = FileReferences(REFERENCE.findall(text), ID_REFERENCE.findall(text))
+            if (
+                dependencies is not None
+                and not asked_outside()
+                and par.get_id() not in dependencies.changing
+            ):
+                to_save[par.get_id()] = found
+        result.by_path.extend(found.by_path)
+        result.by_id.extend(found.by_id)
+    if dependencies is not None and to_save:
+        save_references(doc.id, dependencies.key, {**remembered, **to_save})
+    return result
 
 
 def may_refer_to_file(markdown: str) -> bool:
@@ -761,14 +822,12 @@ def zip_references(
             continue
         doc = index.document(tim_item_path(root_path, path))
         if doc is not None:
-            texts = expanded_texts(doc, wanted, preambles)
-            result[path] = document_references(texts, root_path, host)
+            found = file_references(doc, wanted, preambles)
+            result[path] = document_references(found.by_path, root_path, host)
             if by_id is not None and path in changed:
                 by_id[path] = {
                     (int(file_id), name)
-                    for ref_host, file_id, name in ID_REFERENCE.findall(
-                        "\n".join(texts)
-                    )
+                    for ref_host, file_id, name in found.by_id
                     if not ref_host or ref_host == host
                 }
     return result
@@ -1022,6 +1081,24 @@ def attach_files(
     }
 
 
+def file_counts(files: dict[str, Any]) -> dict[str, int]:
+    """Count the files of an import, each once.
+
+    The lists of the result have a file once for each of its paths in the ZIP
+    and documents, which are many when documents share files.
+
+    :param files: The result of attach_files.
+    :return: all, the files in the documents, and attached, those of them that
+        some document got.
+    """
+    ids = files["ids"]
+    attached = {item["path"] for item in files["attached"]}
+    return {
+        "all": len(set(ids.values())),
+        "attached": len({ids[path] for path in attached if path in ids}),
+    }
+
+
 def _attach_kept_files(
     root_path: str,
     attachments: list[Attachment],
@@ -1211,8 +1288,8 @@ def files_to_export(
     result: dict[str, UploadedFile] = {}
     preambles: dict[tuple[str, str, str | None], list[DocInfo]] = {}
     for path, doc in sorted(documents.items()):
-        texts = expanded_texts(doc, may_refer_to_file, preambles)
-        for target, name in sorted(document_references(texts, root_path, host)):
+        found = file_references(doc, may_refer_to_file, preambles)
+        for target, name in sorted(document_references(found.by_path, root_path, host)):
             target_doc = documents.get(target)
             if target_doc is None:
                 continue
@@ -1232,7 +1309,7 @@ def files_to_export(
                 and (kept.size != upload.size or kept.sha1_digest != upload.sha1_digest)
             ):
                 conflicts.append(conflict)
-        for ref_host, block_id, name in ID_REFERENCE.findall("\n".join(texts)):
+        for ref_host, block_id, name in found.by_id:
             if ref_host and ref_host != host:
                 continue
             upload = UploadedFile.find_by_id(int(block_id))
@@ -1269,14 +1346,16 @@ def folder_files(root_path: str, documents: Iterable[DocInfo]) -> dict[str, File
     The files are those that find_known_upload finds: the newest upload of
     each name in each document. If documents of one folder have different
     files of one name, the first document in path order wins, as in an
-    export.
+    export. The other uploads are listed as <id>_<name>, as an export names
+    them, so that a file that documents refer to by its id is known too.
 
     :param root_path: TIM path of the folder.
     :param documents: Documents under the folder, also translations, whose
         files are in the folder of the original.
-    :return: SHA-1 and size by path relative to the folder.
+    :return: SHA-1, size and id by path relative to the folder.
     """
     prefix = f"{root_path}/"
+    others: dict[int, tuple[str, UploadedFile]] = {}
     newest: dict[str, UploadedFile] = {}
     for doc in sorted(documents, key=lambda d: d.path):
         path = PurePosixPath(doc.path.removeprefix(prefix))
@@ -1289,12 +1368,19 @@ def folder_files(root_path: str, documents: Iterable[DocInfo]) -> dict[str, File
         for upload in UploadedFile.find_all_children(doc.block):
             if upload.block.type_id in (BlockType.Image.value, BlockType.File.value):
                 of_document.setdefault(upload.filename, upload)
+                others.setdefault(upload.id, (folder, upload))
         for name, upload in of_document.items():
             file_path = join_location(folder, name) if folder else name
             if _safe_relative_path(file_path):
                 newest.setdefault(file_path, upload)
+    listed = {upload.id for upload in newest.values()}
+    for file_id, (folder, upload) in others.items():
+        name = f"{file_id}_{upload.filename}"
+        file_path = join_location(folder, name) if folder else name
+        if file_id not in listed and _safe_relative_path(file_path):
+            newest.setdefault(file_path, upload)
     return {
-        path: FileInfo(upload.sha1_digest, upload.size)
+        path: FileInfo(upload.sha1_digest, upload.size, upload.id)
         for path, upload in newest.items()
         if upload.filesystem_path.is_file()
     }
@@ -1303,12 +1389,12 @@ def folder_files(root_path: str, documents: Iterable[DocInfo]) -> dict[str, File
 def files_manifest_json(files: dict[str, FileInfo]) -> str:
     """Return a files manifest as JSON, as read_files_manifest reads it.
 
-    :param files: SHA-1 and size by path.
-    :return: The JSON text: a list of {path, sha1, size}.
+    :param files: SHA-1, size and id by path.
+    :return: The JSON text: a list of {path, sha1, size, id}.
     """
     return json.dumps(
         [
-            {"path": path, "sha1": info.sha1, "size": info.size}
+            {"path": path, "sha1": info.sha1, "size": info.size, "id": info.id}
             for path, info in sorted(files.items())
         ]
     )
@@ -1324,16 +1410,20 @@ def find_known_upload(
     """Find an upload in TIM that a pushed file need not be sent for.
 
     It is the newest upload of the name in a document of the file's folder,
-    with the same content, in a document that the user can view.
+    or the upload of the same id in any document of the folder pushed to, as
+    many uploads can have the same name. It has the same content and is in a
+    document that the user can view. An upload that is only outside the folder
+    does not count: a copy in the same TIM must not share it.
 
     :param root_path: TIM path of the folder pushed to.
     :param path: Path of the file relative to the folder.
     :param info: SHA-1 and size of the file.
     :param user: The pushing user.
-    :param index: Uploads read before; without it, they are read now.
+    :param index: Uploads of the folder read before; without it, they are
+        read now.
     :return: The block of the upload, or None.
     """
-    index = index or UploadIndex()
+    index = index or UploadIndex(root_path)
     parsed = PurePosixPath(path)
     folder_path = str(parsed.parent).lstrip(".")
     docs = index.documents_in(
@@ -1345,6 +1435,18 @@ def find_known_upload(
         upload = index.newest(doc.block, parsed.name)
         if upload is not None and same_content(upload, info):
             return upload.block
+    upload = UploadedFile.find_by_id(info.id) if info.id is not None else None
+    if (
+        upload is not None
+        and upload.block.type_id in (BlockType.Image.value, BlockType.File.value)
+        and upload.filesystem_path.is_file()
+        and same_content(upload, info)
+        and any(
+            index.in_folder(parent.id) and user.has_view_access(parent)
+            for parent in upload.block.parents
+        )
+    ):
+        return upload.block
     return None
 
 
@@ -1359,25 +1461,31 @@ def _safe_relative_path(path: str) -> bool:
 
 
 def read_files_manifest(value: Any) -> dict[str, FileInfo]:
-    """Validate a files manifest: a list of {path, sha1, size}.
+    """Validate a files manifest: a list of {path, sha1, size, id}.
 
-    :param value: The parsed JSON; size may be missing.
-    :return: SHA-1 and size by path.
+    :param value: The parsed JSON; size and id may be missing, as tim_sync
+        does not know the ids.
+    :return: SHA-1, size and id by path.
     :raises ValueError: If the manifest is invalid.
     """
     if not isinstance(value, list):
         raise ValueError("The files manifest must be a list.")
     result: dict[str, FileInfo] = {}
     for item in value:
-        size = item.get("size") if isinstance(item, dict) else None
+        size, file_id = (
+            (item.get("size"), item.get("id"))
+            if isinstance(item, dict)
+            else (None, None)
+        )
         if (
             not isinstance(item, dict)
             or not isinstance(item.get("path"), str)
             or not isinstance(item.get("sha1"), str)
             or not re.fullmatch(r"[0-9a-f]{40}", item["sha1"])
             or (size is not None and (not isinstance(size, int) or size < 0))
+            or (file_id is not None and valid_id(file_id) is None)
             or not _safe_relative_path(item["path"])
         ):
             raise ValueError("Invalid entry in the files manifest.")
-        result[item["path"]] = FileInfo(item["sha1"], size)
+        result[item["path"]] = FileInfo(item["sha1"], size, file_id)
     return result

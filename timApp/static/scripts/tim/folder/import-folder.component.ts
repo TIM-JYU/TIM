@@ -56,8 +56,8 @@ interface ImportResult {
     }[];
     rights_issues: {path: string; reason: string}[];
     // Files by their path and the document they were attached to.
+    file_counts?: {all: number; attached: number};
     attached_files?: {path: string; document: string}[];
-    unchanged_files?: {path: string; document: string}[];
     // Files that a document refers to but that are not in this TIM.
     missing_files?: {path: string; document: string}[];
     source_owners: {path: string; owners: string[]}[];
@@ -211,7 +211,7 @@ interface RemoteConnection {
                 updated: {{ result.updated_documents.length }};
                 unchanged: {{ result.unchanged_documents.length }}.
                 Folders created: {{ result.created_folders.length }}.</p>
-            <p *ngIf="result.attached_files?.length || result.unchanged_files?.length" i18n="@@zipTransferFilesResult">Files attached: {{result.attached_files?.length ?? 0}}; unchanged: {{result.unchanged_files?.length ?? 0}}.</p>
+            <p *ngIf="result.file_counts?.all" i18n="@@zipTransferFilesResult">Files: {{result.file_counts?.all}}, of which attached now {{result.file_counts?.attached}}.</p>
             <details *ngIf="result.missing_files?.length">
                 <summary i18n="@@zipTransferMissingFiles">Files that the documents refer to but that are missing ({{result.missing_files?.length}})</summary>
                 <ul>
@@ -455,7 +455,7 @@ interface RemoteConnection {
                     <summary i18n="@@zipAdoptedDocumentsCount">Documents that got the ids of the other machine: {{t.result.adopted_documents?.length}}</summary>
                     <ul><li *ngFor="let path of t.result.adopted_documents">{{path}}</li></ul>
                 </details>
-                <p *ngIf="t.result.attached_files?.length || t.result.unchanged_files?.length" i18n="@@zipTransferFilesResult">Files attached: {{t.result.attached_files?.length ?? 0}}; unchanged: {{t.result.unchanged_files?.length ?? 0}}.</p>
+                <p *ngIf="t.result.file_counts?.all" i18n="@@zipTransferFilesResult">Files: {{t.result.file_counts?.all}}, of which attached now {{t.result.file_counts?.attached}}.</p>
                 <details *ngIf="t.result.missing_files?.length">
                     <summary i18n="@@zipTransferMissingFiles">Files that the documents refer to but that are missing ({{t.result.missing_files?.length}})</summary>
                     <ul>

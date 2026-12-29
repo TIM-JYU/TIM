@@ -12,6 +12,7 @@ from timApp.item.block import BlockType
 from timApp.item.zip_attachments import (
     attachment_documents,
     Attachment,
+    REFERENCE,
     document_references,
     is_attachment,
     referred_file_names,
@@ -50,7 +51,7 @@ class AttachmentTargetsTest(TimRouteTest):
         ]
         self.assertEqual(
             {("a", "x.png"), ("sub/files", "y.pdf"), ("a", "h.png")},
-            document_references(texts, "r", "localhost"),
+            document_references(REFERENCE.findall("\n".join(texts)), "r", "localhost"),
         )
 
     def test_document_or_attachment(self):

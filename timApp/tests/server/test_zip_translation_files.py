@@ -134,6 +134,8 @@ class TranslationFilesTest(TimRouteTest):
         result = self.receive(dest["id"], files)
         self.assertEqual([], result["skipped"])
         self.assertEqual([], result["missing_files"])
+        # Each file is counted once, though orig.png is in two documents.
+        self.assertEqual({"all": 3, "attached": 3}, result["file_counts"])
         copy = DocEntry.find_by_path(f"{target}/doc")
         copy_tr = DocEntry.find_by_path(f"{target}/doc/en-US")
         assert copy is not None and copy_tr is not None
@@ -158,6 +160,7 @@ class TranslationFilesTest(TimRouteTest):
             result["attached_files"],
         )
         self.assertEqual([], result["updated_documents"])
+        self.assertEqual({"all": 3, "attached": 1}, result["file_counts"])
 
     def test_missing_file_is_told(self):
         """A file that is neither in the ZIP nor told by it is reported."""

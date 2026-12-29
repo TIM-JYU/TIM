@@ -144,7 +144,15 @@ def given_id(meta: dict[str, Any] | None, key: str) -> int | None:
     :param key: The key of the id, such as doc_id.
     :return: The id, or None if the metadata has none.
     """
-    value = (meta or {}).get(key)
+    return valid_id((meta or {}).get(key))
+
+
+def valid_id(value: Any) -> int | None:
+    """Return a value of a ZIP or request if some machine can give it as an id.
+
+    :param value: The value.
+    :return: The id, or None.
+    """
     return value if type(value) is int and 0 < value <= MAX_GLOBAL_ID else None
 
 

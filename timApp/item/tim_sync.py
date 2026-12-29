@@ -35,7 +35,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 55
+SCRIPT_VERSION = 56
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -2365,12 +2365,12 @@ def print_push_result(
             if text:
                 print(f"  {path}: {text}")
     attached = _result_list(data, "attached_files")
-    unchanged_files = _result_list(data, "unchanged_files")
-    if attached or unchanged_files:
-        print(f"Files: {len(attached)} attached, {len(unchanged_files)} unchanged.")
-        for item in attached:
-            if isinstance(item, dict):
-                print(f"  {item.get('path')} -> {item.get('document')}")
+    counts = data.get("file_counts")
+    if isinstance(counts, dict) and counts.get("all"):
+        print(f"Files: {counts['all']}, of which attached now {counts['attached']}.")
+    for item in attached:
+        if isinstance(item, dict):
+            print(f"  {item.get('path')} -> {item.get('document')}")
     for item in _result_list(data, "missing_files"):
         if (
             isinstance(item, dict)
