@@ -12384,6 +12384,10 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
           <context context-type="linenumber">1</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="zipTransferMissingFiles" datatype="html">
+        <source>Files that the documents refer to but that are missing (<x id="INTERPOLATION" equiv-text="{{result.missing_files?.length}}"/>)</source>
+        <target state="new">Files that the documents refer to but that are missing (<x id="INTERPOLATION" equiv-text="{{result.missing_files?.length}}"/>)</target>
+      </trans-unit>
       <trans-unit id="zipTransferAttachedFiles" datatype="html">
         <source>Attached files</source>
         <target state="new">Attached files</target>
