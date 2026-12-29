@@ -34,7 +34,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 51
+SCRIPT_VERSION = 52
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -3140,10 +3140,17 @@ def update_script(base_url: str, yes: bool = False) -> bool:
     script = Path(__file__).resolve()
     if not yes:
         offer = f"{base_url} has {script.name} version {version}; this is version {SCRIPT_VERSION}."
+        no_answer = f"{offer} Run with --yes to update."
         if not sys.stdin.isatty():
-            print(f"{offer} Run with --yes to update.")
+            print(no_answer)
             return False
-        if input(f"{offer} Update? [Y/n]: ").strip().lower() not in ("", "y", "yes"):
+        try:
+            answer = input(f"{offer} Update? [Y/n]: ").strip().lower()
+        except EOFError:
+            # Windows takes NUL, the input of a scheduled run, for a terminal.
+            print(f"\n{no_answer}")
+            return False
+        if answer not in ("", "y", "yes"):
             return False
     new = script.with_name(script.name + ".new")
     new.write_text(text, encoding="utf-8")
@@ -3753,6 +3760,8 @@ def main() -> None:
         rerun_script()
     except KeyboardInterrupt as exc:
         raise SystemExit("\nCancelled.") from exc
+    except EOFError as exc:
+        raise SystemExit("\nStopped, as a question got no answer.") from exc
 
 
 if __name__ == "__main__":

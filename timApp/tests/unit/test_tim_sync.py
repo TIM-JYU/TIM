@@ -1269,19 +1269,23 @@ class TimSyncSelfUpdateTest(unittest.TestCase):
             (True, "", True),
             (True, "n", False),
             (False, "y", False),
+            # Windows takes the empty input NUL for a terminal.
+            (True, EOFError(), False),
         ):
             with (
                 self.subTest(terminal=terminal, answer=answer),
                 mock.patch.object(tim_sync.sys, "stdin") as stdin,
-                mock.patch("builtins.input", return_value=answer) as ask,
+                mock.patch("builtins.input", side_effect=[answer]) as ask,
             ):
                 stdin.isatty.return_value = terminal
-                updated, text, _, _, _ = self.run_update(
+                updated, text, _, _, out = self.run_update(
                     self.reply(version, "new"), yes=False
                 )
                 self.assertEqual(expected, updated)
                 self.assertEqual("new" if expected else "old script", text)
                 self.assertEqual(terminal, ask.called)
+                no_answer = not terminal or isinstance(answer, EOFError)
+                self.assertEqual(no_answer, "Run with --yes to update." in out)
 
     def test_no_update_from_a_tim_without_a_saved_key(self):
         """The metadata of a folder from someone else cannot name the TIM whose
@@ -2282,6 +2286,13 @@ class TimSyncMainTest(unittest.TestCase):
     def test_force_cancelled(self):
         push, _, _, error, _ = self.run_main(["--force"], answer="n")
         self.assertEqual("Cancelled.", error)
+        push.assert_not_called()
+
+    def test_force_without_an_answer_is_stopped(self):
+        """Without input nothing is sent, and the script tells why."""
+        with mock.patch.object(tim_sync, "confirm_force", side_effect=EOFError):
+            push, _, _, error, _ = self.run_main(["--force"])
+        self.assertIn("got no answer", error or "")
         push.assert_not_called()
 
     def test_force_yes_does_not_ask(self):
