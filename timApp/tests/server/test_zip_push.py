@@ -2473,14 +2473,12 @@ class TransferFilesTest(TimRouteTest):
                 {*middle, "irrallinen.png"}, in_zip.union(uploaded), uploaded
             )
             self.assertEqual(11, len(in_zip) + len(uploaded))
-            # Only the file that did not go is told.
+            # Only the file that did not go is told, and only once.
             self.assertEqual(
                 [("iso.png", "file")],
                 [(s["path"], s["kind"]) for s in result["skipped"]],
             )
-            self.assertEqual(
-                [{"document": "a", "path": "iso.png"}], result["missing_files"]
-            )
+            self.assertEqual([], result["missing_files"])
             self.assertEqual(11, len(result["attached_files"]))
             self.assertTrue(result["sync_state_saved"])
             self.assertEqual(

@@ -186,6 +186,8 @@ class TranslationFilesTest(TimRouteTest):
                 {
                     "document": "doc[en-US]",
                     "path": f"{new[ids['thumb.png']]}/thumb.png",
+                    "reason": "There is no file with this id here, "
+                    "and the transfer did not have it.",
                 }
             ],
             result["missing_files"],
