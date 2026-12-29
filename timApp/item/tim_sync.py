@@ -35,7 +35,7 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 56
+SCRIPT_VERSION = 57
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -1784,6 +1784,30 @@ def with_parents(name: str) -> list[str]:
     return ["/".join(parts[: i + 1]) for i in range(len(parts))]
 
 
+def told_file_paths(zf: zipfile.ZipFile) -> list[str]:
+    """List the files that the metadata of a pulled ZIP tells about.
+
+    TIM leaves out of the ZIP the files that are the same here and those that
+    are too large, but they have their places here too.
+
+    :param zf: The pulled ZIP.
+    :return: The paths of the files, whether they are in the ZIP or not.
+    """
+    try:
+        metadata = json.loads(zf.read(METADATA_FILE).decode("utf-8"))
+    except (KeyError, UnicodeDecodeError, json.JSONDecodeError):
+        return []
+    if not isinstance(metadata, dict):
+        return []
+    paths: list[str] = []
+    for key in ("attachments", "left_out_files"):
+        value = metadata.get(key)
+        for item in value if isinstance(value, list) else []:
+            if isinstance(item, dict) and isinstance(item.get("path"), str):
+                paths.append(item["path"])
+    return paths
+
+
 def settle_letter_case(root: Path, names: list[str]) -> set[str]:
     """Fit the paths of TIM to a disk that ignores the case of letters.
 
@@ -1792,7 +1816,7 @@ def settle_letter_case(root: Path, names: list[str]) -> set[str]:
     that is here already, or else the first.
 
     :param root: Root directory of the local TIM folder.
-    :param names: Paths in the ZIP.
+    :param names: Paths in the ZIP and in its metadata.
     :return: The paths that cannot be here, as another one has their place.
     """
     if not ignores_case(root):
@@ -2036,7 +2060,7 @@ def extract_pull_zip(
     written: dict[str, str] = {}
     resolved_root = root.resolve()
     with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
-        no_place = settle_letter_case(root, zf.namelist())
+        no_place = settle_letter_case(root, zf.namelist() + told_file_paths(zf))
         if no_place:
             print("Not brought here, because this disk does not tell the names from")
             print("others that differ only in upper and lower case (rename in TIM):")
@@ -2233,6 +2257,13 @@ def metadata_to_save(
         for item in (items if isinstance(items, list) else [])
         if not (isinstance(item, dict) and item.get("path") in not_here)
     ]
+    for key in ("attachments", "left_out_files"):
+        if isinstance(pulled.get(key), list):
+            pulled[key] = [
+                item
+                for item in pulled[key]
+                if not (isinstance(item, dict) and item.get("path") in not_here)
+            ]
     if without_files:
         keep_local_file_metadata(local, pulled)
     report_left_out_files(pulled, left_out)

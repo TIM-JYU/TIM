@@ -1173,6 +1173,45 @@ class TimSyncWritesTest(unittest.TestCase):
         self.assertEqual({"Koti", "Sub/x"}, self.pushed_names())
         self.assertEqual("Koti", (self.root / "Koti").read_text(encoding="utf-8"))
 
+    def test_file_that_differs_in_case_from_one_left_out(self):
+        """TIM leaves out of the ZIP a file that is the same here. Another file
+        whose name differs only in case does not take its place, and is
+        not sent to TIM with its content."""
+        (self.root / "Kuva.png").write_bytes(b"first")
+        attachments = [
+            {"path": path, "id": i, "documents": ["a"]}
+            for i, path in enumerate(("Kuva.png", "kuva.png"), 1)
+        ]
+        items = [{"path": "a", "type": "document"}]
+        too_large = [{**attachments[1], "size": 9}]
+        for metadata, files in (
+            ({"attachments": attachments}, {"kuva.png": "second"}),
+            ({"attachments": attachments[:1], "left_out_files": too_large}, {}),
+        ):
+            with self.subTest(files=files):
+                buf = io.BytesIO()
+                with zipfile.ZipFile(buf, "w") as zf:
+                    for name, text in {"a": "text", **files}.items():
+                        zf.writestr(name, text)
+                    zf.writestr(
+                        ".tim-metadata.json", json.dumps({"items": items, **metadata})
+                    )
+                to_fetch: list[dict] = []
+                with (
+                    mock.patch.object(tim_sync, "ignores_case", return_value=True),
+                    contextlib.redirect_stdout(io.StringIO()) as out,
+                ):
+                    tim_sync.extract_pull_zip(
+                        self.root, buf.getvalue(), left_out=to_fetch
+                    )
+                self.assertIn("  kuva.png\n", out.getvalue())
+                self.assertEqual([], to_fetch)
+                images = {p.name: p.read_bytes() for p in self.root.glob("*.png")}
+                self.assertEqual({"Kuva.png": b"first"}, images)
+                self.assertEqual(
+                    attachments[:1], tim_sync.read_metadata(self.root)["attachments"]
+                )
+
     def test_case_of_a_name_changed_in_tim(self):
         """A document and a folder renamed in TIM only by case are renamed here."""
         self.pull_names("koti", "sub/x")

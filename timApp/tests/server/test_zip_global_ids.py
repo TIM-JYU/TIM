@@ -859,11 +859,14 @@ class NoMachineIdTest(TimRouteTest):
 class OwnFileNamesTest(TimRouteTest):
     """With machine ids, a file referred to by its id has its own name."""
 
-    def make_folder(self, name: str) -> tuple[dict, int, int]:
+    def make_folder(
+        self, name: str, image_name: str = "kuva.png"
+    ) -> tuple[dict, int, int]:
         """Make a folder where a refers to the image of b by id, and the
         folder has another kuva.png of c, referred to by path.
 
         :param name: Name of the folder.
+        :param image_name: Name of the image of b.
         :return: The folder, and the ids of the images of b and c.
         """
         self.login_test1()
@@ -886,7 +889,7 @@ class OwnFileNamesTest(TimRouteTest):
         )
         b = DocEntry.find_by_path(f"{path}/b")
         assert b is not None
-        image = UploadedFile.save_new("kuva.png", BlockType.Image, file_data=PNG)
+        image = UploadedFile.save_new(image_name, BlockType.Image, file_data=PNG)
         image.block.set_owner(self.test_user_1.get_personal_group())
         b.block.children.append(image.block)
         db.session.commit()
@@ -895,12 +898,34 @@ class OwnFileNamesTest(TimRouteTest):
             f"/unzip/{root['id']}",
             data={
                 "file": (
-                    make_zip({"a": f"![k](/images/{image_id}/kuva.png)\n"}),
+                    make_zip({"a": f"![k](/images/{image_id}/{image_name})\n"}),
                     "t.zip",
                 )
             },
         )
         return root, image_id, uploads(f"{path}/c")[0].id
+
+    def test_names_that_differ_only_in_case(self):
+        """KUVA.png and kuva.png are one file in Windows, so the one referred
+        to by its id gets another name in the ZIP. A ZIP that comes back
+        changes nothing."""
+        root, image_id, c_id = self.make_folder("zip-own-names-case", "KUVA.png")
+        with self.temp_config({"TIM_MACHINE_ID": 100}):
+            exported = self.json_post(f"/zip/{root['id']}", {"exclude": ""})
+            with zipfile.ZipFile(BytesIO(exported)) as zf:
+                attachments = json.loads(zf.read(ZIP_METADATA_NAME))["attachments"]
+            self.assertEqual(
+                {"kuva.png": c_id, f"{image_id}_KUVA.png": image_id},
+                {i["path"]: i["id"] for i in attachments},
+            )
+            blocks = db.session.scalar(select(func.count()).select_from(Block))
+            result = self.post(
+                f"/unzip/{root['id']}", data={"file": (BytesIO(exported), "t.zip")}
+            )
+        self.assertEqual([], [s for s in result["skipped"] if "png" in s["path"]])
+        self.assertEqual(
+            blocks, db.session.scalar(select(func.count()).select_from(Block))
+        )
 
     def test_export_names_and_sync_back(self):
         """The name is <id>_<name> only when another file has it. A ZIP
