@@ -72,7 +72,6 @@ class AttachmentTargetsTest(TimRouteTest):
             "ohje.pdf": (b"%PDF-1.4\n\0\xff", True),
             "data.csv": (b"a;b", True),
             "noext": (b"text", False),
-            "1901_aaltoalvari": (PNG, True),
             "aaltoalvari": (PNG, True),
         }
         for name, (data, expected) in cases.items():
@@ -449,8 +448,9 @@ class ZipAttachmentTest(TimRouteTest):
             names = set(zf.namelist())
             self.assertEqual(PNG, zf.read("kuva.png"))
             self.assertEqual(PNG + b"2", zf.read("kuvat/k.png"))
-            self.assertEqual(PNG, zf.read(f"{image.id}_kuva.png"))
         self.assertLessEqual({"kuva.png", "muu.png", "kuvat/k.png"}, names)
+        # The metadata tells the id, so the name does not.
+        self.assertNotIn(f"{image.id}_kuva.png", names)
 
         result = self.post(
             f"/unzip/{root['id']}", data={"file": (BytesIO(exported), "t.zip")}
@@ -458,21 +458,20 @@ class ZipAttachmentTest(TimRouteTest):
         self.assertEqual([], result["attached_files"])
         self.assertEqual([], result["skipped"])
         self.assertEqual([], result["missing_files"])
-        self.assertIn(
-            {"path": f"{image.id}_kuva.png", "document": "a"}, result["unchanged_files"]
-        )
+        self.assertIn({"path": "kuva.png", "document": "a"}, result["unchanged_files"])
         self.assertEqual(["kuva.png"], [f.filename for f in uploads(f"{root_path}/a")])
 
-        # A changed file referred to by id cannot be updated.
+        # A changed file is a new version by its name.
         with zipfile.ZipFile(BytesIO(exported)) as zf:
             files = {n: zf.read(n) for n in zf.namelist() if not n.endswith("/")}
-        files[f"{image.id}_kuva.png"] = PNG + b"changed"
+        files["kuva.png"] = PNG + b"changed"
         result = self.post(
             f"/unzip/{root['id']}", data={"file": (make_zip(files), "t.zip")}
         )
-        self.assertEqual(
-            [f"{image.id}_kuva.png"], [s["path"] for s in result["skipped"]]
-        )
+        self.assertEqual([], result["skipped"])
+        newest = uploads(f"{root_path}/a")[0]
+        self.assertNotEqual(image.id, newest.id)
+        self.assertEqual(PNG + b"changed", newest.data)
 
     def test_files_of_the_same_name_in_one_folder(self):
         """Only one file of a name fits in a folder of the ZIP; the import

@@ -474,6 +474,15 @@ msgstr "%(path)s: sen id %(id)s on täällä jokin muu kuin dokumentti."
 msgid "%(path)s is here at %(other)s."
 msgstr "%(path)s on täällä kohdassa %(other)s."
 
+msgid ""
+"The ZIP is from a TIM without a machine id, so its ids may mean other "
+"documents here. Make the ZIP again in a TIM that has a machine id. In a "
+"folder of tim_sync, run first: python tim_sync.py --pull"
+msgstr ""
+"ZIP on tehty TIMissä, jolla ei ole konetunnusta, joten sen id:t voivat "
+"tarkoittaa täällä muita dokumentteja. Tee ZIP uudelleen TIMissä, jolla on "
+"konetunnus. tim_syncin kansiossa aja ensin: python tim_sync.py --pull"
+
 msgid "Another transfer is changing the document; try again."
 msgstr "Toinen siirto muuttaa dokumenttia juuri nyt; yritä uudelleen."
 

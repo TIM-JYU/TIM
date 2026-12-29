@@ -95,10 +95,12 @@ from timApp.item.zip_ids import (
     given_id,
     given_time,
     files_here,
+    check_ids_have_machine,
     comes_back,
     keeps_ids,
     kept_files,
     plan_kept_ids,
+    renamed_copies,
 )
 from timApp.util.flask.responsehelper import json_response
 from timApp.util.safe_regex import compile_user_regex
@@ -2327,6 +2329,7 @@ class ZipImport:
         except (zipfile.BadZipFile, NotImplementedError, RuntimeError) as e:
             raise RouteException(f"Cannot read ZIP archive: {e}") from e
         self.timer.step(f"read {len(self.entries)} entries")
+        check_ids_have_machine(self.source, self.metadata.values())
         report_progress(_("Importing folders"))
         self.again = options.merge_again | set(self.source.get("merge_again") or ())
         for path in self.again:
@@ -3243,19 +3246,17 @@ class ZipImport:
         self.skipped.extend({**item, "kind": "file"} for item in self.file_skips)
         return files, remapped
 
-    def files_with_ids(self) -> dict[str, KeptFile] | None:
-        """Give the files of the ZIP that keep their ids.
+    def files_with_ids(self) -> dict[str, KeptFile]:
+        """Give the files of the ZIP that are saved by the metadata.
 
-        :return: The files by path; None if the ids are not used.
+        :return: The files by path; the others are attached by their names.
         """
+        files = kept_files(self.source.get("attachments"))
         if self.keeps_ids:
-            return kept_files(self.source.get("attachments"))
+            return files
         if self.options.as_copy or not comes_back(self.source, self.root.path):
-            return None
-        return files_here(
-            kept_files(self.source.get("attachments")),
-            {a.path: a.sha1 for a in self.attachments},
-        )
+            return renamed_copies(files)
+        return files_here(files, {a.path: a.sha1 for a in self.attachments})
 
     def paths_to_keep(self, attached: set[str]) -> set[str]:
         """List what is not deleted although it might be missing from the ZIP.

@@ -100,7 +100,7 @@ class RelativeReferenceTest(TimRouteTest):
         self.assertEqual(2, before.count(f'rd="{koti.id}"'))
         self.assertEqual(1, after.count(f'rd="{koti.id}"'))
 
-    def test_export_keeps_ids_when_they_are_global(self):
+    def test_export_keeps_ids(self):
         from io import BytesIO
         import zipfile
         from unittest import mock
@@ -117,10 +117,10 @@ class RelativeReferenceTest(TimRouteTest):
         )
         root = Folder.find_by_path(base)
         assert root is not None
-        for machine, rd in ((-1, koti.path), (0, str(koti.id)), (3, str(koti.id))):
+        for machine in (-1, 0, 3):
             with self.subTest(machine=machine), mock.patch.dict(
                 app.config, {"TIM_MACHINE_ID": machine}
             ):
                 data = self.json_post(f"/zip/{root.id}", {"exclude": ""})
                 with zipfile.ZipFile(BytesIO(data)) as zf:
-                    self.assertIn(f'rd="{rd}"', zf.read("ohjeet").decode())
+                    self.assertIn(f'rd="{koti.id}"', zf.read("ohjeet").decode())

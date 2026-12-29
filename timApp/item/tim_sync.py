@@ -35,14 +35,13 @@ except ImportError:
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 53
+SCRIPT_VERSION = 54
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
 FILES_MANIFEST_NAME = ".tim-files.json"
 # The push result in the ZIP that a sync returns (timApp.item.zip_push).
 SYNC_RESULT_NAME = ".tim-push-result.json"
-ID_FILE_NAME = re.compile(r"\d+_[\w.-]+")
 SCRIPT_FILE = Path(__file__).name
 IGNORED_TOP_NAMES = {
     SCRIPT_FILE,
@@ -967,7 +966,7 @@ def candidate_files(root: Path) -> Iterator[tuple[str, Path]]:
     """Find the local files that may be attachments.
 
     They are the files that the metadata does not list as documents and
-    whose name has a dot or is <id>_<name>, or that are binary. TIM decides
+    whose name has a dot, or that are binary. TIM decides
     which of them are attachments; a document among them is always sent.
 
     :param root: Root directory of the local TIM folder.
@@ -990,11 +989,7 @@ def candidate_files(root: Path) -> Iterator[tuple[str, Path]]:
                 or rel == METADATA_FILE
             ):
                 continue
-            if (
-                "." in name
-                or ID_FILE_NAME.fullmatch(name)
-                or is_binary(cur_path / name)
-            ):
+            if "." in name or is_binary(cur_path / name):
                 yield rel, cur_path / name
 
 
@@ -1955,11 +1950,7 @@ def remove_local_only_files(
             # A pull does not bring a file that the local folder has with
             # the same content, so an attachment is kept.
             is_document = rel.as_posix() in (documents or ()) or name.endswith(".md")
-            if not is_document and (
-                "." in name
-                or ID_FILE_NAME.fullmatch(name)
-                or is_binary(cur_path / name)
-            ):
+            if not is_document and ("." in name or is_binary(cur_path / name)):
                 continue
             path = cur_path / name
             _back_up(backups, rel.as_posix(), path.read_bytes())

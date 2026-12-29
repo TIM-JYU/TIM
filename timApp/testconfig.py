@@ -8,6 +8,7 @@ from celery.schedules import crontab
 DEBUG = True
 PROFILE = False
 TIM_NAME = "tim-test"
+TIM_MACHINE_ID = 0
 DB_URI = f"postgresql://postgres:postgresql@postgresql-test:5432/{TIM_NAME}"
 FILES_PATH = "/tmp/doctest_files"
 LOG_DIR = "/tmp/tim_logs"

@@ -27,7 +27,6 @@ from typing import Any, Callable, Iterable, NamedTuple
 from urllib.parse import urlparse
 
 import commonmark  # type: ignore[import-untyped]
-from flask import current_app
 
 from timApp.document.docentry import DocEntry
 from timApp.document.docinfo import DocInfo
@@ -88,8 +87,6 @@ FILE_REFERENCE_NAME = re.compile(r"/(?:images|files)/[^\s\"'()<>]*/([\w.-]+)")
 TIM_BLOCK = re.compile(r"^(?:#-\s*\{|(?:`{3,}|~{3,})\s*\{)", re.MULTILINE)
 # The path of a translation in a ZIP; see translation_zip_path.
 TRANSLATION_PATH = re.compile(r"(?P<doc>.+)\[(?P<lang>[A-Za-z0-9-]+)](?P<md>\.md)?")
-# The name of an upload referred to by its id, as a file of a ZIP.
-ID_FILE_NAME = re.compile(r"(\d+)_([\w.-]+)")
 
 
 # A list of the files of a push, with their SHA-1, also of those that the
@@ -749,49 +746,6 @@ def missing_files(
     return missing
 
 
-def _known_id_file(
-    root_path: str,
-    attachment: Attachment,
-    unchanged: list[dict[str, str]],
-    skipped: list[dict[str, str]],
-) -> bool:
-    """Handle a file named as an upload that documents refer to by its id.
-
-    An export names such a file <id>_<name>. If this TIM has that upload
-    with the same content, the file is unchanged; with other content it
-    cannot be updated, because a reference by id always gives the upload.
-    If this TIM has no such upload, as another TIM may not, the file is an
-    ordinary file of that name.
-
-    :param root_path: TIM path of the imported folder.
-    :param attachment: A file of the ZIP.
-    :param unchanged: Unchanged files, to which the file is added.
-    :param skipped: Skipped files, to which the file is added.
-    :return: True if the file was handled here.
-    """
-    match = ID_FILE_NAME.fullmatch(attachment.name)
-    if match is None:
-        return False
-    upload = UploadedFile.find_by_id(int(match.group(1)))
-    if upload is None or upload.filename != match.group(2):
-        return False
-    documents: list[str] = []
-    for parent in upload.block.parents:
-        doc = DocEntry.find_by_id(parent.id)
-        if doc is not None:
-            documents.append(doc.path)
-    prefix = f"{root_path}/"
-    document = next(
-        (path[len(prefix) :] for path in documents if path.startswith(prefix)),
-        documents[0] if documents else "",
-    )
-    if upload.sha1_digest == attachment.sha1:
-        unchanged.append({"path": attachment.path, "document": document})
-    else:
-        skipped.append({"path": attachment.path, "reason": changed_id_file_reason()})
-    return True
-
-
 def changed_id_file_reason() -> str:
     """Tell why a changed file that documents refer to by its id is skipped.
 
@@ -868,11 +822,6 @@ def attach_files(
             used_documents,
             file_ids,
         )
-    attachments = [
-        attachment
-        for attachment in attachments
-        if not _known_id_file(root_path, attachment, unchanged, skipped)
-    ]
     by_document = zip_references(
         root_path, documents, {a.name for a in attachments}, changed, index
     )
@@ -1074,7 +1023,7 @@ def _kept_file_block(
     :param results: Gets {path, reason} in skipped if the id is not a file here.
     :return: The block of the file, or None if the id is something else here.
     """
-    block = db.session.get(Block, file.id)
+    block = None if file.is_copy else db.session.get(Block, file.id)
     if block is not None:
         if block.type_id in (BlockType.Image.value, BlockType.File.value):
             upload = UploadedFile.find_by_id(block.id)
@@ -1091,25 +1040,22 @@ def _kept_file_block(
             }
         )
         return None
-    # An export names a file that documents refer to by its id <id>_<name>;
-    # with that id here, the references find it by its own name.
-    name = attachment.name
-    match = ID_FILE_NAME.fullmatch(name)
-    if match is not None and int(match.group(1)) == file.id:
-        name = match.group(2)
+    # The export adds the id if another file has the name in the folder.
+    name = attachment.name.removeprefix(f"{file.id}_")
+    block_id = None if file.is_copy else file.id
     if attachment.source is not None and attachment.source.is_file():
         upload = UploadedFile.save_new(
             name,
             attachment.block_type,
             original_file=attachment.source,
-            block_id=file.id,
+            block_id=block_id,
         )
     else:
         upload = UploadedFile.save_new(
             name,
             attachment.block_type,
             file_data=attachment.content(),
-            block_id=file.id,
+            block_id=block_id,
         )
     upload.block.set_owner(owner)
     if file.created is not None:
@@ -1130,8 +1076,9 @@ def files_to_export(
 
     A file referred to by the path of an exported document goes to the
     folder of that document with its name. A file referred to by its id
-    goes as <id>_<name> to the folder of the exported document it belongs
-    to; one that belongs to no exported document stays in TIM only.
+    goes to the folder of the exported document it belongs to, as
+    <id>_<name> if another file has the name there; one that belongs to no
+    exported document stays in TIM only. The ZIP metadata lists the ids.
 
     :param root_path: TIM path of the exported folder.
     :param documents: Exported documents by path relative to the folder.
@@ -1167,10 +1114,6 @@ def files_to_export(
         return False
 
     host = this_host()
-    # With global ids the ZIP metadata lists the id of each file, so a file
-    # referred to by its id goes under its own name; <id>_<name> is needed
-    # only without them, or when another file has the name in the folder.
-    global_ids = current_app.config.get("TIM_MACHINE_ID", -1) >= 0
     by_id_reference: list[tuple[str, UploadedFile, str]] = []
     by_id = {doc.id: path for path, doc in documents.items()}
     index = UploadIndex()
@@ -1213,13 +1156,11 @@ def files_to_export(
     # After the files referred to by path, which keep their names.
     for owner, upload, name in by_id_reference:
         folder = str(PurePosixPath(owner).parent).lstrip(".")
-        own = join_location(folder, name) if folder else name
-        taken = result.get(own)
-        if global_ids and (taken is None or taken.id == upload.id):
-            zip_path = own
-        else:
-            file_name = f"{upload.id}_{name}"
-            zip_path = join_location(folder, file_name) if folder else file_name
+        zip_path = join_location(folder, name) if folder else name
+        taken = result.get(zip_path)
+        if taken is not None and taken.id != upload.id:
+            name = f"{upload.id}_{name}"
+            zip_path = join_location(folder, name) if folder else name
         if readable(upload, zip_path, owner):
             result.setdefault(zip_path, upload)
     if local:
@@ -1288,8 +1229,7 @@ def find_known_upload(
     """Find an upload in TIM that a pushed file need not be sent for.
 
     It is the newest upload of the name in a document of the file's folder,
-    or the upload that an <id>_<name> file names, with the same content,
-    in a document that the user can view.
+    with the same content, in a document that the user can view.
 
     :param root_path: TIM path of the folder pushed to.
     :param path: Path of the file relative to the folder.
@@ -1300,19 +1240,6 @@ def find_known_upload(
     """
     index = index or UploadIndex()
     parsed = PurePosixPath(path)
-    match = ID_FILE_NAME.fullmatch(parsed.name)
-    if match is not None:
-        upload = UploadedFile.find_by_id(int(match.group(1)))
-        if (
-            upload is not None
-            and upload.filename == match.group(2)
-            and same_content(upload, info)
-            and any(
-                doc is not None and user.has_view_access(doc)
-                for doc in (DocEntry.find_by_id(p.id) for p in upload.block.parents)
-            )
-        ):
-            return upload.block
     folder_path = str(parsed.parent).lstrip(".")
     docs = index.documents_in(
         join_location(root_path, folder_path) if folder_path else root_path
