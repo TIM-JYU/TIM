@@ -667,6 +667,7 @@ abstract class ObjBase<
                                       y: 0,
                                   },
                             s: textboxFromProps(
+                                this.ctx,
                                 this.values,
                                 s,
                                 () => this.overrideColor,
@@ -690,6 +691,7 @@ abstract class ObjBase<
                 break;
             case "textbox":
                 this.mainShape = textboxFromProps(
+                    this.ctx,
                     this.values,
                     s,
                     () => this.overrideColor,
@@ -788,6 +790,7 @@ function setIdentityTransform(ctx: CanvasRenderingContext2D) {
 }
 
 function textboxFromProps(
+    ctx: CanvasRenderingContext2D,
     values: {textboxproperties?: TextboxPropsT | null; color?: string | null},
     s: ISizedPartial | undefined,
     overrideColorFn: () => string | undefined,
@@ -795,6 +798,7 @@ function textboxFromProps(
 ) {
     const props = values.textboxproperties ?? {};
     return new Textbox(
+        ctx,
         () => overrideColorFn() ?? props.borderColor ?? values.color ?? "black",
         props.textColor ?? "black",
         () => overrideColorFn() ?? props.fillColor ?? "white",
@@ -802,7 +806,7 @@ function textboxFromProps(
         valueOr(props.cornerradius, 2),
         tupleToSizedOrDef(props.size, s),
         props.text ?? defaultText,
-        props.font ?? "14px Arial"
+        props.font ?? DEFAULT_FONT
     );
 }
 
@@ -1080,7 +1084,18 @@ class Rectangle extends Shape {
     }
 }
 
-const auxctx = document.createElement("canvas").getContext("2d")!;
+const DEFAULT_FONT_SIZE_PX = 14;
+const DEFAULT_FONT = `${DEFAULT_FONT_SIZE_PX}px Arial`;
+
+/**
+ * Returns the font size in pixels from a canvas font string.
+ * The size is not always first: e.g. "bold 20px Arial" or "italic 18px serif".
+ * @param font font string as normalized by the canvas (sizes are in px)
+ */
+function fontSizePx(font: string): number {
+    const m = /(\d+(?:\.\d+)?)px/.exec(font);
+    return m ? parseFloat(m[1]) : DEFAULT_FONT_SIZE_PX;
+}
 
 class Textbox extends Shape {
     private lines: string[];
@@ -1091,8 +1106,14 @@ class Textbox extends Shape {
     private rightMargin = 3;
     private topMargin = 3;
     private bottomMargin = 3;
+    private readonly font: string;
 
+    /**
+     * @param ctx context of the canvas where the textbox is drawn. The text must be measured with the same canvas
+     * because relative font sizes (em, %) depend on the font size of the canvas element.
+     */
     constructor(
+        ctx: CanvasRenderingContext2D,
         protected readonly borderColor: () => string,
         protected readonly textColor: string,
         protected readonly fillColor: () => string,
@@ -1100,16 +1121,21 @@ class Textbox extends Shape {
         protected readonly cornerRadius: number,
         size: ISizedPartial | undefined,
         text: string,
-        protected readonly font: string
+        font: string
     ) {
         super(size);
         this.lines = text.split("\n");
-        auxctx.font = this.font;
+        ctx.save();
+        // The canvas ignores invalid fonts, so set the default first.
+        ctx.font = DEFAULT_FONT;
+        ctx.font = font;
+        this.font = ctx.font; // Normalized by the canvas: the size is in px.
         const lineWidths = this.lines.map(
-            (line) => auxctx.measureText(line).width
+            (line) => ctx.measureText(line).width
         );
         this.textwidth = Math.max(...lineWidths);
-        this.textHeight = parseInt(auxctx.font, 10);
+        this.textHeight = fontSizePx(this.font);
+        ctx.restore();
 
         const {width, height} = this.size;
         if (this.cornerRadius > width / 2 || this.cornerRadius > height / 2) {
