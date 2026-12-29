@@ -2216,7 +2216,6 @@ def _refer_to_new_ids(
     return sorted(remapped)
 
 
-@profiled_if_configured("ZIP import", "ZIP_TRANSFER_PROFILE")
 @dataclass(frozen=True)
 class ImportOptions:
     """The options of an import; see the parameters of import_zip_result."""
@@ -3517,6 +3516,7 @@ class ZipImport:
         )
 
 
+@profiled_if_configured("ZIP import", "ZIP_TRANSFER_PROFILE")
 def import_zip_result(
     folder_id: int,
     stream: IO[bytes],
