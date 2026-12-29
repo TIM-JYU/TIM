@@ -63,6 +63,7 @@ from timApp.item.zip_attachments import (
     is_plain_file,
     read_files_manifest,
     referred_file_names,
+    tim_item_path,
     translation_parts,
     translation_zip_path,
 )
@@ -145,20 +146,6 @@ LOCK_TIMEOUT = 30
 # The kind of a skip that only refused to delete an item: the item is
 # still as it was, so the other side may import it.
 NOT_DELETED = "not_deleted"
-
-
-def tim_item_path(root_path: str, path: str) -> str:
-    """Return the TIM path of an item of a ZIP.
-
-    :param root_path: TIM path of the imported folder.
-    :param path: Path in the ZIP; kissat[en-GB] is the translation
-        kissat/en-GB.
-    :return: The TIM path.
-    """
-    parts = translation_parts(path)
-    if parts is None:
-        return join_location(root_path, path)
-    return f"{join_location(root_path, parts[0])}/{parts[1]}"
 
 
 class StructureIssues(ValidationException):
@@ -1069,7 +1056,12 @@ def read_zip(
                     )
                     # The files with their ids and documents, for an import
                     # that keeps the ids; read by kept_files.
-                    source["attachments"] = value.get("attachments")
+                    listed = value.get("attachments")
+                    source["attachments"] = (
+                        [item for item in listed if isinstance(item, dict)]
+                        if isinstance(listed, list)
+                        else []
+                    )
                 for item in value["items"]:
                     if not isinstance(item, dict) or not isinstance(
                         item.get("path"), str
@@ -3153,6 +3145,7 @@ class ZipImport:
             self.upload_index,
             self.exclude_re,
             self.files_with_ids(),
+            self.told_file_ids() if self.keeps_ids else None,
         )
         db.session.commit()
         if not self.keeps_ids:
@@ -3184,6 +3177,20 @@ class ZipImport:
         # Marked, so that a skipped file does not stop saving the sync state.
         self.skipped.extend({**item, "kind": "file"} for item in self.file_skips)
         return files, remapped
+
+    def told_file_ids(self) -> set[int]:
+        """List the files that the ZIP metadata tells about.
+
+        :return: The ids of the files of the documents, also of those that are
+            not in the ZIP because of their size or because their content is
+            missing; the import tells about them otherwise.
+        """
+        return {
+            item["id"]
+            for key in ("attachments", "left_out_files", "unavailable_files")
+            for item in self.source.get(key) or []
+            if type(item.get("id")) is int
+        }
 
     def files_with_ids(self) -> dict[str, KeptFile]:
         """Give the files of the ZIP that are saved by the metadata.
