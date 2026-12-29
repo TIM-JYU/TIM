@@ -48,6 +48,8 @@ class AttachmentTargetsTest(TimRouteTest):
             "![e](/images/elsewhere/a/e.png) /images/1891/image.png",
             "![m](/images/%%docpath%%/m.png)",
             "![i](/images/r/a/1901/kuva)",
+            # An address that ends with / is not that of a file.
+            "/files/r/a/b/ /files/r/a/b/%%macro%%",
         ]
         self.assertEqual(
             {("a", "x.png"), ("sub/files", "y.pdf"), ("a", "h.png")},
@@ -324,7 +326,11 @@ class ZipAttachmentTest(TimRouteTest):
             "```\n![d](/images/%%docpath%%/aita.png)\n```\n\n"
             "1. Kohta\n\n    ![l](/images/%%docpath%%/lista.png)\n"
             # A plugin is in a fence too, but its YAML is not code.
-            '``` {plugin="csPlugin"}\nheader: "![p](/images/%%docpath%%/plugin.png)"\n```\n',
+            '``` {plugin="csPlugin"}\nheader: "![p](/images/%%docpath%%/plugin.png)"\n```\n'
+            # The starts of addresses, as in the macros of a course.
+            f"#-\n/files/{root_path}/kohde and /files/{root_path}/sub\n",
+            "kohde": "text\n",
+            "sub/c": "text\n",
             "kuva.png": PNG,
         }
         result = self.post(
@@ -336,7 +342,10 @@ class ZipAttachmentTest(TimRouteTest):
                 {"document": "a", "path": "plugin.png"},
                 {"document": "a", "path": "puuttuu.png"},
             ],
-            result["missing_files"],
+            [
+                {"document": m["document"], "path": m["path"]}
+                for m in result["missing_files"]
+            ],
         )
         # A file that is in TIM already is not missing, though the ZIP
         # does not have it.

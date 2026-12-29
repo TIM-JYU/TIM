@@ -60,13 +60,24 @@ interface ImportResult {
     file_counts?: {all: number; attached: number};
     attached_files?: {path: string; document: string}[];
     // Files that a document refers to but that are not in this TIM.
-    missing_files?: {path: string; document: string}[];
+    missing_files?: {path: string; document: string; reason?: string}[];
     source_owners: {path: string; owners: string[]}[];
     // Set by sync and force transfers between TIM instances.
     sync_state_saved?: boolean;
 }
 
 type SkippedItem = ImportResult["skipped"][number];
+
+/**
+ * Tells a duration as minutes and seconds.
+ * @param ms The duration in milliseconds.
+ * @returns Such as "9 min 23 s", or "23 s" if under a minute.
+ */
+function durationText(ms: number) {
+    const seconds = Math.round(ms / 1000);
+    const minutes = Math.floor(seconds / 60);
+    return minutes ? `${minutes} min ${seconds % 60} s` : `${seconds} s`;
+}
 
 // Skipped items of one reason: documents with their structure errors, and
 // the files left out by the document that uses them.
@@ -225,7 +236,7 @@ interface RemoteConnection {
             <details *ngIf="result.missing_files?.length">
                 <summary i18n="@@zipTransferMissingFiles">Files that the documents refer to but that are missing ({{result.missing_files?.length}})</summary>
                 <ul>
-                    <li *ngFor="let file of result.missing_files">{{file.document}}: {{file.path}}</li>
+                    <li *ngFor="let file of result.missing_files">{{file.document}}: {{file.path}}<ng-container *ngIf="file.reason"> &ndash; {{file.reason}}</ng-container></li>
                 </ul>
             </details>
             <details *ngIf="result.attached_files?.length">
@@ -439,6 +450,7 @@ interface RemoteConnection {
                     i18n="@@zipPullButton">Pull from remote TIM</button>
             <span *ngIf="pushing" role="status"><ng-container i18n="@@zipTransferWorking">Transferring...</ng-container>
                 {{ transferProgress }} ({{ transferSeconds }} s)</span>
+            <span *ngIf="!pushing && transferTook" role="status" i18n="@@zipTransferTook">The transfer took {{transferTook}}.</span>
             </div>
             <p class="help-block" i18n="@@zipSyncHelp">Sync pushes this folder to the remote TIM and then pulls the merged result back, so both folders end up the same.</p>
             <p *ngIf="canManage && syncedAt" class="help-block" i18n="@@zipLastSync">Last synced with this remote folder {{syncedAt | date:'short'}}. Documents deleted on one side after that are deleted on the other too, unless they were edited there.</p>
@@ -497,7 +509,7 @@ interface RemoteConnection {
                 <details *ngIf="t.result.missing_files?.length">
                     <summary i18n="@@zipTransferMissingFiles">Files that the documents refer to but that are missing ({{t.result.missing_files?.length}})</summary>
                     <ul>
-                        <li *ngFor="let file of t.result.missing_files">{{file.document}}: {{file.path}}</li>
+                        <li *ngFor="let file of t.result.missing_files">{{file.document}}: {{file.path}}<ng-container *ngIf="file.reason"> &ndash; {{file.reason}}</ng-container></li>
                     </ul>
                 </details>
                 <details *ngIf="t.result.attached_files?.length">
@@ -677,6 +689,8 @@ export class ImportFolderComponent {
     // how long it has run.
     transferProgress = "";
     transferSeconds = 0;
+    // How long the last transfer took; stays on the page until the next one.
+    transferTook?: string;
     private activeProgress = "";
     transferResults: TransferResult[] = [];
     // Set when a sync asks what to do with a side that has no documents left.
@@ -1157,6 +1171,8 @@ export class ImportFolderComponent {
             return;
         }
         this.pushing = true;
+        const started = Date.now();
+        this.transferTook = undefined;
         this.emptySide = undefined;
         this.transferResults = [];
         this.transferFailures = [];
@@ -1168,6 +1184,9 @@ export class ImportFolderComponent {
             await this.transferOne(direction, urls[0], force, false, whenEmpty);
         }
         this.pushing = false;
+        if (!this.emptySide) {
+            this.transferTook = durationText(Date.now() - started);
+        }
         await this.readSyncState();
     }
 
