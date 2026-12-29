@@ -16,6 +16,12 @@ An item that gets another id than it has in the ZIP, as in a copy, has its
 id references in the imported documents changed to the new id, so that the
 documents of a copy refer to each other and not to the originals.
 
+The ids of a ZIP are only claims: anyone can write any id in its metadata. An
+id helps to find an item, but never gives a right to it: a document is moved
+only if the user could move it in the manage page. No new item gets an id of
+the range of this machine from a ZIP, as only this machine gives those: the
+next items created here would need them.
+
 An item that keeps its id is the same item, so it keeps its creation time
 too. A copy is new: it is created at the import.
 """
@@ -32,9 +38,10 @@ from timApp.document.docinfo import DocInfo
 from timApp.folder.folder import Folder
 from timApp.item.block import Block, BlockType
 from timApp.item.zip_adopt import Adoption
-from timApp.timdb.machine_id import is_official
+from timApp.timdb.machine_id import MAX_GLOBAL_ID, id_range, is_official
 from timApp.timdb.sqa import db, run_sql
 from timApp.upload.uploadedfile import UploadedFile
+from timApp.user.user import User
 from timApp.util.flask.requesthelper import RouteException
 
 try:
@@ -92,14 +99,64 @@ def keeps_ids(source: dict[str, Any], as_copy: bool = False) -> bool:
 
 
 def given_id(meta: dict[str, Any] | None, key: str) -> int | None:
-    """Return a positive id from ZIP metadata.
+    """Return an id that some machine can give from ZIP metadata.
 
     :param meta: The metadata of an item, or None.
     :param key: The key of the id, such as doc_id.
     :return: The id, or None if the metadata has none.
     """
     value = (meta or {}).get(key)
-    return value if type(value) is int and value > 0 else None
+    return value if type(value) is int and 0 < value <= MAX_GLOBAL_ID else None
+
+
+def is_own_id(item_id: int) -> bool:
+    """Tell whether an id is in the range of this machine.
+
+    :param item_id: A positive id.
+    :return: True if only this machine gives the id.
+    """
+    own = current_app.config.get("TIM_MACHINE_ID", -1)
+    if not isinstance(own, int) or own < 0:
+        return False
+    ids = id_range(own)
+    return ids.first <= item_id <= ids.last
+
+
+def is_free_for_new(item_id: int) -> bool:
+    """Tell whether a new item may get an id of a ZIP.
+
+    :param item_id: The id in the ZIP.
+    :return: True if nothing has the id here and this machine will not give it.
+    """
+    return not is_own_id(item_id) and db.session.get(Block, item_id) is None
+
+
+def visible_path(doc_id: int, user: User) -> str | None:
+    """Give the path of a document if the user may know it.
+
+    :param doc_id: The id of the document.
+    :param user: The importing user.
+    :return: The path, or None if there is no document or the user cannot view it.
+    """
+    doc = DocEntry.find_by_id(doc_id)
+    return doc.path if doc is not None and user.has_view_access(doc) else None
+
+
+def may_move(doc: DocInfo, target: str, user: User) -> bool:
+    """Tell whether the user may move a document, as in the manage page.
+
+    :param doc: The document.
+    :param target: The new TIM path of the document.
+    :param user: The importing user.
+    :return: True if the user can manage the document and write to the folder
+        that gets it, or to the nearest one above it that exists.
+    """
+    folder = Folder.find_first_existing(target)
+    return (
+        user.has_manage_access(doc) is not None
+        and folder is not None
+        and bool(user.can_write_to_folder(folder))
+    )
 
 
 def given_time(meta: dict[str, Any] | None, key: str = "created") -> datetime | None:
@@ -217,6 +274,7 @@ def plan_kept_ids(
     metadata: dict[str, dict[str, Any]],
     find_document: Callable[[str], DocInfo | None],
     item_path: Callable[[str], str],
+    user: User,
     offers_copy: bool = False,
     may_adopt: Callable[[DocInfo], bool] | None = None,
     translations: list[tuple[str, str]] | None = None,
@@ -230,6 +288,9 @@ def plan_kept_ids(
     :param metadata: The metadata of the ZIP by path.
     :param find_document: Finds a document by its TIM path.
     :param item_path: Gives the TIM path of a ZIP path.
+    :param user: The importing user. A document is moved only if the user may
+        move it, and the path of another document is told only if the user may
+        view it.
     :param offers_copy: Whether the import was asked in a way that has the
         option Import as a copy (the ZIP upload form). Otherwise the advice
         tells how to get there.
@@ -272,13 +333,20 @@ def plan_kept_ids(
             if may_adopt is None:
                 separate.append(path)
             elif db.session.get(Block, doc_id) is not None:
-                user_of_id = DocEntry.find_by_id(doc_id)
                 not_adopted.append(
                     _("%(path)s: its id in the ZIP is used here by %(other)s.")
                     % {
                         "path": path,
-                        "other": user_of_id.path if user_of_id else doc_id,
+                        "other": visible_path(doc_id, user) or doc_id,
                     }
+                )
+            elif is_own_id(doc_id):
+                not_adopted.append(
+                    _(
+                        "%(path)s: its id %(id)s in the ZIP belongs to this machine, "
+                        "but no document has it here."
+                    )
+                    % {"path": path, "id": doc_id}
                 )
             elif not may_adopt(here):
                 not_adopted.append(
@@ -290,7 +358,9 @@ def plan_kept_ids(
             continue
         block = db.session.get(Block, doc_id)
         if block is None:
-            kept.documents[path] = doc_id
+            # An id of this machine is not taken: the document gets a new one.
+            if not is_own_id(doc_id):
+                kept.documents[path] = doc_id
             continue
         if block.type_id != BlockType.Document.value:
             collisions.append(
@@ -312,10 +382,18 @@ def plan_kept_ids(
         )
         old_path = inside.name[len(root_path) + 1 :] if inside is not None else None
         if inside is None or old_path in in_zip:
-            elsewhere = DocEntry.find_by_id(doc_id)
             collisions.append(
                 _("%(path)s is here at %(other)s.")
-                % {"path": path, "other": elsewhere.path if elsewhere else doc_id}
+                % {"path": path, "other": visible_path(doc_id, user) or doc_id}
+            )
+            continue
+        if not may_move(inside, target, user):
+            collisions.append(
+                _(
+                    "%(path)s is here at %(other)s, and you do not have the right "
+                    "to move it."
+                )
+                % {"path": path, "other": visible_path(doc_id, user) or doc_id}
             )
             continue
         kept.moves[path] = inside
@@ -328,7 +406,7 @@ def plan_kept_ids(
             is_translation is None or not is_translation(here, lang)
         ):
             here = None
-        free = db.session.get(Block, doc_id) is None
+        free = is_free_for_new(doc_id)
         if here is None:
             if free:
                 kept.translations[path] = doc_id
@@ -343,7 +421,7 @@ def plan_kept_ids(
         if (
             folder_id is not None
             and Folder.find_by_path(item_path(path)) is None
-            and db.session.get(Block, folder_id) is None
+            and is_free_for_new(folder_id)
         ):
             kept.folders[path] = folder_id
     return kept
@@ -429,7 +507,9 @@ def kept_files(value: Any) -> dict[str, KeptFile]:
     """Read the files of the ZIP metadata that keep their ids.
 
     :param value: The attachments of the ZIP metadata.
-    :return: The files that belong to documents, by path in the ZIP.
+    :return: The files that belong to documents, by path in the ZIP. A file
+        with an id of this machine that nothing has here is left out, so it is
+        attached by its name and gets a new id.
     """
     if not isinstance(value, list):
         return {}
@@ -440,6 +520,8 @@ def kept_files(value: Any) -> dict[str, KeptFile]:
         file_id = given_id(item, "id")
         documents = item.get("documents")
         if file_id is None or not isinstance(documents, list):
+            continue
+        if is_own_id(file_id) and db.session.get(Block, file_id) is None:
             continue
         paths = tuple(d for d in documents if isinstance(d, str))
         if paths:

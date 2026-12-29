@@ -29,6 +29,9 @@ MAX_MACHINE_ID = 2**53 // NUMBERS_PER_MACHINE - 1
 """The largest machine id (90070). With it, ids stay within 2^53, exact in
 JavaScript. If more machines are needed, ids must go to JavaScript as strings."""
 
+MAX_GLOBAL_ID = (MAX_MACHINE_ID + 1) * NUMBERS_PER_MACHINE - 1
+"""The largest id that any machine gives."""
+
 NO_MACHINE_ID = -1
 """The value of TIM_MACHINE_ID when the ids are not global yet."""
 
