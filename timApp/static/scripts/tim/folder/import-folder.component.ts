@@ -25,6 +25,7 @@ interface ImportResult {
     moved_documents?: string[];
     remapped_documents?: string[];
     adopted_documents?: string[];
+    restored_documents?: string[];
     // Older remote TIM versions do not return deleted and summary.
     deleted?: string[];
     not_recreated?: string[];
@@ -248,6 +249,10 @@ interface RemoteConnection {
                 <ul><li *ngFor="let path of result.remapped_documents">{{ path }}</li></ul>
                 <p *ngIf="result.adopted_documents?.length" i18n="@@zipAdoptedDocuments">Documents that got the ids of the other machine:</p>
                 <ul><li *ngFor="let path of result.adopted_documents">{{ path }}</li></ul>
+                <details *ngIf="result.restored_documents?.length">
+                    <summary i18n="@@zipRestoredDocumentsCount">Documents restored from the trash: {{result.restored_documents?.length}}</summary>
+                    <ul><li *ngFor="let path of result.restored_documents">{{path}}</li></ul>
+                </details>
             </details>
             <div *ngIf="result.partial.length">
                 <p i18n>Partially imported documents:</p>
@@ -454,6 +459,10 @@ interface RemoteConnection {
                 <details *ngIf="t.result.adopted_documents?.length">
                     <summary i18n="@@zipAdoptedDocumentsCount">Documents that got the ids of the other machine: {{t.result.adopted_documents?.length}}</summary>
                     <ul><li *ngFor="let path of t.result.adopted_documents">{{path}}</li></ul>
+                </details>
+                <details *ngIf="t.result.restored_documents?.length">
+                    <summary i18n="@@zipRestoredDocumentsCount">Documents restored from the trash: {{t.result.restored_documents?.length}}</summary>
+                    <ul><li *ngFor="let path of t.result.restored_documents">{{path}}</li></ul>
                 </details>
                 <p *ngIf="t.result.file_counts?.all" i18n="@@zipTransferFilesResult">Files: {{t.result.file_counts?.all}}, of which attached now {{t.result.file_counts?.attached}}.</p>
                 <details *ngIf="t.result.missing_files?.length">
