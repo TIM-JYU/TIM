@@ -38,6 +38,8 @@ from timApp.document.editing.editrequest import get_pars_from_editor_text, EditR
 from timApp.document.editing.globalparid import GlobalParId
 from timApp.document.editing.par_edit_access import (
     verify_par_edit_access,
+    verify_settings_change,
+    verify_settings_edit,
 )
 from timApp.document.editing.proofread import proofread_pars, process_spelling_errors
 from timApp.document.exceptions import ValidationException, ValidationWarning
@@ -145,6 +147,7 @@ def update_document(doc_id):
         # TODO: Access check should be more fine-grained. Should only check pars that were actually edited.
         for p in doc.get_paragraphs():
             verify_par_edit_access(p)
+        verify_settings_change(doc, editor_pars)
 
         _, _, edit_result = doc.update(content, original, strict_validation)
         check_and_rename_pluginnamehere(editor_pars, doc)
@@ -206,6 +209,7 @@ def import_template(docinfo: DocInfo, template: DocInfo):
             assert (
                 target_doc is not None
             ), f"Document {docinfo.id} does not have a Translation object"
+            verify_settings_change(docinfo_doc, template_doc.document.get_paragraphs())
             target_doc.lang_id = template_doc.lang_id
         else:
             tl_doc = create_document_and_block(
@@ -417,6 +421,9 @@ def modify_paragraph_common(doc_id: int, md: str, par_id: str, par_next_id: str 
             # Then check all editor pars are included in set of current pars
             # if not, then user should have normal edit right
             verify_area_structure_edit_access(docinfo, curr_section, editor_pars)
+            verify_settings_edit(
+                doc, editor_pars, removed={p.get_id() for p in curr_section}
+            )
             new_start, new_end, edit_result = doc.update_section(
                 editor_pars, area_start, area_end, do_validation=DoValidation.NONE
             )
@@ -469,6 +476,8 @@ def modify_paragraph_common(doc_id: int, md: str, par_id: str, par_next_id: str 
             mark_translation_as_checked(p)
 
         verify_par_edit_access(original_par)
+        verify_settings_edit(doc, [p], removed={par_id})
+        verify_settings_edit(doc, pars_to_add, before=par_next_id)
 
         if p.is_different_from(original_par):
             par = doc.modify_paragraph_obj(par_id=par_id, p=p)
@@ -892,10 +901,18 @@ def cancel_save_paragraphs():
             continue
         else:
             verify_par_edit_access(par)
+            verify_settings_edit(doc, removed={new_par})
             doc.delete_paragraph(new_par)
     if original_par:
         orig = doc.get_paragraph(par_id)
         verify_par_edit_access(orig)
+        restored = DocParagraph.create(
+            doc,
+            par_id=par_id,
+            md=original_par.get("md") or "",
+            attrs=original_par.get("attrs"),
+        )
+        verify_settings_edit(doc, [restored], removed={par_id})
         doc.modify_paragraph(
             par_id=par_id,
             new_text=original_par.get("md"),
@@ -947,6 +964,7 @@ def add_paragraph_common(md: str, doc_id: int, par_next_id: str | None):
     # TODO: next should not be needed, because it is done already in previous
     # editor_pars = check_and_rename_pluginnamehere(editor_pars, doc)
 
+    verify_settings_edit(doc, editor_pars, before=par_next_id)
     pars = []
 
     for p in editor_pars:
@@ -1001,6 +1019,7 @@ def delete_paragraph(doc_id):
         curr_section = doc.get_section(area_start, area_end)
         for p in curr_section:
             verify_par_edit_access(p)
+        verify_settings_edit(doc, removed={p.get_id() for p in curr_section})
         edit_result = doc.delete_section(area_start, area_end)
     else:
         (par_id,) = verify_json_params("par")
@@ -1008,6 +1027,7 @@ def delete_paragraph(doc_id):
             raise RouteException(f"Paragraph {par_id} does not exist")
         par = doc.get_paragraph(par_id)
         verify_par_edit_access(par)
+        verify_settings_edit(doc, removed={par_id})
         md = par.get_markdown()
         doc.delete_paragraph(par_id)
         edit_result = DocumentEditResult(deleted=[par])
@@ -1090,6 +1110,9 @@ def name_area(doc_id, area_name):
         if options.get("alttext"):
             area_attrs["alttext"] = str(options.get("alttext"))
 
+    verify_settings_edit(
+        doc, [DocParagraph.create(doc, attrs=area_attrs)], before=area_start
+    )
     area_start = doc.insert_paragraph(
         area_title + after_title, insert_before_id=area_start, attrs=area_attrs
     )
@@ -1122,6 +1145,7 @@ def unwrap_area(doc_id, area_name):
         area_end = area_pars[-1]
         verify_par_edit_access(area_start)
         verify_par_edit_access(area_end)
+        verify_settings_edit(doc, removed={area_start.get_id(), area_end.get_id()})
         doc.delete_paragraph(area_start.get_id())
         doc.delete_paragraph(area_end.get_id())
 

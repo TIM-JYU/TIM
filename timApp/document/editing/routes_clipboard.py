@@ -15,6 +15,7 @@ from timApp.document.editing.clipboard import Clipboard
 from timApp.document.editing.documenteditresult import DocumentEditResult
 from timApp.document.editing.par_edit_access import (
     verify_par_edit_access,
+    verify_settings_edit,
 )
 from timApp.document.editing.routes import par_response
 from timApp.document.translation.synchronize_translations import (
@@ -69,6 +70,7 @@ def cut_to_clipboard(doc_id, from_par, to_par, area_name: str | None = None):
         section = doc.get_section(from_par, to_par)
         for p in section:
             verify_par_edit_access(p)
+        verify_settings_edit(doc, removed={p.get_id() for p in section})
         pars = clip.cut_pars(doc, from_par, to_par, area_name)
     except TimDbException as e:
         raise RouteException(str(e))
@@ -133,6 +135,12 @@ def paste_from_clipboard(
         )
 
     try:
+        verify_settings_edit(
+            doc,
+            [DocParagraph.from_dict(doc, par) for par in clip.read(as_ref) or []],
+            before=par_before,
+            after=par_after,
+        )
         if par_before and not par_after:
             pars = clip.paste_before(doc, par_before, as_ref)
         elif not par_before and par_after:

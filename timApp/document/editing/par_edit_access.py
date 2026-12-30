@@ -1,4 +1,6 @@
-"""Who can edit a paragraph."""
+"""Who can edit a paragraph or change the settings of a document."""
+
+from collections.abc import Collection, Iterable, Sequence
 
 from timApp.auth.accesshelper import (
     AccessDenied,
@@ -10,6 +12,7 @@ from timApp.auth.accesstype import AccessType
 from timApp.auth.sessioninfo import get_current_user_object
 from timApp.document.docinfo import DocInfo
 from timApp.document.docparagraph import DocParagraph
+from timApp.document.document import Document
 
 
 def split_edit_rule(rule: str) -> tuple[list[AccessType], set[str]]:
@@ -99,4 +102,107 @@ def verify_par_edit_access(par: DocParagraph) -> None:
     verify_edit_access(
         d,
         message=f"Only users with edit access can edit this paragraph ({par.get_id()}).",
+    )
+
+
+def pars_after_edit(
+    pars: Iterable[DocParagraph],
+    added: Sequence[DocParagraph] = (),
+    removed: Collection[str] = (),
+    before: str | None = None,
+    after: str | None = None,
+) -> list[DocParagraph]:
+    """
+    Give the paragraphs that a document would have after an edit.
+
+    :param pars: The paragraphs now.
+    :param added: The new paragraphs. Without before and after they replace the
+        removed ones, or go to the end if nothing is removed.
+    :param removed: The ids of the removed paragraphs.
+    :param before: The id of the paragraph before which the new ones are added.
+    :param after: The id of the paragraph after which the new ones are added.
+    :return: The paragraphs after the edit.
+    """
+    result: list[DocParagraph] = []
+    left = list(added)
+    replaces = before is None and after is None
+    for par in pars:
+        par_id = par.get_id()
+        if par_id == before or (replaces and par_id in removed):
+            result += left
+            left = []
+        if par_id not in removed:
+            result.append(par)
+        if par_id == after:
+            result += left
+            left = []
+    return result + left
+
+
+def _settings_state(
+    pars: Iterable[DocParagraph],
+) -> tuple[int, list[tuple[str, dict[str, str]]]]:
+    """
+    Collect what the settings of a document depend on.
+
+    :param pars: The paragraphs of the document.
+    :return: The number of the settings paragraphs in the beginning, because only
+        they are in use, and the text and the attributes of all settings
+        paragraphs.
+    """
+    in_use = 0
+    settings: list[tuple[str, dict[str, str]]] = []
+    for index, par in enumerate(pars):
+        if par.is_setting():
+            if in_use == index:
+                in_use += 1
+            settings.append((par.get_markdown().strip(), dict(par.get_attrs())))
+    return in_use, settings
+
+
+def verify_settings_change(doc: Document, new_pars: Iterable[DocParagraph]) -> None:
+    """
+    Verify that the current user can change the settings as an edit would do.
+
+    Only the setting parAuthorOnlyEdit limits this: without the limit any editor
+    could remove the setting or add himself to it. The setting is read from the
+    document as it is now, never from the new text.
+
+    :param doc: The document before the edit.
+    :param new_pars: All paragraphs of the document after the edit.
+    :raises AccessDenied: If the settings change and the user cannot edit the
+        paragraphs of others.
+    """
+    rule = doc.get_settings().par_author_only_edit()
+    if rule is None or matches_edit_rule(doc.get_docinfo(), rule):
+        return
+    if _settings_state(doc.get_paragraphs()) != _settings_state(new_pars):
+        raise AccessDenied(
+            "Only users who can edit the paragraphs of others can change "
+            "the settings of this document."
+        )
+
+
+def verify_settings_edit(
+    doc: Document,
+    added: Sequence[DocParagraph] = (),
+    removed: Collection[str] = (),
+    before: str | None = None,
+    after: str | None = None,
+) -> None:
+    """
+    Verify that the current user can change the settings by a partial edit.
+
+    :param doc: The document before the edit.
+    :param added: The new paragraphs, see pars_after_edit.
+    :param removed: The ids of the removed paragraphs.
+    :param before: The id of the paragraph before which the new ones are added.
+    :param after: The id of the paragraph after which the new ones are added.
+    :raises AccessDenied: If the settings change and the user cannot edit the
+        paragraphs of others.
+    """
+    if doc.get_settings().par_author_only_edit() is None:
+        return
+    verify_settings_change(
+        doc, pars_after_edit(doc.get_paragraphs(), added, removed, before, after)
     )
