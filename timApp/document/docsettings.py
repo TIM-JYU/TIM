@@ -21,6 +21,7 @@ from timApp.markdown.markdownconverter import has_unresolved_macros
 from timApp.markdown.autocounters import TimRecursiveSettingsEnvironment
 from timApp.markdown.markdownconverter import expand_macros
 from timApp.answer.pointsumrule import PointSumRule
+from timApp.auth.accesstype import AccessType
 from timApp.document.docparagraph import DocParagraph
 from timApp.document.macroinfo import MacroInfo
 from timApp.document.randutils import hashfunc
@@ -700,8 +701,22 @@ class DocSettings:
     def show_authors(self, default=False):
         return self.__yaml_block.get(self.show_authors_key, default)
 
-    def par_author_only_edit(self, default=False):
-        return self.__yaml_block.get(self.par_author_only_edit_key, default)
+    def par_author_only_edit(self) -> AccessType | None:
+        """
+        Tells who can edit a paragraph in addition to its authors.
+
+        :return: The needed right to the document (owner, manage or teacher), or
+            None if the authors do not matter. The value true and all unknown
+            values mean owner, so that a typing error does not give rights.
+        """
+        value = self.__yaml_block.get(self.par_author_only_edit_key)
+        if not value:
+            return None
+        if value == "manage":
+            return AccessType.manage
+        if value == "teacher":
+            return AccessType.teacher
+        return AccessType.owner
 
     def read_expiry(self, default=timedelta(weeks=9999)) -> timedelta:
         r = self.__yaml_block.get(self.read_expiry_key)

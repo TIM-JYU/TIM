@@ -36,9 +36,22 @@ class AuthorInfo:
         return "; ".join(get_author_str(u, es) for u, es in self.authors.items())
 
     @property
-    def username_list(self):
-        names: list[str] = [str(u.name) for u, _es in self.authors.items()]
-        return ",".join(names)
+    def usernames(self) -> list[str]:
+        """
+        The names of the users (or groups) that have edited the paragraph.
+
+        :return: The names.
+        """
+        return [str(u.name) for u in self.authors]
+
+    @property
+    def username_list(self) -> str:
+        """
+        The names of the authors as text for the HTML of the paragraph.
+
+        :return: The names separated by commas. Use usernames for comparing names.
+        """
+        return ",".join(self.usernames)
 
     @property
     def time(self):

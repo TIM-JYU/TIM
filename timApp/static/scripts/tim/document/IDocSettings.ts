@@ -72,7 +72,7 @@ export interface IDocSettings {
     buttons?: string;
     mdButtons?: ITemplateButton[];
     lazyAnswers?: boolean;
-    parAuthorOnlyEdit?: boolean;
+    parAuthorOnlyEdit?: boolean | string;
     pollDocumentViewInfo?: number;
     pollDocumentViewInfoJitter?: number;
     redirectAnonymousNoRight?: string;
