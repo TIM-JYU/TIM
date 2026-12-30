@@ -11,6 +11,4 @@ const Rights = t.type({
     teacher: t.boolean,
 });
 
-export const RightNames = t.keyof(Rights.props);
-
 export interface IRights extends t.TypeOf<typeof Rights> {}

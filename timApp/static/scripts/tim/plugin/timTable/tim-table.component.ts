@@ -146,6 +146,7 @@ import {
     showTableEditorToolbar,
     timTableToolbarInstance,
 } from "tim/plugin/timTable/toolbarUtils";
+import {canEditPar} from "tim/document/parhelpers";
 import {createParContext} from "tim/document/structure/create";
 import {CommonModule} from "@angular/common";
 import {prepareMenubarItems} from "tim/plugin/timTable/tim-table-editor-toolbar-dialog.component";
@@ -1257,7 +1258,10 @@ export class TimTableComponent
         this.viewctrl = vctrlInstance;
         if (this.viewctrl == null) {
         } else {
-            this.editRight = this.viewctrl.item.rights.editable;
+            const tablePar = this.getPar();
+            this.editRight =
+                this.viewctrl.item.rights.editable &&
+                (!tablePar || canEditPar(this.viewctrl.item, tablePar));
 
             if (this.data.task) {
                 this.task = true;

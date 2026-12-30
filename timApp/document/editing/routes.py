@@ -17,18 +17,13 @@ from pypandoc import convert_file
 
 from timApp.admin.associate_old_uploads import upload_regexes
 from timApp.auth.accesshelper import (
-    verify_access,
     verify_edit_access,
     verify_view_access,
     get_doc_or_abort,
-    verify_teacher_access,
     verify_manage_access,
-    verify_ownership,
-    verify_seeanswers_access,
     has_edit_access,
     verify_route_access,
     verify_logged_in,
-    verify_copy_access,
 )
 
 from timApp.auth.get_user_rights_for_item import get_user_rights_for_item
@@ -46,6 +41,11 @@ from timApp.document.docsettings import DocSettings
 from timApp.document.editing.documenteditresult import DocumentEditResult
 from timApp.document.editing.editrequest import get_pars_from_editor_text, EditRequest
 from timApp.document.editing.globalparid import GlobalParId
+from timApp.document.editing.par_edit_access import (
+    verify_par_edit_access,
+    verify_settings_change,
+    verify_settings_edit,
+)
 from timApp.document.editing.proofread import proofread_pars, process_spelling_errors
 from timApp.document.exceptions import ValidationException, ValidationWarning
 from timApp.document.hide_names import is_hide_names
@@ -638,6 +638,7 @@ def update_document(doc_id):
         # TODO: Access check should be more fine-grained. Should only check pars that were actually edited.
         for p in doc.get_paragraphs():
             verify_par_edit_access(p)
+        verify_settings_change(doc, editor_pars)
 
         _, _, edit_result = doc.update(content, original, strict_validation)
         drop_resolved_conflict_classes(doc)
@@ -711,6 +712,7 @@ def import_template(docinfo: DocInfo, template: DocInfo):
             assert (
                 target_doc is not None
             ), f"Document {docinfo.id} does not have a Translation object"
+            verify_settings_change(docinfo_doc, template_doc.document.get_paragraphs())
             target_doc.lang_id = template_doc.lang_id
         else:
             tl_doc = create_document_and_block(
@@ -867,96 +869,6 @@ def modify_paragraph():
     return modify_paragraph_common(doc_id, md, par_id, par_next_id)
 
 
-def verify_par_edit_access(par: DocParagraph):
-    """
-    Verifies that the current user has edit access
-    to the specified DocParagraph.
-    User can edit if
-      - he is owner of the document
-      - in edit attribute there is a group that the user is in
-      - in edit attribute there is a right that the user has
-      - document is set to parAuthorOnlyEdit and the user
-        is an author of the paragraph or has the right given as its value
-        (manage or teacher)
-    Else: Even the user has normal edit right, if the document is set to
-    parAuthorOnlyEdit and the user is not an author of the paragraph,
-    he can't edit, unless the edit attribute of the paragraph gives the right.
-    :param par: The DocParagraph for which to verify edit access.
-    :raises AccessDenied: If the user does not have edit access to the paragraph.
-    """
-    d = par.doc.get_docinfo()
-    if verify_ownership(d, require=False):  # Owners can always edit
-        return
-
-    edit_attrs = par.get_attr("edit", "edit")
-    attrs = [a.strip() for a in edit_attrs.split(",")] if edit_attrs else []
-    known = {"view", "copy", "edit", "teacher", "see_answers", "manage", "owner"}
-    access_attrs = [a for a in attrs if a in known]
-    group_attrs = [a for a in attrs if a not in known]
-    groups = []
-    group_access = True
-    if group_attrs:
-        group_access = False
-        groups = get_current_user_object().effective_groups
-
-    # If the user has at least one of the group accesses, they have
-    # edit access to the paragraph. Otherwise, we check the other access attributes.
-    for edit_attr in group_attrs:
-        b = any(gr.name == edit_attr for gr in groups)
-        if b:
-            return
-
-    # If parAuthorOnlyEdit is set, the edit right of the document is not enough:
-    # the user must be an author of the paragraph or have the right that the
-    # setting names. If the paragraph has its own edit attribute, it is checked
-    # below instead of the right of the setting.
-    doc = par.doc
-    settings = doc.get_settings()
-    needed_access = settings.par_author_only_edit() if settings else None
-    if needed_access:
-        authors = doc.get_changelog(-1).get_authorinfo([par])
-        par_authors_info = authors.get(par.get_id(), None)
-        if par_authors_info:
-            if get_current_user_object().name in par_authors_info.usernames:
-                return
-            if par.get_attr("edit") is None:
-                verify_access(
-                    d,
-                    needed_access,
-                    message=f"Only the author can edit this paragraph ({par.get_id()}).",
-                )
-                return
-
-    if not access_attrs:
-        access_attrs = ["owner"]
-    for edit_attr in access_attrs:
-        message = f"Only users with {edit_attr} access can edit this paragraph ({par.get_id()})."
-        if edit_attr == "view":
-            verify_view_access(d, message=message)
-            return
-        if edit_attr == "copy":
-            verify_copy_access(d, message=message)
-            return
-        if edit_attr == "edit":
-            verify_edit_access(d, message=message)
-            return
-        elif edit_attr == "teacher":
-            verify_teacher_access(d, message=message)
-            return
-        elif edit_attr == "see_answers":
-            verify_seeanswers_access(d, message=message)
-            return
-        elif edit_attr == "manage":
-            verify_manage_access(d, message=message)
-            return
-        elif edit_attr == "owner":
-            verify_ownership(d, message=message)
-            return
-
-    if not group_access:
-        raise RouteException(f"No edit access for paragraph {par.get_id()}!")
-
-
 def verify_area_structure_edit_access(
     docinfo: DocInfo,
     curr_section: list[DocParagraph],
@@ -1067,6 +979,10 @@ def modify_paragraph_common(doc_id: int, md: str, par_id: str, par_next_id: str 
             verify_area_structure_edit_access(docinfo, curr_section, editor_pars)
             for p in moved_pars:
                 verify_par_edit_access(doc.get_paragraph(p.get_id()))
+                verify_settings_edit(doc, [p], removed={p.get_id()})
+            verify_settings_edit(
+                doc, editor_pars, removed={p.get_id() for p in curr_section}
+            )
             new_start, new_end, edit_result = doc.update_section(
                 editor_pars, area_start, area_end, do_validation=DoValidation.NONE
             )
@@ -1124,6 +1040,8 @@ def modify_paragraph_common(doc_id: int, md: str, par_id: str, par_next_id: str 
             mark_translation_as_checked(p)
 
         verify_par_edit_access(original_par)
+        verify_settings_edit(doc, [p], removed={par_id})
+        verify_settings_edit(doc, pars_to_add, before=par_next_id)
 
         if p.is_different_from(original_par):
             par = doc.modify_paragraph_obj(par_id=par_id, p=p)
@@ -1789,10 +1707,18 @@ def cancel_save_paragraphs():
             continue
         else:
             verify_par_edit_access(par)
+            verify_settings_edit(doc, removed={new_par})
             doc.delete_paragraph(new_par)
     if original_par:
         orig = doc.get_paragraph(par_id)
         verify_par_edit_access(orig)
+        restored = DocParagraph.create(
+            doc,
+            par_id=par_id,
+            md=original_par.get("md") or "",
+            attrs=original_par.get("attrs"),
+        )
+        verify_settings_edit(doc, [restored], removed={par_id})
         doc.modify_paragraph(
             par_id=par_id,
             new_text=original_par.get("md"),
@@ -1844,6 +1770,7 @@ def add_paragraph_common(md: str, doc_id: int, par_next_id: str | None):
     # TODO: next should not be needed, because it is done already in previous
     # editor_pars = check_and_rename_pluginnamehere(editor_pars, doc)
 
+    verify_settings_edit(doc, editor_pars, before=par_next_id)
     pars = []
 
     for p in editor_pars:
@@ -1898,6 +1825,7 @@ def delete_paragraph(doc_id):
         curr_section = doc.get_section(area_start, area_end)
         for p in curr_section:
             verify_par_edit_access(p)
+        verify_settings_edit(doc, removed={p.get_id() for p in curr_section})
         edit_result = doc.delete_section(area_start, area_end)
     else:
         (par_id,) = verify_json_params("par")
@@ -1905,6 +1833,7 @@ def delete_paragraph(doc_id):
             raise RouteException(f"Paragraph {par_id} does not exist")
         par = doc.get_paragraph(par_id)
         verify_par_edit_access(par)
+        verify_settings_edit(doc, removed={par_id})
         md = par.get_markdown()
         doc.delete_paragraph(par_id)
         edit_result = DocumentEditResult(deleted=[par])
@@ -1987,6 +1916,9 @@ def name_area(doc_id, area_name):
         if options.get("alttext"):
             area_attrs["alttext"] = str(options.get("alttext"))
 
+    verify_settings_edit(
+        doc, [DocParagraph.create(doc, attrs=area_attrs)], before=area_start
+    )
     area_start = doc.insert_paragraph(
         area_title + after_title, insert_before_id=area_start, attrs=area_attrs
     )
@@ -2019,6 +1951,7 @@ def unwrap_area(doc_id, area_name):
         area_end = area_pars[-1]
         verify_par_edit_access(area_start)
         verify_par_edit_access(area_end)
+        verify_settings_edit(doc, removed={area_start.get_id(), area_end.get_id()})
         doc.delete_paragraph(area_start.get_id())
         doc.delete_paragraph(area_end.get_id())
 
@@ -2103,6 +2036,7 @@ def set_drawio_base(args: DrawIODataModel):
         par = doc.document_as_current_user.get_paragraph(par_id)
     except TimDbException as e:
         raise NotExist(str(e))
+    verify_par_edit_access(par)
     plug = Plugin.from_paragraph(par, default_view_ctx)
     if plug.type != "csPlugin" or plug.values.get("type", "") != "drawio":
         raise RouteException("Invalid target")

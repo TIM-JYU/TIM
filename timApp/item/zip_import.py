@@ -36,7 +36,7 @@ from timApp.document.editing.editrequest import (
     get_pars_from_editor_text,
     verify_reference_access,
 )
-from timApp.document.editing.routes import verify_par_edit_access
+from timApp.document.editing.par_edit_access import verify_par_edit_access
 from timApp.document.exceptions import DocExistsError, ValidationException
 from timApp.document.preloadoption import PreloadOption
 from timApp.document.randutils import random_id

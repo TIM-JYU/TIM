@@ -1765,6 +1765,9 @@ class CacheIterator:
     def __next__(self) -> DocParagraph:
         return self.i.__next__()
 
+    def close(self) -> None:
+        """Do nothing: there is no open file, unlike in the other iterators."""
+
 
 def get_par_iterator(
     doc: Document,
