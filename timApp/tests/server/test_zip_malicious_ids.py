@@ -314,6 +314,76 @@ class MaliciousZipTest(TimRouteTest):
                         self.assertIsNotNone(DocEntry.find_by_path(f"{folder_path}/a"))
                         self.check_file_is_private(file_id, doc_id, url)
 
+    def test_id_of_a_file_with_its_content(self) -> None:
+        """Knowing the content of a file gives no right to the file of another
+        user: the attacker gets an own copy or nothing."""
+        for machine in (OTHER_MACHINE, THIS_MACHINE):
+            with self.subTest(machine=machine):
+                name = f"mal-file-content-{machine}"
+                file_id, doc_id, url = self.victim_file(name)
+                folder_id, folder_path = self.attacker_folder(name)
+                self.try_import(
+                    folder_id,
+                    malicious_zip(
+                        {"a": "![](/images/k/secret.png)\n", "secret.png": PNG},
+                        [],
+                        [{"path": "secret.png", "id": file_id, "documents": ["a"]}],
+                        machine,
+                        folder_path,
+                    ),
+                )
+                self.assertIsNotNone(DocEntry.find_by_path(f"{folder_path}/a"))
+                self.check_file_is_private(file_id, doc_id, url)
+
+    def test_link_to_a_file_of_another_user(self) -> None:
+        """A link by the id of a file that the user may not see is changed to their
+        own copy, and importing the same again does not make another copy."""
+        file_id, doc_id, url = self.victim_file("mal-file-link")
+        folder_id, folder_path = self.attacker_folder("mal-file-link")
+        item = document_item("a", FOREIGN_ID + 400)
+        file = {"path": "secret.png", "id": file_id, "documents": ["a"]}
+        copies = []
+        for _ in range(2):
+            self.try_import(
+                folder_id,
+                malicious_zip(
+                    {"a": f"![](/images/{file_id}/secret.png)\n", "secret.png": PNG},
+                    [item],
+                    [file],
+                ),
+            )
+            self.check_file_is_private(file_id, doc_id, url)
+            self.login_test2()
+            doc = DocEntry.find_by_path(f"{folder_path}/a")
+            assert doc is not None
+            [copy] = doc.block.children
+            copies.append(copy.id)
+            self.assertIn(
+                f"/images/{copy.id}/secret.png", doc.document.export_markdown()
+            )
+        self.assertNotEqual(file_id, copies[0])
+        self.assertEqual(copies[0], copies[1])
+
+    def test_id_of_a_file_that_the_user_may_see(self) -> None:
+        """A file that the user sees by its document is shared, not copied."""
+        file_id, doc_id, _url = self.victim_file("mal-file-seen")
+        doc = DocEntry.find_by_id(doc_id)
+        assert doc is not None
+        self.test_user_2.grant_access(doc, AccessType.view)
+        db.session.commit()
+        folder_id, folder_path = self.attacker_folder("mal-file-seen")
+        self.try_import(
+            folder_id,
+            malicious_zip(
+                {"a": "![](/images/k/secret.png)\n", "secret.png": PNG},
+                [],
+                [{"path": "secret.png", "id": file_id, "documents": ["a"]}],
+            ),
+        )
+        own = DocEntry.find_by_path(f"{folder_path}/a")
+        assert own is not None
+        self.assertEqual([file_id], [child.id for child in own.block.children])
+
     # Times
     def test_creation_time_is_not_in_the_future(self) -> None:
         """A document of a ZIP is not created later than now."""

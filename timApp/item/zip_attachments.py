@@ -1115,6 +1115,9 @@ class FileAttacher:
     def kept_file_block(self, attachment: Attachment, file: KeptFile) -> Block | None:
         """Find the file of an id here, or save it with that id.
 
+        The id is only a claim of the ZIP, so it gives no right to a file here that
+        the user may not see: they get a copy of their own.
+
         :param attachment: The file of the ZIP.
         :param file: Its id and documents.
         :return: The block of the file, or None if the id is something else here;
@@ -1125,6 +1128,8 @@ class FileAttacher:
             if block.type_id not in (BlockType.Image.value, BlockType.File.value):
                 self.skip(attachment, _("The id of the file is something else here."))
                 return None
+            if not self.may_view_file(block):
+                return self.own_copy(attachment, file)
             upload = UploadedFile.find_by_id(block.id)
             if upload is not None and upload.sha1_digest != attachment.sha1:
                 self.skip(attachment, changed_id_file_reason())
@@ -1137,6 +1142,31 @@ class FileAttacher:
             # The same file as in the other TIM, so created then.
             block.created = file.created
         return block
+
+    def may_view_file(self, block: Block) -> bool:
+        """Tell whether the user may see a file, itself or by one of its documents.
+
+        :param block: The block of the file.
+        :return: True if they may.
+        """
+        return any(self.user.has_view_access(b) for b in (block, *block.parents))
+
+    def own_copy(self, attachment: Attachment, file: KeptFile) -> Block:
+        """Find the copy that an earlier import made of a file, or make it.
+
+        :param attachment: The file of the ZIP.
+        :param file: Its id and documents.
+        :return: The block of the copy, which has an id of this machine.
+        """
+        name = attachment.name.removeprefix(f"{file.id}_")
+        for doc_path in file.documents:
+            doc = self.index.document(tim_item_path(self.root_path, doc_path))
+            if doc is None or not self.user.has_edit_access(doc):
+                continue
+            newest = self.index.newest(doc.block, name)
+            if newest is not None and newest.sha1_digest == attachment.sha1:
+                return newest.block
+        return attachment.save(self.owner, name)
 
     def attach_by_name(
         self,
