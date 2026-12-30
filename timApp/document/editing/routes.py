@@ -357,10 +357,10 @@ def verify_par_edit_access(par: DocParagraph):
       - in edit attribute there is a group that the user is in
       - in edit attribute there is a right that the user has
       - document is set to parAuthorOnlyEdit and the user
-        is the author of the paragraph
+        is an author of the paragraph
     Else: Even the user has normal edit right, if the document is set to
-    parAuthorOnlyEdit and the user is not the author of the paragraph,
-    he can't edit.
+    parAuthorOnlyEdit and the user is not an author of the paragraph,
+    he can't edit, unless the edit attribute of the paragraph gives the right.
     :param par: The DocParagraph for which to verify edit access.
     :raises AccessDenied: If the user does not have edit access to the paragraph.
     """
@@ -386,19 +386,23 @@ def verify_par_edit_access(par: DocParagraph):
         if b:
             return
 
-    # If parAuthorOnlyEdit is set, only the owner of the paragraph
-    # can edit it. This overrides any other access attributes.
+    # If parAuthorOnlyEdit is set, the edit right of the document is not enough:
+    # the user must be an author of the paragraph or the paragraph must have
+    # its own edit attribute, which is then checked below.
     doc = par.doc
     settings = doc.get_settings()
-    par_author_needed = False
     if settings and settings.par_author_only_edit():
         authors = doc.get_changelog(-1).get_authorinfo([par])
         par_authors_info = authors.get(par.get_id(), None)
         if par_authors_info:
-            par_authors = par_authors_info.username_list
-            if get_current_user_object().name in par_authors:
+            if get_current_user_object().name in par_authors_info.usernames:
                 return
-            par_author_needed = True
+            if par.get_attr("edit") is None:
+                verify_ownership(
+                    d,
+                    message=f"Only the author can edit this paragraph ({par.get_id()}).",
+                )
+                return
 
     if not access_attrs:
         access_attrs = ["owner"]
@@ -426,8 +430,6 @@ def verify_par_edit_access(par: DocParagraph):
             verify_ownership(d, message=message)
             return
 
-    if par_author_needed:
-        raise RouteException(f"Not the original editor for paragraph {par.get_id()}!")
     if not group_access:
         raise RouteException(f"No edit access for paragraph {par.get_id()}!")
 
