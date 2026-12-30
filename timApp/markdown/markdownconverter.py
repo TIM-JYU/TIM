@@ -40,8 +40,6 @@ if TYPE_CHECKING:
     from timApp.document.docsettings import DocSettings
     from timApp.document.document import Document
     from timApp.document.macroinfo import MacroInfo
-    from timApp.user.user import User, access_sets
-
 
 heading_re = re.compile(r"<h[1-6]\b", re.IGNORECASE)
 
@@ -254,7 +252,7 @@ class HasRights:
         from timApp.auth.accesstype import AccessType
 
         acid = AccessType.from_str(accesstype)
-        from timApp.user.user import access_sets
+        from timApp.user.user import User, access_sets
 
         acset = access_sets[acid]
 
