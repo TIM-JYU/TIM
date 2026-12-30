@@ -36,7 +36,10 @@ from timApp.document.editing.editrequest import (
     get_pars_from_editor_text,
     verify_reference_access,
 )
-from timApp.document.editing.par_edit_access import verify_par_edit_access
+from timApp.document.editing.par_edit_access import (
+    verify_par_edit_access,
+    verify_settings_change,
+)
 from timApp.document.exceptions import DocExistsError, ValidationException
 from timApp.document.preloadoption import PreloadOption
 from timApp.document.randutils import random_id
@@ -3152,7 +3155,8 @@ class ZipImport:
         :param prepared: The document and its text in the ZIP.
         :param original: The text here now.
         :return: The merged document.
-        :raises AccessDenied: If the user may not edit a block or refer to one.
+        :raises AccessDenied: If the user may not edit a block, change the settings
+            or refer to a block.
         :raises ValidationException: If the result has errors that TIM does not save.
         """
         document = prepared.doc.document_as_current_user
@@ -3207,6 +3211,11 @@ class ZipImport:
         )
         if broken:
             raise ValidationException(broken)
+        # The final text is checked, not that of the ZIP, because a merge may
+        # keep the settings here. The right comes from the settings here.
+        verify_settings_change(
+            document, [DocParagraph.from_dict(document, b) for b in parser.get_blocks()]
+        )
         return MergedDocument(
             content,
             original,
