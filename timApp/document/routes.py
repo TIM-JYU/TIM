@@ -106,7 +106,9 @@ def get_block_2(args: GetBlockModel):
         try:
             p = d.document.get_paragraph(args.par_id)
             if not can_see_par_source(get_current_user_object(), p):
-                from timApp.document.editing.routes import verify_par_edit_access
+                from timApp.document.editing.par_edit_access import (
+                    verify_par_edit_access,
+                )
 
                 verify_par_edit_access(p)
             if args.par_hash:

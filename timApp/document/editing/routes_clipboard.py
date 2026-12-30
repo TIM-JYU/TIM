@@ -13,7 +13,10 @@ from timApp.document.docparagraph import DocParagraph
 from timApp.document.document import Document, par_list_to_text
 from timApp.document.editing.clipboard import Clipboard
 from timApp.document.editing.documenteditresult import DocumentEditResult
-from timApp.document.editing.routes import par_response, verify_par_edit_access
+from timApp.document.editing.par_edit_access import (
+    verify_par_edit_access,
+)
+from timApp.document.editing.routes import par_response
 from timApp.document.translation.synchronize_translations import (
     synchronize_translations,
 )
@@ -63,7 +66,8 @@ def cut_to_clipboard(doc_id, from_par, to_par, area_name: str | None = None):
     version_before = doc.get_version()
     clip = Clipboard().get(get_current_user_object())
     try:
-        for p in doc.get_section(from_par, to_par):
+        section = doc.get_section(from_par, to_par)
+        for p in section:
             verify_par_edit_access(p)
         pars = clip.cut_pars(doc, from_par, to_par, area_name)
     except TimDbException as e:

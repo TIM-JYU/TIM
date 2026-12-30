@@ -848,7 +848,7 @@ class EditTest(TimRouteTest):
         )
 
     def par_author_doc(
-        self, setting: bool | str, pars: list[str], other_access: AccessType
+        self, setting: bool | str | list[str], pars: list[str], other_access: AccessType
     ) -> tuple[DocInfo, list[str]]:
         """
         Create a document owned by testuser1 with blocks written by testuser2.
@@ -970,11 +970,18 @@ class EditTest(TimRouteTest):
             ("manage", manage, True),
             ("owner", manage, False),
             (True, manage, False),
-            # These would open the document to all editors, so they mean owner.
-            ("edit", edit, False),
-            ("view", edit, False),
-            ("see_answers", manage, False),
+            # The same rule as in the edit attribute of a block.
+            ("edit", edit, True),
+            ("see_answers", teacher, True),
+            ("manage, teacher", teacher, True),
+            ("manage, teacher", edit, False),
+            ("testuser3", edit, True),
+            ("manage, testuser3", edit, True),
+            (["manage", "testuser3"], edit, True),
+            (["manage", "testuser1"], edit, False),
+            # An unknown name is a group that nobody belongs to.
             ("unknown", manage, False),
+            ("user3", manage, False),
         ]:
             with self.subTest(setting=setting, access=access):
                 d, (par_id,) = self.par_author_doc(setting, ["text"], access)
@@ -984,6 +991,17 @@ class EditTest(TimRouteTest):
                 self.check_par_edit(d, par_id)
                 self.login_test1()
                 self.check_par_edit(d, par_id)
+
+    def test_edit_attribute_lists_rights(self):
+        """Any of the rights in the edit attribute is enough."""
+        d, (par_id,) = self.par_author_doc(
+            False, ["#- {edit=manage,teacher}\ntext"], AccessType.edit
+        )
+        error = "Only users with manage or teacher access can edit this paragraph"
+        self.check_par_edit(d, par_id, error)
+        self.test_user_3.grant_access(d, AccessType.teacher)
+        db.session.commit()
+        self.check_par_edit(d, par_id)
 
     def test_par_author_needed_right_and_attribute(self):
         """The edit attribute of a block is stronger than the value of the setting."""

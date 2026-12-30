@@ -12,18 +12,13 @@ from pypandoc import convert_file
 
 from timApp.admin.associate_old_uploads import upload_regexes
 from timApp.auth.accesshelper import (
-    verify_access,
     verify_edit_access,
     verify_view_access,
     get_doc_or_abort,
-    verify_teacher_access,
     verify_manage_access,
-    verify_ownership,
-    verify_seeanswers_access,
     has_edit_access,
     verify_route_access,
     verify_logged_in,
-    verify_copy_access,
 )
 
 from timApp.auth.get_user_rights_for_item import get_user_rights_for_item
@@ -41,6 +36,9 @@ from timApp.document.docsettings import DocSettings
 from timApp.document.editing.documenteditresult import DocumentEditResult
 from timApp.document.editing.editrequest import get_pars_from_editor_text, EditRequest
 from timApp.document.editing.globalparid import GlobalParId
+from timApp.document.editing.par_edit_access import (
+    verify_par_edit_access,
+)
 from timApp.document.editing.proofread import proofread_pars, process_spelling_errors
 from timApp.document.exceptions import ValidationException, ValidationWarning
 from timApp.document.hide_names import is_hide_names
@@ -347,96 +345,6 @@ def modify_paragraph():
     doc_id, md, par_id = verify_json_params("docId", "text", "par")
     (par_next_id,) = verify_json_params("par_next", require=False)
     return modify_paragraph_common(doc_id, md, par_id, par_next_id)
-
-
-def verify_par_edit_access(par: DocParagraph):
-    """
-    Verifies that the current user has edit access
-    to the specified DocParagraph.
-    User can edit if
-      - he is owner of the document
-      - in edit attribute there is a group that the user is in
-      - in edit attribute there is a right that the user has
-      - document is set to parAuthorOnlyEdit and the user
-        is an author of the paragraph or has the right given as its value
-        (manage or teacher)
-    Else: Even the user has normal edit right, if the document is set to
-    parAuthorOnlyEdit and the user is not an author of the paragraph,
-    he can't edit, unless the edit attribute of the paragraph gives the right.
-    :param par: The DocParagraph for which to verify edit access.
-    :raises AccessDenied: If the user does not have edit access to the paragraph.
-    """
-    d = par.doc.get_docinfo()
-    if verify_ownership(d, require=False):  # Owners can always edit
-        return
-
-    edit_attrs = par.get_attr("edit", "edit")
-    attrs = [a.strip() for a in edit_attrs.split(",")] if edit_attrs else []
-    known = {"view", "copy", "edit", "teacher", "see_answers", "manage", "owner"}
-    access_attrs = [a for a in attrs if a in known]
-    group_attrs = [a for a in attrs if a not in known]
-    groups = []
-    group_access = True
-    if group_attrs:
-        group_access = False
-        groups = get_current_user_object().effective_groups
-
-    # If the user has at least one of the group accesses, they have
-    # edit access to the paragraph. Otherwise, we check the other access attributes.
-    for edit_attr in group_attrs:
-        b = any(gr.name == edit_attr for gr in groups)
-        if b:
-            return
-
-    # If parAuthorOnlyEdit is set, the edit right of the document is not enough:
-    # the user must be an author of the paragraph or have the right that the
-    # setting names. If the paragraph has its own edit attribute, it is checked
-    # below instead of the right of the setting.
-    doc = par.doc
-    settings = doc.get_settings()
-    needed_access = settings.par_author_only_edit() if settings else None
-    if needed_access:
-        authors = doc.get_changelog(-1).get_authorinfo([par])
-        par_authors_info = authors.get(par.get_id(), None)
-        if par_authors_info:
-            if get_current_user_object().name in par_authors_info.usernames:
-                return
-            if par.get_attr("edit") is None:
-                verify_access(
-                    d,
-                    needed_access,
-                    message=f"Only the author can edit this paragraph ({par.get_id()}).",
-                )
-                return
-
-    if not access_attrs:
-        access_attrs = ["owner"]
-    for edit_attr in access_attrs:
-        message = f"Only users with {edit_attr} access can edit this paragraph ({par.get_id()})."
-        if edit_attr == "view":
-            verify_view_access(d, message=message)
-            return
-        if edit_attr == "copy":
-            verify_copy_access(d, message=message)
-            return
-        if edit_attr == "edit":
-            verify_edit_access(d, message=message)
-            return
-        elif edit_attr == "teacher":
-            verify_teacher_access(d, message=message)
-            return
-        elif edit_attr == "see_answers":
-            verify_seeanswers_access(d, message=message)
-            return
-        elif edit_attr == "manage":
-            verify_manage_access(d, message=message)
-            return
-        elif edit_attr == "owner":
-            verify_ownership(d, message=message)
-            return
-
-    if not group_access:
-        raise RouteException(f"No edit access for paragraph {par.get_id()}!")
 
 
 def verify_area_structure_edit_access(
