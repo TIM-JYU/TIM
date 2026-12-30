@@ -51,6 +51,7 @@ from timApp.timdb.sqa import db, run_sql
 from timApp.upload.uploadedfile import UploadedFile
 from timApp.user.user import User
 from timApp.util.flask.requesthelper import RouteException
+from timApp.util.utils import get_current_time
 
 try:
     from flask_babel import gettext as _
@@ -260,7 +261,8 @@ def given_time(meta: dict[str, Any] | None, key: str = "created") -> datetime | 
 
     :param meta: The metadata of an item, or None.
     :param key: The key of the time.
-    :return: The time, or None if the metadata has no valid time.
+    :return: The time, but not later than now, or None if the metadata has no
+        valid time.
     """
     value = (meta or {}).get(key)
     if not isinstance(value, str):
@@ -269,7 +271,7 @@ def given_time(meta: dict[str, Any] | None, key: str = "created") -> datetime | 
         parsed = datetime.fromisoformat(value)
     except ValueError:
         return None
-    return parsed if parsed.tzinfo is not None else None
+    return min(parsed, get_current_time()) if parsed.tzinfo is not None else None
 
 
 def listed(items: list[str], separator: str) -> str:
