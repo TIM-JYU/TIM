@@ -64,6 +64,8 @@ Hostname for the TIM instance.
             """
 Machine id of this TIM in global ids: id = machine_id * 10^11 + number.
 Production is 0. -1: the ids are not global yet.
+90000-90070 may be used by anyone without asking, for practice: such TIMs can
+exchange documents with each other, but others take their documents only as copies.
 TIM refuses to start if the id sequences of the database are not in the range
 of this machine. Change it only as told in the TIM development docs.
 """,
