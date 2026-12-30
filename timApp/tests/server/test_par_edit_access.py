@@ -1,4 +1,4 @@
-"""Tests for changing settings when editing is limited."""
+"""Tests for changing settings, tables and pictures when editing is limited."""
 
 from timApp.auth.accesstype import AccessType
 from timApp.document.docinfo import DocInfo
@@ -13,6 +13,18 @@ SETTINGS_ERROR = (
 )
 OPEN_SETTINGS = '``` {settings=""}\nparAuthorOnlyEdit: false\n```'
 DENIED = {"expect_status": 403, "expect_content": SETTINGS_ERROR}
+TABLE = """``` {plugin=timTable%s}
+table:
+  countRow: 1
+  countCol: 1
+  rows:
+  - row:
+    - cell: hi
+```"""
+DRAWIO = """``` {#pic plugin=csPlugin%s}
+type: drawio
+data: old
+```"""
 
 
 class ParEditAccessTest(TimRouteTest):
@@ -192,3 +204,71 @@ class ParEditAccessTest(TimRouteTest):
         d = self.limited_doc(setting=False)
         self.new_par(d.document, '``` {settings=""}\nparAuthorOnlyEdit: true\n```')
         self.assertTrue(self.is_limited(d))
+
+    def test_table_and_picture(self):
+        """Saving a table or a picture needs the right to edit the block."""
+        for setting, attr, error in (
+            (True, "", "Only the author can edit this paragraph"),
+            (
+                False,
+                " edit=manage",
+                "Only users with manage access can edit this paragraph",
+            ),
+            (True, " edit=testuser3", None),
+            (False, "", None),
+        ):
+            with self.subTest(setting=setting, attr=attr):
+                d = self.limited_doc(setting=setting)
+                self.login_test2()
+                self.test_user_2.grant_access(d, AccessType.manage)
+                db.session.commit()
+                self.new_par(d.document, TABLE % attr)
+                self.new_par(d.document, DRAWIO % attr)
+                table, picture = [
+                    p.get_id() for p in self.pars(d) if not p.is_setting()
+                ]
+                self.login_test3()
+                self.check_plugin_saves(d, table, picture, error)
+                self.login_test2()
+                self.check_plugin_saves(d, table, picture, None)
+
+    def check_plugin_saves(
+        self, d: DocInfo, table: str, picture: str, error: str | None
+    ) -> None:
+        """
+        Save a table in different ways and a picture as the current user.
+
+        :param d: The document.
+        :param table: The id of the block of the table.
+        :param picture: The id of the block of the picture.
+        :param error: The expected error, or None if saving is allowed.
+        """
+        before = d.document.get_version()
+        ids = {"docId": d.id, "parId": table}
+        cell = {"c": "x", "row": 0, "col": 0}
+
+        def expected(par_id: str) -> dict:
+            """
+            Give the expected answer.
+
+            :param par_id: The id of the block.
+            :return: Arguments for the request.
+            """
+            if error is None:
+                return {}
+            return {"expect_status": 403, "expect_content": f"{error} ({par_id})."}
+
+        for route, data in (
+            ("saveCell", {"cellContent": "y", "row": 0, "col": 0}),
+            ("saveMultiCell", {"cellsToSave": [cell]}),
+            ("setCell", {"cellsToSave": [{**cell, "key": "color", "c": "red"}]}),
+            ("addDatablockRow", {"rowId": 0}),
+        ):
+            self.json_post(f"/timTable/{route}", {**ids, **data}, **expected(table))
+        self.json_put(
+            "/jsframe/drawIOData",
+            json_data={"data": f"new {before}", "par_id": picture, "doc_id": d.id},
+            **expected(picture),
+        )
+        d.document.clear_mem_cache()
+        self.assertEqual(error is not None, before == d.document.get_version())

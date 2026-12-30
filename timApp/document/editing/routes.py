@@ -1230,6 +1230,7 @@ def set_drawio_base(args: DrawIODataModel):
         par = doc.document_as_current_user.get_paragraph(par_id)
     except TimDbException as e:
         raise NotExist(str(e))
+    verify_par_edit_access(par)
     plug = Plugin.from_paragraph(par, default_view_ctx)
     if plug.type != "csPlugin" or plug.values.get("type", "") != "drawio":
         raise RouteException("Invalid target")
