@@ -11570,6 +11570,86 @@ Separate multiple addresses with commas or write each address on a new line.</so
           <context context-type="linenumber">28</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="findMacro" datatype="html">
+        <source>Find macro</source>
+        <target state="translated">Trova macro</target>
+      </trans-unit>
+      <trans-unit id="findMacroHelp" datatype="html">
+        <source>Show the value of the selected macro or text, or of the macro at the cursor, and where the macros are defined</source>
+        <target state="translated">Mostra il valore della macro o del testo selezionato, o della macro al cursore, e dove sono definite le macro</target>
+      </trans-unit>
+      <trans-unit id="macroNone" datatype="html">
+        <source>Select a macro or a text that has macros, or place the cursor on a macro.</source>
+        <target state="translated">Seleziona una macro o un testo con macro, oppure posiziona il cursore su una macro.</target>
+      </trans-unit>
+      <trans-unit id="macroSavedSettings" datatype="html">
+        <source>The values are calculated for you with the saved settings.</source>
+        <target state="translated">I valori sono calcolati per te con le impostazioni salvate.</target>
+      </trans-unit>
+      <trans-unit id="macroFunction" datatype="html">
+        <source>function</source>
+        <target state="translated">funzione</target>
+      </trans-unit>
+      <trans-unit id="macroNotFound" datatype="html">
+        <source>not found</source>
+        <target state="translated">non trovata</target>
+      </trans-unit>
+      <trans-unit id="macroLocal" datatype="html">
+        <source>Defined in this block</source>
+        <target state="translated">Definita in questo blocco</target>
+      </trans-unit>
+      <trans-unit id="macroBuiltin" datatype="html">
+        <source>Defined by TIM</source>
+        <target state="translated">Definita da TIM</target>
+      </trans-unit>
+      <trans-unit id="macroThisDocument" datatype="html">
+        <source>This document</source>
+        <target state="translated">Questo documento</target>
+      </trans-unit>
+      <trans-unit id="macroHiddenDocument" datatype="html">
+        <source>A document that you cannot view</source>
+        <target state="translated">Un documento che non puoi vedere</target>
+      </trans-unit>
+      <trans-unit id="macroLine" datatype="html">
+        <source>line</source>
+        <target state="translated">riga</target>
+      </trans-unit>
+      <trans-unit id="macroOverridden" datatype="html">
+        <source>overridden</source>
+        <target state="translated">sovrascritta</target>
+      </trans-unit>
+      <trans-unit id="expandedSource" datatype="html">
+        <source>Show source</source>
+        <target state="translated">Mostra sorgente</target>
+      </trans-unit>
+      <trans-unit id="expandedSourceHelp" datatype="html">
+        <source>Show the block at the cursor or the selected blocks as they are after expanding the macros</source>
+        <target state="translated">Mostra il blocco al cursore o i blocchi selezionati come sono dopo l’espansione delle macro</target>
+      </trans-unit>
+      <trans-unit id="expandedSourceUpdate" datatype="html">
+        <source>Update</source>
+        <target state="translated">Aggiorna</target>
+      </trans-unit>
+      <trans-unit id="expandedSourceAuto" datatype="html">
+        <source>Update automatically</source>
+        <target state="translated">Aggiorna automaticamente</target>
+      </trans-unit>
+      <trans-unit id="expandedSourceWhitespace" datatype="html">
+        <source>Show white space</source>
+        <target state="translated">Mostra gli spazi</target>
+      </trans-unit>
+      <trans-unit id="macroEdit" datatype="html">
+        <source>Edit the definition</source>
+        <target state="translated">Modifica la definizione</target>
+      </trans-unit>
+      <trans-unit id="editBlockNotFound" datatype="html">
+        <source>The block to edit is not on this page.</source>
+        <target state="translated">Il blocco da modificare non è in questa pagina.</target>
+      </trans-unit>
+      <trans-unit id="expandedSourceNotExpanded" datatype="html">
+        <source>TIM does not expand macros in this attribute</source>
+        <target state="translated">TIM non espande le macro in questo attributo</target>
+      </trans-unit>
       <trans-unit id="7427707969011543133" datatype="html">
         <source>Could not set helper qubits.</source>
         <target state="translated">Impossibile impostare i qubit ausiliari.</target>

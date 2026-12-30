@@ -11547,6 +11547,86 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
           <context context-type="linenumber">313,312</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="findMacro" datatype="html">
+        <source>Find macro</source>
+        <target state="translated">Etsi makro</target>
+      </trans-unit>
+      <trans-unit id="findMacroHelp" datatype="html">
+        <source>Show the value of the selected macro or text, or of the macro at the cursor, and where the macros are defined</source>
+        <target state="translated">Näytä valitun makron tai tekstin tai kursorin kohdalla olevan makron arvo ja se, missä makrot on määritelty</target>
+      </trans-unit>
+      <trans-unit id="macroNone" datatype="html">
+        <source>Select a macro or a text that has macros, or place the cursor on a macro.</source>
+        <target state="translated">Valitse makro tai makroja sisältävä teksti tai vie kursori makron kohdalle.</target>
+      </trans-unit>
+      <trans-unit id="macroSavedSettings" datatype="html">
+        <source>The values are calculated for you with the saved settings.</source>
+        <target state="translated">Arvot on laskettu sinulle tallennetuilla asetuksilla.</target>
+      </trans-unit>
+      <trans-unit id="macroFunction" datatype="html">
+        <source>function</source>
+        <target state="translated">funktio</target>
+      </trans-unit>
+      <trans-unit id="macroNotFound" datatype="html">
+        <source>not found</source>
+        <target state="translated">ei löytynyt</target>
+      </trans-unit>
+      <trans-unit id="macroLocal" datatype="html">
+        <source>Defined in this block</source>
+        <target state="translated">Määritelty tässä lohkossa</target>
+      </trans-unit>
+      <trans-unit id="macroBuiltin" datatype="html">
+        <source>Defined by TIM</source>
+        <target state="translated">TIMin sisäinen</target>
+      </trans-unit>
+      <trans-unit id="macroThisDocument" datatype="html">
+        <source>This document</source>
+        <target state="translated">Tämä dokumentti</target>
+      </trans-unit>
+      <trans-unit id="macroHiddenDocument" datatype="html">
+        <source>A document that you cannot view</source>
+        <target state="translated">Dokumentti, johon sinulla ei ole katseluoikeutta</target>
+      </trans-unit>
+      <trans-unit id="macroLine" datatype="html">
+        <source>line</source>
+        <target state="translated">rivi</target>
+      </trans-unit>
+      <trans-unit id="macroOverridden" datatype="html">
+        <source>overridden</source>
+        <target state="translated">ohitettu</target>
+      </trans-unit>
+      <trans-unit id="expandedSource" datatype="html">
+        <source>Show source</source>
+        <target state="translated">Näytä lähde</target>
+      </trans-unit>
+      <trans-unit id="expandedSourceHelp" datatype="html">
+        <source>Show the block at the cursor or the selected blocks as they are after expanding the macros</source>
+        <target state="translated">Näytä kursorin kohdalla oleva lohko tai valitut lohkot sellaisina kuin ne ovat makrojen laajennuksen jälkeen</target>
+      </trans-unit>
+      <trans-unit id="expandedSourceUpdate" datatype="html">
+        <source>Update</source>
+        <target state="translated">Päivitä</target>
+      </trans-unit>
+      <trans-unit id="expandedSourceAuto" datatype="html">
+        <source>Update automatically</source>
+        <target state="translated">Päivitä automaattisesti</target>
+      </trans-unit>
+      <trans-unit id="expandedSourceWhitespace" datatype="html">
+        <source>Show white space</source>
+        <target state="translated">Näytä välilyönnit</target>
+      </trans-unit>
+      <trans-unit id="macroEdit" datatype="html">
+        <source>Edit the definition</source>
+        <target state="translated">Muokkaa määrittelyä</target>
+      </trans-unit>
+      <trans-unit id="editBlockNotFound" datatype="html">
+        <source>The block to edit is not on this page.</source>
+        <target state="translated">Muokattava lohko ei ole tällä sivulla.</target>
+      </trans-unit>
+      <trans-unit id="expandedSourceNotExpanded" datatype="html">
+        <source>TIM does not expand macros in this attribute</source>
+        <target state="translated">TIM ei laajenna makroja tässä attribuutissa</target>
+      </trans-unit>
       <trans-unit id="7427707969011543133" datatype="html">
         <source>Could not set helper qubits.</source>
         <target state="translated">Apukubittien asettaminen epäonnistui.</target>

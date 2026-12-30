@@ -14,6 +14,8 @@ from timApp.auth.sessioninfo import get_current_user_object
 from timApp.document.docparagraph import DocParagraph
 from timApp.document.document import Document
 from timApp.document.documentversion import DocumentVersion
+from timApp.document.macroquery import expand_selected_blocks, explain_macros
+from timApp.document.macrosource import find_macro_sources, is_builtin_macro
 from timApp.timdb.exceptions import TimDbException
 from timApp.util.flask.requesthelper import NotExist
 from timApp.util.flask.responsehelper import json_response, ok_response
@@ -89,6 +91,102 @@ def get_block(
 @doc_bp.get("/getBlock", model=GetBlockModel)
 def get_block_schema(args: GetBlockModel):
     return get_block_2(args)
+
+
+@doc_bp.get("/macroSource/<int:doc_id>")
+def get_macro_source(doc_id: int, name: str) -> Response:
+    """
+    Tells which settings blocks define a macro that a document can use.
+
+    :param doc_id: The document that uses the macro.
+    :param name: The name of the macro; a value inside it as macro.key.
+    :return: The definitions, those in effect first, and whether TIM itself
+        defines the macro.
+    """
+    d = get_doc_or_abort(doc_id)
+    # The names of macros are not shown to those who can only view.
+    verify_edit_access(d)
+    return json_response(
+        {
+            "name": name,
+            "builtin": is_builtin_macro(name),
+            "sources": find_macro_sources(d, name, get_current_user_object()),
+        }
+    )
+
+
+@doc_bp.post("/macroSource/<int:doc_id>")
+def explain_selected_macros(
+    doc_id: int,
+    before: str,
+    selected: str,
+    after: str,
+    area: bool = False,
+    par: str | None = None,
+    urlmacros: dict[str, str] | None = None,
+    view: str = "view",
+) -> Response:
+    """
+    Tells the value of a text selected in the editor and where its macros are defined.
+
+    :param doc_id: The document that is being edited.
+    :param before: The text of the editor before the selection.
+    :param selected: The selected text; if empty, the macro at the cursor is used.
+    :param after: The text of the editor after the selection.
+    :param area: Whether an area is being edited, instead of one block.
+    :param par: The id of the block being edited, if it is saved already.
+    :param urlmacros: The parameters of the URL of the document.
+    :param view: The name of the view of the page, such as teacher.
+    :return: The value and the macros of the text.
+    """
+    d = get_doc_or_abort(doc_id)
+    verify_edit_access(d)
+    return json_response(
+        explain_macros(
+            d,
+            before,
+            selected,
+            after,
+            area,
+            par,
+            urlmacros or {},
+            view,
+            get_current_user_object(),
+        )
+    )
+
+
+@doc_bp.post("/expandedSource/<int:doc_id>")
+def expanded_source(
+    doc_id: int,
+    before: str,
+    selected: str,
+    after: str,
+    area: bool = False,
+    par: str | None = None,
+    urlmacros: dict[str, str] | None = None,
+    view: str = "view",
+) -> Response:
+    """
+    Shows the blocks selected in the editor as they are after expanding the macros.
+
+    :param doc_id: The document that is being edited.
+    :param before: The text of the editor before the selection.
+    :param selected: The selected text; if empty, the block at the cursor is used.
+    :param after: The text of the editor after the selection.
+    :param area: Whether an area is being edited, instead of one block.
+    :param par: The id of the block being edited, if it is saved already.
+    :param urlmacros: The parameters of the URL of the document.
+    :param view: The name of the view of the page, such as teacher.
+    :return: The blocks.
+    """
+    d = get_doc_or_abort(doc_id)
+    verify_edit_access(d)
+    return json_response(
+        expand_selected_blocks(
+            d, before, selected, after, area, par, urlmacros or {}, view
+        )
+    )
 
 
 def get_block_2(args: GetBlockModel):

@@ -128,3 +128,32 @@ class ParEditorTest(BrowserTest):
                 "pareditor/autocomplete_no_document",
             ],
         )
+
+    def test_edit_macro_source(self):
+        """The source of a macro opens in the editor with the cursor on its line."""
+        self.login_browser_quick_test1()
+        self.login_test1()
+        d = self.create_doc(
+            initial_par='``` {settings=""}\nmacros:\n  a: 1\n  b: 2\n```\n\n#-\n%%b%%'
+        )
+        settings, par = (p.get_id() for p in d.document.get_paragraphs())
+        self.goto_document(d, query={"editpar": par, "editline": "1"})
+        self.wait_for_editor_load()
+        self.wait_until_present_and_vis(".ace_content")
+        self.wait.until(lambda drv: "editpar" not in drv.current_url)
+        find_button_by_text(self.get_editor_element(), "Find macro").click()
+        self.wait_until_present_and_vis("tim-macro-dialog a.edit")
+        dialog = self.find_element("tim-macro-dialog")
+        self.assertIn("b = 2", dialog.text)
+        url = dialog.find_element(By.CSS_SELECTOR, "a.edit").get_attribute("href")
+        self.assertTrue(
+            url.endswith(f"/view/{d.path}?editpar={settings}&editline=4#{settings}")
+        )
+        self.goto_document(d, query={"editpar": settings, "editline": "4"})
+        self.wait_for_editor_load()
+        self.wait_until_present_and_vis(".ace_content")
+        get_row = (
+            "return document.querySelector('pareditor .ace_editor')"
+            ".env.editor.getCursorPosition().row"
+        )
+        self.wait.until(lambda drv: drv.execute_script(get_row) == 3)
