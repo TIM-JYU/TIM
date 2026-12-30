@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Union, TYPE_CHECKING, Any
 
 import attr
-from jinja2 import Undefined, StrictUndefined
+from jinja2 import StrictUndefined, Template, Undefined
 from jinja2.sandbox import SandboxedEnvironment
 
 if TYPE_CHECKING:
@@ -941,6 +942,13 @@ def check_autonumber_error(m: str) -> str | None:
     return None
 
 
+# Names of the filters that do not give the same result each time: the counters
+# (see AutoCounters.set_env_filters) and the random ones.
+CHANGING_FILTERS = re.compile(
+    r"\b(?:c_\w*|l?ref|pref|labels|preinc|postinc|random|shuffle)\b"
+)
+
+
 class TimSandboxedEnvironment(SandboxedEnvironment):
     """
     Environment to replace Jinja2 environment.
@@ -968,6 +976,34 @@ class TimSandboxedEnvironment(SandboxedEnvironment):
             undefined=undefined,
         )
         self.counters: AutoCounters | None = None
+        self.context_key: tuple = ()
+        """What the filters and macros depend on besides the document: the view
+        and the users. Results may be shared only between environments that
+        have the same key."""
+
+        self._templates: dict[str, Template] = {}
+
+    def compiled(self, text: str) -> Template:
+        """Compile a text, or return the template compiled from it before.
+
+        TIM expands the same block several times with different macros, for
+        example to find out whether its HTML may be cached. Compiling takes
+        nearly all the time of that, and it does not depend on the macros.
+
+        Jinja calls a filter already when it compiles a text, if the arguments
+        are constants. So a text is compiled every time if it may have a filter
+        that counts something or gives a random result.
+
+        :param text: The text with macros.
+        :return: The template.
+        :raises TemplateSyntaxError: If the text has a syntax error.
+        """
+        if CHANGING_FILTERS.search(text):
+            return self.from_string(text)
+        template = self._templates.get(text)
+        if template is None:
+            template = self._templates[text] = self.from_string(text)
+        return template
 
     def set_counters(self, counters: AutoCounters) -> None:
         self.counters = counters
