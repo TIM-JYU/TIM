@@ -92,6 +92,7 @@ from timApp.util.utils import (
     strip_not_allowed,
     get_g_errors,
     clear_g_errors,
+    add_g_error,
 )
 from timApp.util.utils import temp_folder_path
 from tim_common.marshmallow_dataclass import dataclass
@@ -639,15 +640,26 @@ def preview_paragraphs(doc_id):
         edit_result = DocumentEditResult(just_preview=True)
         if doc.vr:
             edit_result.warnings = doc.vr.get_as_html()
-        return par_response(
-            blocks,
-            docinfo,
-            proofread,
-            edit_request=edit_request,
-            edit_result=edit_result,
-            extra_doc_settings=extra_doc_settings,
-            show_errors=True,
-        )
+        try:
+            return par_response(
+                blocks,
+                docinfo,
+                proofread,
+                edit_request=edit_request,
+                edit_result=edit_result,
+                extra_doc_settings=extra_doc_settings,
+                show_errors=True,
+            )
+        except Exception as e:
+            err_blocks = [DocParagraph.create(doc=doc, md="", html=get_error_html(e))]
+            return par_response(
+                err_blocks,
+                docinfo,
+                edit_request=None,
+                edit_result=DocumentEditResult(just_preview=True),
+                extra_doc_settings=None,
+                show_errors=True,
+            )
     else:
         comment_html = md_to_html(text)
         if proofread:
@@ -708,17 +720,36 @@ def par_response(
     user_ctx = user_context_with_logged_in(None)
     doc = docu.document
     new_doc_version = doc.get_version()
+    temp_inserted = False
+    temp_pars = []
+    preview = False
 
-    # try:
-    settings = doc.get_settings(show_errors=show_errors)
-    # except Exception as e:
-    #    pass  # TODO: How to get the error visible?
-    #    return json_response(
-    #        {"message": f"Failed to get document settings: {e}"}, status_code=400
-    #    )
+    # When previewing, update modified paragraphs in the document BEFORE reading settings,
+    # so edits to a settings block take effect immediately.
+    if edit_request and edit_request.preview and not update_cache:
+        preview = True
+        temp_pars = edit_request.get_pars()
+        if edit_request.par and len(temp_pars) == 1:
+            temp_pars[0].id = edit_request.par
+        doc.replace_temporary_pars(temp_pars, edit_request.context_par)
+        temp_inserted = True
+
+    broken_blocks: list[int] = []
+    rec_error: Exception | None = None
+
+    try:
+        settings = doc.get_settings(show_errors=show_errors)
+    except Exception as e:
+        if preview:
+            rec_error = e
+        else:
+            add_g_error(str(e))
+        settings = doc.get_settings(show_errors=False)
 
     if extra_doc_settings:
-        settings = DocSettings(doc, settings.get_dict().merge_with(extra_doc_settings))
+        settings = DocSettings(
+            doc, settings.get_yaml_block().merge_with(extra_doc_settings)
+        )
 
     if edit_result and not edit_result.just_preview:
         preview = False
@@ -738,6 +769,56 @@ def par_response(
             hide_names_requested=is_hide_names(),
             partial=partial_doc_pars,
         )
+
+    # Check which blocks contain errors when editing multiple blocks so a compact summary
+    # can be shown at the top of the preview area.
+    if preview and edit_request and len(temp_pars) > 1:
+        for idx, p in enumerate(temp_pars, start=1):
+            if p.is_setting():
+                if p.get_attr("settings") == "rec":
+                    # noinspection PyBroadException
+                    try:
+                        ds = DocSettings.from_paragraph(p)
+                        ds.check_recursive_settings()
+                    except Exception:
+                        broken_blocks.append(idx)
+                else:
+                    # noinspection PyBroadException
+                    try:
+                        DocSettings.from_paragraph(p)
+                    except Exception:
+                        broken_blocks.append(idx)
+            elif p.is_plugin():
+                # noinspection PyBroadException
+                try:
+                    Plugin.from_paragraph(p, view_ctx, user=user_ctx)
+                except Exception:
+                    broken_blocks.append(idx)
+
+    if broken_blocks:
+        links = [
+            f'<a href="#preview-error-block-{b}" style="color: inherit; text-decoration: underline;">{b}</a>'
+            for b in broken_blocks
+        ]
+        if len(links) == 1:
+            summary_msg = f"Error in block {links[0]}"
+        else:
+            summary_msg = f"Errors in blocks: {', '.join(links)}"
+        err_par = DocParagraph.create(
+            doc=doc,
+            md="",
+            html=f'<div class="error previewErrorSummary" ng-non-bindable=""><strong>{summary_msg}</strong></div>',
+        )
+        pars = [err_par] + list(pars)
+
+    elif rec_error and preview and len(temp_pars) == 0:
+        err_par = DocParagraph.create(
+            doc=doc,
+            md="",
+            html=get_error_html(str(rec_error)),
+        )
+        pars = [err_par] + list(pars)
+
     if update_cache:
         changed_pars = DocParagraph.preload_htmls(
             doc.get_paragraphs(include_preamble=True),
@@ -757,7 +838,8 @@ def par_response(
                 for p in pars:
                     assert p.doc is doc
                 doc.version = edit_request.old_doc_version
-            doc.insert_temporary_pars(edit_request.get_pars(), ctx)
+            if not temp_inserted:
+                doc.insert_temporary_pars(edit_request.get_pars(), ctx)
 
         DocParagraph.preload_htmls(
             pars, settings, view_ctx, context_par=ctx, persist=update_cache
@@ -822,6 +904,39 @@ def par_response(
             p.output = r.new_html
 
     final_texts = post_process_result.texts
+    if preview and edit_request and len(temp_pars) > 1:
+        block_num_by_id = {
+            tp.id: idx for idx, tp in enumerate(temp_pars, start=1) if tp.id
+        }
+        block_num_by_md = {
+            tp.get_markdown(): idx for idx, tp in enumerate(temp_pars, start=1)
+        }
+        for final_p in final_texts:
+            b_num = block_num_by_id.get(final_p.id) or block_num_by_md.get(
+                final_p.md or ""
+            )
+            if not b_num:
+                continue
+            for attr in ("output", "html"):
+                val = getattr(final_p, attr, None)
+                if not isinstance(val, str):
+                    continue
+                err_pos = val.find('class="error"')
+                if err_pos == -1:
+                    err_pos = val.find("class='error'")
+                if err_pos != -1:
+                    gt_pos = val.find(">", err_pos)
+                    if gt_pos != -1:
+                        anchor = f'<span id="preview-error-block-{b_num}" style="scroll-margin-top: 44px;"></span>'
+                        setattr(
+                            final_p,
+                            attr,
+                            val[: gt_pos + 1]
+                            + f"{anchor}Block {b_num}: "
+                            + val[gt_pos + 1 :],
+                        )
+                        break
+
     errors = get_g_errors()
     warnings = ""
     if edit_result and edit_result.warnings:
