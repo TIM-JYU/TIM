@@ -1029,7 +1029,7 @@ def __resolve_final_settings_impl(
             rec = d.pop_recursive_settings()
             if rec:
                 rec_settings.append(rec)
-            result = result.merge_with(d)
+            result = result.merge_with(d, combine=True)
             had_settings = True
 
         if not curr.is_setting():
@@ -1069,13 +1069,13 @@ def __resolve_final_settings_impl(
                 recursive = ref_settings.pop_recursive_settings()
                 if recursive:
                     rec_settings.append(recursive)
-                result = result.merge_with(ref_settings)
+                result = result.merge_with(ref_settings, combine=True)
                 had_settings = True
                 if is_tr_or_cit and curr_own_settings:
                     recursive = curr_own_settings.pop_recursive_settings()
                     if recursive:
                         rec_settings.append(recursive)
-                    result = result.merge_with(curr_own_settings)
+                    result = result.merge_with(curr_own_settings, combine=True)
             else:
                 break
     result.set_recursive_settings(rec_settings)
