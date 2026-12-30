@@ -48,6 +48,27 @@ anyone
         self.login_test1()
         self.assert_content(self.get(d.url, as_tree=True), ["a", "anyone"])
 
+    def test_hasrights(self):
+        """A block with hasrights in visible shows only to those with the right."""
+        self.login_test1()
+        d = self.create_doc(
+            initial_par="""
+#- {nocache=true visible="%%'teacher'|hasrights%%"}
+only teacher
+
+#-
+anyone
+"""
+        )
+        self.assert_content(self.get(d.url, as_tree=True), ["only teacher", "anyone"])
+        self.test_user_2.grant_access(d, AccessType.view)
+        db.session.commit()
+        self.login_test2()
+        self.assert_content(self.get(d.url, as_tree=True), ["anyone"])
+        self.test_user_2.grant_access(d, AccessType.teacher)
+        db.session.commit()
+        self.assert_content(self.get(d.url, as_tree=True), ["only teacher", "anyone"])
+
     def test_isview(self):
         self.login_test1()
         d = self.create_doc(
