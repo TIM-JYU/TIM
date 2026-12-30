@@ -490,6 +490,15 @@ msgstr ""
 "tarkoittaa täällä muita dokumentteja. Tee ZIP uudelleen TIMissä, jolla on "
 "konetunnus. tim_syncin kansiossa aja ensin: python tim_sync.py --pull"
 
+msgid ""
+"The ZIP has ids of a TIM whose machine id is 90000 or more. Anyone may use "
+"those machine ids, so the ids cannot be kept here. Import the ZIP with the "
+"option Import as a copy, or ask for a machine id of its own for that TIM."
+msgstr ""
+"ZIPissä on id:itä TIMistä, jonka konetunnus on 90000 tai suurempi. Niitä "
+"tunnuksia saa käyttää kuka vain, joten id:itä ei voi säilyttää täällä. Tuo "
+"ZIP valinnalla Tuo kopiona tai pyydä sille TIMille oma konetunnus."
+
 msgid "Another transfer is changing the document; try again."
 msgstr "Toinen siirto muuttaa dokumenttia juuri nyt; yritä uudelleen."
 
