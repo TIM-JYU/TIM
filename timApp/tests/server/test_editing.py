@@ -974,7 +974,7 @@ class EditTest(TimRouteTest):
             ("edit", edit, False),
             ("view", edit, False),
             ("see_answers", manage, False),
-            ("techer", manage, False),
+            ("unknown", manage, False),
         ]:
             with self.subTest(setting=setting, access=access):
                 d, (par_id,) = self.par_author_doc(setting, ["text"], access)
