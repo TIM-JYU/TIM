@@ -12,6 +12,7 @@ from pypandoc import convert_file
 
 from timApp.admin.associate_old_uploads import upload_regexes
 from timApp.auth.accesshelper import (
+    verify_access,
     verify_edit_access,
     verify_view_access,
     get_doc_or_abort,
@@ -357,7 +358,8 @@ def verify_par_edit_access(par: DocParagraph):
       - in edit attribute there is a group that the user is in
       - in edit attribute there is a right that the user has
       - document is set to parAuthorOnlyEdit and the user
-        is an author of the paragraph
+        is an author of the paragraph or has the right given as its value
+        (manage or teacher)
     Else: Even the user has normal edit right, if the document is set to
     parAuthorOnlyEdit and the user is not an author of the paragraph,
     he can't edit, unless the edit attribute of the paragraph gives the right.
@@ -387,19 +389,22 @@ def verify_par_edit_access(par: DocParagraph):
             return
 
     # If parAuthorOnlyEdit is set, the edit right of the document is not enough:
-    # the user must be an author of the paragraph or the paragraph must have
-    # its own edit attribute, which is then checked below.
+    # the user must be an author of the paragraph or have the right that the
+    # setting names. If the paragraph has its own edit attribute, it is checked
+    # below instead of the right of the setting.
     doc = par.doc
     settings = doc.get_settings()
-    if settings and settings.par_author_only_edit():
+    needed_access = settings.par_author_only_edit() if settings else None
+    if needed_access:
         authors = doc.get_changelog(-1).get_authorinfo([par])
         par_authors_info = authors.get(par.get_id(), None)
         if par_authors_info:
             if get_current_user_object().name in par_authors_info.usernames:
                 return
             if par.get_attr("edit") is None:
-                verify_ownership(
+                verify_access(
                     d,
+                    needed_access,
                     message=f"Only the author can edit this paragraph ({par.get_id()}).",
                 )
                 return

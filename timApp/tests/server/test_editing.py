@@ -954,6 +954,52 @@ class EditTest(TimRouteTest):
         self.login_test2()
         self.check_par_edit(d, no_right)
 
+    def test_par_author_needed_right(self):
+        """The value of the setting tells who can edit in addition to the author."""
+        edit, teacher, manage = (
+            AccessType.edit,
+            AccessType.teacher,
+            AccessType.manage,
+        )
+        for setting, access, allowed in [
+            ("teacher", edit, False),
+            ("teacher", teacher, True),
+            ("teacher", manage, True),
+            ("manage", edit, False),
+            ("manage", teacher, False),
+            ("manage", manage, True),
+            ("owner", manage, False),
+            (True, manage, False),
+            # These would open the document to all editors, so they mean owner.
+            ("edit", edit, False),
+            ("view", edit, False),
+            ("see_answers", manage, False),
+            ("techer", manage, False),
+        ]:
+            with self.subTest(setting=setting, access=access):
+                d, (par_id,) = self.par_author_doc(setting, ["text"], access)
+                self.check_par_edit(d, par_id, None if allowed else ONLY_AUTHOR)
+                # The author does not lose the right when someone else edits.
+                self.login_test2()
+                self.check_par_edit(d, par_id)
+                self.login_test1()
+                self.check_par_edit(d, par_id)
+
+    def test_par_author_needed_right_and_attribute(self):
+        """The edit attribute of a block is stronger than the value of the setting."""
+        d, (par_id,) = self.par_author_doc(
+            "teacher", ["#- {edit=manage}\ntext"], AccessType.teacher
+        )
+        self.check_par_edit(
+            d, par_id, "Only users with manage access can edit this paragraph"
+        )
+
+    def test_par_author_teacher_cannot_delete(self):
+        """The teacher right is enough for editing a block but not for deleting it."""
+        d, (par_id,) = self.par_author_doc("teacher", ["text"], AccessType.teacher)
+        self.delete_par(d, par_id, expect_status=403)
+        self.check_par_edit(d, par_id)
+
     def test_par_author_part_of_name(self):
         """A user whose name is a part of the name of the author is not the author."""
         d, (par_id,) = self.par_author_doc(True, ["text"], AccessType.edit)

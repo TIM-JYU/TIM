@@ -33,10 +33,11 @@ export function addElementToParagraphMargin(par: ParContext, el: Element) {
  *   - in edit attribute there is a group that the user is in
  *   - in edit attribute there is a right that the user has
  *   - document is set to parAuthorOnlyEdit and the user
- *     is the author of the paragraph
+ *     is an author of the paragraph or has the right given as its value
+ *     (manage or teacher)
  * Else: Even the user has normal edit right, if the document is set to
- * parAuthorOnlyEdit and the user is not the author of the paragraph,
- * he can't edit.
+ * parAuthorOnlyEdit and the user is not an author of the paragraph,
+ * he can't edit, unless the edit attribute of the paragraph gives the right.
  * @param item - The item containing the paragraph
  * @param par - The paragraph context to check
  * @returns true if the user can edit the paragraph, false otherwise
@@ -98,9 +99,14 @@ export function canEditPar(item: IItem, par: ParContext) {
     // only the author of the paragraph can edit it.
     // The author can edit even there is no edit right,
     // but if the user is not the author, they can't edit
-    // even if they have the edit right.
+    // even if they have the edit right. The value manage or teacher
+    // allows editing also with that right, if the paragraph
+    // does not have its own edit attribute.
     const globals = someglobals();
-    if (isDocumentGlobals(globals) && globals.docSettings.parAuthorOnlyEdit) {
+    const authorOnly = isDocumentGlobals(globals)
+        ? globals.docSettings.parAuthorOnlyEdit
+        : undefined;
+    if (authorOnly) {
         const authorInfo = par.getAuthorInfo();
         if (!authorInfo) {
             return res;
@@ -108,9 +114,10 @@ export function canEditPar(item: IItem, par: ParContext) {
         if (authorInfo?.usernames?.includes(user.name)) {
             return true;
         }
-        if (!item.rights.owner) {
-            res = false;
-        }
+        res =
+            editRaw === "" &&
+            ((authorOnly === "manage" && item.rights.manage) ||
+                (authorOnly === "teacher" && item.rights.teacher));
     }
 
     return res;
