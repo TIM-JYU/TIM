@@ -51,6 +51,21 @@ def is_official(machine: int) -> bool:
     return machine in OFFICIAL_MACHINES
 
 
+FIRST_PRIVATE_MACHINE = 90000
+"""The first machine id that anyone may use without asking, as private IP
+addresses. Two such machines may have the same id, so their ids are kept only
+in transfers between machines of this range."""
+
+
+def is_private(machine: int) -> bool:
+    """Tell whether a machine has an id that anyone may use.
+
+    :param machine: The machine id.
+    :return: True for machines 90000 and up.
+    """
+    return machine >= FIRST_PRIVATE_MACHINE
+
+
 FULL_WARNING_SHARE = 0.9
 """Warn at startup when a sequence has used this share of its range."""
 

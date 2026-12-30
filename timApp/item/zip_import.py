@@ -104,6 +104,7 @@ from timApp.item.zip_ids import (
     given_time,
     files_here,
     check_ids_have_machine,
+    check_private_ids,
     comes_back,
     keeps_ids,
     kept_files,
@@ -2369,6 +2370,7 @@ class ZipImport:
         self.files_manifest = contents.files_manifest
         self.timer.step(f"read {len(self.entries)} entries")
         check_ids_have_machine(self.source, self.metadata.values())
+        check_private_ids(self.source, self.metadata.values(), options.as_copy)
         report_progress(_("Importing folders"))
         self.again = options.merge_again | set(self.source.get("merge_again") or ())
         for path in self.again:

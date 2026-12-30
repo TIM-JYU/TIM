@@ -809,6 +809,98 @@ class FileHereUnderOldNameTest(TimRouteTest):
         self.get(f"/files/{file_id}/kuva.png")
 
 
+class PrivateMachineTest(TimRouteTest):
+    """Machine ids that anyone may use: 90000 and up."""
+
+    def try_transfer(
+        self,
+        own: int,
+        source: int,
+        doc_id: int,
+        file_id: int | None = None,
+        **fields: str,
+    ) -> tuple[str | None, int | None]:
+        """Import a ZIP with one document.
+
+        :param own: The machine id of this TIM.
+        :param source: The machine that the ZIP is from.
+        :param doc_id: The id of the document in the ZIP.
+        :param file_id: The id of a file of the document, or None for no file.
+        :param fields: Other fields of the form, such as copy.
+        :return: The error, or None, and the id that the document got, or None.
+        """
+        path = self.get_personal_item_path(f"zip-private-{own}-{source}-{doc_id}")
+        folder = Folder.find_by_path(path)
+        folder_id = folder.id if folder else self.create_folder(path)["id"]
+        metadata: dict = {
+            "version": 1,
+            "source": {"folder": "elsewhere", "machine_id": source},
+            "items": [
+                {"path": "a", "type": "document", "title": "a", "doc_id": doc_id}
+            ],
+        }
+        files: dict[str, bytes | str] = {"a": "A\n"}
+        if file_id is not None:
+            files["kuva.png"] = PNG
+            metadata["attachments"] = [
+                {"path": "kuva.png", "id": file_id, "documents": ["a"]}
+            ]
+        files[ZIP_METADATA_NAME] = json.dumps(metadata)
+        with self.temp_config({"TIM_MACHINE_ID": own}):
+            response = self.post(
+                f"/unzip/{folder_id}",
+                data={"file": (make_zip(files), "t.zip"), **fields},
+                expect_status=None,
+                as_response=True,
+            )
+        db.session.expire_all()
+        doc = DocEntry.find_by_path(f"{path}/a")
+        return response.get_json().get("error"), doc.id if doc else None
+
+    def test_transfers(self):
+        """Private machines keep the ids of all machines, and the others only those
+        of each other."""
+        self.login_test1()
+        private, public = 90001 * 10**11 + 900, OTHER_MACHINE_ID + 900
+        for own, source, doc_id, allowed in (
+            (100, 7, public, True),
+            (90000, 90001, private, True),
+            (90000, 7, public + 1, True),
+            (100, 90001, private + 1, False),
+            (0, 90070, private + 2, False),
+            (100, 89999, 89999 * 10**11 + 900, True),
+            # The document has gone to the private machine and comes back.
+            (100, 90001, public + 2, False),
+            # The ZIP tells a false machine.
+            (100, 7, private + 3, False),
+        ):
+            with self.subTest(own=own, source=source, doc_id=doc_id):
+                error, found = self.try_transfer(own, source, doc_id)
+                if allowed:
+                    self.assertEqual((None, doc_id), (error, found))
+                else:
+                    self.assertIn("90000 or more", error)
+                    self.assertIsNone(found)
+
+    def test_id_of_a_file(self):
+        """The ids of the files are checked too."""
+        self.login_test1()
+        error, found = self.try_transfer(
+            100, 7, OTHER_MACHINE_ID + 910, 90001 * 10**11 + 910
+        )
+        self.assertIn("90000 or more", error or "")
+        self.assertIsNone(found)
+
+    def test_import_as_a_copy(self):
+        """A copy gets new ids, so it is allowed."""
+        self.login_test1()
+        doc_id = 90001 * 10**11 + 920
+        error, found = self.try_transfer(100, 90001, doc_id, copy="true")
+        self.assertIsNone(error)
+        self.assertIsNotNone(found)
+        self.assertNotEqual(doc_id, found)
+
+
 class NoMachineIdTest(TimRouteTest):
     """A ZIP that has ids but not the machine that gave them."""
 

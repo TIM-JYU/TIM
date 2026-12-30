@@ -44,8 +44,10 @@ from timApp.item.zip_adopt import Adoption
 from timApp.timdb.machine_id import (
     MAX_GLOBAL_ID,
     NO_MACHINE_ID,
+    NUMBERS_PER_MACHINE,
     id_range,
     is_official,
+    is_private,
 )
 from timApp.timdb.sqa import db, run_sql
 from timApp.upload.uploadedfile import UploadedFile
@@ -143,6 +145,37 @@ def keeps_ids(source: dict[str, Any], as_copy: bool = False) -> bool:
     """
     own, other = this_machine(), machine_of(source)
     return not as_copy and NO_MACHINE_ID not in (own, other) and own != other
+
+
+def check_private_ids(
+    source: dict[str, Any], items: Iterable[Mapping[str, Any]], as_copy: bool
+) -> None:
+    """Refuse to keep the ids of a machine whose machine id anyone may use.
+
+    Many machines may have the same one, so another item may get the same id.
+    Private machines take the ids of each other at their own risk. The ids are
+    checked too, because the ZIP itself tells which machine it is from.
+
+    :param source: The source of the ZIP metadata, as read_zip gives it.
+    :param items: The items of the metadata.
+    :param as_copy: The user asked for a copy with new ids.
+    :raises RouteException: If the ZIP is refused.
+    """
+    if not keeps_ids(source, as_copy) or is_private(this_machine()):
+        return
+    ids = [valid_id(i.get(key)) for i in items for key in ("doc_id", "folder_id")]
+    ids += [valid_id(file.get("id")) for file in source.get("attachments", [])]
+    if is_private(machine_of(source)) or any(
+        is_private(item_id // NUMBERS_PER_MACHINE) for item_id in ids if item_id
+    ):
+        raise RouteException(
+            _(
+                "The ZIP has ids of a TIM whose machine id is 90000 or more. Anyone may "
+                "use those machine ids, so the ids cannot be kept here. Import the ZIP "
+                "with the option Import as a copy, or ask for a machine id of its own "
+                "for that TIM."
+            )
+        )
 
 
 def given_id(meta: dict[str, Any] | None, key: str) -> int | None:
