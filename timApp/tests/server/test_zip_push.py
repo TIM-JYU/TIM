@@ -19,7 +19,11 @@ from timApp.item.zip_import import MISSING_PAR_ATTR, ImportOptions, import_zip_r
 from timApp.item.zip_push import only_new_documents, skipped_items
 from timApp.item.zip_sync_state import find_sync_state
 from timApp.item.zip_export import transfer_storage
-from timApp.item.zip_push_network import RemoteTim, valid_import_result
+from timApp.item.zip_push_network import (
+    RemoteFiles,
+    RemoteTim,
+    valid_import_result,
+)
 from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.timdb.sqa import db
 from timApp.tim_app import app
@@ -34,6 +38,9 @@ HTTP_PUSH_CONFIG = {
     "ZIP_PUSH_ALLOWED_NETWORKS": ["127.0.0.1"],
 }
 """The settings with which a TIM may push to itself in a test."""
+
+REMOTE_WITH_DOCUMENTS = RemoteFiles(set(), None, None, None, None, documents=1)
+"""The answer of a remote TIM whose folder is not empty."""
 
 
 class ZipPushTest(TimRouteTest):
@@ -61,7 +68,9 @@ class ZipPushTest(TimRouteTest):
         source = self.get_personal_item_path("http-source")
         dest = self.get_personal_item_path("http-destination")
         self.try_create_doc(f"{source}/doc", initial_par="End to end")
-        self.create_folder(dest)
+        # The folder is not empty, so the push saves no common version and a
+        # block deleted here is only marked there.
+        self.try_create_doc(f"{dest}/remote", initial_par="Return trip")
         folder = self.folder_at(source)
         created = self.json_post(
             "/settings/personalApiKeys",
@@ -112,7 +121,6 @@ class ZipPushTest(TimRouteTest):
                     },
                 )
                 self.assertEqual(pushed_again["marked"], ["doc"])
-                self.try_create_doc(f"{dest}/remote", initial_par="Return trip")
                 saved = db.session.get(PersonalApiKey, created["id"])
                 db.session.refresh(saved)
                 saved.last_auth_attempt = get_current_time() - timedelta(seconds=6)
@@ -235,7 +243,10 @@ class ZipPushTest(TimRouteTest):
             starts.append(archive.read(2))
             return {"created_documents": ["doc"]}
 
-        with patch.object(RemoteTim, "push", side_effect=push) as send:
+        with (
+            patch.object(RemoteTim, "ask_files", return_value=REMOTE_WITH_DOCUMENTS),
+            patch.object(RemoteTim, "push", side_effect=push) as send,
+        ):
             response = self.json_post(f"/manage/zip-push/{folder.id}", data)
             self.assertEqual(response["created_documents"], ["doc"])
             self.assertEqual([b"PK"], starts)
@@ -586,11 +597,14 @@ class ZipPushTest(TimRouteTest):
         source = self.get_personal_item_path("force-push-origin")
         self.try_create_doc(f"{source}/doc", initial_par="contents")
         folder = self.folder_at(source)
-        with patch.object(
-            RemoteTim,
-            "push",
-            return_value={"created_documents": [], "deleted": ["extra"]},
-        ) as send:
+        with (
+            patch.object(RemoteTim, "ask_files", return_value=REMOTE_WITH_DOCUMENTS),
+            patch.object(
+                RemoteTim,
+                "push",
+                return_value={"created_documents": [], "deleted": ["extra"]},
+            ) as send,
+        ):
             self.json_post(f"/manage/zip-push/{folder.id}", self.transfer_data())
             self.assertFalse(send.call_args.kwargs["force"])
             response = self.json_post(
@@ -1561,6 +1575,21 @@ class ZipPushTest(TimRouteTest):
             self.assertEqual(
                 ["a local", "b remote"], [p.get_markdown() for p in pars], path
             )
+
+    def test_push_after_a_first_push_deletes_as_after_a_sync(self):
+        """A block deleted here is deleted there too, not marked with a note. A
+        document made there after the first push stays."""
+        local, remote, url, data = self.first_push("push-deletes")
+        document = DocEntry.try_find_by_path(f"{local}/doc").document
+        document.delete_paragraph(document.get_paragraphs()[0].id)
+        self.try_create_doc(f"{remote}/only-there", initial_par="new")
+        with self.temp_config(HTTP_PUSH_CONFIG):
+            result = self.json_post(url, data)
+        self.assertEqual([], result["marked"])
+        self.assertEqual([], result["deleted"])
+        pars = DocEntry.try_find_by_path(f"{remote}/doc").document.get_paragraphs()
+        self.assertEqual(["b"], [p.get_markdown() for p in pars])
+        self.assertIsNotNone(DocEntry.find_by_path(f"{remote}/only-there"))
 
     def test_only_new_documents(self):
         """A document that the TIM had already may differ after the import."""
