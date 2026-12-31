@@ -697,7 +697,7 @@ class DocSettings:
         textplain = self.__yaml_block.get(self.textplain_key, False)
         return textplain
 
-    def show_authors(self, default=False):
+    def show_authors(self, default: bool = False) -> bool:
         return self.__yaml_block.get(self.show_authors_key, default)
 
     def par_author_only_edit(self) -> str | None:
