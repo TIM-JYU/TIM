@@ -212,7 +212,13 @@ class PlainFileTest(TimRouteTest):
         root = self.make_root("plain-hand")
         self.send(root, {"a.log": "eka\n"})
         ids, _ = self.code(root, "a.log")
-        self.send(root, {"a.log": "toka\n"})
+        # The file is saved after the first import; a ZIP has the time in seconds.
+        archive = BytesIO()
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr(zipfile.ZipInfo("a.log", (2100, 1, 1, 0, 0, 0)), "toka\n")
+        archive.seek(0)
+        result = self.post(f"/unzip/{root['id']}", data={"file": (archive, "t.zip")})
+        self.assertEqual([], result["marked"])
         self.assertEqual(ids, self.code(root, "a.log")[0])
         self.assertEqual(b"toka\n", self.fetch(root)["a.log"])
 

@@ -214,13 +214,18 @@ class ZipSettingsRightsTest(TimRouteTest):
                 self.assertEqual(before, self.blocks(path))
 
     def test_zip_changes_own_blocks(self) -> None:
-        """A ZIP without new settings is imported as before."""
-        path = self.limited_doc("testuser3")
-        number = 0
-        for way, send in self.ways_to_import(path):
+        """A ZIP without new settings is imported as before.
+
+        Each way has its own document: a block that was changed here already
+        would be a conflict, as the ZIP does not tell its common version.
+        """
+        for index in range(
+            len(list(self.ways_to_import(self.limited_doc("testuser3"))))
+        ):
+            path = self.limited_doc("testuser3")
+            way, send = list(self.ways_to_import(path))[index]
             with self.subTest(way=way):
-                number += 1
-                blocks = [{**self.blocks(path)[0], "md": f"changed {number}"}]
+                blocks = [{**self.blocks(path)[0], "md": "changed"}]
                 result = send(self.make_zip(blocks))
                 self.assertEqual(["doc"], result["updated_documents"])
                 self.assertEqual(blocks, self.blocks(path))
