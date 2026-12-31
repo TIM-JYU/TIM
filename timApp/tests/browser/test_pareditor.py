@@ -186,7 +186,7 @@ class ParEditorTest(BrowserTest):
 
         :param par_id: The id of the block.
         """
-        content = self.find_element_avoid_staleness(f"#{par_id} .parContent")
+        content = self.find_element_avoid_staleness(f"[id='{par_id}'] .parContent")
         self.drv.execute_script("arguments[0].focus()", content)
         ActionChains(self.drv).key_down(Keys.CONTROL).send_keys("e").key_up(
             Keys.CONTROL
