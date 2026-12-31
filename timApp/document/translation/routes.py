@@ -40,6 +40,7 @@ from timApp.auth.sessioninfo import get_current_user_object
 from timApp.document.docentry import create_document_and_block, DocEntry
 from timApp.document.document import Document
 from timApp.document.documents import add_reference_pars
+from timApp.document.editing.par_edit_access import verify_par_edit_access
 from timApp.document.translation.language import Language
 from timApp.document.translation.translation import Translation
 from timApp.document.translation.translator import (
@@ -326,6 +327,7 @@ def paragraph_translation_route(
         # Paragraph in Translation is always assumed to be a reference and
         # raise an exception otherwise.
         tr_par = tr.document.get_paragraph(tr_par_id)
+        verify_par_edit_access(tr_par)
         if not tr_par.is_reference():
             raise RouteException(
                 description="Cannot translate because paragraph missing reference to original"

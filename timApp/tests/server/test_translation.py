@@ -529,6 +529,63 @@ Baz
             expect_status=403,
         )
 
+    def test_paragraph_machine_translation_needs_right_to_paragraph(self):
+        """The edit right of the document is not enough for a limited paragraph."""
+        self.login_test1()
+        d = self.create_doc(
+            initial_par="Foo\n#- {edit=manage}\nBar",
+            settings={"parAuthorOnlyEdit": "testuser3"},
+        )
+        assert d is not None
+        for user in (self.test_user_2, self.test_user_3):
+            user.grant_access(d, AccessType.edit)
+            user.grant_access(d, AccessType.copy)
+        db.session.commit()
+        tr = self.create_translation(d)
+        by_author, by_attr = [
+            p.get_id() for p in tr.document.get_paragraphs() if not p.is_setting()
+        ]
+        # The attributes of a translated paragraph are its own.
+        par = tr.document.get_paragraph(by_attr)
+        par.set_attr("edit", "manage")
+        tr.document_as_current_user.modify_paragraph_obj(by_attr, par)
+
+        def translate(par_id: str, text: str, error: str | None = None) -> None:
+            """
+            Translate a paragraph and check its text.
+
+            :param par_id: The id of the paragraph.
+            :param text: The text of the paragraph after the request.
+            :param error: The expected error, or None if translating is allowed.
+            """
+            expected = (
+                {"expect_status": 403, "expect_content": f"{error} ({par_id})."}
+                if error
+                else {}
+            )
+            self.json_post(
+                f"/translate/paragraph/{tr.id}/{par_id}"
+                f"/{self.reverselang.lang_code}/Reversing",
+                **expected,
+            )
+            tr.document.clear_mem_cache()
+            self.assertEqual(text, tr.document.get_paragraph(par_id).md.strip())
+
+        only_author = "Only the author can edit this paragraph"
+        only_manage = "Only users with manage access can edit this paragraph"
+        self.login_test2()
+        translate(by_author, "", only_author)
+        translate(by_attr, "", only_manage)
+        self.login_test3()
+        translate(by_author, "ooF")
+        translate(by_attr, "", only_manage)
+        self.login_test1()
+        translate(by_attr, "raB")
+        # The translated paragraphs are still limited.
+        self.login_test2()
+        translate(by_author, "ooF", only_author)
+        translate(by_attr, "raB", only_manage)
+
     def test_paragraph_machine_translation_route(self):
         lang = self.reverselang
         self.login_test1()
