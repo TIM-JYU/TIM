@@ -112,3 +112,39 @@ class AuthorsTest(TimRouteTest):
         self.assertEqual(
             [{"hideAddChat"}, set(), {"hideEditChat", "hideAddChat"}], hidden()
         )
+
+    def test_chat_links_follow_right_to_edit(self):
+        """The edit links are shown to those whose edit the server accepts."""
+        for setting, right, attrs, shown in (
+            (None, None, "", False),
+            (None, AccessType.teacher, "", True),
+            (None, None, " edit=testuser3", True),
+            (None, AccessType.teacher, " edit=manage", False),
+            (True, None, "", False),
+            (True, AccessType.teacher, "", False),
+            ("teacher", AccessType.teacher, "", True),
+            ("teacher", None, "", False),
+            ("teacher, testuser3", None, "", True),
+        ):
+            with self.subTest(setting=setting, right=right, attrs=attrs):
+                self.login_test1()
+                settings = {"show_authors": True}
+                if setting is not None:
+                    settings["parAuthorOnlyEdit"] = setting
+                d = self.create_doc(settings=settings)
+                self.new_par(d.document, "#- {.chat%s}\nmessage" % attrs)
+                self.test_user_3.grant_access(d, AccessType.edit)
+                if right:
+                    self.test_user_3.grant_access(d, right)
+                db.session.commit()
+                self.login_test3()
+                (par,) = self.get(d.url, as_tree=True).cssselect("#pars .par.chat")
+                self.assertEqual(shown, "hideEditChat" not in par.get("class").split())
+                if setting is not None or attrs:
+                    # The links promise what the server allows.
+                    self.post_par(
+                        d.document,
+                        "#- {.chat%s}\nchanged" % attrs,
+                        par.get("id"),
+                        expect_status=200 if shown else 403,
+                    )

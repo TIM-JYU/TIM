@@ -6,6 +6,7 @@ from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.remote.webelement import WebElement
 from selenium.webdriver.support import expected_conditions as ec
 
+from timApp.auth.accesstype import AccessType
 from timApp.tests.browser.browsertest import BrowserTest, find_button_by_text
 from timApp.timdb.sqa import db
 
@@ -128,3 +129,21 @@ class ParEditorTest(BrowserTest):
                 "pareditor/autocomplete_no_document",
             ],
         )
+
+    def test_chat_edit_link_for_listed_group(self):
+        """The edit link of a message works for a group that parAuthorOnlyEdit lists."""
+        self.login_test1()
+        d = self.create_doc(
+            settings={
+                "parAuthorOnlyEdit": "testuser2",
+                "edit_buttons": [{"text": "Edit", "action": "edit_chat"}],
+            }
+        )
+        self.new_par(d.document, "#- {.chat}\nmessage\n[Edit]{.editChat}")
+        self.test_user_2.grant_access(d, AccessType.edit)
+        db.session.commit()
+        self.login_browser_quick_test2()
+        self.goto_document(d)
+        self.wait_until_present("#HELP_PAR")
+        self.find_element_avoid_staleness(".chat .editChat", click=True)
+        self.wait_for_editor_load()
