@@ -11843,9 +11843,9 @@ Separate multiple addresses with commas or write each address on a new line.</so
           <context context-type="linenumber">29,30</context>
         </context-group>
       </trans-unit>
-      <trans-unit id="3272209707862269115" datatype="html">
-        <source>For an older ZIP document, only new blocks with IDs are imported; existing blocks and settings are not changed. Timestamps alone cannot reliably detect conflicting edits.</source>
-        <target state="translated">De un documento ZIP más antiguo solo se importan los bloques nuevos con ID; no se modifican los bloques ni los ajustes existentes. Las marcas de tiempo por sí solas no detectan de forma fiable los cambios en conflicto.</target>
+      <trans-unit id="zipImportOlderZip" datatype="html">
+        <source>If a ZIP document without a common base is older than the document here, its new blocks are added, but the order of the blocks and the settings here are not changed.</source>
+        <target state="translated">Si un documento ZIP sin base común es más antiguo que el documento de aquí, se añaden sus bloques nuevos, pero no se modifican el orden de los bloques ni los ajustes de aquí.</target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">49,51</context>
@@ -12898,9 +12898,9 @@ Separate multiple addresses with commas or write each address on a new line.</so
           <context context-type="linenumber">762,761</context>
         </context-group>
       </trans-unit>
-      <trans-unit id="5129928017446284879" datatype="html">
-        <source> Changes are merged block by block. A ZIP exported from this TIM, a sync with another TIM, and tim_sync use the previous version as the common base. Conflicting lines are marked inside their block with Git&apos;s conflict lines (&lt;&lt;&lt;&lt;&lt;&lt;&lt;, =======, &gt;&gt;&gt;&gt;&gt;&gt;&gt;), and other conflicts with red TODO notes. A ZIP without a common base can only add blocks; blocks missing from it are kept and marked. </source>
-        <target state="new"> Changes are merged block by block. A ZIP exported from this TIM, a sync with another TIM, and tim_sync use the previous version as the common base. Conflicting lines are marked inside their block with Git&apos;s conflict lines (&lt;&lt;&lt;&lt;&lt;&lt;&lt;, =======, &gt;&gt;&gt;&gt;&gt;&gt;&gt;), and other conflicts with red TODO notes. A ZIP without a common base can only add blocks; blocks missing from it are kept and marked. </target>
+      <trans-unit id="zipImportMergeInfo" datatype="html">
+        <source> Changes are merged block by block. A ZIP exported from this TIM, a sync with another TIM, and tim_sync use the previous version as the common base. Without a common base, the history of the block here tells which side changed it, and if it does not, the block is a conflict. Conflicting lines are marked inside their block with Git&apos;s conflict lines (&lt;&lt;&lt;&lt;&lt;&lt;&lt;, =======, &gt;&gt;&gt;&gt;&gt;&gt;&gt;), and other conflicts with red TODO notes. Blocks missing from a ZIP without a common base are kept and marked. </source>
+        <target state="new"> Changes are merged block by block. A ZIP exported from this TIM, a sync with another TIM, and tim_sync use the previous version as the common base. Without a common base, the history of the block here tells which side changed it, and if it does not, the block is a conflict. Conflicting lines are marked inside their block with Git&apos;s conflict lines (&lt;&lt;&lt;&lt;&lt;&lt;&lt;, =======, &gt;&gt;&gt;&gt;&gt;&gt;&gt;), and other conflicts with red TODO notes. Blocks missing from a ZIP without a common base are kept and marked. </target>
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
           <context context-type="linenumber">63,68</context>

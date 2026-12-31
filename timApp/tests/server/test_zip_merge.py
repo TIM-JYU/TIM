@@ -260,8 +260,8 @@ class ZipMergeTest(TimRouteTest):
 
     def test_zip_without_base(self) -> None:
         """Files alone, or metadata without a version, go to an empty folder and
-        over documents. It is not known which side changed, so a newer file
-        replaces the block here, and an older one does not."""
+        over documents. The block is changed on both sides, so it is a conflict
+        whether the file is newer or older (see test_zip_no_base)."""
         self.login_test1()
         for with_metadata in (False, True):
             with self.subTest(with_metadata=with_metadata):
@@ -305,11 +305,12 @@ class ZipMergeTest(TimRouteTest):
                 assert doc is not None
                 par = doc.document.get_paragraphs()[0]
                 doc.document.modify_paragraph(par.get_id(), "yksi TIMissä")
-                for days, wanted in ((-1, "yksi TIMissä"), (1, "yksi muualla")):
+                for days in (-1, 1):
                     send({"a": text.replace("yksi", "yksi muualla")}, days)
                     pars = Document(doc.id).get_paragraphs()
-                    self.assertEqual([wanted], [p.get_markdown() for p in pars])
-                    self.assertEqual(par.get_id(), pars[0].get_id())
+                    self.assertEqual([par.get_id()], [p.get_id() for p in pars])
+                    self.assertIn("\nyksi TIMissä\n", pars[0].get_markdown())
+                    self.assertIn("\nyksi muualla\n", pars[0].get_markdown())
 
     def test_invalid_version_in_metadata_is_refused(self):
         self.login_test1()
