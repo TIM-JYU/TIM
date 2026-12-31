@@ -2066,3 +2066,11 @@ tim-rights-editor {
         list-style-type: disclosure-open;
     }
 }
+
+// The authors (setting show_authors) are not shown in settings blocks nor in
+// blocks with the class noauthor.
+.par[attrs*='"settings"'], .par.noauthor {
+    .authorinfo {
+        display: none;
+    }
+}
