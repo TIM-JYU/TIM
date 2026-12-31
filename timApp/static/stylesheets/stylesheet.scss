@@ -2074,3 +2074,16 @@ tim-rights-editor {
         display: none;
     }
 }
+
+// The links of chat messages that would do nothing for the user.
+.hideEditChat {
+    .editChat, .deleteChat {
+        display: none;
+    }
+}
+
+.hideAddChat {
+    .addAbove, .addBelow {
+        display: none;
+    }
+}

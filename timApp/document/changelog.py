@@ -26,6 +26,9 @@ class AuthorInfo:
         hide: bool = False,
     ) -> None:
         self.is_teacher = False
+        self.is_own = False
+        """Whether the user who views the page is one of the authors."""
+
         self.authors: dict[Union["User", "UserGroup"], list[ChangelogEntry]] = {}
         for k, v in entries.items():
             self.authors[user_map[k]] = v

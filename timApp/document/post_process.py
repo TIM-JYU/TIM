@@ -134,6 +134,9 @@ def post_process_pars(
             ppar = p.prepare(view_ctx)
             ppar.authorinfo = authors.get(ppar.id)
             if ppar.authorinfo:
+                ppar.authorinfo.is_own = (
+                    user_ctx.logged_user.name in ppar.authorinfo.usernames
+                )
                 if hide:
                     ppar.authorinfo.hide = True
                 for u in ppar.authorinfo.authors:
