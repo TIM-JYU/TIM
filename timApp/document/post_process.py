@@ -9,12 +9,13 @@ import pytz
 
 from timApp.auth.get_user_rights_for_item import get_user_rights_for_item
 from timApp.document.areainfo import AreaStart, AreaEnd
+from timApp.document.changelog import AuthorInfo
 from timApp.document.docentry import DocEntry
 from timApp.document.docparagraph import DocParagraph
 from timApp.document.docsettings import DocSettings
 from timApp.document.document import Document, dereference_pars, MISSING_AREA_END_PAR_ID
 from timApp.document.editing.globalparid import GlobalParId
-from timApp.document.editing.par_edit_access import can_edit_chat_message
+from timApp.document.editing.par_edit_access import KnownAccess, can_edit_chat_message
 from timApp.document.hide_names import force_hide_names
 from timApp.document.macroinfo import get_user_specific_macros
 from timApp.document.par_basic_data import ParBasicData
@@ -123,17 +124,19 @@ def post_process_pars(
         )
 
     messages = [p for p in final_pars if "chat" in (p.classes or [])]
-    if messages:
-        infos = doc.get_changelog(-1).get_authorinfo(messages)
-        for p in messages:
-            p.prepare(view_ctx).can_edit_chat = can_edit_chat_message(
-                p.original or p, infos
-            )
+    use_authors = settings.show_authors() or settings.par_author_only_edit()
+    authors: dict[str, AuthorInfo] = {}
+    if messages or use_authors:
+        authors = doc.get_changelog(-1).get_authorinfo(pars)
+    known = KnownAccess(authors)
+    for p in messages:
+        p.prepare(view_ctx).can_edit_chat = can_edit_chat_message(
+            p.original or p, known
+        )
 
-    if settings.show_authors() or settings.par_author_only_edit():
+    if use_authors:
         hide = not settings.show_authors()
         hide_authors = view_ctx.hide_names_requested
-        authors = doc.get_changelog(-1).get_authorinfo(pars)
         if hide_authors:
             for ainfo in authors.values():
                 for a in ainfo.authors:

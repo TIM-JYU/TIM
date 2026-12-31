@@ -1,5 +1,10 @@
 """Server tests for showing authors for paragraphs."""
+from unittest.mock import patch
+
+from sqlalchemy import event
+
 from timApp.auth.accesstype import AccessType
+from timApp.document.document import Document
 from timApp.tests.server.timroutetest import TimRouteTest, get_content
 from timApp.timdb.sqa import db
 
@@ -148,3 +153,58 @@ class AuthorsTest(TimRouteTest):
                         par.get("id"),
                         expect_status=200 if shown else 403,
                     )
+
+    def test_chat_links_checked_once_for_page(self):
+        """More messages do not add queries or reads of the changelog to a page."""
+
+        def view_cost(messages: int) -> tuple[int, int]:
+            """
+            View a discussion whose setting parAuthorOnlyEdit lists a group.
+
+            :param messages: The number of the messages.
+            :return: The numbers of the queries and the reads of the changelog.
+            """
+            self.login_test1()
+            d = self.create_doc(
+                settings={
+                    "show_authors": True,
+                    "parAuthorOnlyEdit": "teacher, testuser2",
+                },
+                initial_par="\n\n".join(["#- {.chat}\nmessage"] * messages),
+            )
+            self.test_user_2.grant_access(d, AccessType.edit)
+            self.test_user_3.grant_access(d, AccessType.edit)
+            db.session.commit()
+            for login, shown in ((self.login_test2, True), (self.login_test3, False)):
+                login()
+                pars = self.get(d.url, as_tree=True).cssselect("#pars .par.chat")
+                self.assertEqual(
+                    [shown] * messages,
+                    ["hideEditChat" not in p.get("class").split() for p in pars],
+                )
+            queries = []
+
+            def on_query(_conn, _cursor, statement, *_args) -> None:
+                """
+                Collect a query.
+
+                :param statement: The SQL of the query.
+                """
+                queries.append(statement)
+
+            event.listen(db.engine, "before_cursor_execute", on_query)
+            try:
+                with patch.object(
+                    Document,
+                    "get_changelog",
+                    autospec=True,
+                    side_effect=Document.get_changelog,
+                ) as read:
+                    self.get(d.url)
+            finally:
+                event.remove(db.engine, "before_cursor_execute", on_query)
+            return len(queries), read.call_count
+
+        few, many = view_cost(2), view_cost(12)
+        self.assertEqual(few, many)
+        self.assertEqual(1, many[1])
