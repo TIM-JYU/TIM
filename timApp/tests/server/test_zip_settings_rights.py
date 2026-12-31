@@ -7,6 +7,7 @@ from typing import Any
 from unittest.mock import patch
 
 from timApp.auth.accesstype import AccessType
+from timApp.document.conflict_notes import CONFLICT_CLASS
 from timApp.document.docentry import DocEntry
 from timApp.document.documentwriter import DocumentWriter
 from timApp.document.randutils import random_id
@@ -18,6 +19,7 @@ SETTINGS_ERROR = (
     "Only users who can edit the paragraphs of others can change "
     "the settings of this document."
 )
+SETTINGS = '``` {settings=""}\nparAuthorOnlyEdit: true\n```'
 OPEN = "false"
 LIST_ONESELF = "testuser3"
 
@@ -212,6 +214,156 @@ class ZipSettingsRightsTest(TimRouteTest):
                     "Only the author can edit this paragraph",
                 )
                 self.assertEqual(before, self.blocks(path))
+
+    def shared_doc(self) -> tuple[str, list[dict[str, Any]]]:
+        """
+        Create a document with settings, two blocks of testuser2 and one of testuser3.
+
+        :return: The path of the folder and the blocks. testuser3 is logged in.
+        """
+        path = self.limited_doc("testuser2")
+        document = DocEntry.try_find_by_path(f"{path}/doc").document
+        self.login_test1()
+        # The setting is also in the document itself, in a block of the owner.
+        first = self.blocks(path)[0]["id"]
+        self.new_par(document, SETTINGS, first)
+        self.login_test2()
+        self.new_par(document, "second")
+        self.login_test3()
+        self.new_par(document, "mine")
+        blocks = self.blocks(path)
+        self.assertEqual(
+            ["text", "second", "mine"], [b["md"].strip() for b in blocks[1:]]
+        )
+        return path, blocks
+
+    def authors(self, path: str) -> list[list[str]]:
+        """
+        Tell who has edited the blocks of the document.
+
+        :param path: The path of the folder.
+        :return: The names of the authors of each block.
+        """
+        document = DocEntry.try_find_by_path(f"{path}/doc").document
+        document.clear_mem_cache()
+        pars = document.get_paragraphs()
+        infos = document.get_changelog(-1).get_authorinfo(pars)
+        return [sorted(infos[p.get_id()].usernames) for p in pars]
+
+    def test_zip_changes_own_block_beside_others(self) -> None:
+        """The unchanged blocks of others do not stop the import."""
+        path, blocks = self.shared_doc()
+        authors = self.authors(path)
+        self.assertEqual(
+            [["testuser1"], ["testuser2"], ["testuser2"], ["testuser3"]], authors
+        )
+        for way, send in self.ways_to_import(path):
+            with self.subTest(way=way):
+                blocks[3] = {**blocks[3], "md": f"changed: {way}"}
+                result = send(self.make_zip(blocks))
+                self.assertEqual(["doc"], result["updated_documents"])
+                self.assertEqual(blocks, self.blocks(path))
+                self.assertEqual(authors, self.authors(path))
+
+    def test_zip_adds_block_beside_others(self) -> None:
+        """A new block between the blocks of others does not touch them."""
+        path, blocks = self.shared_doc()
+        blocks.insert(2, {"id": random_id(), "md": "new", "attrs": {}})
+        result = self.unzip(path, blocks)
+        self.assertEqual(["doc"], result["updated_documents"])
+        self.assertEqual(blocks, self.blocks(path))
+        self.assertEqual(
+            [["testuser1"], ["testuser2"], ["testuser3"], ["testuser2"], ["testuser3"]],
+            self.authors(path),
+        )
+
+    def test_zip_cannot_touch_blocks_of_others(self) -> None:
+        """The error names the block that would change, not the first one."""
+        path, before = self.shared_doc()
+        settings, first, second, mine = before
+        authors = self.authors(path)
+        mine = {**mine, "md": "changed"}
+        cases = {
+            "text": ([settings, first, {**second, "md": "x"}, mine], second),
+            "attributes": (
+                [settings, first, {**second, "attrs": {"edit": "view"}}, mine],
+                second,
+            ),
+            "deleted": ([settings, first, mine], second),
+            "settings": (
+                [{**settings, "md": "```\n```"}, first, second, mine],
+                settings,
+            ),
+            "duplicate": (
+                [settings, {**first, "md": "x"}, first, second, mine],
+                first,
+            ),
+        }
+        for name, (blocks, touched) in cases.items():
+            with self.subTest(name):
+                result = self.unzip(path, blocks, force="true")
+                self.assertEqual([], result["updated_documents"])
+                self.assertEqual(before, self.blocks(path))
+                self.assertEqual(authors, self.authors(path))
+                if name != "duplicate":
+                    self.check_skipped(
+                        result,
+                        "Only the author can edit this paragraph "
+                        f"({touched['id']}).",
+                    )
+        with self.subTest("moved"):
+            # A moved block is written again, which would make the user its author.
+            result = self.unzip(path, [settings, second, first, mine], force="true")
+            self.check_skipped(result, "Only the author can edit this paragraph")
+            self.assertEqual(before, self.blocks(path))
+            self.assertEqual(authors, self.authors(path))
+
+    def test_zip_leaves_edit_attribute_of_others(self) -> None:
+        """A block with an edit attribute stops only a change of that block."""
+        self.login_test1()
+        path = self.get_personal_item_path(f"zip-{random_id()}")
+        d = self.try_create_doc(
+            f"{path}/doc", initial_par="#- {edit=manage}\nlimited\n\n#-\nfree"
+        )
+        self.test_user_3.grant_access(self.folder_at(path), AccessType.view)
+        self.test_user_3.grant_access(d, AccessType.edit)
+        db.session.commit()
+        self.login_test3()
+        limited, free = self.blocks(path)
+        blocks = [limited, {**free, "md": "changed"}]
+        self.assertEqual(["doc"], self.unzip(path, blocks)["updated_documents"])
+        self.assertEqual(blocks, self.blocks(path))
+        self.check_skipped(
+            self.unzip(path, [{**limited, "attrs": {}}, blocks[1]]),
+            "Only users with manage access can edit this paragraph",
+        )
+        self.assertEqual(blocks, self.blocks(path))
+
+    def test_zip_leaves_conflict_class_of_others(self) -> None:
+        """The class of a solved conflict is not removed from blocks of others."""
+        path, blocks = self.shared_doc()
+        document = DocEntry.try_find_by_path(f"{path}/doc").document
+        attrs = {"classes": [CONFLICT_CLASS]}
+        document.modify_paragraph(blocks[1]["id"], "text", attrs)
+        blocks = self.blocks(path)
+        self.assertEqual(attrs, blocks[1]["attrs"])
+        blocks[3] = {**blocks[3], "md": "changed"}
+        self.assertEqual(["doc"], self.unzip(path, blocks)["updated_documents"])
+        self.assertEqual(blocks, self.blocks(path))
+
+    def unzip(self, path: str, blocks: list[dict[str, Any]], **extra: str) -> dict:
+        """
+        Import a document in the browser.
+
+        :param path: The path of the folder.
+        :param blocks: The blocks of the document in the ZIP.
+        :param extra: Other fields of the form.
+        :return: The result.
+        """
+        return self.post(
+            f"/unzip/{self.folder_at(path).id}",
+            data={"file": (BytesIO(self.make_zip(blocks)), "test.zip"), **extra},
+        )
 
     def test_zip_changes_own_blocks(self) -> None:
         """A ZIP without new settings is imported as before."""
