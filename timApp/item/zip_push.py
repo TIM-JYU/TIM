@@ -378,15 +378,37 @@ def _record_sync(
     result["sync_state_saved"] = saved
 
 
+def only_new_documents(result: dict[str, Any]) -> bool:
+    """Tell whether an import only created documents.
+
+    An empty folder can still get a document that the TIM has already, from
+    the trash or from another folder. It is merged, so it may differ from the
+    other side.
+
+    :param result: Import result.
+    :return: True if no document was there before the import.
+    """
+    return not any(
+        result.get(name)
+        for name in ("updated_documents", "unchanged_documents", "partial", "marked")
+    )
+
+
 def push_to_remote(
-    source: Folder, req: TransferRequest, remote: RemoteTim, force: bool
+    source: Folder,
+    req: TransferRequest,
+    remote: RemoteTim,
+    force: bool,
+    record_first: bool = False,
 ) -> tuple[dict, datetime]:
     """Export a local folder and push it to the remote TIM of the request.
 
     Without force, the remote TIM merges against its version from the last
     time the folders were the same, and the ZIP marks the documents not
     changed here since then. After a force push the folders are the same
-    again, so that time is saved.
+    again, so that time is saved. It is saved also after the first push to a
+    folder without documents, so that a later sync can merge. If the folder
+    had documents, a sync would take those missing here as deleted here.
 
     The files that the remote TIM has already are not sent. Those that do
     not fit in the ZIP are sent one by one after it; a file over the limit of
@@ -396,11 +418,19 @@ def push_to_remote(
     :param req: Validated transfer request.
     :param remote: The remote TIM of the request.
     :param force: Whether the remote imports the archive in force mode.
+    :param record_first: Whether the time of a first push to a folder without
+        documents is saved; a sync saves the time itself after its pull.
     :return: Validated remote import result and the local export time.
     :raises RouteException: If the transfer fails.
     """
     # Force ignores the last sync: the destination becomes like the source.
     state = last_sync(source, req, force)
+    first = (
+        record_first
+        and not force
+        and find_sync_state(source.id, req.url, req.folder) is None
+        and remote.ask_files("[]").documents == 0
+    )
     exported_at = get_current_time()
     upload_limit: int | None = None
 
@@ -443,7 +473,7 @@ def push_to_remote(
         report_progress(_("Sending the large files"))
         send_separate_files(remote, target.separate, upload_limit, result)
         timer.step(f"sent {len(target.separate)} files alone")
-    if force:
+    if force or (first and only_new_documents(result)):
         _record_sync(
             source, req, result, exported_at, _parse_time(result.get("imported_at"))
         )
@@ -592,6 +622,7 @@ def pull_from_remote(
     local_base_time: datetime | None = None,
     more_skipped: set[str] | None = None,
     leave_alone: set[str] | None = None,
+    record_first: bool = False,
 ) -> dict[str, Any]:
     """Pull the remote folder of the request and import it into a local folder.
 
@@ -615,11 +646,18 @@ def pull_from_remote(
         import. The pull leaves them alone, as the remote TIM does not have
         them as they are here: importing them would revert their local
         changes, and their absence would delete them.
+    :param record_first: Save the time also after a first pull to a folder
+        without documents, as push_to_remote does.
     :return: Local import result.
     :raises RouteException: If the transfer or import fails.
     """
     state = last_sync(destination, req, force)
     base_time = (local_base_time or state.local_synced_at) if state else None
+    first = (
+        record_first
+        and find_sync_state(destination.id, req.url, req.folder) is None
+        and count_documents(destination) == 0
+    )
     user = get_current_user_object()
     files = folder_files(
         destination.path,
@@ -662,7 +700,7 @@ def pull_from_remote(
             adopt=req.adopt,
         )
         result = import_zip_result(destination.id, archive, options)
-    if record:
+    if record or (first and only_new_documents(result)):
         _record_sync(
             destination,
             req,
@@ -739,7 +777,10 @@ def send_folder(folder_id: int) -> Response:
     source = get_folder_or_abort(folder_id)
     verify_manage_access(source)
     with remote_tim(req) as remote:
-        return json_response(push_to_remote(source, req, remote, req.force)[0])
+        result, _exported_at = push_to_remote(
+            source, req, remote, req.force, record_first=True
+        )
+    return json_response(result)
 
 
 @zip_push.post("/manage/zip-push/<int:folder_id>/pull")
@@ -760,12 +801,17 @@ def pull_folder(folder_id: int) -> Response:
     verify_view_access(destination)
     # The state tells every user of the folder what is the same on both
     # sides, so only a manager saves it.
-    record = req.force and bool(
-        get_current_user_object().has_manage_access(destination)
-    )
+    manager = bool(get_current_user_object().has_manage_access(destination))
     with remote_tim(req) as remote:
         return json_response(
-            pull_from_remote(destination, req, remote, req.force, record)
+            pull_from_remote(
+                destination,
+                req,
+                remote,
+                req.force,
+                req.force and manager,
+                record_first=manager,
+            )
         )
 
 

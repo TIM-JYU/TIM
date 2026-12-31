@@ -16,10 +16,14 @@ from timApp.auth.accesstype import AccessType
 from timApp.document.docentry import DocEntry
 from timApp.folder.folder import Folder
 from timApp.item.zip_import import MISSING_PAR_ATTR, ImportOptions, import_zip_result
-from timApp.item.zip_push import skipped_items
+from timApp.item.zip_push import only_new_documents, skipped_items
 from timApp.item.zip_sync_state import find_sync_state
 from timApp.item.zip_export import transfer_storage
-from timApp.item.zip_push_network import RemoteTim, valid_import_result
+from timApp.item.zip_push_network import (
+    RemoteFiles,
+    RemoteTim,
+    valid_import_result,
+)
 from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.timdb.sqa import db
 from timApp.tim_app import app
@@ -28,6 +32,15 @@ from timApp.user.usergroup import UserGroup
 from timApp.user.userutils import grant_access
 from timApp.util.flask.requesthelper import RouteException
 from timApp.util.utils import get_current_time
+
+HTTP_PUSH_CONFIG = {
+    "ZIP_PUSH_ALLOW_HTTP": True,
+    "ZIP_PUSH_ALLOWED_NETWORKS": ["127.0.0.1"],
+}
+"""The settings with which a TIM may push to itself in a test."""
+
+REMOTE_WITH_DOCUMENTS = RemoteFiles(set(), None, None, None, None, documents=1)
+"""The answer of a remote TIM whose folder is not empty."""
 
 
 class ZipPushTest(TimRouteTest):
@@ -55,7 +68,9 @@ class ZipPushTest(TimRouteTest):
         source = self.get_personal_item_path("http-source")
         dest = self.get_personal_item_path("http-destination")
         self.try_create_doc(f"{source}/doc", initial_par="End to end")
-        self.create_folder(dest)
+        # The folder is not empty, so the push saves no common version and a
+        # block deleted here is only marked there.
+        self.try_create_doc(f"{dest}/remote", initial_par="Return trip")
         folder = self.folder_at(source)
         created = self.json_post(
             "/settings/personalApiKeys",
@@ -106,7 +121,6 @@ class ZipPushTest(TimRouteTest):
                     },
                 )
                 self.assertEqual(pushed_again["marked"], ["doc"])
-                self.try_create_doc(f"{dest}/remote", initial_par="Return trip")
                 saved = db.session.get(PersonalApiKey, created["id"])
                 db.session.refresh(saved)
                 saved.last_auth_attempt = get_current_time() - timedelta(seconds=6)
@@ -229,7 +243,10 @@ class ZipPushTest(TimRouteTest):
             starts.append(archive.read(2))
             return {"created_documents": ["doc"]}
 
-        with patch.object(RemoteTim, "push", side_effect=push) as send:
+        with (
+            patch.object(RemoteTim, "ask_files", return_value=REMOTE_WITH_DOCUMENTS),
+            patch.object(RemoteTim, "push", side_effect=push) as send,
+        ):
             response = self.json_post(f"/manage/zip-push/{folder.id}", data)
             self.assertEqual(response["created_documents"], ["doc"])
             self.assertEqual([b"PK"], starts)
@@ -580,11 +597,14 @@ class ZipPushTest(TimRouteTest):
         source = self.get_personal_item_path("force-push-origin")
         self.try_create_doc(f"{source}/doc", initial_par="contents")
         folder = self.folder_at(source)
-        with patch.object(
-            RemoteTim,
-            "push",
-            return_value={"created_documents": [], "deleted": ["extra"]},
-        ) as send:
+        with (
+            patch.object(RemoteTim, "ask_files", return_value=REMOTE_WITH_DOCUMENTS),
+            patch.object(
+                RemoteTim,
+                "push",
+                return_value={"created_documents": [], "deleted": ["extra"]},
+            ) as send,
+        ):
             self.json_post(f"/manage/zip-push/{folder.id}", self.transfer_data())
             self.assertFalse(send.call_args.kwargs["force"])
             response = self.json_post(
@@ -1466,6 +1486,179 @@ class ZipPushTest(TimRouteTest):
         for path in (local, remote):
             par = DocEntry.try_find_by_path(f"{path}/doc").document.get_paragraphs()[0]
             self.assertTrue(par.has_class("tim-conflict-from-localhost"), path)
+
+    def first_push(
+        self, name: str, remote_docs: tuple[str, ...] = ()
+    ) -> tuple[str, str, str, dict[str, str]]:
+        """Push a folder with a document of two blocks, a and b, without force.
+
+        The server of the remote TIM stays on until the end of the test.
+
+        :param name: Prefix of the folder names.
+        :param remote_docs: Documents that the remote folder has before the push.
+        :return: Local and remote path, the push URL and the request data.
+        """
+        local, remote, folder_id, key = self.sync_setup(name)
+        doc = self.try_create_doc(f"{local}/doc")
+        for text in ("a", "b"):
+            doc.document.add_paragraph(text)
+        for path in remote_docs:
+            self.try_create_doc(f"{remote}/{path}", initial_par=path)
+        data = {
+            "url": f"http://127.0.0.1:{self.http_sync_server()}",
+            "folder": remote,
+            "username": "testuser1",
+            "key": key,
+            "pin": "test",
+        }
+        url = f"/manage/zip-push/{folder_id}"
+        with self.temp_config(HTTP_PUSH_CONFIG):
+            result = self.json_post(url, data)
+        self.assertEqual(["doc"], result["created_documents"])
+        self.assertEqual(not remote_docs, result.get("sync_state_saved", False))
+        return local, remote, url, data
+
+    @staticmethod
+    def edit_block(path: str, index: int, text: str) -> None:
+        """Change a block of a document.
+
+        :param path: Path of the document.
+        :param index: Index of the block.
+        :param text: The new text.
+        """
+        document = DocEntry.try_find_by_path(path).document
+        document.modify_paragraph(document.get_paragraphs()[index].id, text)
+
+    def test_sync_merges_after_a_first_push(self):
+        """Edits of both sides are merged by a sync after an ordinary push.
+
+        Before, only a sync and a force push saved the common version, so the
+        sync told that the ZIP is older and left the sides different.
+        """
+        local, remote, url, data = self.first_push("first-push")
+        self.edit_block(f"{local}/doc", 0, "a local")
+        self.edit_block(f"{remote}/doc", 1, "b remote")
+        with self.temp_config(HTTP_PUSH_CONFIG):
+            result = self.json_post(f"{url}/sync", data)
+        for step in ("push", "pull"):
+            self.assertEqual([], result[step]["partial"])
+            self.assertEqual([], result[step]["marked"])
+        for path in (local, remote):
+            pars = DocEntry.try_find_by_path(f"{path}/doc").document.get_paragraphs()
+            self.assertEqual(
+                ["a local", "b remote"], [p.get_markdown() for p in pars], path
+            )
+
+    def test_first_push_does_not_make_a_sync_delete_remote_documents(self):
+        """A push to a folder with documents saves no common version: the sync
+        would take the documents that are only there as deleted here."""
+        local, remote, url, data = self.first_push("push-others", ("other",))
+        with self.temp_config(HTTP_PUSH_CONFIG):
+            result = self.json_post(f"{url}/sync", data)
+        self.assertEqual([], result["push"]["deleted"])
+        self.assertEqual(["other"], result["pull"]["created_documents"])
+        for path in (local, remote):
+            self.assertIsNotNone(DocEntry.find_by_path(f"{path}/other"), path)
+
+    def test_second_push_keeps_the_common_version(self):
+        """A later push does not save the time: remote edits were not pulled,
+        so the sides differ, and the next sync must still see those edits."""
+        local, remote, url, data = self.first_push("second-push")
+        self.edit_block(f"{remote}/doc", 1, "b remote")
+        self.edit_block(f"{local}/doc", 0, "a local")
+        with self.temp_config(HTTP_PUSH_CONFIG):
+            result = self.json_post(url, data)
+            self.assertNotIn("sync_state_saved", result)
+            self.json_post(f"{url}/sync", data)
+        for path in (local, remote):
+            pars = DocEntry.try_find_by_path(f"{path}/doc").document.get_paragraphs()
+            self.assertEqual(
+                ["a local", "b remote"], [p.get_markdown() for p in pars], path
+            )
+
+    def test_push_after_a_first_push_deletes_as_after_a_sync(self):
+        """A block deleted here is deleted there too, not marked with a note. A
+        document made there after the first push stays."""
+        local, remote, url, data = self.first_push("push-deletes")
+        document = DocEntry.try_find_by_path(f"{local}/doc").document
+        document.delete_paragraph(document.get_paragraphs()[0].id)
+        self.try_create_doc(f"{remote}/only-there", initial_par="new")
+        with self.temp_config(HTTP_PUSH_CONFIG):
+            result = self.json_post(url, data)
+        self.assertEqual([], result["marked"])
+        self.assertEqual([], result["deleted"])
+        pars = DocEntry.try_find_by_path(f"{remote}/doc").document.get_paragraphs()
+        self.assertEqual(["b"], [p.get_markdown() for p in pars])
+        self.assertIsNotNone(DocEntry.find_by_path(f"{remote}/only-there"))
+
+    def test_sync_merges_after_a_first_pull(self):
+        """Edits of both sides are merged by a sync after an ordinary pull to an
+        empty folder, whichever side was edited first."""
+        for first in ("local", "remote"):
+            with self.subTest(first=first):
+                self.check_sync_after_pull(first)
+
+    def check_sync_after_pull(self, first: str) -> None:
+        """Pull a document of two blocks, edit it on both sides and sync.
+
+        :param first: The side that is edited first: local or remote.
+        """
+        local, remote, folder_id, key = self.sync_setup(f"first-pull-{first}")
+        doc = self.try_create_doc(f"{remote}/doc")
+        for text in ("a", "b"):
+            doc.document.add_paragraph(text)
+        data = {
+            "url": f"http://127.0.0.1:{self.http_sync_server()}",
+            "folder": remote,
+            "username": "testuser1",
+            "key": key,
+            "pin": "test",
+        }
+        url = f"/manage/zip-push/{folder_id}"
+        edits = [(local, 0, "a local"), (remote, 1, "b remote")]
+        with self.temp_config(HTTP_PUSH_CONFIG):
+            result = self.json_post(f"{url}/pull", data)
+            self.assertEqual(["doc"], result["created_documents"])
+            self.assertTrue(result["sync_state_saved"])
+            for path, index, text in edits if first == "local" else edits[::-1]:
+                self.edit_block(f"{path}/doc", index, text)
+            self.json_post(f"{url}/sync", data)
+        for path in (local, remote):
+            pars = DocEntry.try_find_by_path(f"{path}/doc").document.get_paragraphs()
+            self.assertEqual(
+                ["a local", "b remote"], [p.get_markdown() for p in pars], path
+            )
+
+    def test_first_pull_saves_nothing_if_the_folder_had_documents(self):
+        """Then a sync would delete there the documents that are only here."""
+        local, remote, folder_id, key = self.sync_setup("pull-others")
+        self.try_create_doc(f"{remote}/doc", initial_par="doc")
+        self.try_create_doc(f"{local}/other", initial_par="other")
+        data = {
+            "url": f"http://127.0.0.1:{self.http_sync_server()}",
+            "folder": remote,
+            "username": "testuser1",
+            "key": key,
+            "pin": "test",
+        }
+        url = f"/manage/zip-push/{folder_id}"
+        with self.temp_config(HTTP_PUSH_CONFIG):
+            result = self.json_post(f"{url}/pull", data)
+            self.assertNotIn("sync_state_saved", result)
+            result = self.json_post(f"{url}/sync", data)
+        self.assertEqual(["other"], result["push"]["created_documents"])
+        self.assertEqual([], result["pull"]["deleted"])
+        for path in (local, remote):
+            self.assertIsNotNone(DocEntry.find_by_path(f"{path}/other"), path)
+
+    def test_only_new_documents(self):
+        """A document that the TIM had already may differ after the import."""
+        self.assertTrue(only_new_documents({"created_documents": ["a"]}))
+        for name in ("updated_documents", "unchanged_documents", "marked"):
+            self.assertFalse(only_new_documents({name: ["a"]}), name)
+        self.assertFalse(
+            only_new_documents({"partial": [{"path": "a", "reason": "r"}]})
+        )
 
     def test_sync_asks_about_a_side_without_documents(self):
         """A folder emptied after the last sync looks like a new one. The sync
