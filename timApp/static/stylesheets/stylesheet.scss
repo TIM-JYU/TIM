@@ -2068,8 +2068,8 @@ tim-rights-editor {
 }
 
 // The authors (setting show_authors) are not shown in settings blocks nor in
-// blocks with the class noauthor.
-.par[attrs*='"settings"'], .par.noauthor {
+// blocks and areas with the class noauthor.
+.par[attrs*='"settings"'], .noauthor {
     .authorinfo {
         display: none;
     }
