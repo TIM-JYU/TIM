@@ -327,12 +327,14 @@ class FolderCopyTest(TimRouteTest):
         assert isinstance(older_archive, bytes)
         result = upload(older_archive)
         self.assertEqual([], result["skipped"])
-        self.assertEqual("sub/doc", result["partial"][0]["path"])
+        self.assertEqual(["sub/doc"], result["marked"])
         imported = DocEntry.try_find_by_path(f"{dest_path}/sub/doc")
         self.assertIn("older ZIP addition", imported.document.export_markdown())
         self.assertIn("local change", imported.document.export_markdown())
         self.assertIn("source", imported.document.export_markdown())
-        self.assertNotIn("older ZIP changed text", imported.document.export_markdown())
+        # The block came here after the ZIP was saved, so it is not known which
+        # text is the newer one: both are kept.
+        self.assertIn("older ZIP changed text", imported.document.export_markdown())
         self.assertEqual(["sub/doc"], result["marked"])
         self.assertEqual(["sub/doc"], result["updated_documents"])
         self.assertEqual(local_time, imported.block.modified)

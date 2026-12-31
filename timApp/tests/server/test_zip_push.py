@@ -1651,6 +1651,60 @@ class ZipPushTest(TimRouteTest):
         for path in (local, remote):
             self.assertIsNotNone(DocEntry.find_by_path(f"{path}/other"), path)
 
+    def edit_and_sync_from_remote(
+        self, name: str, edits: list[tuple[str, int, str]]
+    ) -> tuple[dict[str, Any], list[list[str]]]:
+        """Push a folder, edit both sides and sync from the other side.
+
+        The other side does not know of the push, so for it this is a first sync.
+
+        :param name: Prefix of the folder names.
+        :param edits: The side, index of the block and new text of each edit.
+        :return: The result, and the texts of the pushing side and the other.
+        """
+        local, remote, _url, data = self.first_push(name)
+        paths = {"local": local, "remote": remote}
+        for side, index, text in edits:
+            self.edit_block(f"{paths[side]}/doc", index, text)
+            # A ZIP has the time in seconds, and the document came here just now.
+            doc = DocEntry.try_find_by_path(f"{paths[side]}/doc")
+            doc.block.modified = get_current_time() + timedelta(seconds=2)
+            db.session.commit()
+        url = f"/manage/zip-push/{self.folder_at(remote).id}/sync"
+        with self.temp_config(HTTP_PUSH_CONFIG):
+            result = self.json_post(url, {**data, "folder": local})
+        return result, [
+            [
+                p.get_markdown()
+                for p in DocEntry.try_find_by_path(
+                    f"{path}/doc"
+                ).document.get_paragraphs()
+            ]
+            for path in (local, remote)
+        ]
+
+    def test_first_sync_from_the_other_side_merges(self):
+        """The history of the blocks tells which side changed each block."""
+        edits = [("local", 0, "a local"), ("remote", 1, "b remote")]
+        for i, order in enumerate((edits, edits[::-1])):
+            with self.subTest(order=i):
+                result, texts = self.edit_and_sync_from_remote(f"other-side{i}", order)
+                self.assertEqual([], result["push"]["marked"])
+                self.assertEqual([["a local", "b remote"]] * 2, texts)
+
+    def test_first_sync_from_the_other_side_marks_a_conflict(self):
+        """The same block is changed on both sides: both folders get the same
+        conflict, and the pull does not mark it again."""
+        result, texts = self.edit_and_sync_from_remote(
+            "other-conflict", [("local", 0, "a local"), ("remote", 0, "a remote")]
+        )
+        self.assertEqual(["doc"], result["push"]["marked"])
+        self.assertEqual(texts[0], texts[1])
+        self.assertEqual(2, len(texts[0]))
+        self.assertEqual(1, texts[0][0].count("\n=======\n"))
+        self.assertIn("\na local\n", texts[0][0])
+        self.assertIn("\na remote\n", texts[0][0])
+
     def test_only_new_documents(self):
         """A document that the TIM had already may differ after the import."""
         self.assertTrue(only_new_documents({"created_documents": ["a"]}))

@@ -251,19 +251,41 @@ class ZipSettingsRightsTest(TimRouteTest):
         return [sorted(infos[p.get_id()].usernames) for p in pars]
 
     def test_zip_changes_own_block_beside_others(self) -> None:
-        """The unchanged blocks of others do not stop the import."""
-        path, blocks = self.shared_doc()
-        authors = self.authors(path)
-        self.assertEqual(
-            [["testuser1"], ["testuser2"], ["testuser2"], ["testuser3"]], authors
-        )
-        for way, send in self.ways_to_import(path):
+        """The unchanged blocks of others do not stop the import.
+
+        Each way has its own document, see test_zip_changes_own_blocks.
+        """
+        for index in range(
+            len(list(self.ways_to_import(self.limited_doc("testuser3"))))
+        ):
+            path, blocks = self.shared_doc()
+            authors = self.authors(path)
+            self.assertEqual(
+                [["testuser1"], ["testuser2"], ["testuser2"], ["testuser3"]], authors
+            )
+            way, send = list(self.ways_to_import(path))[index]
             with self.subTest(way=way):
-                blocks[3] = {**blocks[3], "md": f"changed: {way}"}
+                blocks[3] = {**blocks[3], "md": "changed"}
                 result = send(self.make_zip(blocks))
                 self.assertEqual(["doc"], result["updated_documents"])
                 self.assertEqual(blocks, self.blocks(path))
                 self.assertEqual(authors, self.authors(path))
+
+    def test_conflict_with_block_of_others(self) -> None:
+        """Marking a conflict would change the block, so the document is left out."""
+        path, _blocks = self.shared_doc()
+        self.login_test2()
+        document = DocEntry.try_find_by_path(f"{path}/doc").document
+        blocks = self.blocks(path)
+        document.modify_paragraph(blocks[1]["id"], "changed here")
+        before = self.blocks(path)
+        self.login_test3()
+        blocks[1] = {**blocks[1], "md": "changed in the ZIP"}
+        blocks[3] = {**blocks[3], "md": "changed"}
+        self.check_skipped(
+            self.unzip(path, blocks), "Only the author can edit this paragraph"
+        )
+        self.assertEqual(before, self.blocks(path))
 
     def test_zip_adds_block_beside_others(self) -> None:
         """A new block between the blocks of others does not touch them."""
@@ -366,13 +388,18 @@ class ZipSettingsRightsTest(TimRouteTest):
         )
 
     def test_zip_changes_own_blocks(self) -> None:
-        """A ZIP without new settings is imported as before."""
-        path = self.limited_doc("testuser3")
-        number = 0
-        for way, send in self.ways_to_import(path):
+        """A ZIP without new settings is imported as before.
+
+        Each way has its own document: a block that was changed here already
+        would be a conflict, as the ZIP does not tell its common version.
+        """
+        for index in range(
+            len(list(self.ways_to_import(self.limited_doc("testuser3"))))
+        ):
+            path = self.limited_doc("testuser3")
+            way, send = list(self.ways_to_import(path))[index]
             with self.subTest(way=way):
-                number += 1
-                blocks = [{**self.blocks(path)[0], "md": f"changed {number}"}]
+                blocks = [{**self.blocks(path)[0], "md": "changed"}]
                 result = send(self.make_zip(blocks))
                 self.assertEqual(["doc"], result["updated_documents"])
                 self.assertEqual(blocks, self.blocks(path))

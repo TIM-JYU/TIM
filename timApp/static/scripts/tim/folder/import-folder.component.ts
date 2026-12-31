@@ -172,14 +172,16 @@ interface RemoteConnection {
                i18n-title><span class="header-anchor">#</span></a>
         </summary>
         <div class="zip-transfer-body">
-        <tim-alert severity="info" i18n>
+        <tim-alert severity="info" i18n="@@zipImportMergeInfo">
             Changes are merged block by block. A ZIP exported from this TIM, a
             sync with another TIM, and tim_sync use the previous version as the
-            common base. Conflicting lines are marked inside their block with
-            Git's conflict lines (&lt;&lt;&lt;&lt;&lt;&lt;&lt;, =======,
+            common base. Without a common base, the history of the block here
+            tells which side changed it, and if it does not, the block is a
+            conflict. Conflicting lines are marked inside their block with Git's
+            conflict lines (&lt;&lt;&lt;&lt;&lt;&lt;&lt;, =======,
             &gt;&gt;&gt;&gt;&gt;&gt;&gt;), and other conflicts with red TODO
-            notes. A ZIP without a common base can only add blocks; blocks
-            missing from it are kept and marked.
+            notes. Blocks missing from a ZIP without a common base are kept and
+            marked.
         </tim-alert>
         <details class="import-instructions">
             <summary i18n>Instructions and limitations</summary>
@@ -196,9 +198,9 @@ interface RemoteConnection {
                     folders.</li>
             </ol>
             <ul>
-                <li i18n>For an older ZIP document, only new blocks with IDs are
-                    imported; existing blocks and settings are not changed.
-                    Timestamps alone cannot reliably detect conflicting edits.</li>
+                <li i18n="@@zipImportOlderZip">If a ZIP document without a common base is older than the
+                    document here, its new blocks are added, but the order of
+                    the blocks and the settings here are not changed.</li>
                 <li i18n>By default, paragraphs missing from the ZIP are retained
                     and marked with a TODO. Selecting the delete option removes
                     them instead, except for settings paragraphs, which are kept.</li>

@@ -84,6 +84,7 @@ from timApp.item.plain_files import (
 from timApp.item.validation import has_special_chars, validate_item
 from timApp.timdb.exceptions import TimDbException
 from timApp.timdb.dbaccess import get_files_path
+from timApp.item.zip_no_base import settle_blocks
 from timApp.timdb.machine_id import is_official
 from timApp.timdb.sqa import db, run_sql
 from timApp.user.user import User
@@ -133,7 +134,11 @@ from timApp.document.block_merge import (
     same_contents,
     summarize_merge,
 )
-from timApp.document.block_merge_warnings import MergeSides, missing_block_message
+from timApp.document.block_merge_warnings import (
+    CONFLICT_ATTR,
+    MergeSides,
+    missing_block_message,
+)
 from timApp.document.version import Version
 from timApp.util.logger import StepTimer, profiled_if_configured
 from timApp.document.version_blocks import (
@@ -1219,6 +1224,10 @@ def preserve_missing_paragraphs(
             continue
         if delete_missing:
             continue
+        if par.get_attr(CONFLICT_ATTR):
+            # A note of an earlier merge is only here.
+            pending.append(par.dict())
+            continue
         if par_id not in marked_ids:
             pending.append(
                 {
@@ -1283,15 +1292,16 @@ def add_new_paragraphs(
     existing: list[DocParagraph],
     sides: MergeSides = MergeSides(),
 ) -> tuple[str, bool]:
-    """Insert ZIP-only paragraphs without modifying or moving existing paragraphs.
+    """Insert ZIP-only paragraphs without moving existing paragraphs.
 
-    :param incoming: Parsed ZIP paragraphs with stable IDs.
+    :param incoming: Parsed ZIP paragraphs with stable IDs; those that are here
+        too have the content that they get here (see settle_blocks).
     :param existing: Current paragraphs in document order.
     :param sides: Names of the sides, for marker texts.
     :return: Editor text and whether missing paragraphs were marked.
     """
     existing_ids = {p.get_id() for p in existing}
-    incoming_ids = {p["id"] for p in incoming}
+    incoming_by_id = {p["id"]: p for p in incoming}
     marked_ids = {p.get_attr(MISSING_PAR_ATTR) for p in existing}
     before: dict[str, list[dict[str, Any]]] = {}
     pending: list[dict[str, Any]] = []
@@ -1307,9 +1317,10 @@ def add_new_paragraphs(
         par_id = old_par.get_id()
         merged.extend(before.get(par_id, []))
         if (
-            par_id not in incoming_ids
+            par_id not in incoming_by_id
             and not old_par.is_setting()
             and not old_par.get_attr(MISSING_PAR_ATTR)
+            and not old_par.get_attr(CONFLICT_ATTR)
         ):
             marked = True
             if par_id not in marked_ids:
@@ -1323,7 +1334,7 @@ def add_new_paragraphs(
                         "md": missing_block_message(old_par.dict(), par_id, sides),
                     }
                 )
-        merged.append(old_par.dict())
+        merged.append(incoming_by_id.get(par_id) or old_par.dict())
     merged.extend(pending)
     return DocumentWriter(merged).get_text(), marked  # type: ignore[no-untyped-call]
 
@@ -2304,12 +2315,16 @@ class PreparedDocument:
     """The text here."""
 
     old_modified: datetime
+    modified: datetime
+    """When the file in the ZIP was saved."""
+
     action: Action
     base: VersionBlocks | None
     """The common version, or None if there is none or it is not known."""
 
     older: bool
-    """Whether the ZIP is older and there is no Base: then only new blocks are taken."""
+    """Whether the ZIP is older and there is no Base: then the order of the blocks
+    and the settings here stay."""
 
     stable_ids: bool
     """Whether every block of the ZIP has an id or was found here."""
@@ -2333,6 +2348,9 @@ class MergedDocument:
     without_base: int
     """How many blocks differ, but it is not known which side changed them,
     because their text in the Base is missing from the disk."""
+
+    settled: int
+    """How many blocks here were changed or marked by settle_blocks."""
 
     denied: frozenset[str]
     """The ids of the blocks that the user may not edit. They are unchanged."""
@@ -3106,6 +3124,10 @@ class ZipImport:
             base = None
         elif options.base_time is not None:
             base = get_base(doc.id, options.base_time)
+        elif options.edits_since is not None:
+            # The pull of a first sync: the other side merged what was here at
+            # the push, so its text already has the changes of this side.
+            base = get_base(doc.id, options.edits_since)
         else:
             base = get_zip_base(doc, self.meta(entry.path))
         if base is not None and not base.found:
@@ -3122,6 +3144,7 @@ class ZipImport:
             version,
             original,
             old_modified,
+            entry.modified,
             action,
             base,
             older=action is Action.MERGE_WITHOUT_BASE
@@ -3182,6 +3205,7 @@ class ZipImport:
         )
         has_conflicts = False
         without_base = 0
+        settled_count = 0
         summary: dict[str, int] | None = None
         if self.options.force or (prepared.is_new and original):
             # A document restored from the trash gets the text of the ZIP too: it
@@ -3198,12 +3222,28 @@ class ZipImport:
             without_base = _count_different(
                 prepared.base.missing, incoming.blocks, old_pars
             )
-        elif prepared.older:
-            content, _marked = add_new_paragraphs(incoming.blocks, old_pars, self.sides)
         else:
-            content, _marked = preserve_missing_paragraphs(
-                incoming.blocks, old_pars, self.options.delete_missing, self.sides
+            settled = settle_blocks(
+                document, incoming.blocks, old_pars, prepared.modified, self.sides
             )
+            has_conflicts = settled.conflicts > 0
+            settled_count = settled.changed + settled.conflicts
+            if has_conflicts:
+                summary = {
+                    "changed": settled.changed,
+                    "added": 0,
+                    "deleted": 0,
+                    "moved": 0,
+                    "conflicts": settled.conflicts,
+                }
+            if prepared.older:
+                content, _marked = add_new_paragraphs(
+                    settled.blocks, old_pars, self.sides
+                )
+            else:
+                content, _marked = preserve_missing_paragraphs(
+                    settled.blocks, old_pars, self.options.delete_missing, self.sides
+                )
         parser = DocumentParser(content)
         issues = check_structure(parser, merged=True, allowed=prepared.source_issues)
         # Without the conflict class, conflict lines are text.
@@ -3233,6 +3273,7 @@ class ZipImport:
             has_conflicts,
             summary,
             without_base,
+            settled_count,
             frozenset(denied),
         )
 
@@ -3273,7 +3314,7 @@ class ZipImport:
             self.structure_warnings.append(
                 structure_warning(path, merged.issues, doc.url_relative, self.source)
             )
-        if prepared.older:
+        if prepared.older and not merged.settled:
             self.partial.append(
                 {
                     "path": path,
