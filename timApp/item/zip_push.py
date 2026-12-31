@@ -622,6 +622,7 @@ def pull_from_remote(
     local_base_time: datetime | None = None,
     more_skipped: set[str] | None = None,
     leave_alone: set[str] | None = None,
+    record_first: bool = False,
 ) -> dict[str, Any]:
     """Pull the remote folder of the request and import it into a local folder.
 
@@ -645,11 +646,18 @@ def pull_from_remote(
         import. The pull leaves them alone, as the remote TIM does not have
         them as they are here: importing them would revert their local
         changes, and their absence would delete them.
+    :param record_first: Save the time also after a first pull to a folder
+        without documents, as push_to_remote does.
     :return: Local import result.
     :raises RouteException: If the transfer or import fails.
     """
     state = last_sync(destination, req, force)
     base_time = (local_base_time or state.local_synced_at) if state else None
+    first = (
+        record_first
+        and find_sync_state(destination.id, req.url, req.folder) is None
+        and count_documents(destination) == 0
+    )
     user = get_current_user_object()
     files = folder_files(
         destination.path,
@@ -692,7 +700,7 @@ def pull_from_remote(
             adopt=req.adopt,
         )
         result = import_zip_result(destination.id, archive, options)
-    if record:
+    if record or (first and only_new_documents(result)):
         _record_sync(
             destination,
             req,
@@ -793,12 +801,17 @@ def pull_folder(folder_id: int) -> Response:
     verify_view_access(destination)
     # The state tells every user of the folder what is the same on both
     # sides, so only a manager saves it.
-    record = req.force and bool(
-        get_current_user_object().has_manage_access(destination)
-    )
+    manager = bool(get_current_user_object().has_manage_access(destination))
     with remote_tim(req) as remote:
         return json_response(
-            pull_from_remote(destination, req, remote, req.force, record)
+            pull_from_remote(
+                destination,
+                req,
+                remote,
+                req.force,
+                req.force and manager,
+                record_first=manager,
+            )
         )
 
 
