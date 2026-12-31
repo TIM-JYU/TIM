@@ -1698,6 +1698,14 @@ tim-rights-editor {
     margin-left: 0;
 }
 
+// The authors (setting show_authors) are not shown in settings blocks nor in
+// blocks and areas with the class noauthor.
+.par[attrs*='"settings"'], .noauthor {
+    .authorinfo {
+        display: none;
+    }
+}
+
 // The links of chat messages that would do nothing for the user.
 .hideEditChat {
     .editChat, .deleteChat {
