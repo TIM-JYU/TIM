@@ -202,7 +202,6 @@ class ParEditorTest(BrowserTest):
             settings={"parAuthorOnlyEdit": "teacher"},
         )
         self.test_user_2.grant_access(d, AccessType.edit)
-        self.test_user_3.grant_access(d, AccessType.teacher)
         db.session.commit()
         self.login_test2()
         self.new_par(d.document, "by the editor")
@@ -223,7 +222,10 @@ class ParEditorTest(BrowserTest):
         self.wait_until_present_and_vis(".ace_content")
         self.assertIn("by the editor", self.drv.execute_script(get_text))
         # A teacher does not have the edit right of the document.
-        self.login_browser_test3()
+        self.test_user_2.remove_access(d.id, "edit")
+        self.test_user_2.grant_access(d, AccessType.teacher)
+        db.session.commit()
+        self.login_browser_quick_test2()
         self.goto_document(d)
         self.press_ctrl_e(by_owner)
         self.wait_for_editor_load()
