@@ -1,6 +1,7 @@
 """Who can edit a paragraph or change the settings of a document."""
 
 from collections.abc import Collection, Iterable, Sequence
+from dataclasses import dataclass, field
 
 from timApp.auth.accesshelper import (
     AccessDenied,
@@ -14,6 +15,21 @@ from timApp.document.changelog import AuthorInfo
 from timApp.document.docinfo import DocInfo
 from timApp.document.docparagraph import DocParagraph
 from timApp.document.document import Document
+
+
+@dataclass
+class KnownAccess:
+    """
+    What is already known when many paragraphs of a page are checked for a user.
+
+    Use this only for one page: the rights may change later in the same request.
+    """
+
+    authors: dict[str, AuthorInfo]
+    """The authors of the paragraphs of the document."""
+
+    rules: dict[tuple[int, str], bool] = field(default_factory=dict)
+    """The results of matches_edit_rule by the document id and the rule."""
 
 
 def split_edit_rule(rule: str) -> tuple[list[AccessType], set[str]]:
@@ -32,14 +48,20 @@ def split_edit_rule(rule: str) -> tuple[list[AccessType], set[str]]:
     )
 
 
-def matches_edit_rule(d: DocInfo, rule: str) -> bool:
+def matches_edit_rule(d: DocInfo, rule: str, known: KnownAccess | None = None) -> bool:
     """
     Tell whether the current user has one of the listed rights or groups.
 
     :param d: The document whose rights are checked.
     :param rule: Names of rights and groups separated by commas.
+    :param known: The results so far, if many paragraphs are checked.
     :return: Whether one of them matches. The owner matches always.
     """
+    if known is not None:
+        key = (d.id, rule)
+        if key not in known.rules:
+            known.rules[key] = matches_edit_rule(d, rule)
+        return known.rules[key]
     if verify_ownership(d, require=False):
         return True
     rights, group_names = split_edit_rule(rule)
@@ -51,17 +73,17 @@ def matches_edit_rule(d: DocInfo, rule: str) -> bool:
     return any(verify_access(d, right, require=False) for right in rights)
 
 
-def is_par_author(
-    par: DocParagraph, infos: dict[str, AuthorInfo] | None = None
-) -> bool | None:
+def is_par_author(par: DocParagraph, known: KnownAccess | None = None) -> bool | None:
     """
     Tell whether the current user has written or edited a paragraph.
 
     :param par: The paragraph.
-    :param infos: The authors of the paragraphs of the document, if already read.
+    :param known: What is already known, if many paragraphs are checked.
     :return: Whether the user is an author, or None if no author is known.
     """
-    if infos is None:
+    if known is not None:
+        infos = known.authors
+    else:
         infos = par.doc.get_changelog(-1).get_authorinfo([par])
     authors = infos.get(par.get_id())
     if authors is None:
@@ -69,9 +91,7 @@ def is_par_author(
     return get_current_user_object().name in authors.usernames
 
 
-def verify_par_edit_access(
-    par: DocParagraph, infos: dict[str, AuthorInfo] | None = None
-) -> None:
+def verify_par_edit_access(par: DocParagraph, known: KnownAccess | None = None) -> None:
     """
     Verify that the current user can edit a paragraph.
 
@@ -85,15 +105,15 @@ def verify_par_edit_access(
       parAuthorOnlyEdit lists, or the edit right if the setting is not used.
 
     :param par: The paragraph.
-    :param infos: The authors of the paragraphs of the document, if already read.
+    :param known: What is already known, if many paragraphs are checked.
     :raises AccessDenied: If the user cannot edit the paragraph.
     """
     d = par.doc.get_docinfo()
     own_rule = par.get_attr("edit")
-    if matches_edit_rule(d, "owner" if own_rule is None else own_rule):
+    if matches_edit_rule(d, "owner" if own_rule is None else own_rule, known):
         return
     author_rule = par.doc.get_settings().par_author_only_edit()
-    is_author = is_par_author(par, infos) if author_rule is not None else None
+    is_author = is_par_author(par, known) if author_rule is not None else None
     if is_author:
         return
     if own_rule is not None:
@@ -103,7 +123,7 @@ def verify_par_edit_access(
             f"Only users with {names} access can edit this paragraph ({par.get_id()})."
         )
     if author_rule is not None and is_author is not None:
-        if not matches_edit_rule(d, author_rule):
+        if not matches_edit_rule(d, author_rule, known):
             raise AccessDenied(
                 f"Only the author can edit this paragraph ({par.get_id()})."
             )
@@ -114,7 +134,7 @@ def verify_par_edit_access(
     )
 
 
-def can_edit_chat_message(par: DocParagraph, infos: dict[str, AuthorInfo]) -> bool:
+def can_edit_chat_message(par: DocParagraph, known: KnownAccess) -> bool:
     """
     Tell whether the edit and delete links of a chat message are for the current user.
 
@@ -123,7 +143,7 @@ def can_edit_chat_message(par: DocParagraph, infos: dict[str, AuthorInfo]) -> bo
     The browser has the same rule in canEditChatMessage.
 
     :param par: The paragraph of the message.
-    :param infos: The authors of the paragraphs of the document.
+    :param known: What is known of the page. The rules checked here are added to it.
     :return: Whether the user can use the links.
     """
     d = par.doc.get_docinfo()
@@ -132,10 +152,10 @@ def can_edit_chat_message(par: DocParagraph, infos: dict[str, AuthorInfo]) -> bo
     settings = par.doc.get_settings()
     if settings.par_author_only_edit() is None and par.get_attr("edit") is None:
         # The browser knows the authors only if they are shown.
-        is_own = settings.show_authors() and is_par_author(par, infos)
+        is_own = settings.show_authors() and is_par_author(par, known)
         return bool(is_own or verify_access(d, AccessType.teacher, require=False))
     try:
-        verify_par_edit_access(par, infos)
+        verify_par_edit_access(par, known)
     except AccessDenied:
         return False
     return True
