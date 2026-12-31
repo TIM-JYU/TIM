@@ -999,7 +999,7 @@ auto_number_headings: 0${CURSOR}
      * @returns False if the block cannot be edited.
      */
     editBlock(par: ParContext): boolean {
-        if (!par.isActionable() || !this.viewctrl.item.rights.editable) {
+        if (!par.isActionable() || !canEditPar(this.viewctrl.item, par)) {
             return false;
         }
         const isTranslation = this.viewctrl.isTranslation();

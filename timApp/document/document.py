@@ -1223,16 +1223,23 @@ class Document:
             return None, None, result
         return new_ids[0], new_ids[-1], result
 
-    def update(
-        self, text: str, original: str, strict_validation=True, regenerate_ids=False
-    ) -> tuple[str, str, DocumentEditResult]:
-        """Replaces the document's contents with the specified text.
+    def pars_for_update(
+        self,
+        text: str,
+        original: str,
+        strict_validation: bool = True,
+        regenerate_ids: bool = False,
+    ) -> tuple[list[DocParagraph], list[DocParagraph]]:
+        """
+        Parse the paragraphs that update compares.
 
         :param text: The new text for the document.
         :param original: The original text for the document.
         :param strict_validation: Whether to use stricter validation rules for areas etc.
         :param regenerate_ids: If True, paragraph IDs are regenerated for all blocks.
-
+        :return: The new and the original paragraphs. Duplicate ids of the new ones
+            are renamed.
+        :raises ValidationException: If the new text has errors.
         """
         dp = DocumentParser(text)
         dp.add_missing_attributes(force_new_ids=regenerate_ids)
@@ -1276,6 +1283,22 @@ class Document:
             raise ValidationException(get_duplicate_id_msg(conflicting_ids))
         """
         old_pars = DocParagraph.from_dicts(self, blocks)
+        return new_pars, old_pars
+
+    def update(
+        self, text: str, original: str, strict_validation=True, regenerate_ids=False
+    ) -> tuple[str, str, DocumentEditResult]:
+        """Replaces the document's contents with the specified text.
+
+        :param text: The new text for the document.
+        :param original: The original text for the document.
+        :param strict_validation: Whether to use stricter validation rules for areas etc.
+        :param regenerate_ids: If True, paragraph IDs are regenerated for all blocks.
+
+        """
+        new_pars, old_pars = self.pars_for_update(
+            text, original, strict_validation, regenerate_ids
+        )
         return self._perform_update(new_pars, old_pars, start_index=0)
 
     def find_insert_index(self, i2, old_ids):

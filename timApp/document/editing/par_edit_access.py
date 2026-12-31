@@ -1,6 +1,7 @@
 """Who can edit a paragraph or change the settings of a document."""
 
 from collections.abc import Collection, Iterable, Sequence
+from difflib import SequenceMatcher
 
 from timApp.auth.accesshelper import (
     AccessDenied,
@@ -103,6 +104,74 @@ def verify_par_edit_access(par: DocParagraph) -> None:
         d,
         message=f"Only users with edit access can edit this paragraph ({par.get_id()}).",
     )
+
+
+def denied_pars(pars: Iterable[DocParagraph]) -> dict[str, AccessDenied]:
+    """
+    Collect the paragraphs that the current user cannot edit.
+
+    :param pars: The paragraphs.
+    :return: The ids of the paragraphs and the reasons.
+    """
+    denied: dict[str, AccessDenied] = {}
+    for par in pars:
+        try:
+            verify_par_edit_access(par)
+        except AccessDenied as e:
+            denied[par.get_id()] = e
+    return denied
+
+
+def touched_by_update(
+    new_pars: Sequence[DocParagraph], old_pars: Sequence[DocParagraph]
+) -> set[str]:
+    """
+    Tell which paragraphs Document.update writes or deletes.
+
+    The update moves a paragraph by deleting and adding it, which makes the user an
+    author of it. So this compares the ids in the same way as the update.
+
+    :param new_pars: The new paragraphs, see Document.pars_for_update.
+    :param old_pars: The original paragraphs.
+    :return: The ids of the original paragraphs that do not stay as they are.
+    """
+    touched: set[str] = set()
+    matcher = SequenceMatcher(
+        None, [p.get_id() for p in old_pars], [p.get_id() for p in new_pars]
+    )
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            pairs = zip(old_pars[i1:i2], new_pars[j1:j2])
+            touched.update(o.get_id() for o, n in pairs if n.is_different_from(o))
+        else:
+            touched.update(p.get_id() for p in old_pars[i1:i2])
+    return touched
+
+
+def verify_update_access(
+    doc: Document,
+    denied: dict[str, AccessDenied],
+    text: str,
+    original: str,
+    strict_validation: bool = True,
+) -> None:
+    """
+    Verify that an update of a document leaves the denied paragraphs as they are.
+
+    :param doc: The document before the update.
+    :param denied: The paragraphs that the user cannot edit, see denied_pars.
+    :param text: The new text, as for Document.update.
+    :param original: The original text, as for Document.update.
+    :param strict_validation: As for Document.update.
+    :raises AccessDenied: If the update would change, move or delete one of them.
+    :raises ValidationException: If the new text has errors.
+    """
+    if not denied:
+        return
+    touched = touched_by_update(*doc.pars_for_update(text, original, strict_validation))
+    for par_id, error in denied.items():
+        if par_id in touched:
+            raise error
 
 
 def pars_after_edit(

@@ -185,6 +185,85 @@ class ParEditAccessTest(TimRouteTest):
             self.json_post(f"/update/{d.id}", {"template_name": template.path}, **error)
         self.assertEqual(["text"], [p.get_markdown() for p in self.pars(d)])
 
+    def test_whole_document_with_blocks_of_others(self):
+        """Saving the whole document changes own blocks and only them."""
+        d = self.limited_doc()
+        self.login_test2()
+        self.new_par(d.document, "first")
+        self.new_par(d.document, "second")
+        self.login_test3()
+        self.new_par(d.document, "mine")
+        _, first, second, _ = self.pars(d)
+
+        def authors() -> list[list[str]]:
+            """
+            Tell who has edited the blocks.
+
+            :return: The names of the authors of each block.
+            """
+            pars = self.pars(d)
+            infos = d.document.get_changelog(-1).get_authorinfo(pars)
+            return [infos[p.get_id()].usernames for p in pars]
+
+        def save(text: str, original: str | None = None, **expected) -> None:
+            """
+            Save the whole document as the Manage page does.
+
+            :param text: The new text.
+            :param original: The text that the browser claims to have edited, or None
+                for the right one.
+            :param expected: The expected error, if any.
+            """
+            d.document.clear_mem_cache()
+            self.json_post(
+                f"/update/{d.id}",
+                {
+                    "fulltext": text,
+                    "original": original or d.document.export_markdown().strip(),
+                    "version": d.document.get_version(),
+                },
+                **expected,
+            )
+
+        def denied(par: DocParagraph) -> dict:
+            """
+            Give the error of a block.
+
+            :param par: The block.
+            :return: The expected response.
+            """
+            error = f"Only the author can edit this paragraph ({par.get_id()})."
+            return {"expect_status": 403, "expect_content": error}
+
+        before = authors()
+        text = d.document.export_markdown().replace("mine", "changed")
+        save(text + "\n#-\nnew\n")
+        texts = ["first", "second", "changed", "new"]
+        self.assertEqual(texts, [p.get_markdown() for p in self.pars(d)][1:])
+        self.assertEqual([*before, ["testuser3"]], authors())
+
+        text = d.document.export_markdown()
+        blocks = [p.get_exported_markdown(export_ids=True) for p in (first, second)]
+        for block in blocks:
+            self.assertEqual(1, text.count(block.strip()))
+        one, two = (block.strip() for block in blocks)
+        save(text.replace("second", "x"), **denied(second))
+        save(text.replace(two, ""), **denied(second))
+        swapped = text.replace(one, "@").replace(two, one).replace("@", two)
+        save(swapped, expect_status=403)
+        # A false original cannot hide the change.
+        changed_error = {
+            "expect_status": 400,
+            "expect_content": "The document changed during the save; try again.",
+        }
+        for original in (
+            text.replace("second", "x"),
+            text.replace(two, ""),
+        ):
+            save(text.replace("second", "x"), original, **changed_error)
+        self.assertEqual(texts, [p.get_markdown() for p in self.pars(d)][1:])
+        self.assertEqual([*before, ["testuser3"]], authors())
+
     def test_who_can_change_settings(self):
         """The owner and those listed in the setting can change the settings."""
         for setting, user, allowed in (

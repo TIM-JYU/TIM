@@ -8,6 +8,7 @@ conflict markers, as a guide to Git may have. Plugins and settings are
 YAML, which is read without the notes, as Markdown is rendered.
 """
 
+from collections.abc import Collection
 from typing import Any
 
 from timApp.document.block_merge_warnings import (
@@ -201,7 +202,9 @@ def broken_notes_error(blocks_md: list[str]) -> str | None:
     return None
 
 
-def drop_resolved_conflict_classes(doc: Any, pars: list[Any] | None = None) -> int:
+def drop_resolved_conflict_classes(
+    doc: Any, pars: list[Any] | None = None, skip: Collection[str] = ()
+) -> int:
     """Remove the conflict class from blocks that no longer have notes.
 
     Resolving a conflict then needs only deleting its notes.
@@ -209,11 +212,14 @@ def drop_resolved_conflict_classes(doc: Any, pars: list[Any] | None = None) -> i
     :param doc: Document whose saved blocks are checked, or None to change
         only pars.
     :param pars: Unsaved DocParagraphs to change in place instead, or None.
+    :param skip: Ids of blocks that are left alone, as the user cannot edit them.
     :return: Number of blocks changed.
     """
     changed = 0
     for par in pars if pars is not None else doc.get_paragraphs():
         if not has_conflict_class(par.classes) or has_conflict_notes(par.md):
+            continue
+        if par.get_id() in skip:
             continue
         attrs = without_conflict_class(dict(par.get_attrs()))
         if pars is not None:
