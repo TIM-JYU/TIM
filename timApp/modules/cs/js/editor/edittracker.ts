@@ -289,8 +289,11 @@ export class EditTracker {
                     window.localStorage.removeItem(key);
                     continue;
                 }
-                if (key.startsWith(prefix)) {
-                    this.unsaved[key.slice(prefix.length)] = st.s;
+                // Session ids have no "_". If the rest of the key does, it is for another
+                // task (e.g. "task_2" when this is "task").
+                const sid = key.slice(prefix.length);
+                if (key.startsWith(prefix) && !sid.includes("_")) {
+                    this.unsaved[sid] = st.s;
                 }
             }
         } catch (e) {

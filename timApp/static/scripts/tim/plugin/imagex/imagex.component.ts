@@ -1804,7 +1804,12 @@ export class ImageXComponent
                 const keys: string[] = [];
                 for (let i = 0; i < window.localStorage.length; i++) {
                     const key = window.localStorage.key(i);
-                    if (key?.startsWith(prefix)) {
+                    // The rest of the key is a session id, which has no "_". If it does,
+                    // the key is for another task (e.g. "task_2" when this is "task").
+                    if (
+                        key?.startsWith(prefix) &&
+                        !key.slice(prefix.length).includes("_")
+                    ) {
                         keys.push(key);
                     }
                 }

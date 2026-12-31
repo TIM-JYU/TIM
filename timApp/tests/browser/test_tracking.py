@@ -86,6 +86,13 @@ class TrackingBrowserTestBase(BrowserTest):
     def clear_local_storage(self):
         self.drv.execute_script("window.localStorage.clear();")
 
+    def set_local_storage(self, key: str, value: dict):
+        self.drv.execute_script(
+            "window.localStorage.setItem(arguments[0], arguments[1]);",
+            key,
+            json.dumps(value),
+        )
+
 
 class ImagexTrackingTest(TrackingBrowserTestBase):
     def canvas(self) -> WebElement:
@@ -143,6 +150,10 @@ class ImagexTrackingTest(TrackingBrowserTestBase):
         # The grabbed point follows the pointer, so (150, 100) is on the object.
         self.drag((150, 100), (250, 150))
         self.assertEqual(1, len(self.local_storage_keys(prefix)))
+        # Unsaved data of task t_2 must not be saved with t or removed
+        other = prefix + "2_abc123"
+        event = ["pear", 1, 2, 3]
+        self.set_local_storage(other, {"id": "abc123", "t": 1, "e": [event]})
         self.refresh()
         self.canvas()
         time.sleep(1)
@@ -174,7 +185,7 @@ class ImagexTrackingTest(TrackingBrowserTestBase):
                 self.assertGreaterEqual(dt, 0)
                 self.assertAlmostEqual(dt * 10, round(dt * 10), places=6)
 
-        self.assertEqual([], self.local_storage_keys(prefix))
+        self.assertEqual([other], self.local_storage_keys(prefix))
 
     def test_imagex_track_reset_is_mass_move(self):
         self.login_browser_quick_test1()
@@ -768,6 +779,11 @@ class CsPluginTrackingTest(TrackingBrowserTestBase):
         time.sleep(0.3)
         self.drv.execute_script("window.dispatchEvent(new Event('blur'));")
         self.assertEqual(1, len(self.local_storage_keys(prefix)))
+        # Unsaved data of task t_2 must not be saved with t or removed
+        other = prefix + "2_abc123"
+        self.set_local_storage(
+            other, {"exp": 10**13, "s": {"t": 1, "n": 1, "typed": 1}}
+        )
         self.refresh()
         editor = self.find_element_avoid_staleness(editor_css)
         time.sleep(1)
@@ -783,7 +799,7 @@ class CsPluginTrackingTest(TrackingBrowserTestBase):
         s1, s2 = sorted(summaries.values(), key=lambda s: s["t"])
         self.assertGreaterEqual(s1["typed"], len("lost text"))
         self.assertGreaterEqual(s2["typed"], len("saved"))
-        self.assertEqual([], self.local_storage_keys(prefix))
+        self.assertEqual([other], self.local_storage_keys(prefix))
 
     def test_expired_summaries_removed(self):
         """Expired summaries of any task are removed when a tracked task loads;
