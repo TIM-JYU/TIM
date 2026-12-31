@@ -86,8 +86,6 @@ import type {IParNotSavedResponse} from "tim/document/editing/edittypes";
 import {showConfirm} from "tim/ui/showConfirmDialog";
 import type {ICreateItemDialogParams} from "tim/item/showCreateItemDialog";
 import {showCreateItem} from "tim/item/showCreateItemDialog";
-<<<<<<< HEAD
-import {Users} from "tim/user/userService";
 import type {IMergeTexts} from "tim/editor/lineorigin";
 
 /**
@@ -105,8 +103,6 @@ function mergeTexts(
         ? {mine, theirs: r.theirs_text, base: r.base_text}
         : undefined;
 }
-=======
->>>>>>> fix-par-author-only-edit
 
 export interface IParEditorOptions {
     // The line where the cursor is placed in the text of the block, from 1.
