@@ -56,3 +56,22 @@ class AuthorsTest(TimRouteTest):
         d.document.set_settings({})
         authors = get_content(self.get(url, as_tree=True), username_selector)
         self.assertEqual(authors, [])
+
+    def test_pencil_only_with_shown_authors(self):
+        """The setting parAuthorOnlyEdit needs the authors, but does not show them."""
+        self.login_test1()
+        d = self.create_doc(initial_par="par 1")
+        for settings, pencils in (
+            ({"parAuthorOnlyEdit": True}, 0),
+            ({"parAuthorOnlyEdit": True, "show_authors": True}, 2),
+        ):
+            with self.subTest(settings=settings):
+                d.document.set_settings(settings)
+                page = self.get(d.url, as_tree=True)
+                infos = page.cssselect(".authorinfo")
+                self.assertEqual(
+                    ["testuser1"] * 2, [i.get("data-usernames") for i in infos]
+                )
+                self.assertEqual(
+                    pencils, len(page.cssselect(".authorinfo .glyphicon-pencil"))
+                )

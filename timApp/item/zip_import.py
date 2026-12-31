@@ -37,8 +37,9 @@ from timApp.document.editing.editrequest import (
     verify_reference_access,
 )
 from timApp.document.editing.par_edit_access import (
-    verify_par_edit_access,
+    denied_pars,
     verify_settings_change,
+    verify_update_access,
 )
 from timApp.document.exceptions import DocExistsError, ValidationException
 from timApp.document.preloadoption import PreloadOption
@@ -2351,6 +2352,9 @@ class MergedDocument:
     settled: int
     """How many blocks here were changed or marked by settle_blocks."""
 
+    denied: frozenset[str]
+    """The ids of the blocks that the user may not edit. They are unchanged."""
+
 
 class ZipImport:
     """One import of a ZIP into a folder. See import_zip_result."""
@@ -3180,8 +3184,8 @@ class ZipImport:
         :param prepared: The document and its text in the ZIP.
         :param original: The text here now.
         :return: The merged document.
-        :raises AccessDenied: If the user may not edit a block, change the settings
-            or refer to a block.
+        :raises AccessDenied: If the merge changes a block that the user may not
+            edit, or the user may not change the settings or refer to a block.
         :raises ValidationException: If the result has errors that TIM does not save.
         """
         document = prepared.doc.document_as_current_user
@@ -3190,8 +3194,7 @@ class ZipImport:
             document, incoming.text, break_on_elements=True, skip_access_check=True
         )
         old_pars = document.get_paragraphs()
-        for par in old_pars:
-            verify_par_edit_access(par)
+        denied = denied_pars(old_pars)
         # A reference that the document has already is not checked,
         # so that a reference made by someone else does not stop the
         # import.
@@ -3254,7 +3257,10 @@ class ZipImport:
         if broken:
             raise ValidationException(broken)
         # The final text is checked, not that of the ZIP, because a merge may
-        # keep the settings here. The right comes from the settings here.
+        # keep the blocks and the settings here. The right comes from the settings here.
+        verify_update_access(
+            document, denied, content, original, strict_validation=not issues
+        )
         verify_settings_change(
             document, [DocParagraph.from_dict(document, b) for b in parser.get_blocks()]
         )
@@ -3268,6 +3274,7 @@ class ZipImport:
             summary,
             without_base,
             settled_count,
+            frozenset(denied),
         )
 
     def save(
@@ -3289,7 +3296,7 @@ class ZipImport:
             _old, _new, result = document.update(
                 merged.content, merged.original, strict_validation=not merged.issues
             )
-            drop_resolved_conflict_classes(document)
+            drop_resolved_conflict_classes(document, skip=merged.denied)
             check_and_rename_pluginnamehere(merged.pars, document)
             synchronize_translations(doc, result)
         title_changed = not is_new and self.change_title(

@@ -7,6 +7,7 @@ from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.remote.webelement import WebElement
 from selenium.webdriver.support import expected_conditions as ec
 
+from timApp.auth.accesstype import AccessType
 from timApp.tests.browser.browsertest import BrowserTest, find_button_by_text
 from timApp.timdb.sqa import db
 
@@ -178,3 +179,55 @@ class ParEditorTest(BrowserTest):
             ".env.editor.getCursorPosition().row"
         )
         self.wait.until(lambda drv: drv.execute_script(get_row) == 3)
+
+    def press_ctrl_e(self, par_id: str) -> None:
+        """
+        Press Ctrl+E on a block.
+
+        :param par_id: The id of the block.
+        """
+        # The page adds this block when it starts to listen to the keys.
+        self.wait_until_present("#HELP_PAR")
+        content = self.find_element_avoid_staleness(f"[id='{par_id}'] .parContent")
+        self.drv.execute_script("arguments[0].focus()", content)
+        ActionChains(self.drv).key_down(Keys.CONTROL).send_keys("e").key_up(
+            Keys.CONTROL
+        ).perform()
+
+    def test_ctrl_e_needs_right_to_block(self):
+        """Ctrl+E opens the same blocks as Edit in the menu of a block."""
+        self.login_test1()
+        d = self.create_doc(
+            initial_par="by the owner",
+            settings={"parAuthorOnlyEdit": "teacher"},
+        )
+        self.test_user_2.grant_access(d, AccessType.edit)
+        db.session.commit()
+        self.login_test2()
+        self.new_par(d.document, "by the editor")
+        d.document.clear_mem_cache()
+        by_owner, by_editor = [
+            p.get_id() for p in d.document.get_paragraphs() if not p.is_setting()
+        ]
+        get_text = (
+            "return document.querySelector('pareditor .ace_editor')"
+            ".env.editor.getValue()"
+        )
+        self.login_browser_quick_test2()
+        self.goto_document(d)
+        self.press_ctrl_e(by_owner)
+        # If the editor opened on the first block, it would not open on this one.
+        self.press_ctrl_e(by_editor)
+        self.wait_for_editor_load()
+        self.wait_until_present_and_vis(".ace_content")
+        self.assertIn("by the editor", self.drv.execute_script(get_text))
+        # A teacher does not have the edit right of the document.
+        self.test_user_2.remove_access(d.id, "edit")
+        self.test_user_2.grant_access(d, AccessType.teacher)
+        db.session.commit()
+        self.login_browser_quick_test2()
+        self.goto_document(d)
+        self.press_ctrl_e(by_owner)
+        self.wait_for_editor_load()
+        self.wait_until_present_and_vis(".ace_content")
+        self.assertIn("by the owner", self.drv.execute_script(get_text))

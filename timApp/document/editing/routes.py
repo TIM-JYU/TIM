@@ -42,9 +42,11 @@ from timApp.document.editing.documenteditresult import DocumentEditResult
 from timApp.document.editing.editrequest import get_pars_from_editor_text, EditRequest
 from timApp.document.editing.globalparid import GlobalParId
 from timApp.document.editing.par_edit_access import (
+    denied_pars,
     verify_par_edit_access,
     verify_settings_change,
     verify_settings_edit,
+    verify_update_access,
 )
 from timApp.document.editing.proofread import proofread_pars, process_spelling_errors
 from timApp.document.exceptions import ValidationException, ValidationWarning
@@ -635,13 +637,21 @@ def update_document(doc_id):
         )
         abort_if_new_merge_notes(editor_pars)
 
-        # TODO: Access check should be more fine-grained. Should only check pars that were actually edited.
-        for p in doc.get_paragraphs():
-            verify_par_edit_access(p)
+        denied = denied_pars(doc.get_paragraphs())
+        if denied:
+            # The original text comes from the browser, so it could hide a change
+            # to a block that the user cannot edit.
+            saved = doc.export_markdown()
+            if not same_editor_text(original, saved):
+                raise RouteException(
+                    _("The document changed during the save; try again.")
+                )
+            original = saved
+            verify_update_access(doc, denied, content, original, strict_validation)
         verify_settings_change(doc, editor_pars)
 
-        _, _, edit_result = doc.update(content, original, strict_validation)
-        drop_resolved_conflict_classes(doc)
+        _first, _last, edit_result = doc.update(content, original, strict_validation)
+        drop_resolved_conflict_classes(doc, skip=denied)
         check_and_rename_pluginnamehere(editor_pars, doc)
         """
         old_pars = doc.get_paragraphs()
