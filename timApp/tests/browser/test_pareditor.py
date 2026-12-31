@@ -186,6 +186,8 @@ class ParEditorTest(BrowserTest):
 
         :param par_id: The id of the block.
         """
+        # The page adds this block when it starts to listen to the keys.
+        self.wait_until_present("#HELP_PAR")
         content = self.find_element_avoid_staleness(f"[id='{par_id}'] .parContent")
         self.drv.execute_script("arguments[0].focus()", content)
         ActionChains(self.drv).key_down(Keys.CONTROL).send_keys("e").key_up(
