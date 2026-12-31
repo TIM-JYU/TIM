@@ -4,16 +4,18 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass, asdict
 from threading import Thread
-from typing import Union
+from typing import Any, Union
 
 import numpy as np
 import yaml
 from flask import render_template_string, request, jsonify, Response
 from flask_babel import gettext
+from marshmallow.utils import missing
 from qulacs import QuantumCircuit, QuantumState, QuantumGateMatrix
 from qulacs.gate import H, X, Y, Z, S, T, SWAP, to_matrix_gate, DenseMatrix
 
 from timApp.auth.accesshelper import verify_logged_in
+from timApp.modules.imagex.track_utils import merge_track_sessions
 from timApp.tim_app import csrf
 from timApp.util.flask.requesthelper import use_model
 from timApp.util.logger import log_warning
@@ -26,6 +28,7 @@ from tim_common.pluginserver_flask import (
     PluginAnswerResp,
     EditorTab,
 )
+from tim_common.utils import Missing
 
 
 @dataclass
@@ -244,6 +247,10 @@ class QuantumCircuitMarkup(GenericMarkupModel):
     removeControls: bool | None = None
     touchOffset: int | None = None
 
+    # Record changes of gates and qubit input values and save them with the answer,
+    # see quantum-tracker.ts.
+    track: bool | None = None
+
 
 @dataclass
 class QuantumCircuitStateModel:
@@ -252,6 +259,9 @@ class QuantumCircuitStateModel:
     userCircuit: list[GateInfo] | None = None
     userInput: list[int] | None = None
     measurements: int | None = None
+    # Circuit tracking log (markup option "track"): list of sessions, see quantum-tracker.ts.
+    # Kept loosely typed so that a format change in the log never prevents loading answers.
+    track: list[Any] | None = None
 
 
 @dataclass
@@ -262,6 +272,7 @@ class QuantumCircuitInputModel:
     userInput: list[int] | None = None
     customGates: list[NumericCustomGateInfo] | None = None
     measurements: int | None = None
+    track: list[Any] | None = None
 
 
 @dataclass
@@ -315,7 +326,10 @@ class QuantumCircuitAnswerModel(
         QuantumCircuitInputModel, QuantumCircuitMarkup, QuantumCircuitStateModel
     ]
 ):
-    pass
+    # "state" is the answer selected in the browser. For tracked tasks, TIM also sends the
+    # user's newest answer here if it is not the selected one (e.g. another tab saved in
+    # between).
+    latestState: QuantumCircuitStateModel | None | Missing = missing
 
 
 def get_extra_gates() -> dict[str, np.ndarray]:
@@ -926,6 +940,31 @@ def check_gate_counts_condition(
     return True, None
 
 
+def get_track_log(args: QuantumCircuitAnswerModel) -> list:
+    """
+    Get the circuit tracking log (markup option "track") to save with the answer.
+    The log accumulates over answers: sessions sent by the browser are merged with
+    the ones in earlier answers.
+    :param args: answer arguments
+    :return: list of tracking sessions, one per page load
+    """
+    selected = args.state
+    latest = selected if isinstance(args.latestState, Missing) else args.latestState
+    if (
+        latest
+        and latest.userCircuit == args.input.userCircuit
+        and latest.userInput == args.input.userInput
+    ):
+        # The circuit is the same as in the newest answer: keep its log so that the
+        # answer is identical to it and TIM doesn't store a duplicate.
+        return merge_track_sessions(latest.track)
+    return merge_track_sessions(
+        selected.track if selected else None,
+        latest.track if latest else None,
+        args.input.track,
+    )
+
+
 def answer(args: QuantumCircuitAnswerModel) -> PluginAnswerResp:
     model_circuit = args.markup.modelCircuit
     model_input = args.markup.modelInput
@@ -998,8 +1037,14 @@ def answer(args: QuantumCircuitAnswerModel) -> PluginAnswerResp:
                 result = ""
                 error = asdict(sim_error) if sim_error else "Unknown error"
 
+    save: dict[str, Any] = {"userCircuit": user_circuit, "userInput": user_input}
+    if args.markup.track:
+        track_log = get_track_log(args)
+        if track_log:
+            save["track"] = track_log
+
     return {
-        "save": {"userCircuit": user_circuit, "userInput": user_input},
+        "save": save,
         "tim_info": {"points": points},
         "web": {
             "result": result,

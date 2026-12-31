@@ -118,6 +118,7 @@ from timApp.plugin.plugin import find_plugin_from_document
 from timApp.plugin.pluginControl import pluginify
 from timApp.plugin.pluginexception import PluginException
 from timApp.plugin.plugintype import PluginTypeBase
+from timApp.plugin.quantum_circuit.track_log import trim_track_log
 from timApp.plugin.taskid import TaskId, TaskIdAccess
 from timApp.timdb.exceptions import TimDbException
 from timApp.timdb.sqa import db, run_sql
@@ -815,6 +816,21 @@ def is_own_answer_to_task(answer: Answer, tid: TaskId, users: list[User]) -> boo
     return any(u.id in user_ids for u in answer.users_all)
 
 
+def fit_track_log(save_object: Any, plugin: Plugin, tid: TaskId) -> None:
+    """Drops the oldest events of a circuit tracking log if the answer would be too large to save.
+
+    The log accumulates over answers, so without this the user could never save the task
+    again after reaching the limit.
+    """
+    if plugin.type != "quantumCircuit" or not isinstance(save_object, dict):
+        return
+    dropped = trim_track_log(save_object, current_app.config["MAX_ANSWER_CONTENT_SIZE"])
+    if dropped:
+        log_warning(
+            f"Task {tid.doc_task}: dropped {dropped} oldest events from too large tracking log"
+        )
+
+
 def check_program_error_message(rights, msg):
     if not msg or not isinstance(msg, str):
         return ""
@@ -992,11 +1008,11 @@ def post_answer_impl(
         answer = db.session.get(Answer, answer_id)
         if (
             answer
-            and plugin.type == "imagex"
-            and plugin.values.get("track") is True
+            and plugin.type in ("imagex", "quantumCircuit")
+            and plugin.values.get("track")
             and not is_own_answer_to_task(answer, tid, users)
         ):
-            # The plugin merges the selected answer's drag tracking log into the new
+            # The plugin merges the selected answer's tracking log into the new
             # answer, so another user's answer would leak their log to this user.
             raise PluginException(
                 "The selected answer is not your answer to this task."
@@ -1022,11 +1038,12 @@ def post_answer_impl(
         "taskID": tid.doc_task,
         "info": info,
     }
-    # Tracking logs (markup option `track` in imagex and csplugin) accumulate over answers,
-    # so they must be merged with the newest answer also when the browser has an older
-    # answer selected (e.g. another tab saved after this one was loaded).
+    # Tracking logs (markup option `track` in imagex, quantumCircuit and csplugin)
+    # accumulate over answers, so they must be merged with the newest answer also when the
+    # browser has an older answer selected (e.g. another tab saved after this one was loaded).
     # Sent only for tracked tasks so that other plugins get the same data as before.
-    if selected_other_answer and plugin.values.get("track") is True:
+    # Not compared to True: quantumCircuit also accepts e.g. `track: "true"`.
+    if selected_other_answer and plugin.values.get("track"):
         answer_call_data["latestState"] = latest_state
 
     result = {}
@@ -1313,6 +1330,7 @@ def post_answer_impl(
                     answerinfo.latest_answer
                     and answerinfo.latest_answer.points != points
                 )
+                fit_track_log(save_object, plugin, tid)
                 a = save_answer(
                     users,
                     tid,
@@ -1362,6 +1380,7 @@ def post_answer_impl(
             points_changed = (
                 answerinfo.latest_answer and answerinfo.latest_answer.points != points
             )
+            fit_track_log(save_object, plugin, tid)
             a = save_answer(
                 users,
                 tid,

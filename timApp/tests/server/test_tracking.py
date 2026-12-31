@@ -2,6 +2,7 @@
 
 - /saveEditSteps route (csplugin edit tracking log file)
 - imagex markup option `track` (drag tracking sessions stored in the answer)
+- quantumCircuit markup option `track` (circuit tracking sessions stored in the answer)
 - csplugin markup option `track` (edit tracking summary stored in the answer)
 """
 
@@ -312,6 +313,172 @@ targets:
             1, self.test_user_1.get_answers_for_task(f"{d.id}.t").first().points
         )
         self.assertEqual("saved", r["web"]["result"])
+
+
+def gate_session(sid: str, t: float, n_events: int) -> dict:
+    return {
+        "id": sid,
+        "t": t,
+        "init": {"cells": [[0, 0, "H"]], "qubits": [[0, 0], [1, 0]]},
+        "e": [["add", "X", 1, i % 5, i / 10] for i in range(n_events)],
+    }
+
+
+class QuantumCircuitTrackTest(TimRouteTest):
+    MARKUP = """
+``` {{#t plugin="quantumCircuit"}}
+track: {track}
+nQubits: 2
+nMoments: 5
+modelCircuit:
+  - name: X
+    target: 0
+    time: 0
+```"""
+
+    def setUp(self):
+        super().setUp()
+        self.login_test1()
+
+    def answer(self, d, track=None, time=0, name="H", user_input=(0, 0), **kwargs):
+        """Answers with a circuit that has one gate at the given time."""
+        gate = {
+            "name": name,
+            "target": 0,
+            "time": time,
+            "editable": True,
+            "controls": [],
+            "antiControls": [],
+        }
+        inp = {
+            "userCircuit": [gate],
+            "userInput": list(user_input),
+            "customGates": [],
+            "measurements": 0,
+        }
+        if track is not None:
+            inp["track"] = track
+        return self.post_answer("quantumCircuit", f"{d.id}.t", user_input=inp, **kwargs)
+
+    def answers(self, d, user=None) -> list:
+        user = user or self.test_user_1
+        return user.get_answers_for_task(f"{d.id}.t").all()
+
+    def latest(self, d) -> dict:
+        return self.answers(d)[0].content_as_json
+
+    def test_track_saved_and_merged(self):
+        d = self.create_doc(initial_par=self.MARKUP.format(track="true"))
+        # The answer is wrong (web.error is set), but it is stored with its log.
+        s1 = gate_session("s1", 100, 2)
+        r = self.answer(d, [s1], time=1)
+        self.assertIn("answer-incorrect", r["web"]["error"])
+        self.assertIsNotNone(r["savedNew"])
+        self.assertEqual([s1], self.latest(d)["track"])
+
+        # Another window knows only its own session, and s1 is not overwritten
+        # by a shorter copy.
+        s2 = gate_session("s2", 50, 1)
+        self.answer(d, [s2, gate_session("s1", 100, 1)], time=2)
+        self.assertEqual([s2, s1], self.latest(d)["track"])  # sorted by t
+
+        # Log missing or partly invalid
+        self.answer(d, time=3)
+        self.assertEqual([s2, s1], self.latest(d)["track"])
+        self.answer(d, ["x", {"id": 5}, None], time=4)
+        self.assertEqual([s2, s1], self.latest(d)["track"])
+
+    def test_stale_window_keeps_sessions_saved_by_another_window(self):
+        d = self.create_doc(initial_par=self.MARKUP.format(track="true"))
+        s1 = gate_session("s1", 100, 2)
+        first = self.answer(d, [s1], time=1)["savedNew"]
+        s2 = gate_session("s2", 200, 3)
+        self.answer(d, [s1, s2], time=2, answer_id=first)
+        # This window still has the first answer selected and knows nothing about s2.
+        s1_longer = gate_session("s1", 100, 5)
+        self.answer(d, [s1_longer], time=3, answer_id=first)
+        self.assertEqual([s1_longer, s2], self.latest(d)["track"])
+
+    def test_unchanged_circuit_creates_no_new_answer(self):
+        d = self.create_doc(initial_par=self.MARKUP.format(track="true"))
+        s1 = gate_session("s1", 100, 2)
+        self.answer(d, [s1], time=1)
+        s1_longer = gate_session("s1", 100, 3)
+        self.assertIsNone(self.answer(d, [s1_longer], time=1)["savedNew"])
+        self.assertEqual(1, len(self.answers(d)))
+        self.assertEqual([s1], self.latest(d)["track"])
+        # A change in only the input values is a change too
+        r = self.answer(d, [s1_longer], time=1, user_input=(0, 1))
+        self.assertIsNotNone(r["savedNew"])
+        self.assertEqual([s1_longer], self.latest(d)["track"])
+
+    def test_other_users_answer_rejected(self):
+        """Another user's gate log must not be merged into this user's answer."""
+        # quantumCircuit accepts also a quoted "true".
+        for track in ("true", '"true"'):
+            with self.subTest(track=track):
+                self.login_test1()
+                d = self.create_doc(initial_par=self.MARKUP.format(track=track))
+                self.test_user_2.grant_access(d, AccessType.view)
+                db.session.commit()
+                other_id = self.answer(d, [gate_session("s1", 100, 2)])["savedNew"]
+                self.assertIn("track", self.latest(d))
+                self.login_test2()
+                self.answer(
+                    d,
+                    time=1,
+                    answer_id=other_id,
+                    expect_status=400,
+                    expect_content="The selected answer is not your answer to this task.",
+                )
+                self.assertEqual([], self.answers(d, self.test_user_2))
+
+    def test_track_disabled(self):
+        for markup in (
+            self.MARKUP.format(track="false"),
+            self.MARKUP.format(track="true").replace("track: true\n", ""),
+        ):
+            d = self.create_doc(initial_par=markup)
+            self.answer(d, [gate_session("s1", 100, 2)])
+            self.assertEqual({"userCircuit", "userInput"}, set(self.latest(d)))
+
+    def test_points_unaffected(self):
+        d = self.create_doc(initial_par=self.MARKUP.format(track="true"))
+        r = self.answer(d, [gate_session("s1", 100, 1)], name="X")
+        self.assertEqual("correct", r["web"]["result"])
+        self.assertEqual(1, self.answers(d)[0].points)
+
+    def test_too_large_log_is_trimmed(self):
+        """One long session is continued over several answers."""
+        d = self.create_doc(initial_par=self.MARKUP.format(track="true"))
+        max_size = 1500
+        counts = [20, 40, 60, 80, 100]
+        with self.temp_config({"MAX_ANSWER_CONTENT_SIZE": max_size}):
+            for i, n in enumerate(counts):
+                r = self.answer(d, [gate_session("s1", 100, n)], time=i)
+                self.assertIsNotNone(r["savedNew"])
+            # Saving the same circuit again doesn't create a new answer.
+            r = self.answer(d, [gate_session("s1", 100, 101)], time=len(counts) - 1)
+            self.assertIsNone(r["savedNew"])
+
+        answers = list(reversed(self.answers(d)))
+        self.assertEqual(len(counts), len(answers))
+        # The answers together have all events: each event is either in the answer
+        # or in an earlier one, at the same index of the session.
+        combined = {}
+        for a, n in zip(answers, counts):
+            self.assertLessEqual(len(a.content), max_size)
+            [s] = a.content_as_json["track"]
+            first = s.get("dropped", 0)
+            self.assertEqual(n, first + len(s["e"]))
+            for i, e in enumerate(s["e"], start=first):
+                # dt of the first remaining event is counted from session start.
+                if i > first or first == 0:
+                    combined[i] = e
+        self.assertGreater(first, 0)
+        self.assertEqual(
+            gate_session("s1", 100, 100)["e"], [e for _, e in sorted(combined.items())]
+        )
 
 
 class CsPluginTrackTest(TimRouteTest):

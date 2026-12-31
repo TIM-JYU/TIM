@@ -58,6 +58,8 @@ import {polyfill} from "mobile-drag-drop";
 import {scrollBehaviourDragImageTranslateOverride} from "mobile-drag-drop/scroll-behaviour";
 import type {ITimComponent} from "tim/document/viewctrl";
 import {GateCounts} from "tim/plugin/quantumcircuit/gate-counts";
+import type {TrackAction} from "tim/plugin/quantumcircuit/quantum-tracker";
+import {QuantumTracker} from "tim/plugin/quantumcircuit/quantum-tracker";
 
 export interface QubitOutput {
     value: string;
@@ -191,6 +193,7 @@ const QuantumCircuitMarkup = t.intersection([
         answerExactMatch: withDefault(t.boolean, false),
         removeControls: withDefault(t.boolean, false),
         touchOffset: withDefault(t.number, 40),
+        track: withDefault(t.boolean, false),
     }),
 ]);
 
@@ -201,10 +204,17 @@ const QuantumCircuitFields = t.intersection([
     getTopLevelFields(QuantumCircuitMarkup),
     t.type({
         state: nullable(
-            t.type({
-                userCircuit: nullable(t.array(GateInfo)),
-                userInput: nullable(t.array(t.number)),
-            })
+            t.intersection([
+                t.type({
+                    userCircuit: nullable(t.array(GateInfo)),
+                    userInput: nullable(t.array(t.number)),
+                }),
+                t.partial({
+                    // Circuit tracking log (TrackSession[]). Kept loosely typed so that a format
+                    // change in the log never prevents the plugin from loading.
+                    track: nullable(t.array(t.unknown)),
+                }),
+            ])
         ),
     }),
 ]);
@@ -508,6 +518,9 @@ export class QuantumCircuitComponent
 
     isToolboxStaticHeight: boolean = true;
 
+    // Circuit tracking (markup option `track`), see quantum-tracker.ts
+    private tracker?: QuantumTracker;
+
     constructor(
         private gateService: GateService,
         private serializerService: SerializerService,
@@ -588,18 +601,25 @@ export class QuantumCircuitComponent
             );
         }
 
+        const trackedSave = this.tracker?.startSave();
         const params = {
             input: {
                 userCircuit: userCircuit,
                 userInput: userInput,
                 customGates: customGates,
                 measurements: this.measurements.length,
+                ...(trackedSave ? {track: trackedSave.log} : {}),
             },
         };
         this.isResultCheckingRunning = true;
         const r = await this.postAnswer<{
             web: {result?: string; error?: string};
         }>(params);
+
+        if (trackedSave) {
+            // web.error can't be used here: it is also set for wrong answers, which are stored.
+            this.tracker?.finishSave(trackedSave, r.ok && !!r.result.savedNew);
+        }
 
         this.isResultCheckingRunning = false;
         if (r.ok) {
@@ -661,6 +681,7 @@ export class QuantumCircuitComponent
      */
     reset() {
         this.initializeBoard(true);
+        this.track({type: "reset"});
 
         if (this.board) {
             this.simulator.setBoard(this.board);
@@ -771,6 +792,7 @@ export class QuantumCircuitComponent
 
         // don't update anything if nothing changed
         if (this.qubits[qubitId].editable) {
+            this.track({type: "toggle", qubit: qubitId});
             void this.runSimulation();
             this.setSizes();
         }
@@ -818,6 +840,7 @@ export class QuantumCircuitComponent
                 this.board.addGate(gate, new Gate(gate.name, true));
             }
         }
+        this.track({type: "add", gate: gate.name, to: gate});
 
         this.updateBoard();
 
@@ -839,6 +862,7 @@ export class QuantumCircuitComponent
             return;
         }
         this.board.moveCell(gateMove.from, gateMove.to, this.selectedGate);
+        this.track({type: "move", ...gateMove});
         this.selectedGate = null;
         this.updateBoard();
         this.initializeGateCounts();
@@ -859,6 +883,7 @@ export class QuantumCircuitComponent
         if (this.board.get(gate.target, gate.time)?.editable !== false) {
             this.board.remove(gate.target, gate.time);
         }
+        this.track({type: "remove", from: gate});
         this.selectedGate = null;
         this.updateBoard();
         this.initializeGateCounts();
@@ -1327,6 +1352,37 @@ export class QuantumCircuitComponent
         this.initializeGateCounts();
     }
 
+    /**
+     * Starts tracking if it is enabled. Must be called after the saved answer is applied
+     * to the board and the qubits.
+     */
+    private initializeTracking() {
+        if (!this.markup.track || !this.board) {
+            return;
+        }
+        const taskId = this.pluginMeta.getTaskId()?.docTask().toString();
+        const storagePrefix =
+            taskId && !this.attrsall.preview
+                ? `quantumCircuitTrack_${Users.getCurrent().id}_${taskId}_`
+                : undefined;
+        this.tracker = new QuantumTracker(
+            this.board,
+            this.qubits,
+            this.attrsall.state?.track ?? [],
+            storagePrefix
+        );
+    }
+
+    /**
+     * Records an action if tracking is enabled. Must be called after every user action that
+     * can change the board or the qubits.
+     */
+    private track(action: TrackAction) {
+        if (this.board) {
+            this.tracker?.record(action, this.board, this.qubits);
+        }
+    }
+
     initializeGateCounts() {
         if (this.markup.gateCounts && this.board) {
             this.gateCounts = new GateCounts();
@@ -1513,6 +1569,7 @@ export class QuantumCircuitComponent
         this.gateService.setMarkup(this.markup);
 
         this.initializeBoard(false);
+        this.initializeTracking();
 
         this.initializeSimulator();
 

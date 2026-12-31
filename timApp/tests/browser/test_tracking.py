@@ -2,6 +2,8 @@
 
 - imagex `track`: drags recorded per session, unsaved moves survive a reload via
   localStorage, save markers, `init` positions.
+- quantumCircuit `track`: the same for gates added, moved and removed on the board and
+  for input values of qubits.
 - csplugin `track`: typing / paste / run recorded in the log file and the answer summary,
   in both the textarea and the ACE editor; summaries of unsaved sessions survive a
   reload via localStorage and expire after 7 days.
@@ -12,6 +14,7 @@ import time
 from pathlib import Path
 
 from selenium.webdriver import ActionChains, Keys
+from selenium.webdriver.common.by import By
 from selenium.webdriver.remote.webelement import WebElement
 
 from timApp.tests.browser.browsertest import BrowserTest
@@ -301,6 +304,249 @@ class ImagexTrackingTest(TrackingBrowserTestBase):
         self.click_save()
         answers = self.wait_for_answers(task_id, 1)
         self.assertNotIn("track", answers[0].content_as_json)
+
+
+# The model circuit differs from all circuits in the tests, so every answer is wrong.
+# Wrong answers are stored too, although the plugin returns an error for them.
+QUANTUM_DOC = """
+``` {#t plugin="quantumCircuit"}
+track: true
+lazy: false
+nQubits: 2
+nMoments: 4
+qubits:
+  - editable: true
+  - value: 1
+    editable: false
+gates: ["H", "X", "control"]
+initialCircuit:
+  - name: H
+    target: 0
+    time: 0
+modelCircuit:
+  - name: X
+    target: 0
+    time: 0
+  - name: X
+    target: 1
+    time: 0
+```
+"""
+
+
+class QuantumCircuitTrackingTest(TrackingBrowserTestBase):
+    def open_doc(self, markup: str = QUANTUM_DOC) -> str:
+        """Opens a new document with the plugin and returns the task id."""
+        self.login_browser_quick_test1()
+        self.login_test1()
+        d = self.create_doc(initial_par=markup)
+        self.goto_document(d)
+        self.cell(0, 0)
+        self.clear_local_storage()
+        self.reload()
+        return f"{d.id}.t"
+
+    def reload(self):
+        self.refresh()
+        self.cell(0, 0)
+        time.sleep(1)
+
+    def cell(self, qubit: int, moment: int) -> WebElement:
+        return self.find_element_avoid_staleness(
+            f"tim-quantum-circuit g[data-target='{qubit}'][data-time='{moment}']",
+            tries=3,
+        )
+
+    def add_gate(self, name: str, qubit: int, moment: int):
+        """Drags a gate from the menu to the board (HTML drag and drop)."""
+        self.drv.execute_script(
+            """
+            const [index, cell] = arguments;
+            const gate = document.querySelectorAll("tim-quantum-gate-menu .svg-container")[index];
+            const init = {dataTransfer: new DataTransfer(), bubbles: true, cancelable: true};
+            gate.dispatchEvent(new DragEvent("dragstart", init));
+            cell.dispatchEvent(new DragEvent("drop", init));
+            """,
+            ["H", "X", "control", "G3"].index(name),  # order in the menu
+            self.cell(qubit, moment),
+        )
+        time.sleep(0.3)
+
+    def move_gate(self, from_pos: tuple[int, int], to_pos: tuple[int, int]):
+        ActionChains(self.drv).move_to_element(
+            self.cell(*from_pos)
+        ).click_and_hold().move_by_offset(5, 5).move_to_element(
+            self.cell(*to_pos)
+        ).release().perform()
+        time.sleep(0.3)
+
+    def toggle_qubit(self, qubit: int):
+        self.drv.find_elements(By.CSS_SELECTOR, "button.qubit-toggle-button")[
+            qubit
+        ].click()
+        time.sleep(0.3)
+
+    def click_button(self, text: str):
+        self.find_element(
+            xpath=f"//tim-quantum-circuit//button[normalize-space()='{text}']"
+        ).click()
+        time.sleep(0.3)
+
+    def events(self, session: dict) -> list[list | dict]:
+        """Events of a session without times, which are checked here."""
+        res = []
+        for e in session["e"]:
+            if isinstance(e, list):
+                *event, dt = e
+            else:
+                event = {k: v for k, v in e.items() if k != "dt"}
+                dt = e["dt"]
+            self.assertGreaterEqual(dt, 0)
+            self.assertAlmostEqual(dt * 10, round(dt * 10), places=6)
+            res.append(event)
+        return res
+
+    def event_types(self, session: dict) -> list[str]:
+        return [e[0] if isinstance(e, list) else e["type"] for e in session["e"]]
+
+    def test_quantum_track_reload_and_save(self):
+        task_id = self.open_doc()
+        prefix = f"quantumCircuitTrack_{self.test_user_1_id}_{task_id}_"
+
+        # 1. Unsaved changes, then reload: they must survive via localStorage
+        self.add_gate("X", 1, 1)
+        self.move_gate((0, 0), (0, 1))
+        self.toggle_qubit(0)
+        self.toggle_qubit(1)  # not editable: no change, not recorded
+        self.assertEqual(1, len(self.local_storage_keys(prefix)))
+        self.reload()
+
+        # 2. New page load starts from the initial circuit again
+        self.move_gate((0, 0), (0, 2))
+        self.toggle_qubit(0)
+        self.click_button("Save")
+        answer = self.wait_for_answers(task_id, 1)[0].content_as_json
+        self.assertEqual(
+            [("H", 0, 2)],
+            [(g["name"], g["target"], g["time"]) for g in answer["userCircuit"]],
+        )
+        self.assertEqual([1, 1], answer["userInput"])
+        s1, s2 = answer["track"]  # sorted by start time
+        init = {"cells": [[0, 0, "H"]], "qubits": [[0, 0], [1, 1]]}
+        self.assertEqual(init, s1["init"])
+        self.assertEqual(
+            [
+                ["add", "X", 1, 1],
+                ["move", "H", 0, 0, 0, 1],
+                ["toggle", 0, 1],
+            ],
+            self.events(s1),
+        )
+        self.assertEqual(init, s2["init"])
+        self.assertEqual(["move", "toggle", "save"], self.event_types(s2))
+        self.assertEqual([], self.local_storage_keys(prefix))
+
+        # 3. Loading the saved answer: the session starts from the saved circuit
+        self.reload()
+        self.add_gate("control", 1, 2)
+        self.add_gate("control", 1, 0)  # nothing to control: no change, not recorded
+        # Dragging a gate off the board removes also its control
+        ActionChains(self.drv).move_to_element(
+            self.cell(0, 2)
+        ).click_and_hold().move_by_offset(5, 5).move_by_offset(
+            0, -200
+        ).release().perform()
+        time.sleep(0.3)
+        self.click_button("Reset")
+        self.click_button("Save")
+        track = self.wait_for_answers(task_id, 2)[0].content_as_json["track"]
+        self.assertEqual([s1, s2], track[:2])
+        self.assertEqual(3, len(track))
+        self.assertEqual(
+            {"cells": [[0, 2, "H"]], "qubits": [[0, 1], [1, 1]]}, track[2]["init"]
+        )
+        self.assertEqual(
+            [
+                ["add", "control", 1, 2, [[1, 2, "control", 0]]],
+                ["remove", "H", 0, 2, [[1, 2, None]]],
+                {"type": "reset", "cells": [[0, 0, "H"]], "qubits": [[0, 0]]},
+                {"type": "save"},
+            ],
+            self.events(track[2]),
+        )
+        self.assertEqual([], self.local_storage_keys(prefix))
+
+    def test_quantum_unchanged_save_creates_no_new_answer(self):
+        task_id = self.open_doc()
+        prefix = f"quantumCircuitTrack_{self.test_user_1_id}_{task_id}_"
+        self.move_gate((0, 0), (0, 1))
+        self.click_button("Save")
+        self.wait_for_answers(task_id, 1)
+        self.reload()
+        # Nothing moved: no new answer, and the save marker leaves no empty session
+        self.click_button("Save")
+        time.sleep(2)
+        self.wait_for_answers(task_id, 1)
+        self.assertEqual([], self.local_storage_keys(prefix))
+        # Changing only an input value is a new answer
+        self.toggle_qubit(0)
+        self.click_button("Save")
+        track = self.wait_for_answers(task_id, 2)[0].content_as_json["track"]
+        self.assertEqual(
+            [["move", "save"], ["toggle", "save"]],
+            [self.event_types(s) for s in track],
+        )
+
+    def test_quantum_multi_qubit_gate(self):
+        """Only the first qubit of a gate is logged, however the gate is dragged."""
+        rows = [[int(i == j) for j in range(8)] for i in range(8)]
+        settings = f"""  - value: 0
+  - value: 0
+customGates:
+  - name: G3
+    matrix: "{rows}"
+    info: ""
+gates:"""
+        task_id = self.open_doc(
+            QUANTUM_DOC.replace("nQubits: 2", "nQubits: 4")
+            .replace("gates:", settings)
+            .replace('"control"]', '"control", "G3"]')
+        )
+        self.add_gate("G3", 0, 1)
+        self.move_gate((2, 1), (3, 2))
+        self.add_gate("control", 0, 2)
+        self.click_button("Save")
+        self.wait_for_answers(task_id, 1)
+        self.reload()
+        self.add_gate("X", 2, 2)
+        self.click_button("Save")
+        s1, s2 = self.wait_for_answers(task_id, 2)[0].content_as_json["track"]
+        self.assertEqual({"G3": 3}, s1["sizes"])
+        self.assertEqual(
+            [
+                ["add", "G3", 0, 1],
+                ["move", "G3", 0, 1, 1, 2],
+                ["add", "control", 0, 2, [[0, 2, "control", 1]]],
+                {"type": "save"},
+            ],
+            self.events(s1),
+        )
+        self.assertEqual({"G3": 3}, s2["sizes"])
+        self.assertEqual(
+            [[0, 0, "H"], [0, 2, "control", 1], [1, 2, "G3"]], s2["init"]["cells"]
+        )
+        self.assertEqual(
+            ["add", "X", 2, 2, [[1, 2, None], [3, 2, None]]],
+            self.events(s2)[0],
+        )
+
+    def test_quantum_no_tracking_when_disabled(self):
+        task_id = self.open_doc(QUANTUM_DOC.replace("track: true\n", ""))
+        self.move_gate((0, 0), (0, 1))
+        self.assertEqual([], self.local_storage_keys("quantumCircuitTrack_"))
+        self.click_button("Save")
+        content = self.wait_for_answers(task_id, 1)[0].content_as_json
+        self.assertEqual({"userCircuit", "userInput"}, set(content))
 
 
 CS_DOC = """
