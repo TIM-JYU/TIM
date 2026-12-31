@@ -55,7 +55,10 @@
         {%- if ai and ai.is_collapsed is none -%}
             {{ start_area(t) }}
         {%- endif -%}
-        <div class="{{ t.html_class }}{% if attrs.float and not preview %} draggable-block{% endif %}"
+        {# The links of a chat message are hidden from those for whom they do nothing. #}
+        {%- set is_chat = "chat" in (attrs.classes or []) -%}
+        {%- set may_edit_chat = rights.editable and (rights.teacher or (t.authorinfo and t.authorinfo.is_own)) -%}
+        <div class="{{ t.html_class }}{% if attrs.float and not preview %} draggable-block{% endif %}{% if is_chat and not may_edit_chat %} hideEditChat{% endif %}{% if (is_chat or attrs.forceclass) and not rights.editable %} hideAddChat{% endif %}"
              id="{{ t.id }}"
              t="{{ t.hash }}"
              attrs='{{ t.attrs_str }}'

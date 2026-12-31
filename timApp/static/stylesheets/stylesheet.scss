@@ -1697,3 +1697,16 @@ tim-rights-editor {
     /* white-space: nowrap; */
     margin-left: 0;
 }
+
+// The links of chat messages that would do nothing for the user.
+.hideEditChat {
+    .editChat, .deleteChat {
+        display: none;
+    }
+}
+
+.hideAddChat {
+    .addAbove, .addBelow {
+        display: none;
+    }
+}

@@ -75,3 +75,40 @@ class AuthorsTest(TimRouteTest):
                 self.assertEqual(
                     pencils, len(page.cssselect(".authorinfo .glyphicon-pencil"))
                 )
+
+    def test_chat_links_only_for_those_who_can_use_them(self):
+        """The links of a chat message are hidden if they would do nothing."""
+        self.login_test1()
+        d = self.create_doc(
+            settings={"show_authors": True},
+            initial_par='#- {forceclass="chat"}\n[Add]{.addAbove}\n\n#-\nnormal',
+        )
+        self.test_user_2.grant_access(d, AccessType.edit)
+        self.test_user_3.grant_access(d, AccessType.edit)
+        db.session.commit()
+        self.login_test2()
+        self.new_par(d.document, "#- {.chat}\nmessage\n[Edit]{.editChat}")
+
+        def hidden() -> list[set[str]]:
+            """
+            Get the page as the current user.
+
+            :return: The hiding classes of the blocks after the settings.
+            """
+            pars = self.get(d.url, as_tree=True).cssselect("#pars .par[t]")[1:]
+            names = {"hideEditChat", "hideAddChat"}
+            return [names & set(p.get("class").split()) for p in pars]
+
+        self.assertEqual([set(), set(), set()], hidden())
+        self.login_test3()
+        self.assertEqual([set(), set(), {"hideEditChat"}], hidden())
+        self.test_user_3.grant_access(d, AccessType.teacher)
+        db.session.commit()
+        self.assertEqual([set(), set(), set()], hidden())
+        self.test_user_3.remove_access(d.id, "teacher")
+        self.test_user_3.remove_access(d.id, "edit")
+        self.test_user_3.grant_access(d, AccessType.view)
+        db.session.commit()
+        self.assertEqual(
+            [{"hideAddChat"}, set(), {"hideEditChat", "hideAddChat"}], hidden()
+        )
