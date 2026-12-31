@@ -11,6 +11,7 @@ from timApp.auth.accesshelper import (
 )
 from timApp.auth.accesstype import AccessType
 from timApp.auth.sessioninfo import get_current_user_object
+from timApp.document.changelog import AuthorInfo
 from timApp.document.docinfo import DocInfo
 from timApp.document.docparagraph import DocParagraph
 from timApp.document.document import Document
@@ -51,20 +52,27 @@ def matches_edit_rule(d: DocInfo, rule: str) -> bool:
     return any(verify_access(d, right, require=False) for right in rights)
 
 
-def is_par_author(par: DocParagraph) -> bool | None:
+def is_par_author(
+    par: DocParagraph, infos: dict[str, AuthorInfo] | None = None
+) -> bool | None:
     """
     Tell whether the current user has written or edited a paragraph.
 
     :param par: The paragraph.
+    :param infos: The authors of the paragraphs of the document, if already read.
     :return: Whether the user is an author, or None if no author is known.
     """
-    authors = par.doc.get_changelog(-1).get_authorinfo([par]).get(par.get_id())
+    if infos is None:
+        infos = par.doc.get_changelog(-1).get_authorinfo([par])
+    authors = infos.get(par.get_id())
     if authors is None:
         return None
     return get_current_user_object().name in authors.usernames
 
 
-def verify_par_edit_access(par: DocParagraph) -> None:
+def verify_par_edit_access(
+    par: DocParagraph, infos: dict[str, AuthorInfo] | None = None
+) -> None:
     """
     Verify that the current user can edit a paragraph.
 
@@ -78,6 +86,7 @@ def verify_par_edit_access(par: DocParagraph) -> None:
       parAuthorOnlyEdit lists, or the edit right if the setting is not used.
 
     :param par: The paragraph.
+    :param infos: The authors of the paragraphs of the document, if already read.
     :raises AccessDenied: If the user cannot edit the paragraph.
     """
     d = par.doc.get_docinfo()
@@ -85,7 +94,7 @@ def verify_par_edit_access(par: DocParagraph) -> None:
     if matches_edit_rule(d, "owner" if own_rule is None else own_rule):
         return
     author_rule = par.doc.get_settings().par_author_only_edit()
-    is_author = is_par_author(par) if author_rule is not None else None
+    is_author = is_par_author(par, infos) if author_rule is not None else None
     if is_author:
         return
     if own_rule is not None:
@@ -172,6 +181,33 @@ def verify_update_access(
     for par_id, error in denied.items():
         if par_id in touched:
             raise error
+
+
+def can_edit_chat_message(par: DocParagraph, infos: dict[str, AuthorInfo]) -> bool:
+    """
+    Tell whether the edit and delete links of a chat message are for the current user.
+
+    The links follow the right to edit the paragraph. If nothing limits that, they
+    are only for the authors and the teachers, not for all who can write messages.
+    The browser has the same rule in canEditChatMessage.
+
+    :param par: The paragraph of the message.
+    :param infos: The authors of the paragraphs of the document.
+    :return: Whether the user can use the links.
+    """
+    d = par.doc.get_docinfo()
+    if not verify_edit_access(d, require=False):
+        return False
+    settings = par.doc.get_settings()
+    if settings.par_author_only_edit() is None and par.get_attr("edit") is None:
+        # The browser knows the authors only if they are shown.
+        is_own = settings.show_authors() and is_par_author(par, infos)
+        return bool(is_own or verify_access(d, AccessType.teacher, require=False))
+    try:
+        verify_par_edit_access(par, infos)
+    except AccessDenied:
+        return False
+    return True
 
 
 def pars_after_edit(

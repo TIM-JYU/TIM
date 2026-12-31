@@ -111,6 +111,25 @@ export function canEditPar(item: IItem, par: ParContext) {
     return item.rights.editable;
 }
 
+/**
+ * Checks if the edit and delete links of a chat message are for the user.
+ * The server has the same rule in can_edit_chat_message.
+ * @param item - The item containing the message
+ * @param par - The paragraph context of the message
+ * @returns true if the user can edit the message. If nothing limits the
+ * editing, only the authors and the teachers can use the links.
+ */
+export function canEditChatMessage(item: IItem, par: ParContext) {
+    if (getAuthorOnlyRule() !== undefined || par.par.attrs.edit !== undefined) {
+        return canEditPar(item, par);
+    }
+    const authors = par.getAuthorInfo()?.usernames;
+    return (
+        item.rights.teacher ||
+        (authors?.includes(Users.getCurrent().name) ?? false)
+    );
+}
+
 export function canSeeSource(item: IItem, par: ParContext) {
     if (item.rights.copy) {
         return true;

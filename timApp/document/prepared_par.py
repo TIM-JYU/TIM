@@ -28,6 +28,8 @@ class PreparedPar:
     notes: list[UserNoteAndUser] | None = None
     areainfo: AreaBoundary | None = None
     plugin_htmls: dict[str, str] | None = None
+    can_edit_chat: bool = False
+    """Whether the user can use the edit and delete links of a chat message."""
 
     @property
     def target_data(self) -> ParBasicData:

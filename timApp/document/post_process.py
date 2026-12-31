@@ -14,6 +14,7 @@ from timApp.document.docparagraph import DocParagraph
 from timApp.document.docsettings import DocSettings
 from timApp.document.document import Document, dereference_pars, MISSING_AREA_END_PAR_ID
 from timApp.document.editing.globalparid import GlobalParId
+from timApp.document.editing.par_edit_access import can_edit_chat_message
 from timApp.document.hide_names import force_hide_names
 from timApp.document.macroinfo import get_user_specific_macros
 from timApp.document.par_basic_data import ParBasicData
@@ -121,6 +122,14 @@ def post_process_pars(
             has_plugin_errors=presult.has_errors,
         )
 
+    messages = [p for p in final_pars if "chat" in (p.classes or [])]
+    if messages:
+        infos = doc.get_changelog(-1).get_authorinfo(messages)
+        for p in messages:
+            p.prepare(view_ctx).can_edit_chat = can_edit_chat_message(
+                p.original or p, infos
+            )
+
     if settings.show_authors() or settings.par_author_only_edit():
         hide = not settings.show_authors()
         hide_authors = view_ctx.hide_names_requested
@@ -134,9 +143,6 @@ def post_process_pars(
             ppar = p.prepare(view_ctx)
             ppar.authorinfo = authors.get(ppar.id)
             if ppar.authorinfo:
-                ppar.authorinfo.is_own = (
-                    user_ctx.logged_user.name in ppar.authorinfo.usernames
-                )
                 if hide:
                     ppar.authorinfo.hide = True
                 for u in ppar.authorinfo.authors:

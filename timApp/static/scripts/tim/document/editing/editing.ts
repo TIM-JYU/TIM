@@ -12,7 +12,7 @@ import {
 } from "tim/editor/parCompiler";
 import type {PareditorController} from "tim/editor/pareditor";
 import type {IModalInstance} from "tim/ui/dialog";
-import {documentglobals, genericglobals} from "tim/util/globals";
+import {documentglobals} from "tim/util/globals";
 import {$http, $timeout} from "tim/util/ngimport";
 import {
     empty,
@@ -65,6 +65,7 @@ import {withKey} from "tim/document/viewutils";
 import type {ViewCtrl} from "tim/document/viewctrl";
 import {handleUnread} from "tim/document/readings";
 import {
+    canEditChatMessage,
     canEditPar,
     canSeeSource,
     getElementByParId,
@@ -85,6 +86,7 @@ import type {IParNotSavedResponse} from "tim/document/editing/edittypes";
 import {showConfirm} from "tim/ui/showConfirmDialog";
 import type {ICreateItemDialogParams} from "tim/item/showCreateItemDialog";
 import {showCreateItem} from "tim/item/showCreateItemDialog";
+<<<<<<< HEAD
 import {Users} from "tim/user/userService";
 import type {IMergeTexts} from "tim/editor/lineorigin";
 
@@ -103,6 +105,8 @@ function mergeTexts(
         ? {mine, theirs: r.theirs_text, base: r.base_text}
         : undefined;
 }
+=======
+>>>>>>> fix-par-author-only-edit
 
 export interface IParEditorOptions {
     // The line where the cursor is placed in the text of the block, from 1.
@@ -275,9 +279,7 @@ export class EditingHandler {
                 this.viewctrl.closePopupIfOpen();
                 const [par, options] = prepareOptions($this[0], "addBelow");
 
-                console.log(this.checkOwnPar(par), this.isTeacher());
-
-                if (!this.checkOwnPar(par) && !this.isTeacher()) {
+                if (!canEditChatMessage(this.viewctrl.item, par)) {
                     return;
                 }
 
@@ -293,7 +295,7 @@ export class EditingHandler {
                 this.viewctrl.closePopupIfOpen();
                 const [par, _] = prepareOptions($this[0], "addBelow");
 
-                if (!this.checkOwnPar(par) && !this.isTeacher()) {
+                if (!canEditChatMessage(this.viewctrl.item, par)) {
                     return;
                 }
 
@@ -341,35 +343,6 @@ export class EditingHandler {
                 this.createItemVisible = false;
             });
         });
-    }
-
-    /**
-     * Check that paragraph is created by current user.
-     * @param par
-     * @private
-     */
-    private checkOwnPar(par: ParContext) {
-        const user = Users.getCurrent();
-        const parCreators = par.getAuthorInfo()?.usernames;
-
-        if (!parCreators) {
-            return false;
-        }
-        for (const creator of parCreators) {
-            if (creator === user.name) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private isTeacher() {
-        const item = genericglobals().curr_item;
-        if (!item) {
-            return false;
-        }
-
-        return item.rights.teacher;
     }
 
     private async deleteChatMessage(
