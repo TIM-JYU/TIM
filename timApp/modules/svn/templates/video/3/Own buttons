@@ -1,0 +1,14 @@
+Own buttons
+For the settings block: all parameters of the buttons, instead of chat: default
+edit_buttons:
+    chat:
+      - text: Vastaa
+        action: add_below
+        place: level_last
+        classes: ""
+      - text: Muokkaa
+        action: edit
+      - text: Poista
+        action: delete
+        deleteText: Viesti poistettu
+        remove_minutes: 5
