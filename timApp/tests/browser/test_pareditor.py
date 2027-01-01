@@ -383,3 +383,30 @@ class ParEditorTest(BrowserTest):
         # The author fits on one line also without buttons.
         author_of_gone = self.find_element(".gone .authorinfo")
         self.assertEqual(author.size["height"], author_of_gone.size["height"])
+
+    def test_message_with_code(self):
+        """Code in a message is not taken as the text of the editor."""
+        # The server was forked from this process, so it would draw the same ids.
+        randutils._rng.seed()
+        self.login_test1()
+        d = self.create_doc(
+            settings={"show_authors": True, "edit_buttons": {"chat": "default"}}
+        )
+        self.new_par(d.document, "#- {.chat .first}\nbefore\n\n    code\n\nafter")
+        self.login_browser_quick_test1()
+        self.goto_document(d)
+        self.wait_until_present("#HELP_PAR")
+        self.assertEqual("code", self.find_element(".first pre").text.strip())
+        for button, text in ((".editBlock", "edited"), (".addBelow", "reply")):
+            self.find_element_avoid_staleness(f".first {button}", click=True)
+            self.wait_for_editor_load()
+            self.find_element_and_move_to(".ace_editor").click()
+            keys = ActionChains(self.drv).key_down(Keys.CONTROL).send_keys(Keys.END)
+            keys.key_up(Keys.CONTROL).send_keys(text).perform()
+            self.find_element("pareditor button.save").click()
+            self.wait_until_hidden("pareditor")
+        message, reply = Document(d.id).get_paragraphs()[1:]
+        self.assertEqual(
+            "before\n\n    code\n\nafter\nedited", message.get_markdown().strip()
+        )
+        self.assertEqual("reply", reply.get_markdown().strip())
