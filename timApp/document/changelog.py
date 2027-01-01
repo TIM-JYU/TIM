@@ -60,6 +60,27 @@ class AuthorInfo:
         return ",".join(self.usernames)
 
     @property
+    def writer(self) -> Union["User", "UserGroup"]:
+        """
+        The one who wrote the paragraph first.
+
+        :return: The user or the group.
+        """
+        return min(self.authors, key=lambda u: min(e.version for e in self.authors[u]))
+
+    @property
+    def deleter(self) -> Union["User", "UserGroup", None]:
+        """
+        The one who deleted the paragraph, if it is a mark of a deleted one.
+
+        Leaving the mark is the last edit of the paragraph.
+
+        :return: The user or the group, or None if the writer did it.
+        """
+        last = max(self.authors, key=lambda u: max(e.version for e in self.authors[u]))
+        return None if last == self.writer else last
+
+    @property
     def time(self):
         return max(entries[-1].time for entries in self.authors.values())
 
