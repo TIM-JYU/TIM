@@ -1,6 +1,17 @@
 {# A plain page without the frame of TIM. Shows a version of a document. #}
 {% macro number(v) %}{{ v[0] }}.{{ v[1] }}{% endmacro %}
 {% macro version_url(v) %}{{ url_for('document.document_version_page', doc_id=doc.id, major=v[0], minor=v[1]) }}{% endmacro %}
+{% set events = {
+    "Added": gettext("Added"),
+    "Inserted": gettext("Added"),
+    "Deleted": gettext("Deleted"),
+    "Modified": gettext("Modified"),
+    "Restored": gettext("Returned to version"),
+} %}
+{% macro event(v) -%}
+    {{ events[v.entry.op.op.value] }} {% if v.returned_to %}{{ number(v.returned_to) }}{% else %}{{ v.entry.par_id }}{% endif %}
+    {%- if v.excerpt %}: {{ v.excerpt }}{% endif %}
+{%- endmacro %}
 <!DOCTYPE html>
 <html lang="{{ locale }}">
 <head>
@@ -11,6 +22,7 @@
     <link rel="stylesheet" href="/{{ prefs.style_path }}">
     <style>
         body { display: block; max-width: 75em; margin: 1em auto; padding: 0 1em; }
+        select { max-width: 100%; }
         nav, .actions { display: flex; flex-wrap: wrap; gap: 0.5em; align-items: center; margin: 1em 0; }
         .actions form { margin: 0; }
         pre { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -27,8 +39,8 @@
 <body>
 <main>
     <h1><a href="/view/{{ doc.path }}">{{ doc.title }}</a>: {{ gettext("version") }} {{ number(page.version) }}</h1>
-    {% if page.entry %}
-        <p>{{ time_text(page.entry) }}, {{ group_name(page.entry) }}</p>
+    {% if page.shown %}
+        <p>{{ time_text(page.shown.entry) }}, {{ group_name(page.shown.entry) }}<br>{{ event(page.shown) }}</p>
     {% endif %}
     {% if changed %}
         <p class="alert alert-warning" role="alert">{{ gettext("The document was changed after you opened this page, so nothing was returned. Check the differences and try again.") }}</p>
@@ -59,11 +71,15 @@
     <form method="get">
         <label>{{ gettext("Compare with version") }}
             <select name="compare" onchange="this.form.submit()">
-                {% for e in page.listed %}
-                    <option value="{{ number(e.version) }}"{% if e.version == page.compared %} selected{% endif %}>
-                        {{- number(e.version) }} {{ time_text(e) }} {{ group_name(e) }}
-                        {%- if e.version == page.current %} ({{ gettext("current") }}){% endif -%}
-                    </option>
+                {% for save in page.listed %}
+                    <optgroup label="{{ time_text(save[0].entry) }}, {{ group_name(save[0].entry) }}">
+                        {% for v in save %}
+                            <option value="{{ number(v.entry.version) }}"{% if v.entry.version == page.compared %} selected{% endif %}>
+                                {{- number(v.entry.version) }}
+                                {%- if v.entry.version == page.current %} ({{ gettext("current") }}){% endif %} {{ event(v) -}}
+                            </option>
+                        {% endfor %}
+                    </optgroup>
                 {% endfor %}
             </select>
         </label>

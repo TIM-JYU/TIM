@@ -9,7 +9,12 @@ from timApp.document.docinfo import DocInfo
 from timApp.document.docparagraph import DocParagraph
 from timApp.document.document import Document
 from timApp.document.version import Version
-from timApp.document.version_page import diff_lines
+from timApp.document.version_page import (
+    ExcerptReader,
+    ListedVersion,
+    diff_lines,
+    group_by_save,
+)
 from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.timdb.sqa import db
 
@@ -88,7 +93,7 @@ class VersionPageTest(TimRouteTest):
         self.assertEqual([], page.cssselect("#text script, #diff script"))
         self.assertRegex(
             page.cssselect("main > p")[0].text_content(),
-            r"^\d\d\.\d\d\.\d{4} \d\d:\d\d:\d\d, testuser2$",
+            r"^\d\d\.\d\d\.\d{4} \d\d:\d\d:\d\d, testuser2Added \w{12}: second",
         )
         deleted = [e.text_content() for e in page.cssselect("#diff del")]
         added = [e.text_content() for e in page.cssselect("#diff ins")]
@@ -265,3 +270,77 @@ class VersionPageTest(TimRouteTest):
             kinds,
         )
         self.assertEqual([], list(diff_lines("a\nb", "a\nb")))
+
+    def test_list_of_versions(self):
+        """The list shows by save what was done to which paragraph."""
+        d = self.create_discussion()
+        first, second = Document(d.id).get_paragraphs()
+        version = Document(d.id).get_version()
+        self.post_par(d.document, "a  long\ntext " + "x" * 50, second.get_id())
+        self.login_test3()
+        settings = '``` {settings=""}\nshow_authors: true\n```'
+        self.replace_all(d, settings)
+        added = Document(d.id).get_paragraphs()[0]
+        current = Document(d.id).get_version()
+        self.restore(d, version, current)
+        page = self.get(f"/version/{d.id}/{version[0]}/{version[1]}", as_tree=True)
+        saves = [
+            (g.get("label").split(", ")[1], [o.text_content() for o in g])
+            for g in page.cssselect("select[name=compare] optgroup")
+        ]
+        # The save and the return were made by the same user one after the other.
+        user, versions = saves[0]
+        self.assertEqual("testuser3", user)
+        self.assertEqual(
+            [
+                f"(current) Returned to version {version[0]}.{version[1]}",
+                f"Added {added.get_id()}: (settings) show_authors: true",
+                f"Deleted {second.get_id()}: a long text " + "x" * 28 + "…",
+                f"Deleted {first.get_id()}: first",
+            ],
+            [v.partition(" ")[2] for v in versions],
+        )
+        user, versions = saves[1]
+        self.assertEqual("testuser2", user)
+        self.assertEqual(
+            [
+                f"Modified {second.get_id()}: a long text " + "x" * 28 + "…",
+                f"Added {second.get_id()}: second <script>x</script>",
+            ],
+            [v.partition(" ")[2] for v in versions],
+        )
+        self.assertEqual("testuser1", saves[2][0])
+
+    def test_group_by_save(self):
+        """A save ends when the user changes or there is a pause."""
+        changes = [(1, "10:00:09"), (1, "10:00:07"), (1, "10:00:01"), (2, "10:00:00")]
+        versions = [
+            ListedVersion(
+                ChangelogEntry("x", (1, 0), "Deleted", f"2027-01-01 {t}", user, None)
+            )
+            for user, t in changes
+        ]
+        self.assertEqual([2, 1, 1], [len(save) for save in group_by_save(versions)])
+
+    def test_excerpt_for_old_change(self):
+        """An old change without a hash shows the newest text of the paragraph."""
+        d = self.create_discussion()
+        doc = Document(d.id)
+        par = doc.get_paragraphs()[0]
+        reader = ExcerptReader(doc)
+
+        def read(par_id: str, op: str, params: dict | None) -> str:
+            """
+            Read the beginning of the paragraph of a change.
+
+            :param par_id: The id of the paragraph.
+            :param op: The operation.
+            :param params: The parameters of the operation.
+            :return: The beginning.
+            """
+            entry = ChangelogEntry(par_id, (1, 0), op, "2027-01-01", 1, params)
+            return reader.read(entry)
+
+        self.assertEqual("first", read(par.get_id(), "Deleted", None))
+        self.assertEqual("first", read(par.get_id(), "Added", {"hash": "gone"}))
+        self.assertEqual("", read("missing", "Added", None))
