@@ -39,6 +39,7 @@ from timApp.document.create_item import copy_document_and_enum_translations
 from timApp.document.docentry import DocEntry
 from timApp.document.docinfo import find_free_name, DocInfo
 from timApp.document.exceptions import ValidationException
+from timApp.document.history_search import search_history
 from timApp.folder.createopts import FolderCreationOptions
 from timApp.folder.folder import Folder, path_includes
 from timApp.item.block import BlockType, Block, copy_default_rights
@@ -151,6 +152,34 @@ def get_changelog(doc_id: int, length: int) -> Response:
     verify_manage_access(doc)
     versions, has_more = doc.get_changelog_with_names(length)
     return json_response({"versions": versions, "has_more": has_more})
+
+
+@manage_page.post("/changelog/<int:doc_id>/search")
+def search_changelog(
+    doc_id: int,
+    text: str,
+    content: bool = False,
+    regexp: bool = False,
+    ignore_case: bool = True,
+) -> Response:
+    """
+    Search the history of a document.
+
+    This is a POST so that the searched text, which may be private, is not left in the
+    logs of the addresses.
+
+    :param doc_id: The id of the document.
+    :param text: The text to search.
+    :param content: Whether to search the contents of the paragraphs too.
+    :param regexp: Whether the text is a regular expression.
+    :param ignore_case: Whether the case of the letters does not matter.
+    :return: The found changes and paragraphs.
+    """
+    doc = get_doc_or_abort(doc_id)
+    verify_edit_access(doc)
+    return json_response(
+        search_history(doc.document, text, content, regexp, ignore_case)
+    )
 
 
 class TimeType(Enum):

@@ -3,6 +3,7 @@
 import json
 import os
 from time import perf_counter
+from unittest.mock import patch
 
 from timApp.auth.accesstype import AccessType
 from timApp.document.changelog import Changelog
@@ -17,6 +18,7 @@ from timApp.document.version_page import (
     diff_lines,
     get_neighbours,
     get_restore_effects,
+    get_version_text,
     group_by_save,
 )
 from timApp.tests.server.timroutetest import TimRouteTest
@@ -698,3 +700,152 @@ class VersionPageTest(TimRouteTest):
         r = self.get(f"/changelog/{d.id}/2")
         self.assertEqual(2 * MAX_CHANGES_PER_SAVE, len(r["versions"]))
         self.assertTrue(r["has_more"])
+
+    def search(self, d: DocInfo, text: str, content: bool = False) -> dict:
+        """
+        Search the history of a document.
+
+        :param d: The document.
+        :param text: The text to search.
+        :param content: Whether to search the contents too.
+        :return: What was found.
+        """
+        return self.json_post(
+            f"/changelog/{d.id}/search", {"text": text, "content": content}
+        )
+
+    def test_search_changes(self):
+        """The changes are found by paragraph, user, event and version."""
+        d = self.create_discussion()
+        doc = Document(d.id)
+        version = doc.get_version()
+        first, second = [p.get_id() for p in doc.get_paragraphs()]
+        self.login_test3()
+        self.replace_all(d, "other")
+        current = Document(d.id).get_version()
+        self.restore(d, version, current)
+        name = f"{version[0]}.{version[1]}"
+        for text, expected in (
+            (first, [("Deleted", True), ("Added", False)]),
+            (f" {second.lower()} ", [("Deleted", True), ("Added", False)]),
+            ("testuser2", [("Added", False)]),
+            ("RESTORED", [("Restored", False)]),
+            (name, [("Restored", False), ("Added", False)]),
+            ("no such", []),
+            ("  ", []),
+        ):
+            with self.subTest(text=text):
+                r = self.search(d, text)
+                self.assertEqual(
+                    expected, [(v["op"], v["undone"]) for v in r["changes"]]
+                )
+                self.assertEqual([], r["texts"])
+                self.assertFalse(r["has_more"])
+
+    def test_search_contents(self):
+        """A removed text is found with the last version that had it."""
+        d = self.create_discussion()
+        doc = Document(d.id)
+        first, second = doc.get_paragraphs()
+        secret = "x" * 60 + " Kallen\npuhelin: 040 " + "y" * 60
+        self.post_par(d.document, secret, first.get_id())
+        added = Document(d.id).get_version()
+        self.post_par(d.document, secret + " more", first.get_id())
+        self.post_par(d.document, "between", second.get_id())
+        last = Document(d.id).get_version()
+        self.post_par(d.document, "nothing", first.get_id())
+        removed = Document(d.id).get_version()
+        self.new_par(d.document, "later")
+
+        def find(text: str) -> list[tuple]:
+            """
+            Search the contents.
+
+            :param text: The text to search.
+            :return: The paragraph, the versions where it was added, removed and was
+                the last time.
+            """
+            return [
+                (
+                    t["par_id"],
+                    tuple(t["added"]["ver"]),
+                    t["removed"] and tuple(t["removed"]["ver"]),
+                    tuple(t["last_version"]),
+                )
+                for t in self.search(d, text, content=True)["texts"]
+            ]
+
+        self.assertEqual([(first.get_id(), added, removed, last)], find("PUHELIN:"))
+        (found,) = self.search(d, "puhelin:", content=True)["texts"]
+        self.assertTrue(found["excerpt"].startswith("…xxx"))
+        self.assertIn("Kallen puhelin: 040 yyy", found["excerpt"])
+        self.assertTrue(found["excerpt"].endswith("y…"))
+        text, _ = get_version_text(Document(d.id), found["last_version"])
+        self.assertIn("puhelin:", text)
+        self.assertEqual([], self.search(d, "puhelin:")["texts"])
+
+        # A return brings the text back, and deleting the paragraph removes it.
+        self.login_test3()
+        self.restore(d, last, Document(d.id).get_version())
+        returned = Document(d.id).get_version()
+        self.assertEqual([(first.get_id(), returned, None, returned)], find("puhelin:"))
+        self.delete_par(d, first.get_id())
+        deleted = Document(d.id).get_version()
+        self.assertEqual(
+            [(first.get_id(), returned, deleted, returned)], find("puhelin:")
+        )
+
+    def test_search_rights(self):
+        """The history can be searched only by those who can see it."""
+        d = self.create_discussion()
+        self.login_test3()
+        self.test_user_3.remove_access(d.id, "manage")
+        self.test_user_3.grant_access(d, AccessType.view)
+        db.session.commit()
+        self.json_post(
+            f"/changelog/{d.id}/search",
+            {"text": "first", "content": True},
+            expect_status=403,
+        )
+
+    def test_search_options(self):
+        """A regular expression can be searched, and the case may matter."""
+        d = self.create_discussion()
+        self.new_par(d.document, "Kallen puhelin: 040 123")
+        found = ["Kallen puhelin: 040 123"]
+        for text, options, expected in (
+            (r"kallen.*\d{3}$", {"regexp": True}, found),
+            (r"kallen.*\d{3}$", {"regexp": True, "ignore_case": False}, []),
+            (r"Kallen.*\d{3}$", {"regexp": True, "ignore_case": False}, found),
+            (r"kallen.*\d{3}$", {}, []),
+            ("kallen", {"ignore_case": False}, []),
+            ("Kallen", {"ignore_case": False}, found),
+            # The expression can match nothing in the beginning.
+            (r"(040)*", {"regexp": True}, found),
+        ):
+            with self.subTest(text=text, **options):
+                r = self.json_post(
+                    f"/changelog/{d.id}/search",
+                    {"text": text, "content": True, **options},
+                )
+                self.assertEqual(expected, [t["excerpt"] for t in r["texts"]])
+
+        version = Document(d.id).get_version()
+        r = self.json_post(
+            f"/changelog/{d.id}/search",
+            {"text": rf"{version[0]}\.\d+", "regexp": True},
+        )
+        self.assertEqual([list(version)], [v["ver"] for v in r["changes"]])
+
+    def test_search_bad_regexp(self):
+        """An invalid or too slow regular expression gives an error."""
+        d = self.create_discussion()
+        self.new_par(d.document, "a" * 50 + "b")
+        with patch("timApp.document.history_search.REGEXP_SECONDS", 1):
+            for text, error in (("(", "Invalid regular"), ("(a+)+$", "too slow")):
+                r = self.json_post(
+                    f"/changelog/{d.id}/search",
+                    {"text": text, "content": True, "regexp": True},
+                    expect_status=400,
+                )
+                self.assertIn(error, r["error"])
