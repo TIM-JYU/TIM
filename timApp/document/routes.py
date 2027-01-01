@@ -28,6 +28,7 @@ from timApp.user.usergroup import UserGroup
 from timApp.util.flask.requesthelper import NotExist, RouteException
 from timApp.util.flask.responsehelper import json_response, ok_response, safe_redirect
 from timApp.util.flask.typedblueprint import TypedBlueprint
+from timApp.util.utils import fin_timezone
 
 doc_bp = TypedBlueprint("document", __name__, url_prefix="")
 
@@ -106,6 +107,9 @@ def document_version_page(
         changed=changed,
         can_restore=bool(verify_manage_access(d, require=False)),
         group_name=lambda e: groups.get(e.group_id, ""),
+        time_text=lambda e: e.time.astimezone(fin_timezone).strftime(
+            "%d.%m.%Y %H:%M:%S"
+        ),
     )
 
 

@@ -27,7 +27,7 @@
 <main>
     <h1><a href="/view/{{ doc.path }}">{{ doc.title }}</a>: {{ gettext("version") }} {{ number(page.version) }}</h1>
     {% if page.entry %}
-        <p>{{ page.entry.time|timdate }}, {{ group_name(page.entry) }}</p>
+        <p>{{ time_text(page.entry) }}, {{ group_name(page.entry) }}</p>
     {% endif %}
     {% if changed %}
         <p class="alert alert-warning" role="alert">{{ gettext("The document was changed after you opened this page, so nothing was returned. Check the differences and try again.") }}</p>
@@ -60,7 +60,7 @@
             <select name="compare" onchange="this.form.submit()">
                 {% for e in page.listed %}
                     <option value="{{ number(e.version) }}"{% if e.version == page.compared %} selected{% endif %}>
-                        {{- number(e.version) }} {{ e.time|timdate }} {{ group_name(e) }}
+                        {{- number(e.version) }} {{ time_text(e) }} {{ group_name(e) }}
                         {%- if e.version == page.current %} ({{ gettext("current") }}){% endif -%}
                     </option>
                 {% endfor %}

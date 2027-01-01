@@ -86,6 +86,10 @@ class VersionPageTest(TimRouteTest):
         self.assertEqual(text, page.cssselect("#text")[0].text_content()[1:])
         self.get(f"/download/{url[9:]}", expect_content=text)
         self.assertEqual([], page.cssselect("#text script, #diff script"))
+        self.assertRegex(
+            page.cssselect("main > p")[0].text_content(),
+            r"^\d\d\.\d\d\.\d{4} \d\d:\d\d:\d\d, testuser2$",
+        )
         deleted = [e.text_content() for e in page.cssselect("#diff del")]
         added = [e.text_content() for e in page.cssselect("#diff ins")]
         self.assertIn("only this", deleted)
