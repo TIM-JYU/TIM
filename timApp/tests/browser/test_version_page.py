@@ -104,7 +104,11 @@ class VersionPageTest(BrowserTest):
         self.save_screenshot("manage_history_search")
         self.find_element(".found-text .history-show").click()
         self.wait_until_present("tim-message-dialog button.timButton")
-        self.find_element("tim-message-dialog button.timButton").click()
+        # Without the styles the dialog is outside the window.
+        self.drv.execute_script(
+            "arguments[0].click();",
+            self.find_element("tim-message-dialog button.timButton"),
+        )
         # A block that is in the current text is selected in the editor.
         field.clear()
         field.send_keys("first")
