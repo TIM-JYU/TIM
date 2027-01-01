@@ -269,3 +269,35 @@ msgstr "näytä eroissa koko teksti"
 #: templates/document_version.jinja2
 msgid "Show version"
 msgstr "Näytä versio"
+
+#: templates/document_version.jinja2
+msgid "Return to version"
+msgstr "Palataanko versioon"
+
+#: templates/document_version.jinja2
+msgid "In the current version"
+msgstr "Nykyisessä versiossa"
+
+#: templates/document_version.jinja2
+msgid "blocks that come back"
+msgstr "takaisin tulevia lohkoja"
+
+#: templates/document_version.jinja2
+msgid "blocks that disappear"
+msgstr "poistuvia lohkoja"
+
+#: templates/document_version.jinja2
+msgid "blocks whose text changes"
+msgstr "lohkoja, joiden teksti muuttuu"
+
+#: templates/document_version.jinja2
+msgid "Changes made after the version to return to"
+msgstr "Palautettavan version jälkeen tehtyjä muutoksia"
+
+#: templates/document_version.jinja2
+msgid "You can undo this by returning to version"
+msgstr "Voit perua tämän palaamalla versioon"
+
+#: templates/document_version.jinja2
+msgid "Cancel"
+msgstr "Peruuta"

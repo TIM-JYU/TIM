@@ -14,6 +14,7 @@ from timApp.document.version_page import (
     ExcerptReader,
     ListedVersion,
     diff_lines,
+    get_restore_effects,
     group_by_save,
 )
 from timApp.tests.server.timroutetest import TimRouteTest
@@ -471,3 +472,38 @@ class VersionPageTest(TimRouteTest):
         self.test_user_3.grant_access(d, AccessType.view)
         db.session.commit()
         self.get(url, expect_status=403)
+
+    def test_confirmation(self):
+        """The confirmation tells what returning would do to the current version."""
+        d = self.create_discussion()
+        doc = Document(d.id)
+        version, text = doc.get_version(), doc.export_markdown()
+        first, second = doc.get_paragraphs()
+        self.login_test3()
+        self.post_par(doc, "changed", first.get_id())
+        self.delete_par(d, second.get_id())
+        self.new_par(d.document, "new 1")
+        self.new_par(d.document, "new 2")
+        entries = Document(d.id).get_changelog(-1).entries
+        effects = get_restore_effects(Document(d.id), version, entries)
+        self.assertEqual(
+            (1, 2, 1, 4),
+            (effects.added, effects.deleted, effects.changed, effects.later_changes),
+        )
+        # The effects are for the current version also when another one is compared.
+        page = self.get(
+            f"/version/{d.id}/{version[0]}/{version[1]}",
+            query_string={"compare": f"{version[0]}.{version[1]}"},
+            as_tree=True,
+        )
+        shown = " ".join(page.cssselect("#confirm")[0].text_content().split())
+        current = Document(d.id).get_version()
+        for part in (
+            f"Return to version {version[0]}.{version[1]}?",
+            f", testuser2Added {second.get_id()}: second",
+            f"In the current version {current[0]}.{current[1]}:",
+            "come back: 1 blocks that disappear: 2 blocks whose text changes: 1",
+            ": 4 (testuser3)",
+        ):
+            self.assertIn(part, shown)
+        self.assertEqual(text, self.restore(d, version, current).export_markdown())
