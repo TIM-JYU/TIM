@@ -97,29 +97,30 @@ class AuthorsTest(TimRouteTest):
         self.login_test2()
         self.new_par(d.document, "#- {.chat}\nmessage\n[Edit]{.editChat}")
 
-        def hidden() -> list[set[str]]:
+        def hidden() -> tuple[bool, list[bool]]:
             """
             Get the page as the current user.
 
-            :return: The hiding classes of the blocks after the settings.
+            :return: Whether the buttons that open the editor are hidden, and whether
+                the edit links are hidden in each block after the settings.
             """
-            pars = self.get(d.url, as_tree=True).cssselect("#pars .par[t]")[1:]
-            names = {"hideEditChat", "hideAddChat"}
-            return [names & set(p.get("class").split()) for p in pars]
+            page = self.get(d.url, as_tree=True)
+            return bool(page.cssselect("#pars.hideEditorButtons")), [
+                "hideEditChat" in p.get("class").split()
+                for p in page.cssselect("#pars .par[t]")[1:]
+            ]
 
-        self.assertEqual([set(), set(), set()], hidden())
+        self.assertEqual((False, [False, False, False]), hidden())
         self.login_test3()
-        self.assertEqual([set(), set(), {"hideEditChat"}], hidden())
+        self.assertEqual((False, [False, False, True]), hidden())
         self.test_user_3.grant_access(d, AccessType.teacher)
         db.session.commit()
-        self.assertEqual([set(), set(), set()], hidden())
+        self.assertEqual((False, [False, False, False]), hidden())
         self.test_user_3.remove_access(d.id, "teacher")
         self.test_user_3.remove_access(d.id, "edit")
         self.test_user_3.grant_access(d, AccessType.view)
         db.session.commit()
-        self.assertEqual(
-            [{"hideAddChat"}, set(), {"hideEditChat", "hideAddChat"}], hidden()
-        )
+        self.assertEqual((True, [False, False, True]), hidden())
 
     def test_chat_links_follow_right_to_edit(self):
         """The edit links are shown to those whose edit the server accepts."""

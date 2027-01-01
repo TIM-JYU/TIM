@@ -605,7 +605,7 @@ export class ViewCtrl implements IController {
         }
         return this.editingHandler
             .getEditorFunctions(par)
-            .find((f) => f.desc === this.defaultAction);
+            .find((f) => f.show && f.desc === this.defaultAction);
     }
 
     $postLink() {

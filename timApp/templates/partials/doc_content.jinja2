@@ -18,7 +18,7 @@
     {% if task_info and task_info.show %}
     {% include 'partials/task_summary.jinja2' %}
     {% endif %}
-    <div id="pars" role="main" {% if lang_id %}lang="{{ lang_id }}"{% endif %}>
+    <div id="pars"{% if not rights.editable %} class="hideEditorButtons"{% endif %} role="main" {% if lang_id %}lang="{{ lang_id }}"{% endif %}>
         {% include 'partials/paragraphs.jinja2' %}
         <div ng-cloak class="addBottomContainer hidden-print" ng-show="$ctrl.item.rights.editable"
              ng-class="{'height-35': $ctrl.editing}">
