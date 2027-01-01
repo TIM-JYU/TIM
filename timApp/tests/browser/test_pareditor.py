@@ -147,3 +147,33 @@ class ParEditorTest(BrowserTest):
         self.wait_until_present("#HELP_PAR")
         self.find_element_avoid_staleness(".chat .editChat", click=True)
         self.wait_for_editor_load()
+
+    def test_editor_opens_only_for_own_block(self):
+        """The double click and the buttons do not open the blocks of others."""
+        self.login_test1()
+        d = self.create_doc(
+            settings={"parAuthorOnlyEdit": True},
+            initial_par="#- {.others}\nothers\n[Replace]{.replacePar}",
+        )
+        self.test_user_2.grant_access(d, AccessType.edit)
+        db.session.commit()
+        self.login_test2()
+        self.new_par(d.document, "#- {.own}\nown")
+        self.login_browser_quick_test2()
+        self.goto_document(d)
+        self.drv.execute_script(
+            "localStorage.setItem('defAction', JSON.stringify('Edit'));"
+        )
+        self.goto_document(d)
+        self.wait_until_present("#HELP_PAR")
+        self.find_element_avoid_staleness(".others .replacePar", click=True)
+        self.wait_until_present("tim-message-dialog button.timButton")
+        self.find_element("tim-message-dialog button.timButton").click()
+        self.wait_until_hidden("tim-message-dialog")
+        for name in ("others", "own"):
+            opened = "pareditor, tim-message-dialog"
+            self.assertEqual([], self.drv.find_elements(By.CSS_SELECTOR, opened))
+            content = self.find_element(f".{name} .parContent p")
+            ActionChains(self.drv).double_click(content).perform()
+            sleep(1)
+        self.wait_for_editor_load()

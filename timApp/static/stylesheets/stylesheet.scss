@@ -1713,8 +1713,10 @@ tim-rights-editor {
     }
 }
 
-.hideAddChat {
-    .addAbove, .addBelow {
+// The buttons of a document that open the editor, such as the one that adds a
+// topic to a chat. They would do nothing for those who cannot edit the document.
+.hideEditorButtons {
+    .addAbove, .addBelow, .addBottom, .addTemplateAbove, .addTemplateBelow, .replacePar {
         display: none;
     }
 }

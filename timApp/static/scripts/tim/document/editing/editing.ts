@@ -445,6 +445,16 @@ export class EditingHandler {
             await showMessageDialog("Some editor is already open.");
             return;
         }
+        // All the ways to open the editor come here. The server checks the
+        // blocks of a larger selection when it is saved.
+        if (
+            params.type === EditType.Edit &&
+            !params.pars.hasMultiple() &&
+            !canEditPar(this.viewctrl.item, params.pars.start)
+        ) {
+            await showMessageDialog("You cannot edit this paragraph.");
+            return;
+        }
         let areaStart;
         let areaEnd;
         const caption =
