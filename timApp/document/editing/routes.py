@@ -38,6 +38,7 @@ from timApp.document.editing.documenteditresult import DocumentEditResult
 from timApp.document.editing.editrequest import get_pars_from_editor_text, EditRequest
 from timApp.document.editing.globalparid import GlobalParId
 from timApp.document.editing.par_edit_access import (
+    can_see_history,
     verify_par_edit_access,
     verify_settings_change,
     verify_settings_edit,
@@ -245,7 +246,8 @@ def import_template(docinfo: DocInfo, template: DocInfo):
 
 def manage_response(docentry: DocInfo, pars: list[DocParagraph], ver_before: Version):
     doc = docentry.document_as_current_user
-    chg = doc.get_changelog()
+    # The list of the versions tells who has deleted paragraphs.
+    chg = doc.get_changelog() if can_see_history(docentry) else []
     notify_doc_watchers(
         docentry, "", NotificationType.DocModified, old_version=ver_before
     )
