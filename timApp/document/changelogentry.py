@@ -53,6 +53,18 @@ class ModifyOperation(Operation):
         self.old_hash = old_hash
         self.new_hash = new_hash
 
+    @property
+    def is_same_text(self) -> bool:
+        """
+        Check whether the text stayed the same.
+
+        There are such changes at least from the time when the way of computing the
+        hashes was changed.
+
+        :return: Whether the text is the same before and after the change.
+        """
+        return self.old_hash == self.new_hash
+
 
 class DeleteOperation(Operation):
     def __init__(self, op: OperationType) -> None:

@@ -472,15 +472,18 @@
                                 <div ng-repeat="p in f.paragraphs track by $index"><a
                                         href="/view/{{ $ctrl.item.path }}#{{ p.par_id }}">{{ p.par_id }}</a> {{ p.op }}</div></td>
                             <td><a ng-if="f.previous"
-                                   target="_blank" href="/version/{{ $ctrl.item.id }}/{{ f.change.ver[0] }}/{{ f.change.ver[1] }}?compare={{ f.previous[0] }}.{{ f.previous[1] }}">{{ f.change.op }}</a>
-                                <span ng-if="!f.previous">{{ f.change.op }}</span>
+                                   target="_blank" href="/version/{{ $ctrl.item.id }}/{{ f.change.ver[0] }}/{{ f.change.ver[1] }}?compare={{ f.previous[0] }}.{{ f.previous[1] }}">{{ $ctrl.getOperationName(f.change) }}</a>
+                                <span ng-if="!f.previous">{{ $ctrl.getOperationName(f.change) }}</span>
                                 <span ng-if="f.change.op === 'Restored'">to {{ f.change.op_params.ver[0] }}.{{ f.change.op_params.ver[1] }}</span>
                                 <span ng-if="f.change.undone">(undone)</span></td>
                         </tr>
                     </table>
                 </div>
-                <p ng-if="!$ctrl.historySearch.texts.length && !$ctrl.historySearch.changes.length">Nothing was found.</p>
-                <p ng-if="$ctrl.historySearch.has_more">Only the newest matches are shown.</p>
+                <p ng-if="!$ctrl.historySearch.texts.length && !$ctrl.historySearch.changes.length">Nothing was found.
+                    <span ng-if="!$ctrl.historySearch.content">Only the paragraph ids, users, events and versions
+                        were searched. To find texts, check "search also the contents".</span></p>
+                <p ng-if="$ctrl.historySearch.has_more" class="alert alert-warning">There were too many matches, so only the newest are shown: at most
+                    500 changes and 500 blocks. Search with a more exact text to see the rest.</p>
                 <details ng-if="$ctrl.historySearch.files.length" id="history-files">
                     <summary>Files of the search results ({{ $ctrl.historySearch.files.length }})</summary>
                     <p>All the files of the blocks whose content matches, in the folder tim_files. Only administrators see this.</p>
@@ -545,8 +548,8 @@
                         <button ng-if="version.par_id" type="button" class="history-lens" title="Show all the changes of this paragraph"
                                 ng-click="$ctrl.searchHistory(version.par_id)"><i class="glyphicon glyphicon-search"></i></button></td>
                     <td><a ng-if="$ctrl.getOlderChange(save, $index)"
-                                   target="_blank" href="/version/{{ $ctrl.item.id }}/{{ version.ver[0] }}/{{ version.ver[1] }}?compare={{ $ctrl.getOlderChange(save, $index).ver[0] }}.{{ $ctrl.getOlderChange(save, $index).ver[1] }}">{{ version.op }}</a>
-                                <span ng-if="!$ctrl.getOlderChange(save, $index)">{{ version.op }}</span></td>
+                                   target="_blank" href="/version/{{ $ctrl.item.id }}/{{ version.ver[0] }}/{{ version.ver[1] }}?compare={{ $ctrl.getOlderChange(save, $index).ver[0] }}.{{ $ctrl.getOlderChange(save, $index).ver[1] }}">{{ $ctrl.getOperationName(version) }}</a>
+                                <span ng-if="!$ctrl.getOlderChange(save, $index)">{{ $ctrl.getOperationName(version) }}</span></td>
                 </tr>
                 </tbody>
             </table>

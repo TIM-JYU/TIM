@@ -85,6 +85,11 @@ class VersionPageTest(BrowserTest):
         self.wait.until(lambda _: field.get_attribute("value") == first)
         self.assertFalse(self.find_element("#history-open-all").is_displayed())
         field.clear()
+        # A text is not found without searching the contents, which is told.
+        field.send_keys("only this")
+        field.submit()
+        self.wait_until_present("#history-found p span")
+        field.clear()
         field.send_keys(r"ONLY \w+is$")
         self.find_element("#history-regexp").click()
         self.find_element("#history-content").click()

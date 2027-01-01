@@ -91,6 +91,18 @@ interface IHistorySearch {
     }>;
     has_more: boolean;
     files: string[]; // the files of the found texts, only for administrators
+    content?: boolean; // whether the contents were searched too, set by the browser
+}
+
+/**
+ * Gets the name of the operation of a change. Some old changes have only updated
+ * the stored data of a block, so there are no differences to see.
+ * @param v The change.
+ */
+function getOperationName(v: IChangelogEntry): string {
+    const isSame =
+        v.op === "Modified" && v.op_params?.old_hash === v.op_params?.new_hash;
+    return isSame ? "Modified (same text)" : v.op;
 }
 
 /**
@@ -127,11 +139,12 @@ function groupBySave(versions: IChangelogEntry[]): IHistorySave[] {
     for (const save of saves) {
         const counts = new Map<string, number>();
         for (const c of save.changes) {
-            counts.set(c.op, (counts.get(c.op) ?? 0) + 1);
+            const name = getOperationName(c);
+            counts.set(name, (counts.get(name) ?? 0) + 1);
         }
         save.summary =
             save.changes.length === 1
-                ? save.changes[0].op
+                ? getOperationName(save.changes[0])
                 : [...counts].map(([op, n]) => `${op} ${n}`).join(", ");
     }
     return saves;
@@ -363,6 +376,10 @@ export class PermCtrl implements IController {
         return save.changes[index + 1] ?? save.previous;
     }
 
+    getOperationName(change: IChangelogEntry): string {
+        return getOperationName(change);
+    }
+
     allHistoryOpenChanged() {
         this.openHistory.clear();
     }
@@ -381,18 +398,19 @@ export class PermCtrl implements IController {
             this.clearHistorySearch();
             return;
         }
+        const content = this.historySearchContent;
         this.changelogLoading = true;
         const r = await to(
             $http.post<IHistorySearch>(`/changelog/${this.item.id}/search`, {
                 text: this.historySearchText,
-                content: this.historySearchContent,
+                content: content,
                 regexp: this.historySearchRegexp,
                 ignore_case: this.historySearchIgnoreCase,
             })
         );
         this.changelogLoading = false;
         if (r.ok) {
-            this.historySearch = r.result.data;
+            this.historySearch = {...r.result.data, content};
         } else {
             await showMessageDialog(r.result.data.error);
         }
