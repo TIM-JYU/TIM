@@ -454,7 +454,7 @@ class ParEditorTest(BrowserTest):
         self.assertAlmostEqual(2 * step, gone.location["x"] - first.location["x"], -1)
         self.assertEqual("1", first.value_of_css_property("opacity"))
         self.assertLess(float(gone.value_of_css_property("opacity")), 1)
-        # The author is above the text and the buttons right below it.
+        # The author is above the text and the buttons below it on the right.
         author = self.find_element(".first .authorinfo")
         buttons = self.find_element(".first .blockButtons")
         self.assertLess(author.location["y"], first.location["y"])
@@ -462,7 +462,10 @@ class ParEditorTest(BrowserTest):
         gap = buttons.location["y"] - text.location["y"] - text.size["height"]
         self.assertGreaterEqual(gap, 0)
         self.assertLess(gap, 6)
-        self.assertEqual(buttons.location["x"], first.location["x"])
+        right, right_of_text = (
+            e.location["x"] + e.size["width"] for e in (buttons, first)
+        )
+        self.assertAlmostEqual(right_of_text, right, delta=2)
         texts = [b.text for b in buttons.find_elements(By.TAG_NAME, "button")]
         self.assertEqual(["Reply", "Edit", "Delete"], texts)
         # The author fits on one line also without buttons.
