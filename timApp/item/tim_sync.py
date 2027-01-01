@@ -30,12 +30,20 @@ from typing import Any, BinaryIO, Callable, Iterator, TypeVar
 
 try:
     import keyring  # type: ignore[import-not-found]
+    from keyring.errors import KeyringError  # type: ignore[import-not-found]
 except ImportError:
     keyring = None  # type: ignore[assignment]
 
+    class KeyringError(Exception):  # type: ignore[no-redef]
+        """Stands for the error of the package that is not installed."""
+
+
+# Whether the package is installed but does not work (see stop_using_keyring).
+keyring_failed = False
+
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 62
+SCRIPT_VERSION = 63
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -500,6 +508,38 @@ def folder_and_parents(folder: str) -> list[str]:
     return ["/".join(parts[:i]) for i in range(len(parts), -1, -1)]
 
 
+def stop_using_keyring(error: KeyringError) -> None:
+    """Go on without the OS keyring, as if the package was not installed.
+
+    The package may be installed on a computer without a key store, as a Linux
+    server often is, or the user may refuse to unlock the store.
+
+    :param error: Why the keyring did not work.
+    """
+    global keyring, keyring_failed
+    keyring = None
+    keyring_failed = True
+    reason = str(error).split(". ")[0].strip().rstrip(".") or type(error).__name__
+    print(
+        f"The OS keyring of this computer cannot be used ({reason}). "
+        "The API key and PIN are not saved, so they are asked every time."
+    )
+
+
+def keyring_advice() -> str:
+    """Tell how the API key and PIN could be saved.
+
+    :return: The advice, or an empty text if the package is installed but the
+        keyring does not work; stop_using_keyring has told it already.
+    """
+    if keyring_failed:
+        return ""
+    return (
+        "Install 'keyring' (pip install keyring) to store API key and PIN "
+        "in your OS keyring."
+    )
+
+
 def load_credentials(url: str, username: str, folder: str) -> tuple[str, str] | None:
     """Load the API key and PIN of a folder from the OS keyring if available.
 
@@ -513,7 +553,11 @@ def load_credentials(url: str, username: str, folder: str) -> tuple[str, str] | 
     if keyring is None:
         return None
     for candidate in folder_and_parents(folder):
-        raw = keyring.get_password(keyring_service(url, candidate), username)
+        try:
+            raw = keyring.get_password(keyring_service(url, candidate), username)
+        except KeyringError as e:
+            stop_using_keyring(e)
+            return None
         if not raw:
             continue
         try:
@@ -545,7 +589,11 @@ def save_credentials(url: str, username: str, folder: str, key: str, pin: str) -
     if keyring is None:
         return False
     payload = json.dumps({"key": key, "pin": pin})
-    keyring.set_password(keyring_service(url, folder), username, payload)
+    try:
+        keyring.set_password(keyring_service(url, folder), username, payload)
+    except KeyringError as e:
+        stop_using_keyring(e)
+        return False
     return True
 
 
@@ -757,11 +805,8 @@ def get_credentials(
             creds = prompt_credentials(username=username)
         if save_credentials(url, username, folder, *creds):
             print("Saved credentials to OS keyring.")
-        else:
-            print(
-                "Install 'keyring' (pip install keyring) to store API key "
-                "and PIN in your OS keyring."
-            )
+        elif advice := keyring_advice():
+            print(advice)
     cache[url] = creds
     return creds
 
@@ -958,11 +1003,7 @@ def setup_sync(
     if saved:
         print(f"Updated {METADATA_FILE} and saved credentials to OS keyring.")
     else:
-        print(
-            f"Updated {METADATA_FILE}. "
-            "Install 'keyring' (pip install keyring) to store API key and PIN "
-            "in your OS keyring."
-        )
+        print(f"Updated {METADATA_FILE}. {keyring_advice()}".rstrip())
     return config, creds
 
 
