@@ -161,6 +161,14 @@ class DocInfo(Item):
         folder = self.path_without_lang.rsplit("/", 1)[0]
         return folder, preamble_setting, self.lang_id
 
+    def forget_preamble_docs(self) -> None:
+        """Find the preamble documents again when they are needed.
+
+        They are remembered from the first use, so after a change of the preamble
+        setting they would be those of the old setting.
+        """
+        self._preamble_docs = None
+
     def use_preamble_docs(self, docs: list["DocInfo"]) -> None:
         """Use these preamble documents instead of finding them again.
 

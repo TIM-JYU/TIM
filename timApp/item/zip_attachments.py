@@ -663,6 +663,9 @@ def file_references(
     :return: The references; those of may_refer_to_file are remembered, see
         reference_cache.
     """
+    # An import checks the settings of a new document when it is still empty, so
+    # the preambles remembered from that are not those of its text.
+    doc.forget_preamble_docs()
     if preambles is not None:
         key = doc.preamble_key()
         if key is not None and key in preambles:
