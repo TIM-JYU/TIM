@@ -157,8 +157,8 @@ def touched_by_update(
     """
     Tell which paragraphs Document.update writes or deletes.
 
-    The update moves a paragraph by deleting and adding it, which makes the user an
-    author of it. So this compares the ids in the same way as the update.
+    The update moves a paragraph by deleting and adding it. So this compares the ids
+    in the same way as the update.
 
     :param new_pars: The new paragraphs, see Document.pars_for_update.
     :param old_pars: The original paragraphs.

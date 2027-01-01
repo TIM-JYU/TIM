@@ -4,6 +4,9 @@ from unittest.mock import patch
 from sqlalchemy import event
 
 from timApp.auth.accesstype import AccessType
+from timApp.document.changelog import Changelog
+from timApp.document.changelogentry import ChangelogEntry
+from timApp.document.docinfo import DocInfo
 from timApp.document.document import Document
 from timApp.tests.server.timroutetest import TimRouteTest, get_content
 from timApp.timdb.sqa import db
@@ -208,3 +211,70 @@ class AuthorsTest(TimRouteTest):
         few, many = view_cost(2), view_cost(12)
         self.assertEqual(few, many)
         self.assertEqual(1, many[1])
+
+    def authors_by_text(self, d: DocInfo) -> dict[str, set[str]]:
+        """
+        Get the authors of the paragraphs of a document.
+
+        :param d: The document.
+        :return: The names of the authors by the text of the paragraph.
+        """
+        doc = Document(d.id)
+        pars = doc.get_paragraphs()
+        infos = doc.get_changelog(-1).get_authorinfo(pars)
+        return {p.get_markdown(): set(infos[p.get_id()].usernames) for p in pars}
+
+    def test_restoring_document_keeps_authors(self):
+        """Who restores an old version is an author only of what differs from it."""
+        self.login_test1()
+        d = self.create_doc(initial_par="first")
+        self.test_user_2.grant_access(d, AccessType.edit)
+        self.test_user_3.grant_access(d, AccessType.edit)
+        db.session.commit()
+        self.login_test2()
+        self.new_par(d.document, "second")
+        self.new_par(d.document, '#- {a="b"}\nthird')
+        before = {"first": {"testuser1"}, "second": {"testuser2"}}
+        self.assertEqual(before | {"third": {"testuser2"}}, self.authors_by_text(d))
+        old = Document(d.id).export_markdown()
+        self.login_test3()
+        for restored, third in (
+            (old, {"third": {"testuser2"}}),
+            (old.replace("third", "other"), {"other": {"testuser2", "testuser3"}}),
+        ):
+            for text in ("only this", restored):
+                self.json_post(
+                    f"/update/{d.id}",
+                    {
+                        "fulltext": text,
+                        "original": Document(d.id).export_markdown(),
+                    },
+                )
+            self.assertEqual(before | third, self.authors_by_text(d))
+
+    def test_moving_keeps_authors(self):
+        """Moving a paragraph does not make the mover an author of it."""
+        self.login_test1()
+        d = self.create_doc(initial_par="first\n\n#-\nsecond\n\n#-\nthird")
+        before = self.authors_by_text(d)
+        self.test_user_2.grant_access(d, AccessType.edit)
+        db.session.commit()
+        self.login_test2()
+        doc = Document(d.id, modifier_group_id=self.test_user_2.get_personal_group().id)
+        first, _, third = doc.get_paragraphs()
+        doc.delete_paragraph(third.get_id())
+        doc.insert_paragraph_obj(third, insert_before_id=first.get_id())
+        doc.delete_paragraph(first.get_id())
+        doc.add_paragraph_obj(first)
+        self.assertEqual(
+            ["third", "second", "first"],
+            [p.get_markdown() for p in Document(d.id).get_paragraphs()],
+        )
+        self.assertEqual(before, self.authors_by_text(d))
+
+    def test_author_from_old_changelog(self):
+        """The entries without hashes make authors of those who added the paragraph."""
+        log = Changelog()
+        for op, group in (("Added", 3), ("Deleted", 2), ("Added", 1)):
+            log.append(ChangelogEntry("x", (1, 0), op, "2026-01-01 10:00", group, None))
+        self.assertEqual([3, 1], [e.group_id for e in log.authoring_entries({"x"})])

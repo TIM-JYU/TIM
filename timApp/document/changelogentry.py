@@ -87,13 +87,15 @@ class ChangelogEntry:
         op: str,
         time: str,
         group_id: int,
-        op_params: dict,
+        op_params: dict | None,
     ):
         self.version = ver
         self.time = dateutil.parser.parse(time).replace(tzinfo=timezone.utc)
         self.op = Operation.from_type_dict(OperationType(op), op_params)
         self.group_id = group_id
         self.par_id = par_id
+        self.par_hash: str | None = (op_params or {}).get("hash")
+        """The hash of an added or deleted paragraph. Old entries do not have it."""
 
     def to_json(self):
         return {

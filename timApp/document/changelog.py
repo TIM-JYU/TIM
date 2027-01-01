@@ -1,9 +1,10 @@
 from collections import defaultdict
+from collections.abc import Iterator
 from typing import TYPE_CHECKING, Union, cast
 
 from sqlalchemy import select
 
-from timApp.document.changelogentry import ChangelogEntry
+from timApp.document.changelogentry import ChangelogEntry, OperationType
 from timApp.document.docparagraph import DocParagraph
 from timApp.timdb.sqa import run_sql
 
@@ -68,6 +69,33 @@ class Changelog:
     def to_json(self):
         return self.entries
 
+    def authoring_entries(self, par_ids: set[str]) -> Iterator[ChangelogEntry]:
+        """
+        Get the entries that make their users authors of paragraphs.
+
+        Deleting a paragraph does not make anyone an author of it, nor does adding it
+        back as it was. So moving a paragraph or restoring a document from its history
+        keeps the authors.
+
+        :param par_ids: The ids of the paragraphs.
+        :return: The entries from the newest to the oldest.
+        """
+        added: dict[str, ChangelogEntry] = {}
+        for e in self.entries:
+            if e.par_id not in par_ids:
+                continue
+            is_delete = e.op.op == OperationType.Delete
+            later = added.pop(e.par_id, None)
+            if later and not (
+                is_delete and e.par_hash is not None and e.par_hash == later.par_hash
+            ):
+                yield later
+            if e.op.op in (OperationType.Add, OperationType.Insert):
+                added[e.par_id] = e
+            elif not is_delete:
+                yield e
+        yield from added.values()
+
     def get_authorinfo(self, pars: list[DocParagraph]) -> dict[str, AuthorInfo]:
         usergroup_ids = set()
         par_ids = {p.get_id() for p in pars}
@@ -78,10 +106,9 @@ class Changelog:
             lambda: defaultdict(list)
         )
         ug_obj_map = {}
-        for e in self.entries:
-            if e.par_id in par_ids:
-                usergroup_ids.add(e.group_id)
-                par_entry_map[e.par_id][e.group_id].append(e)
+        for e in self.authoring_entries(par_ids):
+            usergroup_ids.add(e.group_id)
+            par_entry_map[e.par_id][e.group_id].append(e)
         # user = timApp.user.user.User
         # user_group = timApp.user.usergroup.UserGroup
         """

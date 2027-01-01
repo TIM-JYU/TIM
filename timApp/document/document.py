@@ -730,7 +730,12 @@ class Document:
         p.set_latest()
         old_ver = self.get_version()
         # The file of the new version has already the lines of the old one.
-        new_ver = self.__increment_version("Added", p.get_id(), increment_major=True)
+        new_ver = self.__increment_version(
+            "Added",
+            p.get_id(),
+            increment_major=True,
+            op_params={"hash": p.get_hash()},
+        )
         with self.get_version_path(new_ver).open("a") as f:
             f.write(get_p_as_docline(p))
         if update_meta:
@@ -760,10 +765,9 @@ class Document:
         """
         self.raise_if_not_exist(par_id)
         old_ver = self.get_version()
-        new_ver = self.__increment_version("Deleted", par_id, increment_major=True)
-        self.__update_metadata([], old_ver, new_ver)
         index = 0
         result = False
+        par_hash = None
 
         lines = self.get_doc_lines(old_ver)
         while index < len(lines):
@@ -776,10 +780,19 @@ class Document:
                 and (par_index == -1 or index == par_index)
             ):
                 result = True
+                par_hash = line.rstrip("\n").partition("/")[2]
                 lines[index] = ""  # remove the line by setting it to empty string
                 break
             else:
                 index += 1
+
+        new_ver = self.__increment_version(
+            "Deleted",
+            par_id,
+            increment_major=True,
+            op_params={"hash": par_hash} if par_hash else None,
+        )
+        self.__update_metadata([], old_ver, new_ver)
 
         """
         # with self.get_version_path(old_ver).open("r") as f_src:
@@ -876,11 +889,14 @@ class Document:
             "Inserted",
             p.get_id(),
             increment_major=True,
-            op_params=(
-                {"before_id": insert_before_id}
-                if insert_before_id
-                else {"after_id": insert_after_id}
-            ),
+            op_params={
+                **(
+                    {"before_id": insert_before_id}
+                    if insert_before_id
+                    else {"after_id": insert_after_id}
+                ),
+                "hash": p.get_hash(),
+            },
         )
 
         new_line = get_p_as_docline(p)
