@@ -1,4 +1,4 @@
-"""Chat messages: blocks with the class chat, where the replies follow a message."""
+"""The buttons that the setting edit_buttons gives to blocks, as in a chat."""
 
 from datetime import timedelta
 from typing import Any
@@ -16,42 +16,54 @@ MAX_ENTRIES_TO_READ = 1000
 """How many of the newest changes are read to find out when a message was sent."""
 
 
-def get_button_setting(doc: Document, action: str, name: str) -> Any:
+def get_button_group(par: DocParagraph) -> str | None:
     """
-    Get a parameter of a chat button from the setting edit_buttons.
+    Get the class by which a paragraph gets its buttons.
 
-    :param doc: The document.
+    :param par: The paragraph.
+    :return: The first class of the setting edit_buttons that the paragraph has, if any.
+    """
+    classes = par.classes or []
+    groups = par.doc.get_settings().get_edit_buttons()
+    return next((name for name in groups if name in classes), None)
+
+
+def get_button_setting(par: DocParagraph, action: str, name: str) -> Any:
+    """
+    Get a parameter of a button from the setting edit_buttons.
+
+    :param par: The paragraph that has the button.
     :param action: The action of the button.
     :param name: The name of the parameter.
     :return: The value, or None if the button does not have it.
     """
-    for button in doc.get_settings().get_edit_buttons() or []:
-        if button.get("action") == action:
-            return button.get(name)
-    return None
+    group = get_button_group(par)
+    buttons = par.doc.get_settings().get_edit_buttons().get(group, []) if group else []
+    return next((b.get(name) for b in buttons if b.get("action") == action), None)
 
 
-def get_level_class(doc: Document) -> str:
+def get_level_class(par: DocParagraph) -> str:
     """
     Get the class that tells the level of a reply when a number is added to it.
 
-    The browser has the same default in getLevelClass.
+    The browser has the same default in getReplyPlace.
 
-    :param doc: The document.
+    :param par: The paragraph that the replies are for.
     :return: The start of the class.
     """
-    return get_button_setting(doc, "add_below", "level_class") or "chatReply"
+    level_class = get_button_setting(par, "add_below", "level_class")
+    return level_class or f"{get_button_group(par) or ''}Reply"
 
 
-def get_remove_minutes(doc: Document) -> float:
+def get_remove_minutes(par: DocParagraph) -> float:
     """
-    Get the time during which a message can be deleted without leaving a mark.
+    Get the time during which a paragraph can be deleted without leaving a mark.
 
-    :param doc: The document.
+    :param par: The paragraph.
     :return: The time in minutes: 0 if a mark is always left, negative if there is no
         limit.
     """
-    minutes = get_button_setting(doc, "delete_chat", "remove_minutes")
+    minutes = get_button_setting(par, "delete", "remove_minutes")
     if isinstance(minutes, bool) or not isinstance(minutes, (int, float)):
         return DEFAULT_REMOVE_MINUTES
     return minutes
@@ -86,7 +98,7 @@ def has_replies(doc: Document, par: DocParagraph) -> bool:
     after = par_ids.index(par.get_id()) + 1
     if after == len(par_ids):
         return False
-    level_class = get_level_class(doc)
+    level_class = get_level_class(par)
     following = doc.get_paragraph(par_ids[after])
     return get_message_level(following, level_class) > get_message_level(
         par, level_class
@@ -105,7 +117,7 @@ def can_remove_message(doc: Document, par: DocParagraph) -> bool:
     :param par: The paragraph of the message.
     :return: Whether the message can be removed.
     """
-    minutes = get_remove_minutes(doc)
+    minutes = get_remove_minutes(par)
     if minutes == 0 or not logged_in():
         return False
     # The whole history is needed only if old messages can be removed too.

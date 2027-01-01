@@ -8,6 +8,7 @@ from selenium.webdriver.support import expected_conditions as ec
 
 from timApp.auth.accesstype import AccessType
 from timApp.document import randutils
+from timApp.document.docparagraph import DocParagraph
 from timApp.document.document import Document
 from timApp.tests.browser.browsertest import BrowserTest, find_button_by_text
 from timApp.timdb.sqa import db
@@ -138,7 +139,7 @@ class ParEditorTest(BrowserTest):
         d = self.create_doc(
             settings={
                 "parAuthorOnlyEdit": "testuser2",
-                "edit_buttons": [{"text": "Edit", "action": "edit_chat"}],
+                "edit_buttons": {"chat": [{"text": "Edit", "action": "edit"}]},
             }
         )
         self.new_par(d.document, "#- {.chat}\nmessage\n[Edit]{.editChat}")
@@ -188,13 +189,19 @@ class ParEditorTest(BrowserTest):
         reply_button = {"text": "Reply", "action": "add_below"}
         d = self.create_doc(
             settings={
-                "edit_buttons": [
-                    {**reply_button, "place": "level_last", "classes": "bubble blue"},
-                    {"text": "Delete", "action": "delete_chat", "deleteText": "gone"},
-                ]
+                "edit_buttons": {
+                    "chat": [
+                        {
+                            **reply_button,
+                            "place": "level_last",
+                            "classes": "bubble blue",
+                        },
+                        {"text": "Delete", "action": "delete", "deleteText": "gone"},
+                    ]
+                }
             }
         )
-        buttons = "[Reply]{.addBelow} [Delete]{.deleteChat}"
+        buttons = "[Reply]{.addBelow} [Delete]{.deleteBlock}"
         for name, classes in (
             ("first", ".chat"),
             ("reply", ".chatReply1 .chatReply .chat"),
@@ -239,7 +246,7 @@ class ParEditorTest(BrowserTest):
 
         # A new message without replies is removed, others get a mark.
         for name in ("second", "first"):
-            self.find_element_avoid_staleness(f".{name} .deleteChat", click=True)
+            self.find_element_avoid_staleness(f".{name} .deleteBlock", click=True)
             self.drv.switch_to.alert.accept()
             self.wait.until(lambda _: name not in texts())
         self.assertEqual(["gone", "reply", "nested", "newest"], texts())
@@ -247,8 +254,76 @@ class ParEditorTest(BrowserTest):
         self.wait_until_present(".deletedChat")
 
         # Without the setting a reply goes right after the message.
-        Document(d.id).set_settings({"edit_buttons": [reply_button]})
+        Document(d.id).set_settings({"edit_buttons": {"chat": [reply_button]}})
         self.goto_document(d)
         self.wait_until_present("#HELP_PAR")
         write_reply(".reply", "right after")
         self.assertEqual(["gone", "reply", "right after", "nested", "newest"], texts())
+
+    def test_button_groups(self):
+        """Each block has the buttons of its class, and other blocks have none."""
+        # The server was forked from this process, so it would draw the same ids.
+        randutils._rng.seed()
+        self.login_test1()
+        d = self.create_doc(
+            settings={
+                "edit_buttons": {
+                    "chat": [
+                        {"text": "Reply", "action": "add_below"},
+                        {"text": "Change", "action": "edit"},
+                    ],
+                    "idea": [
+                        {
+                            "text": "More",
+                            "action": "add_below",
+                            "level_class": "depth",
+                        }
+                    ],
+                }
+            }
+        )
+        # The buttons of an old message, before the setting was changed.
+        old = "[Vastaa]{.timButton .addBelow}\n[Muokkaa]{.timButton .editChat}\n"
+        for attrs, text in (
+            (".chat .old", f"old\n\\\n{old}"),
+            (".idea .depth1", "[Add]{.addBelow}"),
+            (".plain", "[Add]{.addBelow}"),
+        ):
+            self.new_par(d.document, f"#- {{{attrs}}}\n{text}")
+
+        def write(button: str, text: str) -> DocParagraph:
+            """
+            Write with a button of a block.
+
+            :param button: The selector of the button.
+            :param text: The text to write.
+            :return: The paragraph that has the text.
+            """
+            self.find_element_avoid_staleness(button, click=True)
+            self.wait_for_editor_load()
+            self.find_element_and_move_to(".ace_editor").click()
+            self.assertNotIn(".timButton", self.find_element(".ace_content").text)
+            ActionChains(self.drv).send_keys(text).perform()
+            self.find_element("pareditor button.save").click()
+            self.wait_until_hidden("pareditor")
+            (par,) = (
+                p for p in Document(d.id).get_paragraphs() if text in p.get_markdown()
+            )
+            return par
+
+        self.login_browser_quick_test1()
+        self.goto_document(d)
+        self.wait_until_present("#HELP_PAR")
+        idea = write(".idea .addBelow", "deeper")
+        self.assertEqual({"depth2", "depth", "idea"}, set(idea.classes))
+        self.assertTrue(
+            idea.get_markdown().strip().endswith("[More]{.timButton .addBelow}")
+        )
+        plain = write(".plain .addBelow", "nothing added")
+        self.assertIsNone(plain.classes)
+        self.assertEqual("nothing added", plain.get_markdown().strip())
+        changed = write(".old .editChat", "changed")
+        self.assertEqual({"chat", "old"}, set(changed.classes))
+        buttons = "[Reply]{.timButton .addBelow}\n[Change]{.timButton .editBlock}"
+        self.assertTrue(changed.get_markdown().strip().endswith(buttons))
+        self.assertNotIn("Vastaa", changed.get_markdown())

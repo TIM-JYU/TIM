@@ -45,6 +45,13 @@ import {
 import {ParContext} from "tim/document/structure/parContext";
 import {DerefOption} from "tim/document/structure/derefOption";
 import {enumPars, nextParContext} from "tim/document/structure/iteration";
+import {
+    getButtonGroup,
+    getButtonsText,
+    getDeleteMark,
+    getReplyPlace,
+    removeButtonsText,
+} from "tim/document/editing/blockButtons";
 import {enumDocParts, PreambleIteration} from "tim/document/structure/parsing";
 import {ReferenceParagraph} from "tim/document/structure/referenceParagraph";
 import {
@@ -63,7 +70,7 @@ import type {
 import type {ViewCtrl} from "tim/document/viewctrl";
 import {handleUnread} from "tim/document/readings";
 import {
-    canEditChatMessage,
+    canUseEditButtons,
     canEditPar,
     canSeeSource,
     getElementByParId,
@@ -118,53 +125,6 @@ function prepareOptions(
             forcedClasses: forcedClasses,
         },
     ];
-}
-
-function getReplyButton() {
-    return documentglobals().docSettings.edit_buttons?.find(
-        (b) => b.action === "add_below"
-    );
-}
-
-/**
- * Returns the class that tells the level of a reply when a number is added to
- * it. The server has the same rule in get_level_class.
- */
-function getLevelClass() {
-    return getReplyButton()?.level_class ?? "chatReply";
-}
-
-/**
- * Returns the level of a message: 0 if it is not a reply.
- * @param par The message.
- * @param levelClass The start of the class that tells the level.
- */
-function getMessageLevel(par: ParContext, levelClass: string) {
-    let level = 0;
-    for (const c of par.getClasses()) {
-        const end = c.substring(levelClass.length);
-        if (c.startsWith(levelClass) && /^\d+$/.test(end)) {
-            level = Math.max(level, parseInt(end, 10));
-        }
-    }
-    return level;
-}
-
-/**
- * Returns the last block of the replies to a message, with their replies, or
- * the message if it has no replies.
- * @param par The message.
- * @param levelClass The start of the class that tells the level.
- */
-function getLastReply(par: ParContext, levelClass: string) {
-    const level = getMessageLevel(par, levelClass);
-    let last = par;
-    let next = nextParContext(par);
-    while (next && getMessageLevel(next, levelClass) > level) {
-        last = next;
-        next = nextParContext(next);
-    }
-    return last;
 }
 
 export function getNextId(params: EditPosition) {
@@ -263,19 +223,15 @@ export class EditingHandler {
                 const [par, options] = prepareOptions($this[0], "addBelow");
 
                 let place = par;
-                if (documentglobals().docSettings.edit_buttons) {
-                    const levelClass = getLevelClass();
-                    const level = getMessageLevel(par, levelClass);
-                    options.forcedClasses?.push(
-                        `${levelClass}${level + 1}`,
-                        levelClass,
-                        "chat",
-                        ...(getReplyButton()?.classes?.match(/[^\s.]+/g) ?? [])
-                    );
-                    if (getReplyButton()?.place === "level_last") {
-                        place = getLastReply(par, levelClass);
-                        options.showSaved = true;
-                    }
+                const group = getButtonGroup([
+                    ...par.getClasses(),
+                    ...(options.forcedClasses ?? []),
+                ]);
+                if (group) {
+                    const reply = getReplyPlace(par, group);
+                    options.forcedClasses?.push(...reply.classes);
+                    options.showSaved = reply.isLast;
+                    place = reply.place;
                 }
 
                 return this.showAddParagraphBelow(
@@ -285,15 +241,18 @@ export class EditingHandler {
                 );
             });
 
-            onClick(".editChat", ($this, e) => {
+            onClick(".editBlock, .editChat", ($this, e) => {
                 this.viewctrl.closePopupIfOpen();
                 const [par, options] = prepareOptions($this[0], "addBelow");
 
-                if (!canEditChatMessage(this.viewctrl.item, par)) {
+                if (!canUseEditButtons(this.viewctrl.item, par)) {
                     return;
                 }
 
-                options.forcedClasses?.push("chat");
+                const group = getButtonGroup(par.getClasses());
+                if (group) {
+                    options.forcedClasses?.push(group.name);
+                }
                 const selection = UnbrokenSelection.explicit(par);
                 return this.toggleParEditor(
                     {type: EditType.Edit, pars: selection},
@@ -301,11 +260,11 @@ export class EditingHandler {
                 );
             });
 
-            onClick(".deleteChat", ($this, e) => {
+            onClick(".deleteBlock, .deleteChat", ($this, e) => {
                 this.viewctrl.closePopupIfOpen();
                 const [par, _] = prepareOptions($this[0], "addBelow");
 
-                if (!canEditChatMessage(this.viewctrl.item, par)) {
+                if (!canUseEditButtons(this.viewctrl.item, par)) {
                     return;
                 }
 
@@ -313,7 +272,7 @@ export class EditingHandler {
 
                 const docId = this.viewctrl.docId;
                 const parId = par.par.id;
-                return this.deleteChatMessage(docId, parId, selection, par);
+                return this.deleteBlock(docId, parId, selection, par);
             });
 
             onClick(".pasteBottom", (_$this, e) => {
@@ -355,7 +314,7 @@ export class EditingHandler {
         });
     }
 
-    private async deleteChatMessage(
+    private async deleteBlock(
         docId: number,
         parId: string,
         selection: UnbrokenSelection,
@@ -368,8 +327,8 @@ export class EditingHandler {
         for (const c of par.getClasses()) {
             parClassesString += "." + c + " ";
         }
-        parClassesString += ".deletedChat";
-        const text = `#- {${parClassesString}}\n${this.getDeleteReplaceText()}`;
+        const mark = getDeleteMark(getButtonGroup(par.getClasses()));
+        const text = `#- {${parClassesString}.${mark.markClass}}\n${mark.text}`;
 
         if (!confirmDi) {
             return;
@@ -409,7 +368,7 @@ export class EditingHandler {
             })
         );
         if (!r.ok) {
-            throw Error("deleteChat failed");
+            throw Error("deleting the block failed");
             // return {error: r.result.data.error};
         } else {
             const saveData = r.result.data;
@@ -439,49 +398,6 @@ export class EditingHandler {
                 await showMessageDialog(chs);
             }
         }
-    }
-
-    /**
-     * Markdown of edit_buttons.
-     * @private
-     */
-    private getEditButtonsText() {
-        const buttons = documentglobals().docSettings.edit_buttons;
-        if (buttons === undefined) {
-            return "";
-        }
-        let buttonsText = "";
-        for (const button of buttons) {
-            if (button.action === "add_below") {
-                buttonsText += `[${button.text}]{.timButton .addBelow}\n`;
-            } else if (button.action === "edit_chat") {
-                buttonsText += `[${button.text}]{.timButton .editChat}\n`;
-            } else if (button.action === "delete_chat") {
-                buttonsText += `[${button.text}]{.timButton .deleteChat}\n`;
-            }
-        }
-        // return "    \\\n" + buttonsText;
-        return "\n\\\n" + buttonsText;
-    }
-
-    /**
-     * Get text to replace paragraph content when chat message is deleted.
-     * @private
-     */
-    private getDeleteReplaceText() {
-        const buttons = documentglobals().docSettings.edit_buttons;
-        const defaultText = $localize`Deleted`;
-        if (buttons === undefined) {
-            return defaultText;
-        }
-        for (const button of buttons) {
-            if (button.action === "delete_chat") {
-                return button.deleteText === undefined
-                    ? defaultText
-                    : button.deleteText;
-            }
-        }
-        return defaultText;
     }
 
     setSelection(s: UserSelection | undefined) {
@@ -583,25 +499,17 @@ export class EditingHandler {
         }
         this.viewctrl.editing = true;
 
-        let firstChatLine = "";
-        let isChatMessage = false;
-        if (documentglobals().docSettings.edit_buttons) {
-            if (options.forcedClasses?.includes("chat")) {
-                isChatMessage = true;
-                // remove first line while editing chat message
-                // #- {.chat forceclass="chat"}
-                const firstLineEnd = initialText.indexOf("\n");
-                if (firstLineEnd !== -1) {
-                    firstChatLine = initialText.substring(0, firstLineEnd + 1);
-                    initialText = initialText.substring(firstLineEnd + 1);
-                }
-
-                // remove buttons while editing chat message
-                initialText = initialText.replace(
-                    this.getEditButtonsText(),
-                    ""
-                );
+        // The attributes and the buttons are not shown when a block of a button
+        // group is written with its buttons.
+        const group = getButtonGroup(options.forcedClasses ?? []);
+        let firstLine = "";
+        if (group) {
+            const firstLineEnd = initialText.indexOf("\n");
+            if (firstLineEnd !== -1 && initialText.startsWith("#-")) {
+                firstLine = initialText.substring(0, firstLineEnd + 1);
+                initialText = initialText.substring(firstLineEnd + 1);
             }
+            initialText = removeButtonsText(initialText);
         }
         this.editorLoad = openEditor({
             viewCtrl: this.viewctrl,
@@ -623,6 +531,10 @@ This will delete the whole ${
                 showDocumentImport: true,
                 showPlugins: true,
                 cursorPosition: cursorPos,
+                startSimple:
+                    group !== undefined ||
+                    (ctx !== undefined &&
+                        getButtonGroup(ctx.start.getClasses()) !== undefined),
                 showSettings:
                     options.showSettings ??
                     (params.type === EditType.Edit
@@ -662,17 +574,8 @@ This will delete the whole ${
                 return r.result.data;
             },
             saveCb: async (text, data) => {
-                if (
-                    documentglobals().docSettings.edit_buttons &&
-                    isChatMessage
-                ) {
-                    text = firstChatLine + text;
-                    text = text + this.getEditButtonsText();
-                } else if (
-                    documentglobals().docSettings.edit_buttons &&
-                    options.localSaveTag === "addBelow"
-                ) {
-                    text = text + this.getEditButtonsText();
+                if (group) {
+                    text = firstLine + text + getButtonsText(group);
                 }
                 const r = await to(
                     $http.post<IParResponse>(url, {

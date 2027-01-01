@@ -112,14 +112,14 @@ export function canEditPar(item: IItem, par: ParContext) {
 }
 
 /**
- * Checks if the edit and delete links of a chat message are for the user.
- * The server has the same rule in can_edit_chat_message.
- * @param item - The item containing the message
- * @param par - The paragraph context of the message
- * @returns true if the user can edit the message. If nothing limits the
- * editing, only the authors and the teachers can use the links.
+ * Checks if the edit and delete buttons in a block are for the user.
+ * The server has the same rule in can_use_edit_buttons.
+ * @param item - The item containing the block
+ * @param par - The paragraph context of the block
+ * @returns true if the user can edit the block. If nothing limits the
+ * editing, only the authors and the teachers can use the buttons.
  */
-export function canEditChatMessage(item: IItem, par: ParContext) {
+export function canUseEditButtons(item: IItem, par: ParContext) {
     if (getAuthorOnlyRule() !== undefined || par.par.attrs.edit !== undefined) {
         return canEditPar(item, par);
     }

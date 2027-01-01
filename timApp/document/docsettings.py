@@ -145,7 +145,7 @@ class DocSettingTypes:
     showSettingsTypes: list[str]
     macro_lstrip_blocks: bool
     macro_trim_blocks: bool
-    edit_buttons: list[dict[str, Any]]
+    edit_buttons: dict[str, list[dict[str, Any]]]
     __static_macros: dict[str, Any]
     __static_macros_hash: str
 
@@ -954,8 +954,13 @@ class DocSettings:
     def macro_trim_blocks(self) -> bool:
         return self.get_setting_or_default("macro_trim_blocks", True)
 
-    def get_edit_buttons(self, default=None) -> list[dict[str, Any]] | None:
-        return self.get_setting_or_default("edit_buttons", [])
+    def get_edit_buttons(self) -> dict[str, list[dict[str, Any]]]:
+        """
+        Get the buttons that are added to blocks, such as the messages of a chat.
+
+        :return: The buttons by the class of the blocks that have them.
+        """
+        return self.get_setting_or_default("edit_buttons", {}) or {}
 
 
 def resolve_settings_for_pars(pars: Iterable[DocParagraph]) -> YamlBlock:
