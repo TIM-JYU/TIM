@@ -326,6 +326,11 @@ class ZipImportKeepsIdsTest(TimRouteTest):
         # The same paths have other ids: a copy would not help.
         self.assertIn("each machine made its own", error)
         self.assertNotIn("Import as a copy", error)
+        # Joining different documents would be wrong, so it is advised last.
+        self.assertLess(
+            error.index("transfer to another folder"),
+            error.index("Match the same paths by id"),
+        )
 
     def test_advice_tells_the_copy_option_where_it_is(self):
         """An id elsewhere is advised to be copied: in the upload form with its

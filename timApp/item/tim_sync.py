@@ -9,6 +9,7 @@ import argparse
 import base64
 import getpass
 import hashlib
+import html
 import http.client
 import io
 import ipaddress
@@ -47,7 +48,7 @@ keyring_failed = False
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 64
+SCRIPT_VERSION = 65
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -1199,6 +1200,26 @@ def manifest_json(files: dict[str, tuple[str, int]]) -> str:
     )
 
 
+def refusal_text(body: bytes) -> str:
+    """Return the message of an answer that tells of a failure, to be shown.
+
+    :param body: The answer: JSON with the message of TIM, or an HTML page, for
+        example of a server in front of TIM.
+    :return: The message; of a page, its title if it has one. A message of
+        several lines starts on a line of its own.
+    """
+    error = (json_object(body) or {}).get("error")
+    if isinstance(error, str) and error.strip():
+        text = error.strip()
+    else:
+        text = body.decode("utf-8", "replace").strip()
+        if text.startswith("<"):
+            title = re.search(r"<title[^>]*>(.*?)</title>", text, re.S | re.I)
+            if title and title.group(1).strip():
+                text = " ".join(html.unescape(title.group(1)).split())
+    return "\n" + text if "\n" in text else text
+
+
 def check_answer(what: str, status: int, body: bytes) -> None:
     """Stop if TIM refused a request.
 
@@ -1214,9 +1235,7 @@ def check_answer(what: str, status: int, body: bytes) -> None:
             "the URL."
         )
     if status >= 400:
-        raise SystemExit(
-            f"{what} failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
-        )
+        raise SystemExit(f"{what} failed (HTTP {status}): {refusal_text(body)}")
 
 
 def known_files(
@@ -1353,9 +1372,7 @@ def upload_large_files(
             print(f"  {path}: failed: {e or type(e).__name__}")
             continue
         if status >= 400:
-            print(
-                f"  {path}: failed (HTTP {status}): {body.decode('utf-8', 'replace')}"
-            )
+            print(f"  {path}: failed (HTTP {status}): {refusal_text(body)}")
             continue
         result = json_object(body) or {}
         attached = [str(i.get("document")) for i in dicts_in(result, "attached")]
@@ -2908,10 +2925,7 @@ def fetch_large_files(root: Path, config: dict[str, str], items: list[dict]) -> 
             continue
         if status != 200:
             part.unlink(missing_ok=True)
-            print(
-                f"  {path}: failed (HTTP {status}): "
-                f"{body.decode('utf-8', 'replace')}"
-            )
+            print(f"  {path}: failed (HTTP {status}): {refusal_text(body)}")
             continue
         os.replace(part, target)
         print(f"  {path} ({megabytes(target.stat().st_size)})")
