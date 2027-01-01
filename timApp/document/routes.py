@@ -93,6 +93,7 @@ def document_version_page(
     minor: int,
     compare: str | None = None,
     whole: bool = False,
+    seen: str | None = None,
     changed: bool = False,
 ) -> str:
     """
@@ -104,11 +105,13 @@ def document_version_page(
     :param compare: The version to compare with, such as "60.1". By default the
         current one.
     :param whole: Whether to show the whole text in the differences.
+    :param seen: The version that the user has seen as the current one. The changes
+        after it are told to the user.
     :param changed: Whether returning to the version failed because the document had
         changed.
     :return: The page.
     """
-    return render_version_page(doc_id, (major, minor), compare, whole, changed)
+    return render_version_page(doc_id, (major, minor), compare, whole, seen, changed)
 
 
 @doc_bp.get("/version/<int:doc_id>")
@@ -117,6 +120,7 @@ def pick_document_version(
     version: str | None = None,
     compare: str | None = None,
     whole: bool = False,
+    seen: str | None = None,
 ) -> str:
     """
     Show the version that was picked on the page of a version.
@@ -125,10 +129,12 @@ def pick_document_version(
     :param version: The version to show, such as "60.1". By default the current one.
     :param compare: The version to compare with. By default the current one.
     :param whole: Whether to show the whole text in the differences.
+    :param seen: The version that the user has seen as the current one. The changes
+        after it are told to the user.
     :return: The page.
     """
     return render_version_page(
-        doc_id, parse_version(version) if version else None, compare, whole
+        doc_id, parse_version(version) if version else None, compare, whole, seen
     )
 
 
@@ -137,6 +143,7 @@ def render_version_page(
     version: Version | None,
     compare: str | None,
     whole: bool,
+    seen: str | None,
     changed: bool = False,
 ) -> str:
     """
@@ -146,15 +153,20 @@ def render_version_page(
     :param version: The version to show, or None for the current one.
     :param compare: The version to compare with, or None for the current one.
     :param whole: Whether to show the whole text in the differences.
+    :param seen: The version that the user has seen as the current one. The changes
+        after it are told to the user.
     :param changed: Whether returning to the version failed because the document had
         changed.
     :return: The page.
     """
     d = get_doc_or_abort(doc_id)
     verify_edit_access(d)
-    page = get_version_page(d, version or d.document.get_version(), compare, whole)
+    page = get_version_page(
+        d, version or d.document.get_version(), compare, whole, seen
+    )
     listed = [v for save in page.listed for v in save]
     shown = [v.entry for v in (*listed, page.shown) if v] + page.effects.later_users
+    shown += [v.entry for v in page.new_changes]
     groups = {
         g.id: g.name
         for g in run_sql(
@@ -201,6 +213,7 @@ def restore_document_version(doc_id: int, major: int, minor: int) -> Response:
                 major=major,
                 minor=minor,
                 changed=True,
+                seen=request.form.get("current"),
             )
         )
     try:
