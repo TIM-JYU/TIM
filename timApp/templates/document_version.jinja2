@@ -1,6 +1,6 @@
 {# A plain page without the frame of TIM. Shows a version of a document. #}
 {% macro number(v) %}{{ v[0] }}.{{ v[1] }}{% endmacro %}
-{% macro version_url(v) %}{{ url_for('document.document_version_page', doc_id=doc.id, major=v[0], minor=v[1], whole='true' if whole else none) }}{% endmacro %}
+{% macro version_url(v) %}{{ url_for('document.document_version_page', doc_id=doc.id, major=v[0], minor=v[1], whole='true' if whole else none, compare=none if page.compared == page.current else number(page.compared)) }}{% endmacro %}
 {% set events = {
     "Added": gettext("Added"),
     "Inserted": gettext("Added"),
@@ -12,6 +12,25 @@
     {{ events[v.entry.op.op.value] }} {% if v.returned_to %}{{ number(v.returned_to) }}{% else %}{{ v.entry.par_id }}{% endif %}
     {%- if v.excerpt %}: {{ v.excerpt }}{% endif %}
 {%- endmacro %}
+{% macro version_select(name, label, selected) %}
+    <label>{{ label }}
+        <select form="pick" name="{{ name }}" onchange="this.form.submit()">
+            {% if selected not in page.listed|sum(start=[])|map(attribute="entry.version") %}
+                <option value="{{ number(selected) }}" selected>{{ number(selected) }}</option>
+            {% endif %}
+            {% for save in page.listed %}
+                <optgroup label="{{ time_text(save[0].entry) }}, {{ group_name(save[0].entry) }}">
+                    {% for v in save %}
+                        <option value="{{ number(v.entry.version) }}"{% if v.entry.version == selected %} selected{% endif %}>
+                            {{- number(v.entry.version) }}
+                            {%- if v.entry.version == page.current %} ({{ gettext("current") }}){% endif %} {{ event(v) -}}
+                        </option>
+                    {% endfor %}
+                </optgroup>
+            {% endfor %}
+        </select>
+    </label>
+{% endmacro %}
 <!DOCTYPE html>
 <html lang="{{ locale }}">
 <head>
@@ -45,8 +64,11 @@
 <body>
 <main>
     <h1><a href="/view/{{ doc.path }}">{{ doc.title }}</a>: {{ gettext("version") }} {{ number(page.version) }}</h1>
+    {# Both lists and the checkbox belong to this form. #}
+    <form id="pick" method="get" action="{{ url_for('document.pick_document_version', doc_id=doc.id) }}"></form>
+    {{ version_select("version", gettext("Show version"), page.version) }}
     {% if page.shown %}
-        <p>{{ time_text(page.shown.entry) }}, {{ group_name(page.shown.entry) }}<br>{{ event(page.shown) }}</p>
+        <p>{{ time_text(page.shown.entry) }}, {{ group_name(page.shown.entry) }}</p>
     {% endif %}
     {% if changed %}
         <p class="alert alert-warning" role="alert">{{ gettext("The document was changed after you opened this page, so nothing was returned. Check the differences and try again.") }}</p>
@@ -74,27 +96,14 @@
         {% endif %}
         <span id="copied" role="status"></span>
     </div>
-    <form method="get">
-        <label>{{ gettext("Compare with version") }}
-            <select name="compare" onchange="this.form.submit()">
-                {% for save in page.listed %}
-                    <optgroup label="{{ time_text(save[0].entry) }}, {{ group_name(save[0].entry) }}">
-                        {% for v in save %}
-                            <option value="{{ number(v.entry.version) }}"{% if v.entry.version == page.compared %} selected{% endif %}>
-                                {{- number(v.entry.version) }}
-                                {%- if v.entry.version == page.current %} ({{ gettext("current") }}){% endif %} {{ event(v) -}}
-                            </option>
-                        {% endfor %}
-                    </optgroup>
-                {% endfor %}
-            </select>
-        </label>
+    <div>
+        {{ version_select("compare", gettext("Compare with version"), page.compared) }}
         <label>
-            <input type="checkbox" name="whole" value="true"{% if whole %} checked{% endif %} onchange="this.form.submit()">
+            <input type="checkbox" form="pick" name="whole" value="true"{% if whole %} checked{% endif %} onchange="this.form.submit()">
             {{ gettext("show the whole text in the differences") }}
         </label>
-        <noscript><button class="timButton">{{ gettext("Compare") }}</button></noscript>
-    </form>
+        <noscript><button form="pick" class="timButton">{{ gettext("Compare") }}</button></noscript>
+    </div>
     <details open>
         <summary>{{ gettext("Differences") }}</summary>
         <p><del>-</del> {{ gettext("only in version") }} {{ number(page.compared) }},

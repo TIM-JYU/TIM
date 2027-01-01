@@ -265,3 +265,7 @@ msgstr "Palautettu versioon"
 #: templates/document_version.jinja2
 msgid "show the whole text in the differences"
 msgstr "näytä eroissa koko teksti"
+
+#: templates/document_version.jinja2
+msgid "Show version"
+msgstr "Näytä versio"

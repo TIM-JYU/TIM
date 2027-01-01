@@ -94,7 +94,7 @@ class VersionPageTest(TimRouteTest):
         self.assertEqual([], page.cssselect("#text script, #diff script"))
         self.assertRegex(
             page.cssselect("main > p")[0].text_content(),
-            r"^\d\d\.\d\d\.\d{4} \d\d:\d\d:\d\d, testuser2Added \w{12}: second",
+            r"^\d\d\.\d\d\.\d{4} \d\d:\d\d:\d\d, testuser2$",
         )
         deleted = [e.text_content() for e in page.cssselect("#diff del")]
         added = [e.text_content() for e in page.cssselect("#diff ins")]
@@ -408,3 +408,59 @@ class VersionPageTest(TimRouteTest):
         page = self.get(url, query_string=same, as_tree=True)
         shown = [e.text_content() for e in page.cssselect("#diff > .same")]
         self.assertEqual(text.splitlines(), shown)
+
+    def test_pick_versions(self):
+        """Both the shown and the compared version can be picked from a list."""
+        d = self.create_discussion()
+        doc = Document(d.id)
+        newest, older = [e.version for e in doc.get_changelog(-1).entries[:2]]
+        names = [f"{v[0]}.{v[1]}" for v in (newest, older)]
+
+        def picked(url: str, **params) -> list[str]:
+            """
+            Get the page and check that both lists have the same versions.
+
+            :param url: The address of the page.
+            :param params: The parameters of the address.
+            :return: The picked versions of the lists.
+            """
+            page = self.get(url, query_string=params, as_tree=True)
+            lists = [
+                [o.get("value") for o in page.cssselect(f"select[name={name}] option")]
+                for name in ("version", "compare")
+            ]
+            self.assertEqual(lists[0], lists[1])
+            self.assertEqual(
+                [f"/version/{d.id}"], [f.get("action") for f in page.cssselect("#pick")]
+            )
+            return [
+                page.cssselect(f"select[name={name}] option[selected]")[0].get("value")
+                for name in ("version", "compare")
+            ]
+
+        url = f"/version/{d.id}"
+        self.assertEqual([names[0], names[0]], picked(url))
+        self.assertEqual([names[1], names[0]], picked(url, version=names[1]))
+        self.assertEqual(
+            [names[0], names[1]], picked(url, version=names[0], compare=names[1])
+        )
+        self.assertEqual([names[1], names[0]], picked(f"{url}/{older[0]}/{older[1]}"))
+        page = self.get(
+            url, query_string={"version": names[0], "compare": names[1]}, as_tree=True
+        )
+        self.assertIn(
+            f"compare={names[1]}", page.cssselect("[rel=prev]")[0].get("href")
+        )
+        self.get(url, query_string={"version": "x"}, expect_status=404)
+        # A version that is not in the changelog is shown as the picked one.
+        log = doc.getlogfilename()
+        lines = log.read_text().splitlines(keepends=True)
+        log.write_text("".join(lines[:1] + lines[2:]))
+        page = self.get(url, query_string={"version": names[1]}, as_tree=True)
+        option = page.cssselect("select[name=version] option[selected]")
+        self.assertEqual([names[1]], [o.text_content() for o in option])
+        self.login_test3()
+        self.test_user_3.remove_access(d.id, "manage")
+        self.test_user_3.grant_access(d, AccessType.view)
+        db.session.commit()
+        self.get(url, expect_status=403)

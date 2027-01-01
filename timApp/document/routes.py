@@ -19,6 +19,7 @@ from timApp.document.documentversion import DocumentVersion
 from timApp.document.translation.synchronize_translations import (
     synchronize_translations,
 )
+from timApp.document.version import Version
 from timApp.document.version_page import get_version_page, parse_version
 from timApp.notification.notification import NotificationType
 from timApp.notification.notify import notify_doc_watchers
@@ -92,9 +93,51 @@ def document_version_page(
         changed.
     :return: The page.
     """
+    return render_version_page(doc_id, (major, minor), compare, whole, changed)
+
+
+@doc_bp.get("/version/<int:doc_id>")
+def pick_document_version(
+    doc_id: int,
+    version: str | None = None,
+    compare: str | None = None,
+    whole: bool = False,
+) -> str:
+    """
+    Show the version that was picked on the page of a version.
+
+    :param doc_id: The id of the document.
+    :param version: The version to show, such as "60.1". By default the current one.
+    :param compare: The version to compare with. By default the current one.
+    :param whole: Whether to show the whole text in the differences.
+    :return: The page.
+    """
+    return render_version_page(
+        doc_id, parse_version(version) if version else None, compare, whole
+    )
+
+
+def render_version_page(
+    doc_id: int,
+    version: Version | None,
+    compare: str | None,
+    whole: bool,
+    changed: bool = False,
+) -> str:
+    """
+    Render the page of a version.
+
+    :param doc_id: The id of the document.
+    :param version: The version to show, or None for the current one.
+    :param compare: The version to compare with, or None for the current one.
+    :param whole: Whether to show the whole text in the differences.
+    :param changed: Whether returning to the version failed because the document had
+        changed.
+    :return: The page.
+    """
     d = get_doc_or_abort(doc_id)
     verify_edit_access(d)
-    page = get_version_page(d, (major, minor), compare, whole)
+    page = get_version_page(d, version or d.document.get_version(), compare, whole)
     listed = [v for save in page.listed for v in save]
     shown = [v.entry for v in (*listed, page.shown) if v]
     groups = {
