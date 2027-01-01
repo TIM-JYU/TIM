@@ -400,9 +400,11 @@
                         <tr ng-repeat="t in $ctrl.historySearch.texts track by $index" class="found-text">
                             <td><a target="_blank" href="/version/{{ $ctrl.item.id }}/{{ t.last_version[0] }}/{{ t.last_version[1] }}">{{ t.last_version[0] }}.{{ t.last_version[1] }}</a></td>
                             <td>{{ t.excerpt }}</td>
-                            <td>{{ t.par_id }}</td>
+                            <td><a href="/view/{{ $ctrl.item.path }}#{{ t.par_id }}">{{ t.par_id }}</a>
+                        <button type="button" class="history-lens" title="Show all the changes of this paragraph"
+                                ng-click="$ctrl.searchHistory(t.par_id)"><i class="glyphicon glyphicon-search"></i></button></td>
                             <td><a target="_blank" href="/version/{{ $ctrl.item.id }}/{{ t.added.ver[0] }}/{{ t.added.ver[1] }}">{{ t.added.ver[0] }}.{{ t.added.ver[1] }}</a> {{ t.added.time | timdate }}, {{ t.added.group }}</td>
-                            <td ng-if="t.removed"><a target="_blank" href="/version/{{ $ctrl.item.id }}/{{ t.removed.ver[0] }}/{{ t.removed.ver[1] }}">{{ t.removed.ver[0] }}.{{ t.removed.ver[1] }}</a> {{ t.removed.time | timdate }}, {{ t.removed.group }}</td>
+                            <td ng-if="t.removed"><a target="_blank" href="/version/{{ $ctrl.item.id }}/{{ t.removed.ver[0] }}/{{ t.removed.ver[1] }}">{{ t.removed.ver[0] }}.{{ t.removed.ver[1] }}</a> <a href="/diff/{{ $ctrl.item.id }}/{{ t.last_version[0] }}/{{ t.last_version[1] }}/{{ t.removed.ver[0] }}/{{ t.removed.ver[1] }}">{{ t.removed.time | timdate }}</a>, {{ t.removed.group }}</td>
                             <td ng-if="!t.removed">still in the document</td>
                         </tr>
                     </table>
@@ -419,15 +421,19 @@
                             <th>Event</th>
                         </tr>
                         </thead>
-                        <tr ng-repeat="v in $ctrl.historySearch.changes track by $index" class="found-change"
-                            ng-class="{'text-muted': v.undone}">
-                            <td>{{ v.ver[0] }}.{{ v.ver[1] }}</td>
-                            <td><a target="_blank" href="/version/{{ $ctrl.item.id }}/{{ v.ver[0] }}/{{ v.ver[1] }}">{{ v.time | timdate }}</a></td>
-                            <td>{{ v.group }}</td>
-                            <td><a href="/view/{{ $ctrl.item.path }}#{{ v.par_id }}">{{ v.par_id }}</a></td>
-                            <td>{{ v.op }}
-                                <span ng-if="v.op === 'Restored'">to {{ v.op_params.ver[0] }}.{{ v.op_params.ver[1] }}</span>
-                                <span ng-if="v.undone">(undone)</span></td>
+                        <tr ng-repeat="f in $ctrl.historySearch.changes track by $index" class="found-change"
+                            ng-class="{'text-muted': f.change.undone}">
+                            <td>{{ f.change.ver[0] }}.{{ f.change.ver[1] }}</td>
+                            <td><a target="_blank" href="/version/{{ $ctrl.item.id }}/{{ f.change.ver[0] }}/{{ f.change.ver[1] }}">{{ f.change.time | timdate }}</a></td>
+                            <td>{{ f.change.group }}</td>
+                            <td><a href="/view/{{ $ctrl.item.path }}#{{ f.change.par_id }}">{{ f.change.par_id }}</a>
+                        <button ng-if="f.change.par_id" type="button" class="history-lens" title="Show all the changes of this paragraph"
+                                ng-click="$ctrl.searchHistory(f.change.par_id)"><i class="glyphicon glyphicon-search"></i></button></td>
+                            <td><a ng-if="f.previous"
+                                   href="/diff/{{ $ctrl.item.id }}/{{ f.previous[0] }}/{{ f.previous[1] }}/{{ f.change.ver[0] }}/{{ f.change.ver[1] }}">{{ f.change.op }}</a>
+                                <span ng-if="!f.previous">{{ f.change.op }}</span>
+                                <span ng-if="f.change.op === 'Restored'">to {{ f.change.op_params.ver[0] }}.{{ f.change.op_params.ver[1] }}</span>
+                                <span ng-if="f.change.undone">(undone)</span></td>
                         </tr>
                     </table>
                 </div>
@@ -460,7 +466,7 @@
                     <td>
                         <a ng-if="save.changes.length === 1"
                            href="/view/{{ $ctrl.item.path }}#{{ save.changes[0].par_id }}">{{ save.changes[0].par_id }}</a>
-                        <button ng-if="save.changes.length === 1 && save.changes[0].par_id" type="button" class="btn btn-default btn-xs" title="Show all the changes of this paragraph"
+                        <button ng-if="save.changes.length === 1 && save.changes[0].par_id" type="button" class="history-lens" title="Show all the changes of this paragraph"
                                 ng-click="$ctrl.searchHistory(save.changes[0].par_id)"><i class="glyphicon glyphicon-search"></i></button>
                         <button ng-if="save.changes.length > 1" type="button" class="btn btn-default btn-xs"
                                 aria-expanded="{{ $ctrl.isHistoryOpen(save) }}"
@@ -489,9 +495,11 @@
                         timdate }}</a></td>
                     <td>{{ version.group }}</td>
                     <td><a href="/view/{{ $ctrl.item.path }}#{{ version.par_id }}">{{ version.par_id }}</a>
-                        <button ng-if="version.par_id" type="button" class="btn btn-default btn-xs" title="Show all the changes of this paragraph"
+                        <button ng-if="version.par_id" type="button" class="history-lens" title="Show all the changes of this paragraph"
                                 ng-click="$ctrl.searchHistory(version.par_id)"><i class="glyphicon glyphicon-search"></i></button></td>
-                    <td>{{ version.op }}</td>
+                    <td><a ng-if="$ctrl.getOlderChange(save, $index)"
+                                   href="/diff/{{ $ctrl.item.id }}/{{ $ctrl.getOlderChange(save, $index).ver[0] }}/{{ $ctrl.getOlderChange(save, $index).ver[1] }}/{{ version.ver[0] }}/{{ version.ver[1] }}">{{ version.op }}</a>
+                                <span ng-if="!$ctrl.getOlderChange(save, $index)">{{ version.op }}</span></td>
                 </tr>
                 </tbody>
             </table>

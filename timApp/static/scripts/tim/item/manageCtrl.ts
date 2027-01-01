@@ -61,7 +61,10 @@ interface IHistorySave {
  * What was found from the history of the document.
  */
 interface IHistorySearch {
-    changes: IChangelogEntry[];
+    changes: Array<{
+        change: IChangelogEntry;
+        previous: [number, number] | null; // the version before the change
+    }>;
     texts: Array<{
         par_id: string;
         excerpt: string; // the found text and some text around it
@@ -289,6 +292,18 @@ export class PermCtrl implements IController {
 
     isHistoryOpen(save: IHistorySave): boolean {
         return this.openHistory.has(save.key) !== this.allHistoryOpen;
+    }
+
+    /**
+     * Gets the change before a change of a save.
+     * @param save The save.
+     * @param index The index of the change in the save.
+     */
+    getOlderChange(
+        save: IHistorySave,
+        index: number
+    ): IChangelogEntry | undefined {
+        return save.changes[index + 1] ?? save.previous;
     }
 
     allHistoryOpenChanged() {

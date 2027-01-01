@@ -74,10 +74,21 @@ class FoundText:
 
 
 @dataclass
+class FoundChange:
+    """A change that matches the search."""
+
+    change: ChangelogEntry
+    """The change."""
+
+    previous: Version | None
+    """The version before the change, or None if the change is the first one."""
+
+
+@dataclass
 class HistorySearch:
     """What was found from the history of a document."""
 
-    changes: list[ChangelogEntry]
+    changes: list[FoundChange]
     """The found changes from the newest to the oldest."""
 
     texts: list[FoundText]
@@ -174,7 +185,7 @@ def search_history(
 
 def find_changes(
     entries: list[ChangelogEntry], matcher: TextMatcher
-) -> list[ChangelogEntry]:
+) -> list[FoundChange]:
     """
     Find the changes whose paragraph, user, operation or version matches.
 
@@ -214,9 +225,10 @@ def find_changes(
 
     texts = list({t for e in entries for t in (*get_versions(e), *get_names(e))})
     spans = dict(zip(texts, matcher.find(texts)))
+    older = [*(e.version for e in entries[1:]), None]
     return [
-        e
-        for e in entries
+        FoundChange(e, previous)
+        for e, previous in zip(entries, older)
         if any(spans[t] for t in get_names(e))
         or any(spans[t] == (0, len(t)) for t in get_versions(e))
     ]

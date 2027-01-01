@@ -737,10 +737,20 @@ class VersionPageTest(TimRouteTest):
             with self.subTest(text=text):
                 r = self.search(d, text)
                 self.assertEqual(
-                    expected, [(v["op"], v["undone"]) for v in r["changes"]]
+                    expected,
+                    [(c["change"]["op"], c["change"]["undone"]) for c in r["changes"]],
                 )
                 self.assertEqual([], r["texts"])
                 self.assertFalse(r["has_more"])
+
+    def test_search_previous_version(self):
+        """A found change has the version before it for showing the differences."""
+        d = self.create_discussion()
+        entries = Document(d.id).get_changelog(-1).entries
+        versions = [list(e.version) for e in entries]
+        for version, previous in zip(versions, [*versions[1:], None]):
+            (found,) = self.search(d, f"{version[0]}.{version[1]}")["changes"]
+            self.assertEqual(previous, found["previous"])
 
     def test_search_contents(self):
         """A removed text is found with the last version that had it."""
@@ -835,7 +845,7 @@ class VersionPageTest(TimRouteTest):
             f"/changelog/{d.id}/search",
             {"text": rf"{version[0]}\.\d+", "regexp": True},
         )
-        self.assertEqual([list(version)], [v["ver"] for v in r["changes"]])
+        self.assertEqual([list(version)], [c["change"]["ver"] for c in r["changes"]])
 
     def test_search_bad_regexp(self):
         """An invalid or too slow regular expression gives an error."""

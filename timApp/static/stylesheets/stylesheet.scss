@@ -519,6 +519,21 @@ div.error {
     font-size: smaller;
 }
 
+// The magnifier beside a paragraph in the document history.
+.history-lens {
+    padding: 0 0.3em;
+    border: 0;
+    background: none;
+    color: inherit;
+    font-size: 0.75em;
+    opacity: 0.6;
+
+    &:hover,
+    &:focus {
+        opacity: 1;
+    }
+}
+
 .headerlink {
     float: right;
     visibility: hidden;
