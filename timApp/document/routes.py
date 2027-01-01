@@ -76,6 +76,7 @@ def document_version_page(
     major: int,
     minor: int,
     compare: str | None = None,
+    whole: bool = False,
     changed: bool = False,
 ) -> str:
     """
@@ -86,13 +87,14 @@ def document_version_page(
     :param minor: The minor number of the version.
     :param compare: The version to compare with, such as "60.1". By default the
         current one.
+    :param whole: Whether to show the whole text in the differences.
     :param changed: Whether returning to the version failed because the document had
         changed.
     :return: The page.
     """
     d = get_doc_or_abort(doc_id)
     verify_edit_access(d)
-    page = get_version_page(d, (major, minor), compare)
+    page = get_version_page(d, (major, minor), compare, whole)
     listed = [v for save in page.listed for v in save]
     shown = [v.entry for v in (*listed, page.shown) if v]
     groups = {
@@ -105,6 +107,7 @@ def document_version_page(
         "document_version.jinja2",
         doc=d,
         page=page,
+        whole=whole,
         changed=changed,
         can_restore=bool(verify_manage_access(d, require=False)),
         group_name=lambda e: groups.get(e.group_id, ""),
