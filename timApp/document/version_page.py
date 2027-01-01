@@ -18,7 +18,7 @@ from timApp.document.version import Version
 from timApp.util.flask.requesthelper import NotExist
 
 MAX_LISTED_VERSIONS = 1000
-"""How many of the newest versions can be picked for comparing."""
+"""How many of the newest versions can be picked."""
 
 EXCERPT_LENGTH = 40
 """How many letters of a paragraph are shown in the list of the versions."""
@@ -348,7 +348,7 @@ class VersionPage:
     previous: Version | None
     next: Version | None
     listed: list[list[ListedVersion]]
-    """The versions that can be picked for comparing by save, the newest first."""
+    """The versions that can be picked by save, the newest first."""
 
     text: str
     diff: list[DiffLine]
@@ -386,7 +386,7 @@ def get_version_page(
     listed = [
         ListedVersion(e, reader.read(e))
         for i, e in enumerate(entries)
-        if i < MAX_LISTED_VERSIONS or e.version == compared
+        if i < MAX_LISTED_VERSIONS or e.version in (version, compared)
     ]
     return VersionPage(
         version=version,
