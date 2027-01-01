@@ -908,7 +908,7 @@ class Document:
             par_id
             for par_id, *par_hash in pars
             if par_id
-            and not (par_hash and DocParagraph.is_saved(self, par_id, par_hash[0]))
+            and not (par_hash and DocParagraph.is_stored(self, par_id, par_hash[0]))
         ]
 
     def restore_version(self, version: Version) -> DocumentEditResult:

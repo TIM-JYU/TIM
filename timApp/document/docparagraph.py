@@ -491,16 +491,15 @@ class DocParagraph:
         return (froot / "pars" / str(doc.doc_id) / par_id).as_posix()
 
     @classmethod
-    def is_saved(cls, doc: Document, par_id: str, par_hash: str) -> bool:
-        """
-        Tell whether the text of a paragraph version is saved.
+    def is_stored(cls, doc: Document, par_id: str, t: str | None) -> bool:
+        """Tell whether the data store has a paragraph version.
 
-        :param doc: The document of the paragraph.
+        :param doc: The Document object in which the paragraph resides.
         :param par_id: The paragraph id.
-        :param par_hash: The hash of the version.
-        :return: Whether the version can be read.
+        :param t: The paragraph hash, or None if it is not known.
+        :return: False if get would give something else than the version.
         """
-        return os.path.isfile(cls._get_path(doc, par_id, par_hash))
+        return bool(t) and os.path.isfile(cls._get_path(doc, par_id, str(t)))
 
     def dict(self, include_html_cache: bool = False) -> dict[str, Any]:
         """Returns the persistent data as a dict."""
