@@ -1,0 +1,128 @@
+"""Server tests for deleting chat messages."""
+
+from datetime import timedelta
+from unittest.mock import patch
+
+from timApp.auth.accesstype import AccessType
+from timApp.document.docinfo import DocInfo
+from timApp.document.document import Document
+from timApp.document.editing.chat_message import MAX_AGE_TO_REMOVE
+from timApp.tests.server.timroutetest import TimRouteTest
+from timApp.timdb.sqa import db
+from timApp.util.utils import get_current_time
+
+
+class ChatMessageTest(TimRouteTest):
+    def create_chat(self, settings: dict | None = None) -> DocInfo:
+        """
+        Create a document where the users 2 and 3 can write, and log in the user 2.
+
+        :param settings: The settings of the document.
+        :return: The document.
+        """
+        self.login_test1()
+        d = self.create_doc(settings=settings or {"show_authors": True})
+        self.test_user_2.grant_access(d, AccessType.edit)
+        self.test_user_3.grant_access(d, AccessType.edit)
+        db.session.commit()
+        self.login_test2()
+        return d
+
+    def add(self, d: DocInfo, classes: str, next_id: str | None = None) -> str:
+        """
+        Write a message as the current user.
+
+        :param d: The document.
+        :param classes: The classes of the message.
+        :param next_id: The id of the block after the message, if not the last one.
+        :return: The id of the message.
+        """
+        before = set(self.par_ids(d))
+        self.new_par(d.document, f"#- {{{classes}}}\nmessage", next_id)
+        (par_id,) = set(self.par_ids(d)) - before
+        return par_id
+
+    @staticmethod
+    def par_ids(d: DocInfo) -> list[str]:
+        """
+        Get the blocks of a document.
+
+        :param d: The document.
+        :return: The ids of the blocks.
+        """
+        return [p.get_id() for p in Document(d.id).get_paragraphs()]
+
+    def is_removed(self, d: DocInfo, par_id: str) -> bool:
+        """
+        Delete a message as the delete link does first.
+
+        :param d: The document.
+        :param par_id: The id of the message.
+        :return: Whether the message was removed.
+        """
+        r = self.json_post(
+            f"/deleteParagraph/{d.id}", {"par": par_id, "only_new_message": True}
+        )
+        removed = par_id not in self.par_ids(d)
+        self.assertEqual(not removed, bool(r.get("kept")))
+        return removed
+
+    def test_new_message_is_removed(self):
+        """An own message that was just sent is removed, also when corrected."""
+        d = self.create_chat()
+        par_id = self.add(d, ".chat")
+        self.post_par(d.document, "#- {.chat}\ncorrected", par_id)
+        self.add(d, ".chat")
+        self.assertTrue(self.is_removed(d, par_id))
+
+    def test_old_message_is_kept(self):
+        """An older message is kept, so that it gets a mark."""
+        d = self.create_chat()
+        par_id = self.add(d, ".chat")
+        later = get_current_time() + MAX_AGE_TO_REMOVE + timedelta(seconds=10)
+        with patch(
+            "timApp.document.editing.chat_message.get_current_time",
+            return_value=later,
+        ):
+            self.assertFalse(self.is_removed(d, par_id))
+
+    def test_message_of_other_is_kept(self):
+        """A message of another user is kept, also if the user has edited it."""
+        d = self.create_chat()
+        par_id = self.add(d, ".chat")
+        self.login_test3()
+        self.assertFalse(self.is_removed(d, par_id))
+        self.post_par(d.document, "#- {.chat}\nedited", par_id)
+        self.assertFalse(self.is_removed(d, par_id))
+        self.login_test2()
+        self.assertFalse(self.is_removed(d, par_id))
+
+    def test_message_with_replies_is_kept(self):
+        """A message with a reply is kept, but its last reply can be removed."""
+        for level_class in (None, "answer"):
+            with self.subTest(level_class=level_class):
+                button = {"text": "Reply", "action": "add_below"}
+                if level_class:
+                    button["level_class"] = level_class
+                name = level_class or "chatReply"
+                d = self.create_chat({"edit_buttons": [button]})
+                first = self.add(d, ".chat")
+                reply = self.add(d, f".{name}1 .{name} .chat")
+                nested = self.add(d, f".{name}2 .{name} .chat")
+                self.add(d, f".{name}1 .{name} .chat")
+                self.assertFalse(self.is_removed(d, first))
+                self.assertFalse(self.is_removed(d, reply))
+                self.assertTrue(self.is_removed(d, nested))
+                self.assertTrue(self.is_removed(d, reply))
+
+    def test_right_to_edit_is_checked(self):
+        """The parameter does not give more rights."""
+        d = self.create_chat({"parAuthorOnlyEdit": True})
+        par_id = self.add(d, ".chat")
+        self.login_test3()
+        self.json_post(
+            f"/deleteParagraph/{d.id}",
+            {"par": par_id, "only_new_message": True},
+            expect_status=403,
+        )
+        self.assertIn(par_id, self.par_ids(d))

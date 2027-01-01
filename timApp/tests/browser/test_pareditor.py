@@ -7,6 +7,8 @@ from selenium.webdriver.remote.webelement import WebElement
 from selenium.webdriver.support import expected_conditions as ec
 
 from timApp.auth.accesstype import AccessType
+from timApp.document import randutils
+from timApp.document.document import Document
 from timApp.tests.browser.browsertest import BrowserTest, find_button_by_text
 from timApp.timdb.sqa import db
 
@@ -177,3 +179,74 @@ class ParEditorTest(BrowserTest):
             ActionChains(self.drv).double_click(content).perform()
             sleep(1)
         self.wait_for_editor_load()
+
+    def test_chat_reply_place_and_delete(self):
+        """A reply goes after the earlier ones, and a deleted message leaves a mark."""
+        # The server was forked from this process, so it would draw the same ids.
+        randutils._rng.seed()
+        self.login_test1()
+        reply_button = {"text": "Reply", "action": "add_below"}
+        d = self.create_doc(
+            settings={
+                "edit_buttons": [
+                    {**reply_button, "place": "level_last"},
+                    {"text": "Delete", "action": "delete_chat", "deleteText": "gone"},
+                ]
+            }
+        )
+        buttons = "[Reply]{.addBelow} [Delete]{.deleteChat}"
+        for name, classes in (
+            ("first", ".chat"),
+            ("reply", ".chatReply1 .chatReply .chat"),
+            ("nested", ".chatReply2 .chatReply .chat"),
+            ("second", ".chat"),
+        ):
+            self.new_par(d.document, f"#- {{{classes} .{name}}}\n{name}\n{buttons}")
+
+        def texts() -> list[str]:
+            """
+            Get the messages of the document.
+
+            :return: The first line of each message.
+            """
+            pars = Document(d.id).get_paragraphs()[1:]
+            return [p.get_markdown().strip().split("\n")[0] for p in pars]
+
+        def write_reply(selector: str, text: str) -> None:
+            """
+            Write a reply to a message.
+
+            :param selector: The selector of the message.
+            :param text: The text of the reply.
+            """
+            self.find_element_avoid_staleness(f"{selector} .addBelow", click=True)
+            self.wait_for_editor_load()
+            self.find_element_and_move_to(".ace_editor").click()
+            ActionChains(self.drv).send_keys(text).perform()
+            self.find_element("pareditor button.save").click()
+            self.wait_until_hidden("pareditor")
+            self.wait.until(lambda _: text in texts())
+
+        self.login_browser_quick_test1()
+        self.goto_document(d)
+        self.wait_until_present("#HELP_PAR")
+        write_reply(".first", "newest")
+        self.assertEqual(["first", "reply", "nested", "newest", "second"], texts())
+        newest = Document(d.id).get_paragraphs()[4]
+        self.assertEqual({"chatReply1", "chatReply", "chat"}, set(newest.classes))
+
+        # A new message without replies is removed, others get a mark.
+        for name in ("second", "first"):
+            self.find_element_avoid_staleness(f".{name} .deleteChat", click=True)
+            self.drv.switch_to.alert.accept()
+            self.wait.until(lambda _: name not in texts())
+        self.assertEqual(["gone", "reply", "nested", "newest"], texts())
+        self.wait_until_hidden(".second")
+        self.wait_until_present(".deletedChat")
+
+        # Without the setting a reply goes right after the message.
+        Document(d.id).set_settings({"edit_buttons": [reply_button]})
+        self.goto_document(d)
+        self.wait_until_present("#HELP_PAR")
+        write_reply(".reply", "right after")
+        self.assertEqual(["gone", "reply", "right after", "nested", "newest"], texts())
