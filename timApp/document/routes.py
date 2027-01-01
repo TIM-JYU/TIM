@@ -93,7 +93,8 @@ def document_version_page(
     d = get_doc_or_abort(doc_id)
     verify_edit_access(d)
     page = get_version_page(d, (major, minor), compare)
-    shown = [*page.listed, *([page.entry] if page.entry else [])]
+    listed = [v for save in page.listed for v in save]
+    shown = [v.entry for v in (*listed, page.shown) if v]
     groups = {
         g.id: g.name
         for g in run_sql(

@@ -245,3 +245,19 @@ msgstr "Kopioitu."
 #: templates/document_version.jinja2:107
 msgid "Press Ctrl+C to copy the selected text."
 msgstr "Kopioi valittu teksti painamalla Ctrl+C."
+
+#: templates/document_version.jinja2
+msgid "Added"
+msgstr "Lisätty"
+
+#: templates/document_version.jinja2
+msgid "Deleted"
+msgstr "Poistettu"
+
+#: templates/document_version.jinja2
+msgid "Modified"
+msgstr "Muokattu"
+
+#: templates/document_version.jinja2
+msgid "Returned to version"
+msgstr "Palautettu versioon"
