@@ -222,6 +222,64 @@ class BlockButtonsTest(TimRouteTest):
         db.session.commit()
         self.assertEqual([("0", []), ("5", []), ("1", [])], self.shown(d))
 
+    def deleted_marks(self, d: DocInfo) -> list[tuple[str, str, bool]]:
+        """
+        Get the marks of the deleted messages on the page.
+
+        :param d: The document.
+        :return: The name on the author's line, the text, and whether the author has
+            the label of a teacher.
+        """
+        page = self.get(d.url, as_tree=True)
+        return [
+            (
+                "".join(e.text_content() for e in mark.cssselect(".username")),
+                " ".join(mark.cssselect(".parContent")[0].text_content().split()),
+                bool(mark.cssselect(".teacher-status")),
+            )
+            for mark in page.cssselect("#pars .deletedBlock")
+        ]
+
+    def test_mark_tells_who_deleted(self):
+        """The name is told only if somebody else than the writer deleted."""
+        settings = {"show_authors": True, "edit_buttons": {"chat": "default"}}
+        d = self.create_chat(settings)
+        own, other, hidden, fixed = (self.add(d, ".chat") for _ in range(4))
+        mark = "#- {.chat .deletedChat}\nDeleted"
+        self.post_par(d.document, mark, own)
+        self.login_test1()
+        self.post_par(d.document, "#- {.chat}\nfixed", other)
+        # The answer to the edit is drawn by the same template.
+        r = self.post_par(d.document, mark, other)
+        name = self.test_user_1.pretty_full_name
+        self.assertIn(f"({name})", r["texts"])
+        self.post_par(d.document, mark.replace(".chat ", ".chat .noauthor "), hidden)
+        self.post_par(d.document, "#- {.chat}\nfixed", fixed)
+        self.login_test2()
+        self.post_par(d.document, mark, fixed)
+        writer = self.test_user_2.pretty_full_name
+        expected = [
+            (writer, "Deleted", False),
+            (writer, f"Deleted ({name})", False),
+            (writer, "Deleted", False),
+            (writer, "Deleted", False),
+        ]
+        self.assertEqual(expected, self.deleted_marks(d))
+        # The teacher's own message that the teacher deleted.
+        self.login_test1()
+        teachers = self.add(d, ".chat")
+        self.post_par(d.document, mark, teachers)
+        self.assertEqual((name, "Deleted", True), self.deleted_marks(d)[-1])
+
+    def test_mark_has_no_names_without_authors(self):
+        """The one who deleted is not told if the authors are not shown."""
+        settings = {"parAuthorOnlyEdit": "teacher", "edit_buttons": {"chat": "default"}}
+        d = self.create_chat(settings)
+        par_id = self.add(d, ".chat")
+        self.login_test1()
+        self.post_par(d.document, "#- {.chat .deletedChat}\nDeleted", par_id)
+        self.assertEqual("Deleted", self.deleted_marks(d)[0][1])
+
     def test_buttons_follow_the_setting(self):
         """A change to the setting changes the buttons of all messages."""
         d = self.create_chat({"show_authors": True})

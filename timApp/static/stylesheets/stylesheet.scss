@@ -1777,6 +1777,11 @@ tim-rights-editor {
 .deletedBlock .parContent {
     font-style: italic;
     opacity: 0.6;
+
+    // The name of the one who deleted the message is on the same line.
+    > p {
+        display: inline;
+    }
 }
 
 // The buttons of a block that would do nothing for the user. Old chat messages

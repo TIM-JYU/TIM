@@ -165,7 +165,12 @@ def post_process_pars(
             if ppar.authorinfo:
                 if hide:
                     ppar.authorinfo.hide = True
-                for u in ppar.authorinfo.authors:
+                group = ppar.button_group
+                # The one who deleted a message is not its writer.
+                is_deleted = group is not None and group.is_deleted
+                for u in (
+                    [ppar.authorinfo.writer] if is_deleted else ppar.authorinfo.authors
+                ):
                     if isinstance(u, User) and u.has_teacher_access(doc.docinfo):
                         ppar.authorinfo.is_teacher = True
 
