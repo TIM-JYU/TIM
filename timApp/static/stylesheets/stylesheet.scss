@@ -519,21 +519,6 @@ div.error {
     font-size: smaller;
 }
 
-// The magnifier beside a paragraph in the document history.
-.history-lens {
-    padding: 0 0.3em;
-    border: 0;
-    background: none;
-    color: inherit;
-    font-size: 0.75em;
-    opacity: 0.6;
-
-    &:hover,
-    &:focus {
-        opacity: 1;
-    }
-}
-
 // The document history: the columns are only as wide as their contents.
 .history-table.table {
     width: auto;
@@ -548,17 +533,34 @@ div.error {
     }
 }
 
-// The text of a block in the document history. It opens over the table, so that
-// the rows do not move.
+// The id of a block in the document history. The text of the block opens over
+// the table, so that the rows do not move.
 .history-block {
     display: inline-block;
     position: relative;
     white-space: normal;
 
     summary {
-        display: list-item;
-        list-style-position: inside;
+        display: block;
+        color: $link-color;
         cursor: pointer;
+        white-space: nowrap;
+
+        &::-webkit-details-marker {
+            display: none;
+        }
+
+        &::after {
+            content: " ▸";
+        }
+
+        &:hover {
+            text-decoration: underline;
+        }
+    }
+
+    &[open] summary::after {
+        content: " ▾";
     }
 
     .history-block-text {
@@ -567,7 +569,6 @@ div.error {
         top: 100%;
         left: 0;
         width: max-content;
-        min-width: 20em;
         max-width: 50em;
         padding: 0.5em;
         border: 1px solid $panel-default-border;
@@ -576,10 +577,20 @@ div.error {
         box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
     }
 
+    .history-block-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.3em;
+    }
+
+    .history-close {
+        margin-left: auto;
+    }
+
     pre {
         max-width: 60vw;
         max-height: 30em;
-        margin-bottom: 0.5em;
+        margin: 0.5em 0 0;
         white-space: pre-wrap;
         word-break: normal;
         overflow-wrap: anywhere;
