@@ -146,7 +146,7 @@ class DocSettingTypes:
     showSettingsTypes: list[str]
     macro_lstrip_blocks: bool
     macro_trim_blocks: bool
-    edit_buttons: list[dict[str, str]]
+    edit_buttons: list[dict[str, Any]]
     __static_macros: dict[str, Any]
     __static_macros_hash: str
 
@@ -1020,7 +1020,7 @@ class DocSettings:
     def macro_trim_blocks(self) -> bool:
         return self.get_setting_or_default("macro_trim_blocks", True)
 
-    def get_edit_buttons(self, _default=None) -> list[dict[str, str]] | None:
+    def get_edit_buttons(self, _default=None) -> list[dict[str, Any]] | None:
         return self.get_setting_or_default("edit_buttons", [])
 
 

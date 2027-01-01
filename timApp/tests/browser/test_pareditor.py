@@ -291,7 +291,7 @@ class ParEditorTest(BrowserTest):
         d = self.create_doc(
             settings={
                 "edit_buttons": [
-                    {**reply_button, "place": "level_last"},
+                    {**reply_button, "place": "level_last", "classes": "bubble blue"},
                     {"text": "Delete", "action": "delete_chat", "deleteText": "gone"},
                 ]
             }
@@ -335,7 +335,9 @@ class ParEditorTest(BrowserTest):
         write_reply(".first", "newest")
         self.assertEqual(["first", "reply", "nested", "newest", "second"], texts())
         newest = Document(d.id).get_paragraphs()[4]
-        self.assertEqual({"chatReply1", "chatReply", "chat"}, set(newest.classes))
+        self.assertEqual(
+            {"chatReply1", "chatReply", "chat", "bubble", "blue"}, set(newest.classes)
+        )
 
         # A new message without replies is removed, others get a mark.
         for name in ("second", "first"):

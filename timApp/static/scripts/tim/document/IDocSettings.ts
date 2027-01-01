@@ -34,6 +34,9 @@ export interface ILoginSettings {
  *   after the message, "level_last" after all the replies to the message
  * level_class: the start of the class that tells the level of a reply when a
  *   number is added to it, by default chatReply
+ * classes: classes that add_below adds to the new block, separated by spaces
+ * remove_minutes: how long an own message without replies is deleted without
+ *   a mark, by default 5. 0: a mark is always left, -1: there is no limit.
  */
 export const EditButton = t.intersection([
     t.type({
@@ -44,6 +47,8 @@ export const EditButton = t.intersection([
         deleteText: t.string,
         place: t.string,
         level_class: t.string,
+        classes: t.string,
+        remove_minutes: t.number,
     }),
 ]);
 
