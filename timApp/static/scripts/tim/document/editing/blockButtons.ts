@@ -91,6 +91,41 @@ function getLevel(par: ParContext, levelClass: string) {
 }
 
 /**
+ * Returns the start of the class that tells the level of a block. The server has
+ * the same default in get_level_class.
+ * @param group The group of the block.
+ */
+function getLevelClass(group: IButtonGroup) {
+    return findButton(group, "add_below")?.level_class ?? `${group.name}Reply`;
+}
+
+/**
+ * Returns the classes that an add_below button gives to the new block.
+ * @param group The group of the block.
+ */
+function getAddedClasses(group: IButtonGroup): string[] {
+    const classes = findButton(group, "add_below")?.classes;
+    return classes?.match(/[^\s.]+/g) ?? [];
+}
+
+/**
+ * Returns the classes for the blocks that are added to a block when it is
+ * edited, so that they are on the same level as the block.
+ * @param par The block.
+ * @param group The group of the block.
+ */
+export function getClassesOfParts(par: ParContext, group: IButtonGroup) {
+    const levelClass = getLevelClass(group);
+    const classes = [
+        `${levelClass}${getLevel(par, levelClass)}`,
+        levelClass,
+        group.name,
+        ...getAddedClasses(group),
+    ];
+    return classes.filter((c) => par.getClasses().contains(c));
+}
+
+/**
  * Tells how a reply to a block is added.
  * @param par The block.
  * @param group The group of the block.
@@ -98,17 +133,15 @@ function getLevel(par: ParContext, levelClass: string) {
  * whether that may be far from the block.
  */
 export function getReplyPlace(par: ParContext, group: IButtonGroup) {
-    const button = findButton(group, "add_below");
-    // The server has the same default in get_level_class.
-    const levelClass = button?.level_class ?? `${group.name}Reply`;
+    const levelClass = getLevelClass(group);
     const level = getLevel(par, levelClass);
     const classes = [
         `${levelClass}${level + 1}`,
         levelClass,
         group.name,
-        ...(button?.classes?.match(/[^\s.]+/g) ?? []),
+        ...getAddedClasses(group),
     ];
-    const isLast = button?.place === "level_last";
+    const isLast = findButton(group, "add_below")?.place === "level_last";
     let place = par;
     if (isLast) {
         let next = nextParContext(par);

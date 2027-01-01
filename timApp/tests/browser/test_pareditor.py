@@ -512,3 +512,35 @@ class ParEditorTest(BrowserTest):
             "before\n\n    code\n\nafter\nedited", message.get_markdown().strip()
         )
         self.assertEqual("reply", reply.get_markdown().strip())
+
+    def test_blocks_added_to_a_message(self):
+        """The blocks that are added to a message are on the level of the message."""
+        # The server was forked from this process, so it would draw the same ids.
+        randutils._rng.seed()
+        self.login_test1()
+        reply_button = {"action": "add_below", "classes": "bubble blue"}
+        d = self.create_doc(
+            settings={
+                "show_authors": True,
+                "edit_buttons": {"chat": [reply_button, {"action": "edit"}]},
+            }
+        )
+        level_2 = {"chatReply2", "chatReply", "chat", "bubble"}
+        for classes in ({"chat"}, level_2):
+            self.new_par(d.document, f"#- {{.{' .'.join(classes)} .own}}\nmessage")
+        self.login_browser_quick_test1()
+        self.goto_document(d)
+        self.wait_until_present("#HELP_PAR")
+        for message in (".par.chat:not(.chatReply)", ".chatReply2"):
+            self.find_element_avoid_staleness(f"{message} .editBlock", click=True)
+            self.wait_for_editor_load()
+            self.find_element_and_move_to(".ace_editor").click()
+            keys = ActionChains(self.drv).key_down(Keys.CONTROL).send_keys(Keys.END)
+            keys.key_up(Keys.CONTROL).send_keys("\n#-\nadded").perform()
+            self.find_element("pareditor button.save").click()
+            self.wait_until_hidden("pareditor")
+        pars = Document(d.id).get_paragraphs()[1:]
+        self.assertEqual(
+            [{"chat", "own"}, {"chat"}, level_2 | {"own"}, level_2],
+            [set(p.classes) for p in pars],
+        )
