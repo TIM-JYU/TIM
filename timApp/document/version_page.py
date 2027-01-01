@@ -169,7 +169,7 @@ def diff_lines(old: str, new: str, whole: bool = False) -> Iterator[DiffLine]:
     a, b = old.splitlines(), new.splitlines()
     matcher = SequenceMatcher(None, a, b)
     words = WordComparer()
-    groups = [matcher.get_opcodes()] if whole else matcher.get_grouped_opcodes(3)
+    groups = [matcher.get_opcodes()] if whole else list(matcher.get_grouped_opcodes(3))
     for n, group in enumerate(groups):
         if n > 0:
             yield DiffLine("gap")
