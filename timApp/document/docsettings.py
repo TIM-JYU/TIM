@@ -145,7 +145,7 @@ class DocSettingTypes:
     showSettingsTypes: list[str]
     macro_lstrip_blocks: bool
     macro_trim_blocks: bool
-    edit_buttons: dict[str, list[dict[str, Any]]]
+    edit_buttons: dict[str, list[dict[str, Any]] | str]
     __static_macros: dict[str, Any]
     __static_macros_hash: str
 
@@ -958,9 +958,20 @@ class DocSettings:
         """
         Get the buttons that are added to blocks, such as the messages of a chat.
 
-        :return: The buttons by the class of the blocks that have them.
+        :return: The buttons by the class of the blocks that have them. The browser has
+            the same rule for the value "default" in getButtonGroup.
         """
-        return self.get_setting_or_default("edit_buttons", {}) or {}
+        groups = self.get_setting_or_default("edit_buttons", {}) or {}
+        usual = [
+            {"action": "add_below", "place": "level_last"},
+            {"action": "edit"},
+            {"action": "delete"},
+        ]
+        return {
+            name: usual if isinstance(buttons, str) else buttons
+            for name, buttons in groups.items()
+            if buttons == "default" or not isinstance(buttons, str)
+        }
 
 
 def resolve_settings_for_pars(pars: Iterable[DocParagraph]) -> YamlBlock:

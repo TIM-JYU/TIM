@@ -8,6 +8,7 @@ from typing import DefaultDict
 
 import pytz
 
+from timApp.auth.accesshelper import verify_edit_access
 from timApp.auth.get_user_rights_for_item import get_user_rights_for_item
 from timApp.document.areainfo import AreaStart, AreaEnd
 from timApp.document.changelog import AuthorInfo
@@ -15,6 +16,7 @@ from timApp.document.docentry import DocEntry
 from timApp.document.docparagraph import DocParagraph
 from timApp.document.docsettings import DocSettings
 from timApp.document.document import Document, dereference_pars, MISSING_AREA_END_PAR_ID
+from timApp.document.editing.block_buttons import get_block_buttons
 from timApp.document.editing.globalparid import GlobalParId
 from timApp.document.editing.par_edit_access import KnownAccess, can_use_edit_buttons
 from timApp.document.hide_names import force_hide_names
@@ -130,13 +132,24 @@ def post_process_pars(
     with_buttons = [p for p in final_pars if EDIT_BUTTONS.search(p.get_markdown())]
     use_authors = settings.show_authors() or settings.par_author_only_edit()
     authors: dict[str, AuthorInfo] = {}
-    if with_buttons or use_authors:
+    button_groups = settings.get_edit_buttons()
+    if with_buttons or use_authors or button_groups:
         authors = doc.get_changelog(-1).get_authorinfo(pars)
     known = KnownAccess(authors)
     for p in with_buttons:
         p.prepare(view_ctx).hide_edit_buttons = not can_use_edit_buttons(
             p.original or p, known
         )
+    if button_groups:
+        can_reply = bool(verify_edit_access(doc.get_docinfo(), require=False))
+        for p in final_pars:
+            own = p.original or p
+            if own.from_preamble() or own.is_setting():
+                continue
+            group = get_block_buttons(own, button_groups, can_reply, can_edit=True)
+            if group and group.buttons and not can_use_edit_buttons(own, known):
+                group = get_block_buttons(own, button_groups, can_reply, can_edit=False)
+            p.prepare(view_ctx).button_group = group
 
     if use_authors:
         hide = not settings.show_authors()

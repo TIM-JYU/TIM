@@ -35,6 +35,18 @@ msgstr ""
 msgid "Sorry, you don't have permission to use this resource."
 msgstr "Lo sentimos, no tienes permiso para utilizar este recurso."
 
+#: document/editing/block_buttons.py
+msgid "Reply"
+msgstr ""
+
+#: document/editing/block_buttons.py
+msgid "Edit"
+msgstr ""
+
+#: document/editing/block_buttons.py
+msgid "Delete"
+msgstr ""
+
 #: item/routes.py:1143
 msgid "Teacher"
 msgstr ""

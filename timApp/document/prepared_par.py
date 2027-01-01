@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from timApp.document.par_basic_data import ParBasicData
@@ -12,6 +12,20 @@ if TYPE_CHECKING:
     from timApp.readmark.readmarkcollection import ReadMarkCollection
 
 NEEDS_ANGULAR_ATTRS = ("plugin", "defaultplugin", "gamification")
+
+
+@dataclass
+class ButtonGroup:
+    """What the setting edit_buttons gives to a paragraph on the page."""
+
+    level: int
+    """How much the paragraph is indented: 0 if it is not a reply."""
+
+    is_deleted: bool
+    """Whether the paragraph is a mark of a deleted one."""
+
+    buttons: list[tuple[str, str]] = field(default_factory=list)
+    """The classes and the texts of the buttons that the user can use."""
 
 
 @dataclass
@@ -29,7 +43,10 @@ class PreparedPar:
     areainfo: AreaBoundary | None = None
     plugin_htmls: dict[str, str] | None = None
     hide_edit_buttons: bool = False
-    """Whether the buttons that edit or delete the paragraph do nothing for the user."""
+    """Whether the buttons in the text that edit or delete the paragraph do nothing for
+    the user."""
+    button_group: ButtonGroup | None = None
+    """What the setting edit_buttons gives to the paragraph."""
 
     @property
     def target_data(self) -> ParBasicData:

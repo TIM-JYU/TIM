@@ -1147,10 +1147,7 @@ def render_doc_view(
         else ["doc_head.jinja2", "doc_content.jinja2"]
     )
 
-    teacher_text = gettext("Teacher")
     tmpl_params = dict(
-        edit_buttons=doc_settings.get_edit_buttons(),
-        teacher_text=teacher_text,
         hide_links=should_hide_links(doc_settings, rights),
         hide_top_buttons=should_hide_top_buttons(doc_settings, rights),
         pars_only=m.pars_only or should_hide_paragraphs(doc_settings, rights),

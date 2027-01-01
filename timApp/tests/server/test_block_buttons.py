@@ -150,12 +150,15 @@ class BlockButtonsTest(TimRouteTest):
     def test_errors_in_the_setting_are_told(self):
         """Those who can change the settings see what is wrong in edit_buttons."""
         button = {"text": "Edit", "action": "edit"}
-        unknown = "the button Edit of chat has an unknown action edit_chat"
+        unknown = "a button of chat has an unknown action edit_chat"
         for setting, error in (
             ({"chat": [button]}, None),
             ([button], "edit_buttons must have the buttons under the class"),
             ({"chat": button}, "chat must have a list of buttons"),
-            ({"chat": ["Edit"]}, "a button of chat does not have a text"),
+            ({"chat": "default"}, None),
+            ({"chat": [{"action": "edit"}]}, None),
+            ({"chat": "usual"}, "chat must have a list of buttons or default"),
+            ({"chat": ["Edit"]}, "a button of chat has an unknown action Edit"),
             ({"chat": [{**button, "action": "edit_chat"}]}, unknown),
         ):
             with self.subTest(setting=setting):
@@ -182,3 +185,65 @@ class BlockButtonsTest(TimRouteTest):
         db.session.commit()
         self.login_test2()
         self.assertNotIn(error, self.get(d.url))
+
+    def shown(self, d: DocInfo) -> list[tuple[str, list[str]]]:
+        """
+        Get the blocks of the page that are in a button group.
+
+        :param d: The document.
+        :return: The level of each block and the texts of its buttons.
+        """
+        page = self.get(d.url, as_tree=True)
+        return [
+            (
+                block.get("style").removeprefix("--block-level: "),
+                [b.text for b in block.cssselect(".blockButtons button")],
+            )
+            for block in page.cssselect("#pars .buttonGroup")
+        ]
+
+    def test_buttons_are_shown_by_class(self):
+        """The page has the buttons for those who can use them, not the text."""
+        settings = {"show_authors": True, "edit_buttons": {"chat": "default"}}
+        d = self.create_chat(settings)
+        self.add(d, ".chat")
+        self.add(d, ".chatReply9 .chatReply .chat")
+        self.add(d, ".chatReply1 .chat .deletedChat")
+        self.add(d, ".other")
+        everything = ["Reply", "Edit", "Delete"]
+        self.assertEqual(
+            [("0", everything), ("5", everything), ("1", [])], self.shown(d)
+        )
+        self.login_test3()
+        others = [("0", ["Reply"]), ("5", ["Reply"]), ("1", [])]
+        self.assertEqual(others, self.shown(d))
+        self.test_user_3.remove_access(d.id, "edit")
+        self.test_user_3.grant_access(d, AccessType.view)
+        db.session.commit()
+        self.assertEqual([("0", []), ("5", []), ("1", [])], self.shown(d))
+
+    def test_buttons_follow_the_setting(self):
+        """A change to the setting changes the buttons of all messages."""
+        d = self.create_chat({"show_authors": True})
+        self.add(d, ".chat")
+        self.add(d, ".depth2 .idea")
+        self.assertEqual([], self.shown(d))
+        more = {"text": "More", "action": "add_below", "level_class": "depth"}
+        Document(d.id).set_settings({"edit_buttons": {"idea": [more]}})
+        self.assertEqual([("2", ["More"])], self.shown(d))
+
+    def test_old_buttons_in_the_text_are_enough(self):
+        """A message that has buttons in its text does not get them twice."""
+        d = self.create_chat(
+            {"show_authors": True, "edit_buttons": {"chat": "default"}}
+        )
+        self.new_par(d.document, "#- {.chat}\nold\n[Edit]{.timButton .editChat}")
+        self.assertEqual([("0", [])], self.shown(d))
+
+    def test_saved_message_has_buttons(self):
+        """The answer of a save has the buttons, so the page need not be loaded."""
+        d = self.create_chat(
+            {"show_authors": True, "edit_buttons": {"chat": "default"}}
+        )
+        r = self.new_par(d.document, "#- {.chat}\nmessage", as_tree=False)
+        self.assertIn('class="timButton editBlock"', str(r))
