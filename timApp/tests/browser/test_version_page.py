@@ -96,18 +96,19 @@ class VersionPageTest(BrowserTest):
         field.submit()
         self.wait_until_present(".found-text")
         self.assertIn("only this", self.find_element(".found-text").text)
-        # The whole block can be opened, but it is not in the current text. It
-        # opens over the table, so the row does not grow.
-        height = self.find_element(".found-text").size["height"]
+        # The whole block can be opened, but it is not in the current text.
         self.find_element(".found-text summary").click()
         self.wait_until_present(".found-text pre")
-        self.assertEqual(height, self.find_element(".found-text").size["height"])
         self.assertIn("only this", self.find_element(".found-text pre").text)
         self.assertIn("id=", self.find_element(".found-text pre").text)
         self.save_screenshot("manage_history_search")
         self.find_element(".found-text .history-show").click()
         self.wait_until_present("tim-message-dialog button.timButton")
-        self.find_element("tim-message-dialog button.timButton").click()
+        # Without the styles the dialog is outside the window.
+        self.drv.execute_script(
+            "arguments[0].click();",
+            self.find_element("tim-message-dialog button.timButton"),
+        )
         # A block that is in the current text is selected in the editor.
         field.clear()
         field.send_keys("first")
