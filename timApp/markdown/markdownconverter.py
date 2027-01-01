@@ -264,6 +264,25 @@ class HasRights:
         return b
 
 
+def resolve_week(week_nr, year=None) -> tuple[int, int]:
+    """
+    Get the week and the year that the parameters of a week filter mean.
+
+    The current week may belong to another year than the current day: 1.1.2027 is
+    in the week 53 of 2026.
+
+    :param week_nr: The week number, or 0 for the current week.
+    :param year: The year. By default the year of the current week for the week 0,
+        otherwise the current year.
+    :return: The week number and the year.
+    """
+    today = date.today()
+    current_year, current_week, _ = today.isocalendar()
+    if week_nr <= 0:
+        return current_week, int(year or current_year)
+    return int(week_nr), int(year or today.year)
+
+
 def week_to_date(week_nr, daynr=1, year=None, frmt=None):
     """
     date object for week
@@ -275,15 +294,8 @@ def week_to_date(week_nr, daynr=1, year=None, frmt=None):
     :param frmt: extended format string
     :return: date object or formatted string
     """
-    if week_nr <= 0:
-        week_nr = date.today().isocalendar()[1]
-    else:
-        week_nr = int(week_nr)
+    week_nr, year = resolve_week(week_nr, year)
     daynr = int(daynr)
-    if not year:
-        year = date.today().year
-    else:
-        year = int(year)
     d = date.fromisocalendar(year, week_nr, daynr)
     if frmt is None:
         return d
@@ -412,14 +424,7 @@ def week_to_text(
     :param first_day: from what weekday to start
     :return: string suitable for calendar header
     """
-    if week_nr <= 0:
-        week_nr = date.today().isocalendar()[1]
-    else:
-        week_nr = int(week_nr)
-    if not year:
-        year = date.today().year
-    else:
-        year = int(year)
+    week_nr, year = resolve_week(week_nr, year)
     s = ""
     beg = 0
     daynr = first_day
