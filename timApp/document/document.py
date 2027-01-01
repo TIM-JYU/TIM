@@ -16,7 +16,7 @@ from flask import has_request_context, request
 from lxml import etree, html
 
 from timApp.document.changelog import Changelog
-from timApp.document.changelogentry import ChangelogEntry
+from timApp.document.changelogentry import ChangelogEntry, OperationType
 from timApp.document.docparagraph import DocParagraph
 from timApp.document.docsettings import DocSettings, resolve_settings_for_pars
 from timApp.document.documentparser import DocumentParser
@@ -927,6 +927,74 @@ class Document:
         """
         self.__update_metadata([p], old_ver, new_ver)
         return p
+
+    def get_unsaved_par_ids(self, version: Version) -> list[str]:
+        """
+        Find the paragraphs whose text in a version is not saved.
+
+        A copy of a TIM may have only the newest text of each paragraph.
+
+        :param version: The version.
+        :return: The ids of the paragraphs.
+        """
+        pars = [line.rstrip("\n").split("/") for line in self.get_doc_lines(version)]
+        return [
+            par_id
+            for par_id, *par_hash in pars
+            if par_id
+            and not (par_hash and DocParagraph.is_stored(self, par_id, par_hash[0]))
+        ]
+
+    def restore_version(self, version: Version) -> DocumentEditResult:
+        """
+        Return the whole document to an earlier version.
+
+        This makes one new version, so it can be undone by returning to the version
+        before it.
+
+        :param version: The version to return to.
+        :return: The changed paragraphs. Empty if the document was already the same.
+        :raises TimDbException: If the version does not exist or some of its text is
+            not saved.
+        """
+        old_ver = self.get_version()
+        if not self.version_exists(self.doc_id, version):
+            raise TimDbException("This document version does not exist.")
+        if self.get_unsaved_par_ids(version):
+            raise TimDbException("The old text of some paragraphs is not saved.")
+        result = DocumentEditResult()
+        lines, old_lines = self.get_doc_lines(version), self.get_doc_lines(old_ver)
+        if lines == old_lines:
+            return result
+
+        def read_pars(doc_lines: list[str]) -> dict[str, DocParagraph]:
+            """
+            Read the paragraphs of a version.
+
+            :param doc_lines: The lines of the version.
+            :return: The paragraphs by id.
+            """
+            pairs = [line.rstrip("\n").split("/") for line in doc_lines if "/" in line]
+            return {i: DocParagraph.get(self, i, h) for i, h, *_ in pairs}
+
+        old_pars, pars = read_pars(old_lines), read_pars(lines)
+        for par_id, p in pars.items():
+            old = old_pars.get(par_id)
+            if old is None:
+                result.added.append(p)
+            elif old.get_hash() != p.get_hash():
+                result.changed.append(p)
+            p.set_latest()
+        result.deleted = [p for i, p in old_pars.items() if i not in pars]
+        new_ver = self.__increment_version(
+            OperationType.Restore.value,
+            "",
+            increment_major=True,
+            op_params={"ver": version},
+        )
+        with self.get_version_path(new_ver).open("w") as f:
+            f.write("".join(lines))
+        return result
 
     def ensure_free_par_id(self, lines, p: DocParagraph):
         """

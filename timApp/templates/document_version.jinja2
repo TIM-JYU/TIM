@@ -1,0 +1,112 @@
+{# A plain page without the frame of TIM. Shows a version of a document. #}
+{% macro number(v) %}{{ v[0] }}.{{ v[1] }}{% endmacro %}
+{% macro version_url(v) %}{{ url_for('document.document_version_page', doc_id=doc.id, major=v[0], minor=v[1]) }}{% endmacro %}
+<!DOCTYPE html>
+<html lang="{{ locale }}">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ doc.title }}: {{ gettext("version") }} {{ number(page.version) }}</title>
+    <link href="{{ url_for('static', filename='images/favicon.ico') }}" rel="shortcut icon" type="image/x-icon">
+    <link rel="stylesheet" href="/{{ prefs.style_path }}">
+    <style>
+        body { display: block; max-width: 75em; margin: 1em auto; padding: 0 1em; }
+        nav, .actions { display: flex; flex-wrap: wrap; gap: 0.5em; align-items: center; margin: 1em 0; }
+        .actions form { margin: 0; }
+        pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+        summary { display: list-item; cursor: pointer; font-weight: bold; margin: 1em 0 0.5em; }
+        pre ins, pre del, pre span { display: block; text-decoration: none; min-height: 1.4em; }
+        pre ins { background: rgba(0, 160, 0, 0.2); }
+        pre del { background: rgba(220, 0, 0, 0.2); }
+        pre ins::before { content: "+ "; }
+        pre del::before { content: "- "; }
+        pre .same::before { content: "  "; }
+    </style>
+</head>
+<body>
+<main>
+    <h1><a href="/view/{{ doc.path }}">{{ doc.title }}</a>: {{ gettext("version") }} {{ number(page.version) }}</h1>
+    {% if page.entry %}
+        <p>{{ time_text(page.entry) }}, {{ group_name(page.entry) }}</p>
+    {% endif %}
+    {% if changed %}
+        <p class="alert alert-warning" role="alert">{{ gettext("The document was changed after you opened this page, so nothing was returned. Check the differences and try again.") }}</p>
+    {% endif %}
+    {% if page.missing %}
+        <p class="alert alert-warning" role="alert">{{ gettext("The old text of some blocks is no longer saved, so it is not possible to return to this version. Those blocks are left out of the text.") }}</p>
+    {% endif %}
+    <nav>
+        {% if page.previous %}<a rel="prev" href="{{ version_url(page.previous) }}">← {{ gettext("Previous version") }}</a>{% endif %}
+        {% if page.next %}<a rel="next" href="{{ version_url(page.next) }}">{{ gettext("Next version") }} →</a>{% endif %}
+    </nav>
+    <div class="actions">
+        <button type="button" class="timButton" id="copy">{{ gettext("Copy text") }}</button>
+        <a class="timButton" href="/download/{{ doc.id }}/{{ page.version[0] }}/{{ page.version[1] }}">{{ gettext("Download") }}</a>
+        {% if page.version == page.current %}
+            <span>{{ gettext("This is the current version.") }}</span>
+        {% elif not can_restore %}
+            <span>{{ gettext("Someone with the manage right can return the document to this version.") }}</span>
+        {% elif not page.missing %}
+            <form method="post" action="{{ url_for('document.restore_document_version', doc_id=doc.id, major=page.version[0], minor=page.version[1]) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="current" value="{{ number(page.current) }}">
+                <button class="timButton" id="restore">{{ gettext("Return to this version") }}</button>
+            </form>
+        {% endif %}
+        <span id="copied" role="status"></span>
+    </div>
+    <form method="get">
+        <label>{{ gettext("Compare with version") }}
+            <select name="compare" onchange="this.form.submit()">
+                {% for e in page.listed %}
+                    <option value="{{ number(e.version) }}"{% if e.version == page.compared %} selected{% endif %}>
+                        {{- number(e.version) }} {{ time_text(e) }} {{ group_name(e) }}
+                        {%- if e.version == page.current %} ({{ gettext("current") }}){% endif -%}
+                    </option>
+                {% endfor %}
+            </select>
+        </label>
+        <noscript><button class="timButton">{{ gettext("Compare") }}</button></noscript>
+    </form>
+    <details open>
+        <summary>{{ gettext("Differences") }}</summary>
+        <p><del>-</del> {{ gettext("only in version") }} {{ number(page.compared) }},
+            <ins>+</ins> {{ gettext("only in version") }} {{ number(page.version) }}</p>
+        {% if page.diff %}
+            <pre id="diff">
+                {%- for line in page.diff -%}
+                    {%- if line.kind == "added" %}<ins>{{ line.text }}</ins>
+                    {%- elif line.kind == "deleted" %}<del>{{ line.text }}</del>
+                    {%- elif line.kind == "gap" %}<span>…</span>
+                    {%- else %}<span class="same">{{ line.text }}</span>
+                    {%- endif -%}
+                {%- endfor -%}
+            </pre>
+        {% else %}
+            <p>{{ gettext("No differences.") }}</p>
+        {% endif %}
+    </details>
+    <details>
+        <summary>{{ gettext("Whole text") }}</summary>
+        {# The browser leaves out the first line break of pre. #}
+        <pre id="text">
+{{ page.text }}</pre>
+    </details>
+</main>
+<script>
+    document.getElementById("copy").addEventListener("click", async () => {
+        const text = document.getElementById("text");
+        const status = document.getElementById("copied");
+        try {
+            await navigator.clipboard.writeText(text.textContent);
+            status.textContent = {{ gettext("Copied.")|tojson }};
+        } catch {
+            // The clipboard works only in a secure context, so let the user copy.
+            text.parentElement.open = true;
+            getSelection().selectAllChildren(text);
+            status.textContent = {{ gettext("Press Ctrl+C to copy the selected text.")|tojson }};
+        }
+    });
+</script>
+</body>
+</html>

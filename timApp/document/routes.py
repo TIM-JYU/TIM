@@ -1,10 +1,12 @@
 from dataclasses import dataclass
 
-from flask import Response
+from flask import Response, render_template, request, url_for
+from sqlalchemy import select
 
 from timApp.auth.accesshelper import (
     get_doc_or_abort,
     verify_edit_access,
+    verify_manage_access,
     can_see_par_source,
     verify_copy_access,
 )
@@ -15,10 +17,19 @@ from timApp.document.document import Document
 from timApp.document.documentversion import DocumentVersion
 from timApp.document.macroquery import expand_selected_blocks, explain_macros
 from timApp.document.macrosource import find_macro_sources, is_builtin_macro
+from timApp.document.translation.synchronize_translations import (
+    synchronize_translations,
+)
+from timApp.document.version_page import get_version_page, parse_version
+from timApp.notification.notification import NotificationType
+from timApp.notification.notify import notify_doc_watchers
 from timApp.timdb.exceptions import TimDbException
-from timApp.util.flask.requesthelper import NotExist
-from timApp.util.flask.responsehelper import json_response
+from timApp.timdb.sqa import db, run_sql
+from timApp.user.usergroup import UserGroup
+from timApp.util.flask.requesthelper import NotExist, RouteException
+from timApp.util.flask.responsehelper import json_response, safe_redirect
 from timApp.util.flask.typedblueprint import TypedBlueprint
+from timApp.util.utils import fin_timezone
 
 doc_bp = TypedBlueprint("document", __name__, url_prefix="")
 
@@ -72,6 +83,92 @@ def diff_document(doc_id: int, major1: int, minor1: int, major2: int, minor2: in
     if not doc2.exists():
         raise NotExist(f"The document version {(major2, minor2)} does not exist.")
     return Response(DocumentVersion.get_diff(doc1, doc2), mimetype="text/html")
+
+
+@doc_bp.get("/version/<int:doc_id>/<int:major>/<int:minor>")
+def document_version_page(
+    doc_id: int,
+    major: int,
+    minor: int,
+    compare: str | None = None,
+    changed: bool = False,
+) -> str:
+    """
+    Show a version of a document and its differences to another version.
+
+    :param doc_id: The id of the document.
+    :param major: The major number of the version.
+    :param minor: The minor number of the version.
+    :param compare: The version to compare with, such as "60.1". By default the
+        current one.
+    :param changed: Whether returning to the version failed because the document had
+        changed.
+    :return: The page.
+    """
+    d = get_doc_or_abort(doc_id)
+    verify_edit_access(d)
+    page = get_version_page(d, (major, minor), compare)
+    shown = [*page.listed, *([page.entry] if page.entry else [])]
+    groups = {
+        g.id: g.name
+        for g in run_sql(
+            select(UserGroup).filter(UserGroup.id.in_({e.group_id for e in shown}))
+        ).scalars()
+    }
+    return render_template(
+        "document_version.jinja2",
+        doc=d,
+        page=page,
+        changed=changed,
+        can_restore=bool(verify_manage_access(d, require=False)),
+        group_name=lambda e: groups.get(e.group_id, ""),
+        time_text=lambda e: e.time.astimezone(fin_timezone).strftime(
+            "%d.%m.%Y %H:%M:%S"
+        ),
+    )
+
+
+@doc_bp.post("/version/<int:doc_id>/<int:major>/<int:minor>/restore")
+def restore_document_version(doc_id: int, major: int, minor: int) -> Response:
+    """
+    Return a document to an earlier version.
+
+    The field "current" of the form is the version that the user saw as the current
+    one. If the document has changed since, nothing is done and the user sees the
+    differences again.
+
+    :param doc_id: The id of the document.
+    :param major: The major number of the version to return to.
+    :param minor: The minor number of the version to return to.
+    :return: A redirect to the document, or to the page of the version.
+    """
+    d = get_doc_or_abort(doc_id)
+    verify_manage_access(d)
+    doc = d.document_as_current_user
+    old_version = doc.get_version()
+    if parse_version(request.form.get("current", "")) != old_version:
+        return safe_redirect(
+            url_for(
+                "document.document_version_page",
+                doc_id=doc_id,
+                major=major,
+                minor=minor,
+                changed=True,
+            )
+        )
+    try:
+        result = doc.restore_version((major, minor))
+    except TimDbException as e:
+        raise RouteException(str(e))
+    if doc.get_version() != old_version:
+        d.update_last_modified()
+        db.session.commit()
+        synchronize_translations(d, result)
+        notify_doc_watchers(
+            d, "", NotificationType.DocModified, old_version=old_version
+        )
+        db.session.commit()
+    return safe_redirect(url_for("view_page.view_document", doc_path=d.path))
 
 
 @dataclass

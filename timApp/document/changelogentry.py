@@ -14,6 +14,7 @@ class OperationType(Enum):
     Delete = "Deleted"
     Insert = "Inserted"
     Modify = "Modified"
+    Restore = "Restored"
 
 
 class Operation:
@@ -30,6 +31,8 @@ class Operation:
             return InsertOperation(op, d.get("before_id"), d.get("after_id"))
         elif op == OperationType.Modify:
             return ModifyOperation(op, old_hash=d["old_hash"], new_hash=d["new_hash"])
+        elif op == OperationType.Restore:
+            return RestoreOperation(op, d["ver"])
         else:
             assert False, "Unknown OperationType"
 
@@ -79,6 +82,28 @@ class InsertOperation(Operation):
         self.after_id = after_id
 
 
+class RestoreOperation(Operation):
+    """The whole document was returned to an earlier version."""
+
+    def __init__(self, op: OperationType, version: Version) -> None:
+        """
+        Create a restore operation.
+
+        :param op: Operation type.
+        :param version: The version that was returned.
+        """
+        super().__init__(op)
+        self.version: Version = (version[0], version[1])
+
+    def to_json(self) -> dict[str, Version]:
+        """
+        Get the parameters for the browser.
+
+        :return: The version that was returned.
+        """
+        return {"ver": self.version}
+
+
 class ChangelogEntry:
     def __init__(
         self,
@@ -89,7 +114,7 @@ class ChangelogEntry:
         group_id: int,
         op_params: dict | None,
     ):
-        self.version = ver
+        self.version: Version = (ver[0], ver[1])
         self.time = dateutil.parser.parse(time).replace(tzinfo=timezone.utc)
         self.op = Operation.from_type_dict(OperationType(op), op_params)
         self.group_id = group_id

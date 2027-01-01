@@ -503,6 +503,17 @@ class DocParagraph:
         froot = get_files_path()
         return (froot / "pars" / str(doc.doc_id) / par_id).as_posix()
 
+    @classmethod
+    def is_stored(cls, doc: Document, par_id: str, t: str | None) -> bool:
+        """Tell whether the data store has a paragraph version.
+
+        :param doc: The Document object in which the paragraph resides.
+        :param par_id: The paragraph id.
+        :param t: The paragraph hash, or None if it is not known.
+        :return: False if get would give something else than the version.
+        """
+        return bool(t) and os.path.isfile(cls._get_path(doc, par_id, str(t)))
+
     def dict(self, include_html_cache: bool = False) -> dict[str, Any]:
         """Returns the persistent data as a dict."""
         d = dict(
