@@ -684,3 +684,7 @@ msgstr "Muokattu"
 #: templates/document_version.jinja2
 msgid "Returned to version"
 msgstr "Palautettu versioon"
+
+#: templates/document_version.jinja2
+msgid "show the whole text in the differences"
+msgstr "näytä eroissa koko teksti"

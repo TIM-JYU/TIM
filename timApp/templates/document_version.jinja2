@@ -1,6 +1,6 @@
 {# A plain page without the frame of TIM. Shows a version of a document. #}
 {% macro number(v) %}{{ v[0] }}.{{ v[1] }}{% endmacro %}
-{% macro version_url(v) %}{{ url_for('document.document_version_page', doc_id=doc.id, major=v[0], minor=v[1]) }}{% endmacro %}
+{% macro version_url(v) %}{{ url_for('document.document_version_page', doc_id=doc.id, major=v[0], minor=v[1], whole='true' if whole else none) }}{% endmacro %}
 {% set events = {
     "Added": gettext("Added"),
     "Inserted": gettext("Added"),
@@ -31,9 +31,15 @@
         pre ins, pre del, pre span { display: block; padding: 0; min-height: 1.4em; }
         ins { background: rgba(0, 160, 0, 0.2); }
         del { background: rgba(220, 0, 0, 0.2); }
-        pre ins::before { content: "+ "; }
-        pre del::before { content: "- "; }
-        pre .same::before { content: "  "; }
+        /* The numbers and signs are not in the text, so they are not copied. */
+        #diff > * { padding-left: 14ch; text-indent: -14ch; }
+        #diff > ::before { white-space: pre; }
+        #diff ins::before { content: attr(data-numbers) " + "; }
+        #diff del::before { content: attr(data-numbers) " - "; }
+        #diff .same::before { content: attr(data-numbers) "   "; }
+        #diff b { font-weight: inherit; }
+        ins b { background: rgba(0, 160, 0, 0.35); }
+        del b { background: rgba(220, 0, 0, 0.35); }
     </style>
 </head>
 <body>
@@ -83,24 +89,31 @@
                 {% endfor %}
             </select>
         </label>
+        <label>
+            <input type="checkbox" name="whole" value="true"{% if whole %} checked{% endif %} onchange="this.form.submit()">
+            {{ gettext("show the whole text in the differences") }}
+        </label>
         <noscript><button class="timButton">{{ gettext("Compare") }}</button></noscript>
     </form>
     <details open>
         <summary>{{ gettext("Differences") }}</summary>
         <p><del>-</del> {{ gettext("only in version") }} {{ number(page.compared) }},
             <ins>+</ins> {{ gettext("only in version") }} {{ number(page.version) }}</p>
+        {% if page.is_same %}
+            <p>{{ gettext("No differences.") }}</p>
+        {% endif %}
         {% if page.diff %}
             <pre id="diff">
                 {%- for line in page.diff -%}
-                    {%- if line.kind == "added" %}<ins>{{ line.text }}</ins>
-                    {%- elif line.kind == "deleted" %}<del>{{ line.text }}</del>
-                    {%- elif line.kind == "gap" %}<span>…</span>
-                    {%- else %}<span class="same">{{ line.text }}</span>
+                    {%- if line.kind == "gap" %}<span>…</span>
+                    {%- else -%}
+                        {%- set tag = {"added": "ins", "deleted": "del"}.get(line.kind, "span") -%}
+                        <{{ tag }}{% if tag == "span" %} class="same"{% endif %} data-numbers="{{ "%5s %5s"|format(line.old_number or "", line.new_number or "") }}">
+                        {%- for p in line.parts %}{% if p.changed %}<b>{{ p.text }}</b>{% else %}{{ p.text }}{% endif %}{% endfor -%}
+                        </{{ tag }}>
                     {%- endif -%}
                 {%- endfor -%}
             </pre>
-        {% else %}
-            <p>{{ gettext("No differences.") }}</p>
         {% endif %}
     </details>
     <details>

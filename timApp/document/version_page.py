@@ -1,7 +1,8 @@
 """The page that shows one version of a document and can return to it."""
 
 from collections.abc import Iterator
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 
 from timApp.document.changelogentry import (
@@ -22,8 +23,26 @@ MAX_LISTED_VERSIONS = 1000
 EXCERPT_LENGTH = 40
 """How many letters of a paragraph are shown in the list of the versions."""
 
+WORDS = re.compile(r"\w+|\s+|[^\w\s]")
+"""Splits a line to words, spaces and other characters."""
+
+MIN_LIKENESS = 0.5
+"""How big a part of the words must be the same in a line that has been edited."""
+
+MAX_COMPARING_WORK = 2_000_000
+"""The limit for comparing the words of the changed lines of a page, about a second."""
+
 SAME_SAVE_SECONDS = 3
 """The longest time between two changes of the same save."""
+
+
+@dataclass
+class DiffPart:
+    """A part of a line."""
+
+    text: str
+    changed: bool = False
+    """Is the part different in the line of the other text."""
 
 
 @dataclass
@@ -33,30 +52,133 @@ class DiffLine:
     kind: str
     """Is the line "added", "deleted" or "same", or the "gap" between two places."""
 
-    text: str = ""
+    parts: list[DiffPart] = field(default_factory=list)
+    old_number: int | None = None
+    new_number: int | None = None
+
+    @property
+    def text(self) -> str:
+        """
+        Get the text of the line.
+
+        :return: The text of all the parts.
+        """
+        return "".join(p.text for p in self.parts)
 
 
-def diff_lines(old: str, new: str) -> Iterator[DiffLine]:
+class WordComparer:
     """
-    Compare two texts by lines.
+    Compares the words of changed lines.
 
-    HtmlDiff would also compare the letters of the changed lines, which may take
+    Comparing takes time in proportion to the product of the numbers of the words, so
+    there is a limit for the whole page. After it the lines are shown as wholly changed.
+    """
+
+    def __init__(self) -> None:
+        """Create a comparer for one page."""
+        self.left = MAX_COMPARING_WORK
+
+    def compare(
+        self, old: str, new: str
+    ) -> tuple[list[DiffPart], list[DiffPart]] | None:
+        """
+        Compare two lines.
+
+        :param old: The old line.
+        :param new: The new line.
+        :return: The parts of both lines, or None if the lines are not alike or the
+            limit has been reached.
+        """
+        if self.left <= 0:
+            return None
+        a, b = WORDS.findall(old), WORDS.findall(new)
+        # Also looking for a line that is alike takes time.
+        self.left -= len(a) + len(b) + 1
+        matcher = SequenceMatcher(None, a, b, autojunk=False)
+        if not a or not b or matcher.quick_ratio() < MIN_LIKENESS:
+            return None
+        work = len(a) * len(b)
+        if work > self.left:
+            return None
+        self.left -= work
+        if matcher.ratio() < MIN_LIKENESS:
+            return None
+        old_parts, new_parts = [], []
+        for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+            changed = tag != "equal"
+            if i1 < i2:
+                old_parts.append(DiffPart("".join(a[i1:i2]), changed))
+            if j1 < j2:
+                new_parts.append(DiffPart("".join(b[j1:j2]), changed))
+        return old_parts, new_parts
+
+
+def changed_lines(
+    old: list[str], new: list[str], i: int, j: int, words: WordComparer
+) -> Iterator[DiffLine]:
+    """
+    Show lines that have been replaced by others.
+
+    A line is followed by the line that it has become, if there is one alike.
+
+    :param old: The deleted lines.
+    :param new: The added lines.
+    :param i: The number of the first deleted line.
+    :param j: The number of the first added line.
+    :param words: Compares the lines.
+    :return: The deleted and added lines.
+    """
+
+    def added(begin: int, end: int) -> Iterator[DiffLine]:
+        """
+        Show added lines that are not like any deleted line.
+
+        :param begin: The index of the first line.
+        :param end: The index after the last line.
+        :return: The lines.
+        """
+        for k in range(begin, end):
+            yield DiffLine("added", [DiffPart(new[k])], new_number=j + k)
+
+    done = 0
+    for n, line in enumerate(old):
+        for k in range(done, len(new)):
+            if parts := words.compare(line, new[k]):
+                yield from added(done, k)
+                yield DiffLine("deleted", parts[0], old_number=i + n)
+                yield DiffLine("added", parts[1], new_number=j + k)
+                done = k + 1
+                break
+        else:
+            yield DiffLine("deleted", [DiffPart(line)], old_number=i + n)
+    yield from added(done, len(new))
+
+
+def diff_lines(old: str, new: str, whole: bool = False) -> Iterator[DiffLine]:
+    """
+    Compare two texts by lines, and the changed lines by words.
+
+    HtmlDiff would compare the letters of all the changed lines, which may take
     minutes when a long document has been replaced.
 
     :param old: The text whose own lines are "deleted".
     :param new: The text whose own lines are "added".
-    :return: The changed lines and some lines around them.
+    :param whole: Whether to show also the lines that are far from the changes.
+    :return: The changed lines and the lines around them.
     """
     a, b = old.splitlines(), new.splitlines()
-    for i, group in enumerate(SequenceMatcher(None, a, b).get_grouped_opcodes(3)):
-        if i > 0:
+    matcher = SequenceMatcher(None, a, b)
+    words = WordComparer()
+    groups = [matcher.get_opcodes()] if whole else matcher.get_grouped_opcodes(3)
+    for n, group in enumerate(groups):
+        if n > 0:
             yield DiffLine("gap")
         for tag, i1, i2, j1, j2 in group:
             if tag == "equal":
-                yield from (DiffLine("same", line) for line in a[i1:i2])
+                for k, line in enumerate(a[i1:i2], 1):
+                    yield DiffLine("same", [DiffPart(line)], i1 + k, j1 + k)
             else:
-                yield from (DiffLine("deleted", line) for line in a[i1:i2])
-                yield from (DiffLine("added", line) for line in b[j1:j2])
+                yield from changed_lines(a[i1:i2], b[j1:j2], i1 + 1, j1 + 1, words)
 
 
 def parse_version(text: str) -> Version:
@@ -228,17 +350,23 @@ class VersionPage:
     diff: list[DiffLine]
     """What returning from the compared version to this one would change."""
 
+    is_same: bool
+    """Whether the texts of the versions are the same."""
+
     missing: int
     """The number of the paragraphs whose text in the version is not saved."""
 
 
-def get_version_page(d: DocInfo, version: Version, compare: str | None) -> VersionPage:
+def get_version_page(
+    d: DocInfo, version: Version, compare: str | None, whole: bool = False
+) -> VersionPage:
     """
     Collect what the page of a version shows.
 
     :param d: The document.
     :param version: The version to show.
     :param compare: The version to compare with, or None for the current one.
+    :param whole: Whether to show the whole text in the differences.
     :return: The contents of the page.
     :raises NotExist: If one of the versions does not exist.
     """
@@ -271,6 +399,7 @@ def get_version_page(d: DocInfo, version: Version, compare: str | None) -> Versi
         next=versions[index - 1] if index else None,
         listed=group_by_save(listed),
         text=text,
-        diff=list(diff_lines(other_text, text)),
+        diff=list(diff_lines(other_text, text, whole)),
+        is_same=other_text == text,
         missing=missing,
     )

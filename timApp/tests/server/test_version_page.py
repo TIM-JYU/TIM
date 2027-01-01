@@ -1,6 +1,7 @@
 """Server tests for the page of a document version and returning to a version."""
 
 import os
+from time import perf_counter
 
 from timApp.auth.accesstype import AccessType
 from timApp.document.changelog import Changelog
@@ -344,3 +345,66 @@ class VersionPageTest(TimRouteTest):
         self.assertEqual("first", read(par.get_id(), "Deleted", None))
         self.assertEqual("first", read(par.get_id(), "Added", {"hash": "gone"}))
         self.assertEqual("", read("missing", "Added", None))
+
+    def test_diff_words(self):
+        """The changed words of an edited line are marked."""
+        old = "same\nI measure it twice.\nquite other"
+        new = "same\nnew line\nI measure the qubit twice."
+        lines = list(diff_lines(old, new))
+        self.assertEqual(
+            [
+                ("same", 1, 1, ["same"]),
+                ("added", None, 2, ["new line"]),
+                ("deleted", 2, None, ["I measure ", "[it]", " twice."]),
+                ("added", None, 3, ["I measure ", "[the qubit]", " twice."]),
+                ("deleted", 3, None, ["quite other"]),
+            ],
+            [
+                (
+                    line.kind,
+                    line.old_number,
+                    line.new_number,
+                    [f"[{p.text}]" if p.changed else p.text for p in line.parts],
+                )
+                for line in lines
+            ],
+        )
+
+    def test_diff_of_replaced_document(self):
+        """Comparing the words of long texts is limited, but no line is left out."""
+        old = [f"old {i} " + "word " * 50 for i in range(2000)]
+        new = [f"new {i} " + "other " * 50 for i in range(2000)]
+        start = perf_counter()
+        lines = list(diff_lines("\n".join(old), "\n".join(new)))
+        list(diff_lines("\n".join(old), "\n".join(reversed(old))))
+        list(diff_lines(" ".join(old), " ".join(new)))
+        self.assertLess(perf_counter() - start, 10)  # usually 1-2 s
+        self.assertEqual(old, [x.text for x in lines if x.kind == "deleted"])
+        self.assertEqual(new, [x.text for x in lines if x.kind == "added"])
+
+    def test_whole_text_in_differences(self):
+        """The whole text can be shown with the differences."""
+        self.login_test1()
+        d = self.create_doc(
+            initial_par="\n\n".join(f"#-\nthis is the paragraph {i}" for i in range(9))
+        )
+        version = Document(d.id).get_version()
+        text = Document(d.id).export_markdown()
+        last = Document(d.id).get_paragraphs()[-1]
+        self.post_par(d.document, "this is the paragraph <b>x</b>", last.get_id())
+        url = f"/version/{d.id}/{version[0]}/{version[1]}"
+        page = self.get(url, as_tree=True)
+        self.assertNotIn("paragraph 0", page.cssselect("#diff")[0].text_content())
+        page = self.get(url, query_string={"whole": "true"}, as_tree=True)
+        shown = [e.text_content() for e in page.cssselect("#diff > :not(del)")]
+        self.assertEqual(text.splitlines(), shown)
+        self.assertEqual(
+            ["<b>x</b>"], [e.text_content() for e in page.cssselect("#diff del b")]
+        )
+        self.assertEqual("checked", page.cssselect("[name=whole]")[0].get("checked"))
+        self.assertIn("whole=true", page.cssselect("[rel=prev]")[0].get("href"))
+        # The same version has no differences, but the text can be shown.
+        same = {"whole": "true", "compare": f"{version[0]}.{version[1]}"}
+        page = self.get(url, query_string=same, as_tree=True)
+        shown = [e.text_content() for e in page.cssselect("#diff > .same")]
+        self.assertEqual(text.splitlines(), shown)
