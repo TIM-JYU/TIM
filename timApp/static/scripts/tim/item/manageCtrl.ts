@@ -73,6 +73,21 @@ interface IHistorySave {
 }
 
 /**
+ * What was found from the history of the document.
+ */
+interface IHistorySearch {
+    changes: IChangelogEntry[];
+    texts: Array<{
+        par_id: string;
+        excerpt: string; // the found text and some text around it
+        added: IChangelogEntry;
+        removed: IChangelogEntry | null; // null if the text is still there
+        last_version: [number, number];
+    }>;
+    has_more: boolean;
+}
+
+/**
  * Groups the changes by save.
  * @param versions The changes, the newest first.
  */
@@ -124,7 +139,13 @@ export class PermCtrl implements IController {
     private changelogLength = 100;
     private historyVersions?: IChangelogEntry[];
     private historySaves: IHistorySave[] = [];
-    private openHistory = new Set<string>();
+    private openHistory = new Set<string>(); // the closed ones if all are open
+    private allHistoryOpen = false;
+    private historySearchText = "";
+    private historySearchContent = false;
+    private historySearchRegexp = false;
+    private historySearchIgnoreCase = true;
+    private historySearch?: IHistorySearch;
     private translations: IEditableTranslation[] = [];
     private sourceLanguages: ILanguage[] = [];
     private targetLanguages: ILanguage[] = [];
@@ -321,7 +342,47 @@ export class PermCtrl implements IController {
     }
 
     isHistoryOpen(save: IHistorySave): boolean {
-        return this.openHistory.has(save.key);
+        return this.openHistory.has(save.key) !== this.allHistoryOpen;
+    }
+
+    allHistoryOpenChanged() {
+        this.openHistory.clear();
+    }
+
+    /**
+     * Searches the whole history, also the changes that have not been loaded.
+     * @param text The text to search. By default the one in the search field.
+     */
+    async searchHistory(text?: string) {
+        if (text !== undefined) {
+            this.historySearchText = text;
+            this.historySearchContent = false;
+            this.historySearchRegexp = false;
+        }
+        if (!this.historySearchText.trim()) {
+            this.clearHistorySearch();
+            return;
+        }
+        this.changelogLoading = true;
+        const r = await to(
+            $http.post<IHistorySearch>(`/changelog/${this.item.id}/search`, {
+                text: this.historySearchText,
+                content: this.historySearchContent,
+                regexp: this.historySearchRegexp,
+                ignore_case: this.historySearchIgnoreCase,
+            })
+        );
+        this.changelogLoading = false;
+        if (r.ok) {
+            this.historySearch = r.result.data;
+        } else {
+            await showMessageDialog(r.result.data.error);
+        }
+    }
+
+    clearHistorySearch() {
+        this.historySearchText = "";
+        this.historySearch = undefined;
     }
 
     async showMoreChangelog() {

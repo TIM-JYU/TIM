@@ -409,6 +409,75 @@
             </span>
         </div>
         <div class="panel-body">
+            <form class="form-inline" ng-submit="$ctrl.searchHistory()">
+                <input type="search" class="form-control" id="history-search"
+                       ng-model="$ctrl.historySearchText"
+                       aria-label="Search the history"
+                       placeholder="Paragraph, user, event, version">
+                <label style="font-weight: normal"><input type="checkbox" id="history-content"
+                              ng-model="$ctrl.historySearchContent"> search also the contents</label>
+                <label style="font-weight: normal"><input type="checkbox" id="history-regexp"
+                              ng-model="$ctrl.historySearchRegexp"> regexp</label>
+                <label style="font-weight: normal"><input type="checkbox" id="history-ignore-case"
+                              ng-model="$ctrl.historySearchIgnoreCase"> ignore case</label>
+                <button class="timButton" ng-disabled="$ctrl.changelogLoading">Search</button>
+                <button type="button" class="btn btn-default" id="history-clear" ng-if="$ctrl.historySearch"
+                        ng-click="$ctrl.clearHistorySearch()">Show the whole history</button>
+            </form>
+            <div ng-if="$ctrl.historySearch" id="history-found">
+                <div ng-if="$ctrl.historySearch.texts.length">
+                    <h4>Found in the contents</h4>
+                    <table class="table table-condensed">
+                        <thead>
+                        <tr>
+                            <th>Last in version</th>
+                            <th>Text</th>
+                            <th>Paragraph</th>
+                            <th>Added</th>
+                            <th>Removed</th>
+                        </tr>
+                        </thead>
+                        <tr ng-repeat="t in $ctrl.historySearch.texts track by $index" class="found-text">
+                            <td><a target="_blank" href="/version/{{ $ctrl.item.id }}/{{ t.last_version[0] }}/{{ t.last_version[1] }}">{{ t.last_version[0] }}.{{ t.last_version[1] }}</a></td>
+                            <td>{{ t.excerpt }}</td>
+                            <td>{{ t.par_id }}</td>
+                            <td><a target="_blank" href="/version/{{ $ctrl.item.id }}/{{ t.added.ver[0] }}/{{ t.added.ver[1] }}">{{ t.added.ver[0] }}.{{ t.added.ver[1] }}</a> {{ t.added.time | timdate }}, {{ t.added.group }}</td>
+                            <td ng-if="t.removed"><a target="_blank" href="/version/{{ $ctrl.item.id }}/{{ t.removed.ver[0] }}/{{ t.removed.ver[1] }}">{{ t.removed.ver[0] }}.{{ t.removed.ver[1] }}</a> {{ t.removed.time | timdate }}, {{ t.removed.group }}</td>
+                            <td ng-if="!t.removed">still in the document</td>
+                        </tr>
+                    </table>
+                </div>
+                <div ng-if="$ctrl.historySearch.changes.length">
+                    <h4>Found changes</h4>
+                    <table class="table table-condensed">
+                        <thead>
+                        <tr>
+                            <th>Version</th>
+                            <th>Time</th>
+                            <th>User / group</th>
+                            <th>Paragraph</th>
+                            <th>Event</th>
+                        </tr>
+                        </thead>
+                        <tr ng-repeat="v in $ctrl.historySearch.changes track by $index" class="found-change"
+                            ng-class="{'text-muted': v.undone}">
+                            <td>{{ v.ver[0] }}.{{ v.ver[1] }}</td>
+                            <td><a target="_blank" href="/version/{{ $ctrl.item.id }}/{{ v.ver[0] }}/{{ v.ver[1] }}">{{ v.time | timdate }}</a></td>
+                            <td>{{ v.group }}</td>
+                            <td><a href="/view/{{ $ctrl.item.path }}#{{ v.par_id }}">{{ v.par_id }}</a></td>
+                            <td>{{ v.op }}
+                                <span ng-if="v.op === 'Restored'">to {{ v.op_params.ver[0] }}.{{ v.op_params.ver[1] }}</span>
+                                <span ng-if="v.undone">(undone)</span></td>
+                        </tr>
+                    </table>
+                </div>
+                <p ng-if="!$ctrl.historySearch.texts.length && !$ctrl.historySearch.changes.length">Nothing was found.</p>
+                <p ng-if="$ctrl.historySearch.has_more">Only the newest matches are shown.</p>
+            </div>
+            <div ng-show="!$ctrl.historySearch">
+            <label style="font-weight: normal"><input type="checkbox" id="history-open-all"
+                          ng-model="$ctrl.allHistoryOpen"
+                          ng-change="$ctrl.allHistoryOpenChanged()"> Open all</label>
             <table class="table table-condensed">
                 <thead>
                 <tr>
@@ -431,6 +500,8 @@
                     <td>
                         <a ng-if="save.changes.length === 1"
                            href="/view/{{ $ctrl.item.path }}#{{ save.changes[0].par_id }}">{{ save.changes[0].par_id }}</a>
+                        <button ng-if="save.changes.length === 1 && save.changes[0].par_id" type="button" class="btn btn-default btn-xs" title="Show all the changes of this paragraph"
+                                ng-click="$ctrl.searchHistory(save.changes[0].par_id)"><i class="glyphicon glyphicon-search"></i></button>
                         <button ng-if="save.changes.length > 1" type="button" class="btn btn-default btn-xs"
                                 aria-expanded="{{ $ctrl.isHistoryOpen(save) }}"
                                 ng-click="$ctrl.toggleHistory(save)">{{ $ctrl.isHistoryOpen(save) ? "▾" : "▸" }}
@@ -457,7 +528,9 @@
                         version.time |
                         timdate }}</a></td>
                     <td>{{ version.group }}</td>
-                    <td><a href="/view/{{ $ctrl.item.path }}#{{ version.par_id }}">{{ version.par_id }}</a></td>
+                    <td><a href="/view/{{ $ctrl.item.path }}#{{ version.par_id }}">{{ version.par_id }}</a>
+                        <button ng-if="version.par_id" type="button" class="btn btn-default btn-xs" title="Show all the changes of this paragraph"
+                                ng-click="$ctrl.searchHistory(version.par_id)"><i class="glyphicon glyphicon-search"></i></button></td>
                     <td>{{ version.op }}</td>
                 </tr>
                 </tbody>
@@ -474,6 +547,7 @@
                     ng-show="$ctrl.hasMoreChangelog"
                     ng-click="$ctrl.showCompleteChangelog()">Show complete document history
             </button>
+            </div>
             <p ng-show="$ctrl.changelogLoading"><tim-loading></tim-loading> Loading document history, please wait...</p>
         </div>
     </div>
