@@ -23,6 +23,7 @@ from timApp.item.zip_attachments import (
 from timApp.item.zip_export import FILES_MANIFEST_NAME, ZIP_METADATA_NAME
 from timApp.tests.server.test_zip_attachments import PNG
 from timApp.tests.server.timroutetest import TimRouteTest
+from timApp.tim_app import app
 from timApp.timdb.sqa import db
 from timApp.upload.uploadedfile import UploadedFile
 from timApp.user.usergroup import UserGroup
@@ -61,6 +62,57 @@ class FastSyncTest(TimRouteTest):
         with zipfile.ZipFile(BytesIO(data)) as zf:
             names = {n for n in zf.namelist() if n.endswith(".png")}
         return names, expand.call_count
+
+    def test_pull_of_named_documents(self):
+        """A pull limited to documents brings only them, their translations and
+        files, and the folders that were asked, also if the local folder does
+        not know what else there is in TIM."""
+        self.login_test1()
+        path = self.get_personal_item_path("named-pull")
+        self.create_folder(path)
+        docs = {
+            name: self.create_doc(
+                f"{path}/{name}", initial_par=f"![](/images/{path}/{name}/k.png)"
+            )
+            for name in ("a", "ab", "sub/c", "sub/d", "muut/e")
+        }
+        self.create_translation(docs["a"])
+        for name, doc in docs.items():
+            self.upload("k.png", PNG + name.encode(), doc.id)
+        key = self.json_post(
+            "/settings/personalApiKeys", {"name": "n", "pin": "test", "target": path}
+        )["key"]
+        fields = {"username": "testuser1", "key": key, "pin": "test", "folder": path}
+        client = app.test_client()
+
+        def pull(only: str | None, expect_status: int = 200) -> dict[str, str]:
+            """Pull the folder.
+
+            :param only: The field only, or None to pull all.
+            :param expect_status: The expected status.
+            :return: The types of the items by path, and "file" for the images.
+            """
+            data = fields if only is None else {**fields, "only": only}
+            answer = client.post("/api/zip-transfer/pull", data=data)
+            self.assertEqual(expect_status, answer.status_code)
+            if expect_status != 200:
+                return {}
+            with zipfile.ZipFile(BytesIO(answer.get_data())) as zf:
+                items = json.loads(zf.read(ZIP_METADATA_NAME))["items"]
+                images = {n: "file" for n in zf.namelist() if n.endswith(".png")}
+            return {i["path"]: i["type"] for i in items if i["path"]} | images
+
+        everything = pull(None)
+        self.assertLessEqual({*docs, "sub", "muut", "a[en]"}, everything.keys())
+        asked = json.dumps({"documents": ["a"], "folders": ["sub"]})
+        result = pull(asked)
+        self.assertEqual({"a", "a[en]", "sub", "k.png"}, result.keys())
+        # The folder of a named document comes, although it was not asked.
+        asked = json.dumps({"documents": ["sub/c"], "folders": []})
+        self.assertEqual({"sub", "sub/c", "sub/k.png"}, pull(asked).keys())
+        for invalid in ("[", "[]", '{"documents": ["a"]}', '{"documents": 1}'):
+            with self.subTest(only=invalid):
+                pull(invalid, 400)
 
     def test_references_are_remembered(self):
         """An unchanged document is not expanded again, but a change in it or

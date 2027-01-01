@@ -82,6 +82,62 @@ def get_pattern(exclude: str | None) -> Pattern[str]:
         raise RouteException(f"Wrong pattern format: {exclude} ({e})") from e
 
 
+@dataclass
+class OnlyItems:
+    """The items that an export is limited to, as paths in the exported folder."""
+
+    documents: set[str]
+    """The documents; their translations and the folders they are in go too."""
+    folders: set[str]
+    """The other folders, without their documents."""
+
+
+def read_only_items(value: Any) -> OnlyItems | None:
+    """Validate the items that an export is limited to.
+
+    :param value: The parsed JSON: {"documents": [paths], "folders": [paths]},
+        or None for no limit.
+    :return: The items, or None for no limit.
+    :raises ValueError: If the value is invalid.
+    """
+    if value is None:
+        return None
+    lists = (
+        [value.get("documents"), value.get("folders")]
+        if isinstance(value, dict)
+        else [None]
+    )
+    for paths in lists:
+        if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+            raise ValueError("The documents and folders must be lists of paths.")
+    return OnlyItems(set(value["documents"]), set(value["folders"]))
+
+
+def item_pattern(
+    root_path: str, exclude: str | None, only: OnlyItems | None
+) -> Pattern[str]:
+    """Return the pattern of the documents and folders left out of an export.
+
+    :param root_path: Path of the exported folder.
+    :param exclude: The exclusion pattern, if any.
+    :param only: The items that the export is limited to, if any.
+    :return: The pattern for the TIM paths of the documents and folders. It is
+        not for the files: they follow their documents.
+    :raises RouteException: If the exclusion pattern is invalid.
+    """
+    excluded = get_pattern(exclude)
+    if only is None:
+        return excluded
+    folders = set(only.folders)
+    for path in only.documents:
+        folders.update(str(p) for p in PurePosixPath(path).parents)
+    wanted = [re.escape(path) for path in sorted(folders)]
+    # A translation is at document/language.
+    wanted += [f"{re.escape(path)}(?:/[^/]+)?" for path in sorted(only.documents)]
+    others = f"^{re.escape(root_path)}/(?!(?:{'|'.join(wanted)})$)"
+    return re.compile(f"(?:{excluded.pattern})|{others}")
+
+
 # Files whose content is compressed already: stored as they are, because
 # deflating them again costs time and saves nothing.
 STORED_SUFFIXES = frozenset(
@@ -243,6 +299,7 @@ def build_folder_zip(
     target: PushTarget | None = None,
     merge_again: set[str] | None = None,
     with_files: bool = True,
+    only: OnlyItems | None = None,
 ) -> IO[bytes]:
     """Build a folder ZIP with item metadata and permitted content.
 
@@ -277,11 +334,14 @@ def build_folder_zip(
         add them. Without, the ZIP has only the documents and folders, and
         their macros are not expanded, which takes most of the time of a
         folder with many macros; tim_sync --fast asks for that.
+    :param only: The documents and folders that the ZIP is limited to, if not
+        all: tim_sync asks for that when documents are named to it.
     :return: The ZIP as a temporary file on disk, positioned at the
         beginning. The caller closes it, which deletes it.
     :raises RouteException: If the exclusion pattern or an archive path is invalid.
     """
     compiled = get_pattern(exclude)
+    items_left_out = item_pattern(f.path, exclude, only)
     merge_again = merge_again or set()
     with (
         zip_on_disk(f"ZIP export of {f.path}") as archive,
@@ -293,12 +353,12 @@ def build_folder_zip(
         incomplete = add_folder_to_zip(
             zf,
             f,
-            compiled,
+            items_left_out,
             user,
             metadata_items,
             base_time=base_time,
             exported=exported,
-            aliases=plan_aliases(f, compiled, user),
+            aliases=plan_aliases(f, items_left_out, user),
         )
         for meta in metadata_items:
             if meta.get("path") in merge_again:

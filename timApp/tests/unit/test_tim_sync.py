@@ -1455,6 +1455,7 @@ class TimSyncWorkDocumentsTest(unittest.TestCase):
     def tearDown(self) -> None:
         """Forget the documents of the test."""
         tim_sync._outside_work.clear()
+        tim_sync._work.clear()
 
     @staticmethod
     def make_folder(root: Path) -> None:
@@ -1497,8 +1498,14 @@ class TimSyncWorkDocumentsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.make_folder(root)
+            self.assertNotIn("only", tim_sync.exclude_fields(root, "k/f"))
             tim_sync.set_work_documents(root, ["sub\\c"])
-            pattern = re.compile(tim_sync.exclude_fields(root, "k/f")["exclude"])
+            fields = tim_sync.exclude_fields(root, "k/f")
+            # The pattern does not match what only TIM has, so this is told too.
+            self.assertEqual(
+                {"documents": ["sub/c"], "folders": ["sub"]}, json.loads(fields["only"])
+            )
+            pattern = re.compile(fields["exclude"])
             for path in ("k/f/a", "k/f/a/en-US", "k/f/b"):
                 self.assertIsNotNone(pattern.search(path), path)
             for path in ("k/f/sub/c", "k/f/sub", "k/f/kuva.png", "k/f/bb"):
@@ -1576,6 +1583,7 @@ class TimSyncWorkDocumentsTest(unittest.TestCase):
                 )
             )
             tim_sync._outside_work.clear()
+            tim_sync._work.clear()
             return {a["path"]: a["id"] for a in saved.get("attachments", [])}
 
     def test_pull_keeps_the_ids_of_files_that_it_did_not_cover(self):
@@ -2408,6 +2416,7 @@ class FindRootTest(unittest.TestCase):
             text = json.dumps({"version": 1, "source": source, "items": items})
             (root / tim_sync.METADATA_FILE).write_text(text, encoding="utf-8")
             self.addCleanup(tim_sync._outside_work.clear)
+            self.addCleanup(tim_sync._work.clear)
 
             sync, _, out = self.run_in(sub)
             self.assertEqual(root, sync.call_args.args[0])

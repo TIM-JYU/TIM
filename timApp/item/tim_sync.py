@@ -48,7 +48,7 @@ keyring_failed = False
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 66
+SCRIPT_VERSION = 67
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -186,6 +186,8 @@ def ignore_rules(root: Path) -> list[tuple[str, bool, bool]]:
 # The documents that this run leaves alone, as if .timignore named them,
 # because documents to work on were named on the command line.
 _outside_work: set[str] = set()
+# The documents named on the command line, if any.
+_work: set[str] = set()
 
 
 def find_root(start: Path) -> Path:
@@ -206,8 +208,9 @@ def set_work_documents(root: Path, names: list[str]) -> list[str]:
 
     The other documents of the local metadata are left alone in this run,
     as if .timignore named them: they are not sent or deleted, and TIM
-    leaves them out of the pull. Folders and files go as usual; TIM sends
-    a file only if it is new or changed.
+    leaves them out of the pull, as it does the documents and folders that
+    the local folder does not know. Files go as usual; TIM sends a file of
+    the named documents only if it is new or changed.
 
     :param root: Root directory of the local TIM folder.
     :param names: Paths of the documents, relative to root or absolute.
@@ -233,6 +236,8 @@ def set_work_documents(root: Path, names: list[str]) -> list[str]:
     _outside_work.update(
         path for path in known if TRANSLATION_NAME.sub(r"\2", path) not in work
     )
+    _work.clear()
+    _work.update(work)
     return work
 
 
@@ -362,14 +367,24 @@ def exclude_fields(root: Path, folder: str) -> dict[str, str]:
 
     A ZIP exported with an exclusion pattern stores it in its metadata;
     TIM is asked to leave the same items out of later pulls, and the items
-    that .timignore leaves out too.
+    that .timignore leaves out too. If documents were named, the pull is
+    limited to them and to the folders known here, as the pattern does not
+    match the items that only TIM has.
 
     :param root: Root directory of the extracted TIM folder.
     :param folder: The TIM folder that root is synchronized with.
-    :return: {"exclude": pattern}, or {} without a pattern.
+    :return: The fields exclude and only, those that are needed.
     """
     exclude = push_exclude(root, folder)
-    return {"exclude": exclude} if exclude else {}
+    fields = {"exclude": exclude} if exclude else {}
+    if _work:
+        folders = [
+            item["path"]
+            for item in dicts_in(read_metadata(root), "items")
+            if item.get("type") == "folder" and item.get("path")
+        ]
+        fields["only"] = json.dumps({"documents": sorted(_work), "folders": folders})
+    return fields
 
 
 def json_object(data: bytes) -> dict[str, Any] | None:

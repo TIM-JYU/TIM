@@ -50,9 +50,12 @@ from timApp.item.zip_attachments import (
 )
 from timApp.item.zip_export import (
     ImporterLimits,
+    OnlyItems,
     PushTarget,
     SeparateFile,
     build_folder_zip,
+    item_pattern,
+    read_only_items,
     send_zip,
     transfer_storage,
     transfer_temp_file,
@@ -65,7 +68,6 @@ from timApp.item.zip_import import (
     display_location,
     folder_display_name,
     import_zip,
-    compile_exclude,
     import_zip_result,
     ImportOptions,
     parse_base_time,
@@ -117,6 +119,18 @@ def required_text(value: object, field: str, max_length: int) -> str:
     if not isinstance(value, str) or not value or len(value) > max_length:
         raise RouteException(f"Invalid {field}.")
     return value
+
+
+def only_field() -> OnlyItems | None:
+    """Read the form field only: the items that a pull is limited to.
+
+    :return: The items, or None without the field.
+    :raises RouteException: If the field is invalid.
+    """
+    try:
+        return read_only_items(json.loads(request.form.get("only") or "null"))
+    except (json.JSONDecodeError, ValueError) as e:
+        raise RouteException(f"Invalid field only: {e}") from e
 
 
 def folder_path(value: object) -> str:
@@ -1037,6 +1051,7 @@ def sync_with_local_folder() -> Response:
     compared and the macros of unchanged documents are not expanded. The
     result then lists as new_files_in_tim the files attached in TIM after
     files_since, the files_exported_at of the last pull with the files.
+    With only, the pulled ZIP is limited to those items, see read_only_items.
 
     :return: The folder ZIP, with the push result as SYNC_RESULT_NAME.
     :raises AccessDenied: If authentication or authorization fails.
@@ -1062,6 +1077,7 @@ def sync_with_local_folder() -> Response:
         local = read_files_manifest(json.loads(request.form.get("files") or "[]"))
     except (json.JSONDecodeError, ValueError) as e:
         raise RouteException(f"Invalid file list: {e}") from e
+    only = only_field()
     allow_deletions = request.form.get("allow_deletions") == "true"
     options = ImportOptions(sync_deletions=True, allow_deletions=allow_deletions)
     result = import_zip_result(folder.id, file.stream, options)
@@ -1071,10 +1087,12 @@ def sync_with_local_folder() -> Response:
         result["new_files_in_tim"] = files_added_since(
             folder.path,
             since,
-            compile_exclude(exclude),
+            item_pattern(folder.path, exclude, only),
             get_current_user_object(),
         )
-    archive = build_folder_zip(folder, exclude, local_files=local, with_files=not fast)
+    archive = build_folder_zip(
+        folder, exclude, local_files=local, with_files=not fast, only=only
+    )
     with zipfile.ZipFile(archive, "a", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(SYNC_RESULT_NAME, to_json_str(result))
     return send_zip(archive, "transfer.zip")
@@ -1286,7 +1304,8 @@ def export_folder() -> Response:
     The form may have the files of the importing side as files (see
     known_files), list_known to get a manifest of those that are left out
     because of it, and max_size and max_unpacked_size, which the ZIP is not
-    filled over; see build_folder_zip.
+    filled over; see build_folder_zip. The field only limits the items, see
+    read_only_items.
 
     :return: ZIP archive response.
     :raises AccessDenied: If authentication or authorization fails.
@@ -1308,5 +1327,6 @@ def export_folder() -> Response:
         max_size=size_field("max_size"),
         max_unpacked_size=size_field("max_unpacked_size"),
         list_known=request.form.get("list_known") == "true",
+        only=only_field(),
     )
     return send_zip(archive, "transfer.zip")
