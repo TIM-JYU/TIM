@@ -259,6 +259,10 @@ export class EditingHandler {
                     options.showSaved = reply.isLast;
                     place = reply.place;
                 }
+                if (getButtonGroup(par.getClasses())) {
+                    // Code in a message is not a template for the replies.
+                    options.initialText = undefined;
+                }
 
                 return this.showAddParagraphBelow(
                     e.originalEvent,
@@ -275,6 +279,8 @@ export class EditingHandler {
                     return;
                 }
 
+                // The text of the block is edited, not the code that is in it.
+                options.initialText = undefined;
                 const group = getButtonGroup(par.getClasses());
                 if (group) {
                     options.forcedClasses?.push(group.name);
