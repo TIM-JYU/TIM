@@ -1,6 +1,6 @@
 {# A plain page without the frame of TIM. Shows a version of a document. #}
 {% macro number(v) %}{{ v[0] }}.{{ v[1] }}{% endmacro %}
-{% macro version_url(v) %}{{ url_for('document.document_version_page', doc_id=doc.id, major=v[0], minor=v[1], whole='true' if whole else none, compare=none if page.compared == page.current else number(page.compared)) }}{% endmacro %}
+{% macro version_url(v, compared) %}{{ url_for('document.document_version_page', doc_id=doc.id, major=v[0], minor=v[1], whole='true' if whole else none, compare=none if compared == page.current else number(compared)) }}{% endmacro %}
 {% set events = {
     "Added": gettext("Added"),
     "Inserted": gettext("Added"),
@@ -76,9 +76,10 @@
     {% if page.missing %}
         <p class="alert alert-warning" role="alert">{{ gettext("The old text of some blocks is no longer saved, so it is not possible to return to this version. Those blocks are left out of the text.") }}</p>
     {% endif %}
+    {% set previous, next = page.neighbours %}
     <nav>
-        {% if page.previous %}<a rel="prev" href="{{ version_url(page.previous) }}">← {{ gettext("Previous version") }}</a>{% endif %}
-        {% if page.next %}<a rel="next" href="{{ version_url(page.next) }}">{{ gettext("Next version") }} →</a>{% endif %}
+        {% if previous %}<a rel="prev" href="{{ version_url(previous, page.compared) }}">← {{ gettext("Previous version") }}</a>{% endif %}
+        {% if next %}<a rel="next" href="{{ version_url(next, page.compared) }}">{{ gettext("Next version") }} →</a>{% endif %}
     </nav>
     <div class="actions">
         <button type="button" class="timButton" id="copy">{{ gettext("Copy text") }}</button>
@@ -98,6 +99,11 @@
     </div>
     <div>
         {{ version_select("compare", gettext("Compare with version"), page.compared) }}
+        {% set previous, next = page.compared_neighbours %}
+        <nav id="compared">
+            {% if previous %}<a href="{{ version_url(page.version, previous) }}">← {{ gettext("Previous version") }}</a>{% endif %}
+            {% if next %}<a href="{{ version_url(page.version, next) }}">{{ gettext("Next version") }} →</a>{% endif %}
+        </nav>
         <label>
             <input type="checkbox" form="pick" name="whole" value="true"{% if whole %} checked{% endif %} onchange="this.form.submit()">
             {{ gettext("show the whole text in the differences") }}

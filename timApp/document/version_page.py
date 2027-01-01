@@ -335,6 +335,25 @@ def group_by_save(versions: list[ListedVersion]) -> list[list[ListedVersion]]:
     return groups
 
 
+def get_neighbours(
+    versions: list[Version], version: Version
+) -> tuple[Version | None, Version | None]:
+    """
+    Get the versions before and after a version.
+
+    :param versions: The versions from the newest to the oldest.
+    :param version: The version.
+    :return: The previous and the next version, or None for those that do not exist.
+    """
+    if version not in versions:
+        return None, None
+    i = versions.index(version)
+    return (
+        versions[i + 1] if i + 1 < len(versions) else None,
+        versions[i - 1] if i > 0 else None,
+    )
+
+
 @dataclass
 class VersionPage:
     """What the page of a version shows."""
@@ -345,8 +364,12 @@ class VersionPage:
     shown: ListedVersion | None
     """The change that made the version, if it is in the changelog."""
 
-    previous: Version | None
-    next: Version | None
+    neighbours: tuple[Version | None, Version | None]
+    """The versions before and after the shown one."""
+
+    compared_neighbours: tuple[Version | None, Version | None]
+    """The versions before and after the compared one."""
+
     listed: list[list[ListedVersion]]
     """The versions that can be picked by save, the newest first."""
 
@@ -397,10 +420,8 @@ def get_version_page(
             if index is None
             else ListedVersion(entries[index], reader.read(entries[index]))
         ),
-        previous=versions[index + 1]
-        if index is not None and versions[index + 1 :]
-        else None,
-        next=versions[index - 1] if index else None,
+        neighbours=get_neighbours(versions, version),
+        compared_neighbours=get_neighbours(versions, compared),
         listed=group_by_save(listed),
         text=text,
         diff=list(diff_lines(other_text, text, whole)),
