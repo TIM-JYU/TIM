@@ -2173,6 +2173,13 @@ tim-rights-editor {
         flex: 0 1 auto;
         top: 0;
         height: auto;
+        margin-bottom: 0.6em;
+
+        // The pen is outside the text, so that the start of a message is easy to see.
+        > .glyphicon-pencil {
+            margin-left: -1.2em;
+            margin-right: 0.2em;
+        }
     }
 
     // A float has no effect here. This is at the right end of the author's line.
