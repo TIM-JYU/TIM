@@ -1,5 +1,6 @@
 from unittest import TestCase
 from datetime import date, datetime, timezone, timedelta
+from unittest.mock import patch
 
 from timApp.markdown.markdownconverter import (
     week_to_date,
@@ -26,10 +27,28 @@ class TestWeekToDate(TestCase):
     def test_w2date_default(self):
         r = str(week_to_date(0))
         t = date.today()
-        w = t.isocalendar()[1]
-
-        e = str(date.fromisocalendar(t.year, w, 1))
+        e = str(t - timedelta(days=t.weekday()))
         self.assertEqual(e, r, "Not same in default case")
+
+    def test_current_week_at_turn_of_year(self):
+        """The current week is found though it belongs to another year than the day."""
+        for today, monday, text in (
+            (date(2026, 12, 31), "2026-12-28", "ma 28.12|"),
+            (date(2027, 1, 1), "2026-12-28", "ma 28.12|"),
+            (date(2027, 1, 3), "2026-12-28", "ma 28.12|"),
+            (date(2027, 1, 4), "2027-01-04", "ma 4.1|"),
+            (date(2029, 12, 31), "2029-12-31", "ma 31.12|"),
+        ):
+            with self.subTest(today=today), patch(
+                "timApp.markdown.markdownconverter.date", wraps=date
+            ) as mock_date:
+                mock_date.today.return_value = today
+                self.assertEqual(monday, str(week_to_date(0)))
+                self.assertEqual(text, week_to_text(0, days="ma|"))
+                # A given week is a week of the current year as before.
+                self.assertEqual(
+                    date.fromisocalendar(today.year, 2, 1), week_to_date(2)
+                )
 
     def test_w2date_format(self):
         r = str(week_to_date(2, 1, 2020, ""))
