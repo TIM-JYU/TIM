@@ -26,17 +26,18 @@ export interface ILoginSettings {
 }
 
 /**
- * Edit button definitions for chat functionality
- * text: text for button
- * action: button handler name
- * deleteText: text to replace chat paragraph content for delete button
- * place: where add_below puts the new block: "below" (the default) is right
- *   after the message, "level_last" after all the replies to the message
- * level_class: the start of the class that tells the level of a reply when a
- *   number is added to it, by default chatReply
- * classes: classes that add_below adds to the new block, separated by spaces
- * remove_minutes: how long an own message without replies is deleted without
+ * A button that is added to the end of the blocks that have a class, such as
+ * the messages of a chat.
+ * text: the text of the button
+ * action: add_below, edit or delete
+ * deleteText: the text that is left of a deleted block
+ * remove_minutes: how long an own block without replies is deleted without
  *   a mark, by default 5. 0: a mark is always left, -1: there is no limit.
+ * place: where add_below puts the new block: "below" (the default) is right
+ *   after the block, "level_last" after all the replies to the block
+ * level_class: the start of the class that tells the level of a reply when a
+ *   number is added to it, by default the class of the blocks and Reply
+ * classes: classes that add_below adds to the new block, separated by spaces
  */
 export const EditButton = t.intersection([
     t.type({
@@ -90,7 +91,7 @@ export interface IDocSettings {
     disable_answer?: string;
     nonAnswerAnnotationsDisabled?: string;
     showFullLanguageNames?: boolean;
-    edit_buttons?: IEditButton[];
+    edit_buttons?: Record<string, IEditButton[]>; // by the class of the blocks
 }
 
 export interface ISlideDocSettings extends IDocSettings {

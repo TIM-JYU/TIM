@@ -1,5 +1,6 @@
 """Common functions for use with routes."""
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
@@ -15,7 +16,7 @@ from timApp.document.docparagraph import DocParagraph
 from timApp.document.docsettings import DocSettings
 from timApp.document.document import Document, dereference_pars, MISSING_AREA_END_PAR_ID
 from timApp.document.editing.globalparid import GlobalParId
-from timApp.document.editing.par_edit_access import KnownAccess, can_edit_chat_message
+from timApp.document.editing.par_edit_access import KnownAccess, can_use_edit_buttons
 from timApp.document.hide_names import force_hide_names
 from timApp.document.macroinfo import get_user_specific_macros
 from timApp.document.par_basic_data import ParBasicData
@@ -38,6 +39,9 @@ from timApp.user.user import User, has_no_higher_right
 from timApp.util.flask.responsehelper import flash_if_visible
 from timApp.util.timtiming import taketime
 from timApp.util.utils import getdatetime, get_boolean
+
+EDIT_BUTTONS = re.compile(r"\.(edit|delete)(Block|Chat)\b")
+"""The classes of the buttons in a text that edit or delete the paragraph."""
 
 
 @dataclass
@@ -123,14 +127,14 @@ def post_process_pars(
             has_plugin_errors=presult.has_errors,
         )
 
-    messages = [p for p in final_pars if "chat" in (p.classes or [])]
+    with_buttons = [p for p in final_pars if EDIT_BUTTONS.search(p.get_markdown())]
     use_authors = settings.show_authors() or settings.par_author_only_edit()
     authors: dict[str, AuthorInfo] = {}
-    if messages or use_authors:
+    if with_buttons or use_authors:
         authors = doc.get_changelog(-1).get_authorinfo(pars)
     known = KnownAccess(authors)
-    for p in messages:
-        p.prepare(view_ctx).can_edit_chat = can_edit_chat_message(
+    for p in with_buttons:
+        p.prepare(view_ctx).hide_edit_buttons = not can_use_edit_buttons(
             p.original or p, known
         )
 

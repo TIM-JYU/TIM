@@ -106,7 +106,7 @@ class AuthorsTest(TimRouteTest):
             """
             page = self.get(d.url, as_tree=True)
             return bool(page.cssselect("#pars.hideEditorButtons")), [
-                "hideEditChat" in p.get("class").split()
+                "hideEditButtons" in p.get("class").split()
                 for p in page.cssselect("#pars .par[t]")[1:]
             ]
 
@@ -141,19 +141,23 @@ class AuthorsTest(TimRouteTest):
                 if setting is not None:
                     settings["parAuthorOnlyEdit"] = setting
                 d = self.create_doc(settings=settings)
-                self.new_par(d.document, "#- {.chat%s}\nmessage" % attrs)
+                self.new_par(
+                    d.document, "#- {.chat%s}\nmessage [Edit]{.editBlock}" % attrs
+                )
                 self.test_user_3.grant_access(d, AccessType.edit)
                 if right:
                     self.test_user_3.grant_access(d, right)
                 db.session.commit()
                 self.login_test3()
                 (par,) = self.get(d.url, as_tree=True).cssselect("#pars .par.chat")
-                self.assertEqual(shown, "hideEditChat" not in par.get("class").split())
+                self.assertEqual(
+                    shown, "hideEditButtons" not in par.get("class").split()
+                )
                 if setting is not None or attrs:
                     # The links promise what the server allows.
                     self.post_par(
                         d.document,
-                        "#- {.chat%s}\nchanged" % attrs,
+                        "#- {.chat%s}\nchanged [Edit]{.editBlock}" % attrs,
                         par.get("id"),
                         expect_status=200 if shown else 403,
                     )
@@ -174,7 +178,9 @@ class AuthorsTest(TimRouteTest):
                     "show_authors": True,
                     "parAuthorOnlyEdit": "teacher, testuser2",
                 },
-                initial_par="\n\n".join(["#- {.chat}\nmessage"] * messages),
+                initial_par="\n\n".join(
+                    ["#- {.chat}\nmessage [Edit]{.editBlock}"] * messages
+                ),
             )
             self.test_user_2.grant_access(d, AccessType.edit)
             self.test_user_3.grant_access(d, AccessType.edit)
@@ -184,7 +190,7 @@ class AuthorsTest(TimRouteTest):
                 pars = self.get(d.url, as_tree=True).cssselect("#pars .par.chat")
                 self.assertEqual(
                     [shown] * messages,
-                    ["hideEditChat" not in p.get("class").split() for p in pars],
+                    ["hideEditButtons" not in p.get("class").split() for p in pars],
                 )
             queries = []
 
