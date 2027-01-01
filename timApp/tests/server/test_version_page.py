@@ -656,6 +656,20 @@ class VersionPageTest(TimRouteTest):
         self.assertEqual(((59, 0), (61, 0)), get_neighbours(entries, (60, 0)))
         self.assertEqual((None, None), get_neighbours(entries, (99, 0)))
 
+    def test_undone_right_after_returned(self):
+        """The returned version is a row of its own also if it was changed at once."""
+        d = self.create_discussion()
+        self.login_test1()
+        changes = [(4, "Restored", 1, 2), (3, "Deleted", 1, None)]
+        self.write_changelog(
+            d, changes + [(2, "Added", 1, None), (1, "Added", 1, None)]
+        )
+        versions = self.get(f"/changelog/{d.id}/100")["versions"]
+        self.assertEqual(
+            [(4, False, False), (3, True, False), (2, False, False), (1, False, True)],
+            [(v["ver"][0], v["undone"], v["same_save"]) for v in versions],
+        )
+
     def test_lists_without_undone(self):
         """The lists of the page leave out the undone versions but not a picked one."""
         d = self.create_discussion()
