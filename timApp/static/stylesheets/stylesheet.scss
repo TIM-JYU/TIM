@@ -568,7 +568,7 @@ div.error {
         left: 0;
         width: max-content;
         min-width: 20em;
-        max-width: min(50em, 60vw);
+        max-width: 50em;
         padding: 0.5em;
         border: 1px solid $panel-default-border;
         border-radius: 4px;
@@ -577,6 +577,7 @@ div.error {
     }
 
     pre {
+        max-width: 60vw;
         max-height: 30em;
         margin-bottom: 0.5em;
         white-space: pre-wrap;
