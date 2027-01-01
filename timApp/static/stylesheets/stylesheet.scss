@@ -1697,3 +1697,107 @@ tim-rights-editor {
     /* white-space: nowrap; */
     margin-left: 0;
 }
+
+// The authors (setting show_authors) are not shown in settings blocks nor in
+// blocks and areas with the class noauthor.
+.par[attrs*='"settings"'], .noauthor {
+    .authorinfo {
+        display: none;
+    }
+}
+
+// The blocks that have a class in the setting edit_buttons, such as the messages
+// of a chat. Plain selectors, so that the css of a document can change these.
+.buttonGroup {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    margin-top: 0.5em;
+    // The line above starts from the pen, which is at the left side of the text.
+    margin-left: calc(var(--block-level, 0) * 2em - 0.9em);
+    padding-left: 0.9em;
+    border-top: 1px solid rgba(128, 128, 128, 0.3);
+
+    > * {
+        flex: 0 0 100%;
+        min-width: 0;
+    }
+
+    > .authorinfo {
+        order: -1;
+        flex: 0 1 auto;
+        top: 0;
+        height: auto;
+        margin-bottom: 0.6em;
+
+        // The pen is outside the text, so that the start of a message is easy to see.
+        > .glyphicon-pencil {
+            margin-left: -1.2em;
+            margin-right: 0.2em;
+        }
+    }
+
+    // A float has no effect here. This is at the right end of the author's line.
+    > .headerlink {
+        position: absolute;
+        top: 0;
+        right: 0;
+        z-index: 4;
+    }
+
+    // The buttons are close to the text.
+    > .parContent > :last-child {
+        margin-bottom: 0.2em;
+    }
+}
+
+.blockButtons {
+    flex: 0 0 auto;
+    margin-left: auto;
+    margin-top: -0.5em;
+    // The area for marking the block as read would cover the buttons.
+    position: relative;
+    z-index: 4;
+
+    .timButton {
+        margin: 0 0 0 1em;
+        padding: 0;
+        border: none;
+        background: none;
+        box-shadow: none;
+        color: $link-color;
+        font-size: small;
+
+        &:hover, &:focus {
+            background: none;
+            color: $link-color;
+            text-decoration: underline;
+        }
+    }
+}
+
+.deletedBlock .parContent {
+    font-style: italic;
+    opacity: 0.6;
+
+    // The name of the one who deleted the message is on the same line.
+    > p {
+        display: inline;
+    }
+}
+
+// The buttons of a block that would do nothing for the user. Old chat messages
+// have the classes editChat and deleteChat.
+.hideEditButtons {
+    .editBlock, .deleteBlock, .editChat, .deleteChat {
+        display: none;
+    }
+}
+
+// The buttons of a document that open the editor, such as the one that adds a
+// topic to a chat. They would do nothing for those who cannot edit the document.
+.hideEditorButtons {
+    .addAbove, .addBelow, .addBottom, .addTemplateAbove, .addTemplateBelow, .replacePar {
+        display: none;
+    }
+}

@@ -1,5 +1,6 @@
 """Common functions for use with routes."""
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
@@ -7,13 +8,17 @@ from typing import DefaultDict
 
 import pytz
 
+from timApp.auth.accesshelper import verify_edit_access
 from timApp.auth.get_user_rights_for_item import get_user_rights_for_item
 from timApp.document.areainfo import AreaStart, AreaEnd
+from timApp.document.changelog import AuthorInfo
 from timApp.document.docentry import DocEntry
 from timApp.document.docparagraph import DocParagraph
 from timApp.document.docsettings import DocSettings
 from timApp.document.document import Document, dereference_pars, MISSING_AREA_END_PAR_ID
+from timApp.document.editing.block_buttons import get_block_buttons
 from timApp.document.editing.globalparid import GlobalParId
+from timApp.document.editing.par_edit_access import KnownAccess, can_use_edit_buttons
 from timApp.document.hide_names import force_hide_names
 from timApp.document.macroinfo import get_user_specific_macros
 from timApp.document.par_basic_data import ParBasicData
@@ -36,6 +41,9 @@ from timApp.user.user import User, has_no_higher_right
 from timApp.util.flask.responsehelper import flash_if_visible
 from timApp.util.timtiming import taketime
 from timApp.util.utils import getdatetime, get_boolean
+
+EDIT_BUTTONS = re.compile(r"\.(edit|delete)(Block|Chat)\b")
+"""The classes of the buttons in a text that edit or delete the paragraph."""
 
 
 @dataclass
@@ -121,10 +129,32 @@ def post_process_pars(
             has_plugin_errors=presult.has_errors,
         )
 
-    if settings.show_authors() or settings.par_author_only_edit():
-        hide = not settings.show_authors()
-        hide_authors = view_ctx.hide_names_requested
+    with_buttons = [p for p in final_pars if EDIT_BUTTONS.search(p.get_markdown())]
+    use_authors = settings.show_authors() or settings.par_author_only_edit()
+    authors: dict[str, AuthorInfo] = {}
+    button_groups = settings.get_edit_buttons()
+    if with_buttons or use_authors or button_groups:
         authors = doc.get_changelog(-1).get_authorinfo(pars)
+    known = KnownAccess(authors)
+    for p in with_buttons:
+        p.prepare(view_ctx).hide_edit_buttons = not can_use_edit_buttons(
+            p.original or p, known
+        )
+    if button_groups:
+        can_reply = bool(verify_edit_access(doc.get_docinfo(), require=False))
+        for p in final_pars:
+            own = p.original or p
+            if own.from_preamble() or own.is_setting():
+                continue
+            group = get_block_buttons(own, button_groups, can_reply, can_edit=True)
+            if group and group.buttons and not can_use_edit_buttons(own, known):
+                group = get_block_buttons(own, button_groups, can_reply, can_edit=False)
+            p.prepare(view_ctx).button_group = group
+
+    if use_authors:
+        hide = not settings.show_authors()
+        author_classes = settings.get_author_classes()
+        hide_authors = view_ctx.hide_names_requested
         if hide_authors:
             for ainfo in authors.values():
                 for a in ainfo.authors:
@@ -134,9 +164,17 @@ def post_process_pars(
             ppar = p.prepare(view_ctx)
             ppar.authorinfo = authors.get(ppar.id)
             if ppar.authorinfo:
-                if hide:
+                if hide or (
+                    author_classes is not None
+                    and author_classes.isdisjoint(p.classes or [])
+                ):
                     ppar.authorinfo.hide = True
-                for u in ppar.authorinfo.authors:
+                group = ppar.button_group
+                # The one who deleted a message is not its writer.
+                is_deleted = group is not None and group.is_deleted
+                for u in (
+                    [ppar.authorinfo.writer] if is_deleted else ppar.authorinfo.authors
+                ):
                     if isinstance(u, User) and u.has_teacher_access(doc.docinfo):
                         ppar.authorinfo.is_teacher = True
 

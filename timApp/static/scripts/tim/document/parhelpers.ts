@@ -6,7 +6,7 @@ import {enumPars} from "tim/document/structure/iteration";
 import {DerefOption} from "tim/document/structure/derefOption";
 import {getParContainerElem} from "tim/document/structure/create";
 import type {IItem} from "tim/item/IItem";
-import {RightNames} from "tim/user/IRights";
+import type {IRights} from "tim/user/IRights";
 import {isInViewport} from "tim/util/utils";
 import {isDocumentGlobals, someglobals} from "tim/util/globals";
 import {Users} from "tim/user/userService";
@@ -26,94 +26,108 @@ export function addElementToParagraphMargin(par: ParContext, el: Element) {
 }
 
 /**
+ * The rights that an edit attribute or the setting parAuthorOnlyEdit can name.
+ */
+const EDIT_RIGHTS = new Map<string, (rights: IRights) => boolean>([
+    ["view", () => true], // The user sees the paragraph already.
+    ["copy", (r) => r.copy],
+    ["edit", (r) => r.editable],
+    ["see_answers", (r) => r.see_answers],
+    ["teacher", (r) => r.teacher],
+    ["manage", (r) => r.manage],
+    ["owner", (r) => r.owner],
+]);
+
+/**
+ * Checks if the user has one of the listed rights or groups.
+ * The server has the same rule in matches_edit_rule.
+ * @param item - The item whose rights are checked
+ * @param rule - Names of rights and groups separated by commas
+ * @returns true if one of them matches. The owner matches always.
+ */
+function matchesEditRule(item: IItem, rule: string) {
+    if (item.rights.owner) {
+        return true;
+    }
+    const groups = Users.getCurrent().groups;
+    return rule
+        .split(",")
+        .map((s) => s.trim())
+        .some((name) => {
+            const right = EDIT_RIGHTS.get(name);
+            return right
+                ? right(item.rights)
+                : groups.some((g) => g.name === name);
+        });
+}
+
+/**
+ * Gives the setting parAuthorOnlyEdit in the form of an edit attribute.
+ * @returns names of rights and groups, or undefined if the setting is not used
+ */
+function getAuthorOnlyRule() {
+    const globals = someglobals();
+    const value = isDocumentGlobals(globals)
+        ? globals.docSettings.parAuthorOnlyEdit
+        : undefined;
+    if (!value || (Array.isArray(value) && value.length === 0)) {
+        return undefined;
+    }
+    return value === true ? "owner" : value.toString();
+}
+
+/**
  * Checks if the user can edit the paragraph based on the
  * edit attribute and document settings.
  * User can edit if
  *   - he is owner of the document
- *   - in edit attribute there is a group that the user is in
- *   - in edit attribute there is a right that the user has
+ *   - the edit attribute lists a right or a group that the user has
  *   - document is set to parAuthorOnlyEdit and the user
- *     is the author of the paragraph
- * Else: Even the user has normal edit right, if the document is set to
- * parAuthorOnlyEdit and the user is not the author of the paragraph,
- * he can't edit.
+ *     is an author of the paragraph
+ *   - the paragraph has no edit attribute, and the user has a right
+ *     or a group that parAuthorOnlyEdit lists, or the normal edit
+ *     right if parAuthorOnlyEdit is not set
  * @param item - The item containing the paragraph
  * @param par - The paragraph context to check
  * @returns true if the user can edit the paragraph, false otherwise
  */
 export function canEditPar(item: IItem, par: ParContext) {
-    if (item.rights.owner) {
-        return true; // Owner is always allowed to edit
+    const ownRule = par.par.attrs.edit;
+    if (matchesEditRule(item, ownRule ?? "owner")) {
+        return true;
     }
-    let res: boolean = false;
-    const editRaw = par.par.attrs.edit ?? "";
-    const user = Users.getCurrent();
-    res = item.rights.editable;
-    if (editRaw !== "") {
-        const edits = editRaw
-            .split(",")
-            .map((s) => s.trim())
-            .filter((s) => s.length > 0);
-
-        const knownEdits: string[] = [];
-        const groupEdits: string[] = [];
-        for (const e of edits) {
-            if (RightNames.is(e) || e === "view" || e === "edit") {
-                knownEdits.push(e);
-            } else {
-                groupEdits.push(e);
-            }
-        }
-        const groups = user.groups;
-        for (const edit of groupEdits) {
-            // groups are checked first, because if the user is in a group
-            // that has edit rights,
-            // they should be able to edit even if they don't have the right directly
-            if (groups.some((g) => g.name === edit)) {
-                return true;
-            }
-        }
-
-        // if there are no group edits, check the known edits
-        for (const edit of knownEdits) {
-            if (RightNames.is(edit)) {
-                res = item.rights[edit];
-            }
-            if (edit === "view") {
-                // if the user can view, he has view right
-                res = true;
-            }
-            if (edit === "edit" && item.rights.editable) {
-                // if the user can edit, he has edit right
-                res = true;
-            }
-            if (res) {
-                return true;
-            }
-        }
-        res = false;
+    const authorRule = getAuthorOnlyRule();
+    const authors =
+        authorRule !== undefined ? par.getAuthorInfo()?.usernames : undefined;
+    if (authors?.includes(Users.getCurrent().name)) {
+        return true;
     }
-
-    // If the document is set to parAuthorOnlyEdit,
-    // only the author of the paragraph can edit it.
-    // The author can edit even there is no edit right,
-    // but if the user is not the author, they can't edit
-    // even if they have the edit right.
-    const globals = someglobals();
-    if (isDocumentGlobals(globals) && globals.docSettings.parAuthorOnlyEdit) {
-        const authorInfo = par.getAuthorInfo();
-        if (!authorInfo) {
-            return res;
-        }
-        if (authorInfo?.usernames?.includes(user.name)) {
-            return true;
-        }
-        if (!item.rights.owner) {
-            res = false;
-        }
+    if (ownRule !== undefined) {
+        return false;
     }
+    if (authorRule !== undefined && authors) {
+        return matchesEditRule(item, authorRule);
+    }
+    return item.rights.editable;
+}
 
-    return res;
+/**
+ * Checks if the edit and delete buttons in a block are for the user.
+ * The server has the same rule in can_use_edit_buttons.
+ * @param item - The item containing the block
+ * @param par - The paragraph context of the block
+ * @returns true if the user can edit the block. If nothing limits the
+ * editing, only the authors and the teachers can use the buttons.
+ */
+export function canUseEditButtons(item: IItem, par: ParContext) {
+    if (getAuthorOnlyRule() !== undefined || par.par.attrs.edit !== undefined) {
+        return canEditPar(item, par);
+    }
+    const authors = par.getAuthorInfo()?.usernames;
+    return (
+        item.rights.teacher ||
+        (authors?.includes(Users.getCurrent().name) ?? false)
+    );
 }
 
 export function canSeeSource(item: IItem, par: ParContext) {

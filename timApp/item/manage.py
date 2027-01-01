@@ -38,6 +38,7 @@ from timApp.auth.sessioninfo import get_current_user_object
 from timApp.document.create_item import copy_document_and_enum_translations
 from timApp.document.docentry import DocEntry
 from timApp.document.docinfo import find_free_name, DocInfo
+from timApp.document.editing.par_edit_access import can_see_history
 from timApp.document.exceptions import ValidationException
 from timApp.folder.createopts import FolderCreationOptions
 from timApp.folder.folder import Folder, path_includes
@@ -119,7 +120,7 @@ def manage(path: str) -> Response | str:
     verify_view_access(item)
 
     is_folder = isinstance(item, Folder)
-    if not is_folder and has_edit_access(item):
+    if not is_folder and has_edit_access(item) and can_see_history(item):
         item.serialize_content = True
         item.changelog_length = get_option(request, "history", 100)
 
@@ -1081,6 +1082,11 @@ def delete_folder(folder_id: int) -> Response:
 def change_title(item_id: int, new_title: str) -> Response:
     item = get_item_or_abort(item_id)
     verify_edit_access(item)
+    if isinstance(item, DocInfo) and not can_see_history(item):
+        raise AccessDenied(
+            "Only users who can edit the paragraphs of others can change "
+            "the title of this document."
+        )
     item.title = new_title
     db.session.commit()
     return ok_response()

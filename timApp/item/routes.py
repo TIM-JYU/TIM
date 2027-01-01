@@ -77,6 +77,8 @@ from timApp.document.document import (
     Document,
 )
 from timApp.document.docviewparams import DocViewParams, ViewModelSchema
+from timApp.document.editing.block_buttons import get_button_errors
+from timApp.document.editing.par_edit_access import can_change_settings
 from timApp.document.hide_names import is_hide_names, force_hide_names
 from timApp.document.post_process import (
     post_process_pars,
@@ -817,6 +819,11 @@ def render_doc_view(
         total_tasks = len(points_sum_rule.groups)
     else:
         total_tasks = len(task_ids)
+    if current_user.has_edit_access(doc_info) and can_change_settings(doc):
+        for error in get_button_errors(
+            doc_settings.get_safe_dict().get("edit_buttons")
+        ):
+            flash(error)
     if points_sum_rule and points_sum_rule.scoreboard_error:
         flash(f"Error in point_sum_rule scoreboard: {points_sum_rule.scoreboard_error}")
     usergroups = m.group if m.group is not None else None
@@ -1140,10 +1147,7 @@ def render_doc_view(
         else ["doc_head.jinja2", "doc_content.jinja2"]
     )
 
-    teacher_text = gettext("Teacher")
     tmpl_params = dict(
-        edit_buttons=doc_settings.get_edit_buttons(),
-        teacher_text=teacher_text,
         hide_links=should_hide_links(doc_settings, rights),
         hide_top_buttons=should_hide_top_buttons(doc_settings, rights),
         pars_only=m.pars_only or should_hide_paragraphs(doc_settings, rights),

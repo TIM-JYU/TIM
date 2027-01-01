@@ -2,11 +2,15 @@ from lxml import html
 from lxml.html import HtmlElement  # noqa
 
 from timApp.auth.accesstype import AccessType
+from timApp.document.docinfo import DocInfo
 from timApp.document.docparagraph import DocParagraph
 from timApp.document.viewcontext import default_view_ctx
 from timApp.plugin.plugin import Plugin
 from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.timdb.sqa import db
+from timApp.user.user import User, UserInfo
+
+ONLY_AUTHOR = "Only the author can edit this paragraph"
 
 # TODO: change order in asserts so that expected is first to get better error messages
 
@@ -842,6 +846,188 @@ class EditTest(TimRouteTest):
             expect_status=403,
             expect_content=f"Only users with edit access can edit this paragraph ({par2.get_id()}).",
         )
+
+    def par_author_doc(
+        self, setting: bool | str | list[str], pars: list[str], other_access: AccessType
+    ) -> tuple[DocInfo, list[str]]:
+        """
+        Create a document owned by testuser1 with blocks written by testuser2.
+
+        :param setting: The value of the setting parAuthorOnlyEdit.
+        :param pars: The blocks that testuser2 writes.
+        :param other_access: The right of testuser3 to the document.
+        :return: The document and the ids of the blocks. testuser3 is logged in.
+        """
+        self.login_test1()
+        d = self.create_doc(settings={"parAuthorOnlyEdit": setting})
+        assert d is not None
+        self.test_user_2.grant_access(d, AccessType.edit)
+        self.test_user_3.grant_access(d, other_access)
+        db.session.commit()
+        self.login_test2()
+        for p in pars:
+            self.new_par(d.document, p)
+        d.document.clear_mem_cache()
+        ids = [p.get_id() for p in d.document.get_paragraphs() if not p.is_setting()]
+        self.assertEqual(len(pars), len(ids))
+        self.login_test3()
+        return d, ids
+
+    def check_par_edit(self, d: DocInfo, par_id: str, error: str | None = None) -> None:
+        """
+        Try to edit a block as the current user and check that the text changes
+        only if the edit is allowed.
+
+        :param d: The document.
+        :param par_id: The id of the block.
+        :param error: The expected error, or None if the edit is allowed.
+        """
+        d.document.clear_mem_cache()
+        par = d.document.get_paragraph(par_id)
+        old = par.get_markdown()
+        new = old + "x"
+        text = (
+            f"#- {{edit={par.get_attr('edit')}}}\n{new}"
+            if par.get_attr("edit")
+            else new
+        )
+        if error is None:
+            self.post_par(d.document, text, par_id)
+        else:
+            self.post_par(
+                d.document,
+                text,
+                par_id,
+                expect_status=403,
+                expect_content=f"{error} ({par_id}).",
+            )
+        d.document.clear_mem_cache()
+        self.assertEqual(
+            new if error is None else old,
+            d.document.get_paragraph(par_id).get_markdown(),
+        )
+
+    def test_par_author_only_edit(self):
+        """Only the author and the owner can edit a block, not all editors."""
+        d, (par_id,) = self.par_author_doc(True, ["text"], AccessType.edit)
+        self.check_par_edit(d, par_id, ONLY_AUTHOR)
+        self.delete_par(d, par_id, expect_status=403)
+        self.login_test2()
+        self.check_par_edit(d, par_id)
+        self.login_test1()
+        self.check_par_edit(d, par_id)
+
+    def test_par_author_only_edit_off(self):
+        """Without the setting all editors can edit."""
+        d, (par_id,) = self.par_author_doc(False, ["text"], AccessType.edit)
+        self.check_par_edit(d, par_id)
+
+    def test_par_author_keeps_right(self):
+        """The author can edit the block after losing the edit right."""
+        d, (par_id,) = self.par_author_doc(True, ["text"], AccessType.view)
+        self.test_user_2.remove_access(d.id, "edit")
+        self.test_user_2.grant_access(d, AccessType.view)
+        db.session.commit()
+        self.login_test2()
+        self.check_par_edit(d, par_id)
+
+    def test_par_author_edit_attribute(self):
+        """The edit attribute of a block decides instead of the setting."""
+        d, (by_right, by_group, no_right, no_group) = self.par_author_doc(
+            True,
+            [
+                "#- {edit=edit}\na",
+                "#- {edit=testuser3}\nb",
+                "#- {edit=manage}\nc",
+                "#- {edit=testuser1}\nd",
+            ],
+            AccessType.edit,
+        )
+        self.check_par_edit(d, by_right)
+        self.check_par_edit(d, by_group)
+        self.check_par_edit(
+            d, no_right, "Only users with manage access can edit this paragraph"
+        )
+        self.check_par_edit(
+            d, no_group, "Only users with owner access can edit this paragraph"
+        )
+        self.login_test2()
+        self.check_par_edit(d, no_right)
+
+    def test_par_author_needed_right(self):
+        """The value of the setting tells who can edit in addition to the author."""
+        edit, teacher, manage = (
+            AccessType.edit,
+            AccessType.teacher,
+            AccessType.manage,
+        )
+        for setting, access, allowed in [
+            ("teacher", edit, False),
+            ("teacher", teacher, True),
+            ("teacher", manage, True),
+            ("manage", edit, False),
+            ("manage", teacher, False),
+            ("manage", manage, True),
+            ("owner", manage, False),
+            (True, manage, False),
+            # The same rule as in the edit attribute of a block.
+            ("edit", edit, True),
+            ("see_answers", teacher, True),
+            ("manage, teacher", teacher, True),
+            ("manage, teacher", edit, False),
+            ("testuser3", edit, True),
+            ("manage, testuser3", edit, True),
+            (["manage", "testuser3"], edit, True),
+            (["manage", "testuser1"], edit, False),
+            # An unknown name is a group that nobody belongs to.
+            ("unknown", manage, False),
+            ("user3", manage, False),
+        ]:
+            with self.subTest(setting=setting, access=access):
+                d, (par_id,) = self.par_author_doc(setting, ["text"], access)
+                self.check_par_edit(d, par_id, None if allowed else ONLY_AUTHOR)
+                # The author does not lose the right when someone else edits.
+                self.login_test2()
+                self.check_par_edit(d, par_id)
+                self.login_test1()
+                self.check_par_edit(d, par_id)
+
+    def test_edit_attribute_lists_rights(self):
+        """Any of the rights in the edit attribute is enough."""
+        d, (par_id,) = self.par_author_doc(
+            False, ["#- {edit=manage,teacher}\ntext"], AccessType.edit
+        )
+        error = "Only users with manage or teacher access can edit this paragraph"
+        self.check_par_edit(d, par_id, error)
+        self.test_user_3.grant_access(d, AccessType.teacher)
+        db.session.commit()
+        self.check_par_edit(d, par_id)
+
+    def test_par_author_needed_right_and_attribute(self):
+        """The edit attribute of a block is stronger than the value of the setting."""
+        d, (par_id,) = self.par_author_doc(
+            "teacher", ["#- {edit=manage}\ntext"], AccessType.teacher
+        )
+        self.check_par_edit(
+            d, par_id, "Only users with manage access can edit this paragraph"
+        )
+
+    def test_par_author_teacher_cannot_delete(self):
+        """The teacher right is enough for editing a block but not for deleting it."""
+        d, (par_id,) = self.par_author_doc("teacher", ["text"], AccessType.teacher)
+        self.delete_par(d, par_id, expect_status=403)
+        self.check_par_edit(d, par_id)
+
+    def test_par_author_part_of_name(self):
+        """A user whose name is a part of the name of the author is not the author."""
+        d, (par_id,) = self.par_author_doc(True, ["text"], AccessType.edit)
+        u, _ = User.create_with_group(
+            UserInfo(username="user2", email="user2@example.com", full_name="User 2")
+        )
+        u.grant_access(d, AccessType.edit)
+        db.session.commit()
+        self.login(username="user2")
+        self.check_par_edit(d, par_id, ONLY_AUTHOR)
 
     def test_download(self):
         self.login_test1()

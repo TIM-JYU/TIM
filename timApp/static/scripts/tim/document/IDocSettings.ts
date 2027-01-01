@@ -26,18 +26,30 @@ export interface ILoginSettings {
 }
 
 /**
- * Edit button definitions for chat functionality
- * text: text for button
- * action: button handler name
- * deleteText: text to replace chat paragraph content for delete button
+ * A button that is shown in the blocks that have a class, such as the messages
+ * of a chat.
+ * action: add_below, edit or delete
+ * text: the text of the button, by default the usual one for the action
+ * deleteText: the text that is left of a deleted block
+ * remove_minutes: how long an own block without replies is deleted without
+ *   a mark, by default 5. 0: a mark is always left, -1: there is no limit.
+ * place: where add_below puts the new block: "below" (the default) is right
+ *   after the block, "level_last" after all the replies to the block
+ * level_class: the start of the class that tells the level of a reply when a
+ *   number is added to it, by default the class of the blocks and Reply
+ * classes: classes that add_below adds to the new block, separated by spaces
  */
 export const EditButton = t.intersection([
     t.type({
-        text: t.string,
         action: t.string,
     }),
     t.partial({
+        text: t.string,
         deleteText: t.string,
+        place: t.string,
+        level_class: t.string,
+        classes: t.string,
+        remove_minutes: t.number,
     }),
 ]);
 
@@ -72,14 +84,14 @@ export interface IDocSettings {
     buttons?: string;
     mdButtons?: ITemplateButton[];
     lazyAnswers?: boolean;
-    parAuthorOnlyEdit?: boolean;
+    parAuthorOnlyEdit?: boolean | string | string[];
     pollDocumentViewInfo?: number;
     pollDocumentViewInfoJitter?: number;
     redirectAnonymousNoRight?: string;
     disable_answer?: string;
     nonAnswerAnnotationsDisabled?: string;
     showFullLanguageNames?: boolean;
-    edit_buttons?: IEditButton[];
+    edit_buttons?: Record<string, IEditButton[] | "default">; // by the class of the blocks
 }
 
 export interface ISlideDocSettings extends IDocSettings {

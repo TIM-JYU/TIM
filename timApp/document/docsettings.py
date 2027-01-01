@@ -145,7 +145,7 @@ class DocSettingTypes:
     showSettingsTypes: list[str]
     macro_lstrip_blocks: bool
     macro_trim_blocks: bool
-    edit_buttons: list[dict[str, str]]
+    edit_buttons: dict[str, list[dict[str, Any]] | str]
     __static_macros: dict[str, Any]
     __static_macros_hash: str
 
@@ -631,11 +631,45 @@ class DocSettings:
         textplain = self.__dict.get(self.textplain_key, False)
         return textplain
 
-    def show_authors(self, default=False):
-        return self.__dict.get(self.show_authors_key, default)
+    def show_authors(self, default: bool = False) -> bool:
+        """
+        Tells whether the authors are shown in some paragraphs.
 
-    def par_author_only_edit(self, default=False):
-        return self.__dict.get(self.par_author_only_edit_key, default)
+        :param default: The value if the setting is missing.
+        :return: Whether the authors are shown. See get_author_classes for where.
+        """
+        return bool(self.__dict.get(self.show_authors_key, default))
+
+    def get_author_classes(self) -> set[str] | None:
+        """
+        Get the classes of the paragraphs whose authors are shown.
+
+        The setting show_authors is true, or the classes as a list or as text
+        separated by commas.
+
+        :return: The classes, or None if the setting does not limit the paragraphs.
+        """
+        value = self.__dict.get(self.show_authors_key)
+        if isinstance(value, str):
+            value = value.replace(",", " ").split()
+        if not isinstance(value, list) or value == ["true"]:
+            return None
+        return {str(name).strip().removeprefix(".") for name in value}
+
+    def par_author_only_edit(self) -> str | None:
+        """
+        Tells who can edit a paragraph in addition to its authors.
+
+        :return: Names of rights and groups separated by commas, as in the edit
+            attribute of a paragraph, or None if the authors do not matter. The
+            value true means owner.
+        """
+        value = self.__dict.get(self.par_author_only_edit_key)
+        if not value:
+            return None
+        if isinstance(value, list):
+            return ",".join(str(name) for name in value)
+        return "owner" if value is True else str(value)
 
     def read_expiry(self, default=timedelta(weeks=9999)) -> timedelta:
         r = self.__dict.get(self.read_expiry_key)
@@ -942,8 +976,24 @@ class DocSettings:
     def macro_trim_blocks(self) -> bool:
         return self.get_setting_or_default("macro_trim_blocks", True)
 
-    def get_edit_buttons(self, default=None) -> list[dict[str, str]] | None:
-        return self.get_setting_or_default("edit_buttons", [])
+    def get_edit_buttons(self) -> dict[str, list[dict[str, Any]]]:
+        """
+        Get the buttons that are added to blocks, such as the messages of a chat.
+
+        :return: The buttons by the class of the blocks that have them. The browser has
+            the same rule for the value "default" in getButtonGroup.
+        """
+        groups = self.get_setting_or_default("edit_buttons", {}) or {}
+        usual = [
+            {"action": "add_below", "place": "level_last"},
+            {"action": "edit"},
+            {"action": "delete"},
+        ]
+        return {
+            name: usual if isinstance(buttons, str) else buttons
+            for name, buttons in groups.items()
+            if buttons == "default" or not isinstance(buttons, str)
+        }
 
 
 def resolve_settings_for_pars(pars: Iterable[DocParagraph]) -> YamlBlock:

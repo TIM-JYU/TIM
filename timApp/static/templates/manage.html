@@ -48,7 +48,7 @@
         </uib-tabset>
     </div>
 </div>
-<div ng-if="$ctrl.item.rights.editable" class="panel panel-default">
+<div ng-if="$ctrl.canEditAll" class="panel panel-default">
     <div class="panel-heading" id="title">{{ $ctrl.objName }} title
         <span class="headerlink">
             <a href="#title" title="Permanent link to paragraph" class="">
@@ -90,7 +90,7 @@
     </div>
 </div>
 
-<bootstrap-panel title="Relevance" ng-if="$ctrl.item.rights.editable" show-heading-anchors="true" anchor-id="relevance">
+<bootstrap-panel title="Relevance" ng-if="$ctrl.canEditAll" show-heading-anchors="true" anchor-id="relevance">
         <tim-relevance-edit [item]="$ctrl.item"></tim-relevance-edit>
 </bootstrap-panel>
 
@@ -292,7 +292,7 @@
                      [params]="$ctrl.copyParams"></create-item>
     </bootstrap-panel>
 
-    <div ng-if="$ctrl.item.rights.editable" class="panel panel-default">
+    <div ng-if="$ctrl.canEditAll" class="panel panel-default">
         <div class="panel-heading" id="edit">Edit the full document
             <span class="headerlink">
                 <a href="#edit" title="Permanent link to paragraph" class="">
@@ -360,7 +360,7 @@
             <span ng-show="$ctrl.readUpdating">Marking document as read...</span>
         </div>
     </div>
-    <div ng-if="$ctrl.item.rights.editable" class="panel panel-default">
+    <div ng-if="$ctrl.canEditAll" class="panel panel-default">
         <div class="panel-heading" id="history">Document version history
             <span class="headerlink">
                 <a href="#history" title="Permanent link to paragraph" class="">

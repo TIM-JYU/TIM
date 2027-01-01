@@ -12,7 +12,7 @@ import {
 } from "tim/editor/parCompiler";
 import type {PareditorController} from "tim/editor/pareditor";
 import type {IModalInstance} from "tim/ui/dialog";
-import {documentglobals, genericglobals} from "tim/util/globals";
+import {documentglobals} from "tim/util/globals";
 import {$http, $timeout} from "tim/util/ngimport";
 import {
     empty,
@@ -45,6 +45,13 @@ import {
 import {ParContext} from "tim/document/structure/parContext";
 import {DerefOption} from "tim/document/structure/derefOption";
 import {enumPars, nextParContext} from "tim/document/structure/iteration";
+import {
+    getButtonGroup,
+    getClassesOfParts,
+    getDeleteMark,
+    getReplyPlace,
+    removeButtonsText,
+} from "tim/document/editing/blockButtons";
 import {enumDocParts, PreambleIteration} from "tim/document/structure/parsing";
 import {ReferenceParagraph} from "tim/document/structure/referenceParagraph";
 import {
@@ -63,6 +70,7 @@ import type {
 import type {ViewCtrl} from "tim/document/viewctrl";
 import {handleUnread} from "tim/document/readings";
 import {
+    canUseEditButtons,
     canEditPar,
     canSeeSource,
     getElementByParId,
@@ -77,7 +85,6 @@ import type {
 import {EditType, extraDataForServer} from "tim/document/editing/edittypes";
 import type {ICreateItemDialogParams} from "tim/item/showCreateItemDialog";
 import {showCreateItem} from "tim/item/showCreateItemDialog";
-import {Users} from "tim/user/userService";
 
 export interface IParEditorOptions {
     forcedClasses?: string[];
@@ -85,6 +92,8 @@ export interface IParEditorOptions {
     showSettings?: boolean;
     localSaveTag?: string;
     initialText?: string;
+    /** Scrolls to the new block after saving, if it is not seen. */
+    showSaved?: boolean;
 }
 
 export enum SelectionUpdateType {
@@ -213,48 +222,45 @@ export class EditingHandler {
                 this.viewctrl.closePopupIfOpen();
                 const [par, options] = prepareOptions($this[0], "addBelow");
 
-                if (documentglobals().docSettings.edit_buttons) {
-                    let indent = 0;
-
-                    const chatClasses = par.getClasses();
-                    for (const c of chatClasses) {
-                        if (
-                            c.startsWith("chatReply") &&
-                            c.length > "chatReply".length
-                        ) {
-                            indent = parseInt(
-                                c.substring("chatReply".length),
-                                10
-                            );
-                        }
-                    }
-                    if (indent === 0) {
-                        options.forcedClasses?.push("chatReply1");
-                    } else {
-                        options.forcedClasses?.push("chatReply" + (indent + 1));
-                    }
-                    options.forcedClasses?.push("chatReply");
-                    options.forcedClasses?.push("chat");
+                let place = par;
+                const group = getButtonGroup([
+                    ...par.getClasses(),
+                    ...(options.forcedClasses ?? []),
+                ]);
+                if (group) {
+                    const reply = getReplyPlace(par, group);
+                    options.forcedClasses?.push(...reply.classes);
+                    options.showSaved = reply.isLast;
+                    place = reply.place;
+                }
+                if (getButtonGroup(par.getClasses())) {
+                    // Code in a message is not a template for the replies.
+                    options.initialText = undefined;
                 }
 
                 return this.showAddParagraphBelow(
                     e.originalEvent,
-                    par,
+                    place,
                     options
                 );
             });
 
-            onClick(".editChat", ($this, e) => {
+            onClick(".editBlock, .editChat", ($this, e) => {
                 this.viewctrl.closePopupIfOpen();
                 const [par, options] = prepareOptions($this[0], "addBelow");
 
-                console.log(this.checkOwnPar(par), this.isTeacher());
-
-                if (!this.checkOwnPar(par) && !this.isTeacher()) {
+                if (!canUseEditButtons(this.viewctrl.item, par)) {
                     return;
                 }
 
-                options.forcedClasses?.push("chat");
+                // The text of the block is edited, not the code that is in it.
+                options.initialText = undefined;
+                const group = getButtonGroup(par.getClasses());
+                if (group) {
+                    options.forcedClasses?.push(
+                        ...getClassesOfParts(par, group)
+                    );
+                }
                 const selection = UnbrokenSelection.explicit(par);
                 return this.toggleParEditor(
                     {type: EditType.Edit, pars: selection},
@@ -262,11 +268,11 @@ export class EditingHandler {
                 );
             });
 
-            onClick(".deleteChat", ($this, e) => {
+            onClick(".deleteBlock, .deleteChat", ($this, e) => {
                 this.viewctrl.closePopupIfOpen();
                 const [par, _] = prepareOptions($this[0], "addBelow");
 
-                if (!this.checkOwnPar(par) && !this.isTeacher()) {
+                if (!canUseEditButtons(this.viewctrl.item, par)) {
                     return;
                 }
 
@@ -274,7 +280,7 @@ export class EditingHandler {
 
                 const docId = this.viewctrl.docId;
                 const parId = par.par.id;
-                return this.deleteChatMessage(docId, parId, selection, par);
+                return this.deleteBlock(docId, parId, selection, par);
             });
 
             onClick(".pasteBottom", (_$this, e) => {
@@ -316,36 +322,7 @@ export class EditingHandler {
         });
     }
 
-    /**
-     * Check that paragraph is created by current user.
-     * @param par
-     * @private
-     */
-    private checkOwnPar(par: ParContext) {
-        const user = Users.getCurrent();
-        const parCreators = par.getAuthorInfo()?.usernames;
-
-        if (!parCreators) {
-            return false;
-        }
-        for (const creator of parCreators) {
-            if (creator === user.name) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private isTeacher() {
-        const item = genericglobals().curr_item;
-        if (!item) {
-            return false;
-        }
-
-        return item.rights.teacher;
-    }
-
-    private async deleteChatMessage(
+    private async deleteBlock(
         docId: number,
         parId: string,
         selection: UnbrokenSelection,
@@ -354,12 +331,13 @@ export class EditingHandler {
         const confirmDi = window.confirm(
             $localize`Are you sure you want to delete this message?`
         );
-        let parClassesString = "";
-        for (const c of par.getClasses()) {
-            parClassesString += "." + c + " ";
-        }
-        parClassesString += ".deletedChat";
-        const text = `#- {${parClassesString}}\n${this.getDeleteReplaceText()}`;
+        const mark = getDeleteMark(getButtonGroup(par.getClasses()));
+        // The element has also classes that are only for the page.
+        const attrs = JSON.parse(
+            par.par.htmlElement.getAttribute("attrs") ?? "{}"
+        ) as {classes?: string[]};
+        const classes = [...(attrs.classes ?? []), mark.markClass];
+        const text = `#- {.${classes.join(" .")}}\n${mark.text}`;
 
         if (!confirmDi) {
             return;
@@ -374,6 +352,21 @@ export class EditingHandler {
             type: EditType.Edit,
             pars: selection,
         };
+        // A mistake that is corrected at once leaves no mark.
+        const removed = await to(
+            $http.post<{kept?: boolean}>(`/deleteParagraph/${docId}`, {
+                par: parId,
+                only_new_message: true,
+            })
+        );
+        if (!removed.ok) {
+            await showMessageDialog(removed.result.data.error);
+            return;
+        }
+        if (!removed.result.data.kept) {
+            this.handleDelete(params);
+            return;
+        }
         const r = await to(
             $http.post<IParResponse>("/postParagraph/", {
                 text: text,
@@ -384,7 +377,7 @@ export class EditingHandler {
             })
         );
         if (!r.ok) {
-            throw Error("deleteChat failed");
+            throw Error("deleting the block failed");
             // return {error: r.result.data.error};
         } else {
             const saveData = r.result.data;
@@ -416,49 +409,6 @@ export class EditingHandler {
         }
     }
 
-    /**
-     * Markdown of edit_buttons.
-     * @private
-     */
-    private getEditButtonsText() {
-        const buttons = documentglobals().docSettings.edit_buttons;
-        if (buttons === undefined) {
-            return "";
-        }
-        let buttonsText = "";
-        for (const button of buttons) {
-            if (button.action === "add_below") {
-                buttonsText += `[${button.text}]{.timButton .addBelow}\n`;
-            } else if (button.action === "edit_chat") {
-                buttonsText += `[${button.text}]{.timButton .editChat}\n`;
-            } else if (button.action === "delete_chat") {
-                buttonsText += `[${button.text}]{.timButton .deleteChat}\n`;
-            }
-        }
-        // return "    \\\n" + buttonsText;
-        return "\n\\\n" + buttonsText;
-    }
-
-    /**
-     * Get text to replace paragraph content when chat message is deleted.
-     * @private
-     */
-    private getDeleteReplaceText() {
-        const buttons = documentglobals().docSettings.edit_buttons;
-        const defaultText = $localize`Deleted`;
-        if (buttons === undefined) {
-            return defaultText;
-        }
-        for (const button of buttons) {
-            if (button.action === "delete_chat") {
-                return button.deleteText === undefined
-                    ? defaultText
-                    : button.deleteText;
-            }
-        }
-        return defaultText;
-    }
-
     setSelection(s: UserSelection | undefined) {
         this.selection = s;
         $(".par.lightselect").removeClass("lightselect");
@@ -474,6 +424,16 @@ export class EditingHandler {
     async toggleParEditor(params: EditPosition, options: IParEditorOptions) {
         if (getCurrentEditor() || this.viewctrl.editing || this.editorLoad) {
             await showMessageDialog("Some editor is already open.");
+            return;
+        }
+        // All the ways to open the editor come here. The server checks the
+        // blocks of a larger selection when it is saved.
+        if (
+            params.type === EditType.Edit &&
+            !params.pars.hasMultiple() &&
+            !canEditPar(this.viewctrl.item, params.pars.start)
+        ) {
+            await showMessageDialog("You cannot edit this paragraph.");
             return;
         }
         let areaStart;
@@ -548,25 +508,17 @@ export class EditingHandler {
         }
         this.viewctrl.editing = true;
 
-        let firstChatLine = "";
-        let isChatMessage = false;
-        if (documentglobals().docSettings.edit_buttons) {
-            if (options.forcedClasses?.includes("chat")) {
-                isChatMessage = true;
-                // remove first line while editing chat message
-                // #- {.chat forceclass="chat"}
-                const firstLineEnd = initialText.indexOf("\n");
-                if (firstLineEnd !== -1) {
-                    firstChatLine = initialText.substring(0, firstLineEnd + 1);
-                    initialText = initialText.substring(firstLineEnd + 1);
-                }
-
-                // remove buttons while editing chat message
-                initialText = initialText.replace(
-                    this.getEditButtonsText(),
-                    ""
-                );
+        // The attributes and the old buttons are not shown when a block of a
+        // button group is written with its buttons.
+        const group = getButtonGroup(options.forcedClasses ?? []);
+        let firstLine = "";
+        if (group) {
+            const firstLineEnd = initialText.indexOf("\n");
+            if (firstLineEnd !== -1 && initialText.startsWith("#-")) {
+                firstLine = initialText.substring(0, firstLineEnd + 1);
+                initialText = initialText.substring(firstLineEnd + 1);
             }
+            initialText = removeButtonsText(initialText);
         }
         this.editorLoad = openEditor({
             viewCtrl: this.viewctrl,
@@ -588,6 +540,10 @@ This will delete the whole ${
                 showDocumentImport: true,
                 showPlugins: true,
                 cursorPosition: cursorPos,
+                startSimple:
+                    group !== undefined ||
+                    (ctx !== undefined &&
+                        getButtonGroup(ctx.start.getClasses()) !== undefined),
                 showSettings:
                     options.showSettings ??
                     (params.type === EditType.Edit
@@ -627,17 +583,8 @@ This will delete the whole ${
                 return r.result.data;
             },
             saveCb: async (text, data) => {
-                if (
-                    documentglobals().docSettings.edit_buttons &&
-                    isChatMessage
-                ) {
-                    text = firstChatLine + text;
-                    text = text + this.getEditButtonsText();
-                } else if (
-                    documentglobals().docSettings.edit_buttons &&
-                    options.localSaveTag === "addBelow"
-                ) {
-                    text = text + this.getEditButtonsText();
+                if (group) {
+                    text = firstLine + text;
                 }
                 const r = await to(
                     $http.post<IParResponse>(url, {
@@ -664,12 +611,24 @@ This will delete the whole ${
                             })
                         );
                         if (res.ok && !isManageResponse(res.result)) {
-                            this.addSavedParToDom(res.result, params);
+                            this.addSavedParToDom(
+                                res.result,
+                                params,
+                                options.showSaved
+                            );
                         } else {
-                            this.addSavedParToDom(saveData, params);
+                            this.addSavedParToDom(
+                                saveData,
+                                params,
+                                options.showSaved
+                            );
                         }
                     } else {
-                        this.addSavedParToDom(saveData, params);
+                        this.addSavedParToDom(
+                            saveData,
+                            params,
+                            options.showSaved
+                        );
                     }
                     if (saveData.warnings && saveData.warnings.length > 0) {
                         const chs = "Changes made:<br>\n" + saveData.warnings;
@@ -870,7 +829,13 @@ auto_number_headings: 0${CURSOR}
         this.toggleParEditor({type: EditType.AddBelow, par: par}, options);
     }
 
-    addSavedParToDom(data: IParResponse, position: EditPosition) {
+    /**
+     * Puts a saved block on the page.
+     * @param data The answer of the server.
+     * @param position Where the block was saved.
+     * @param show Whether to scroll to a block that was added below another.
+     */
+    addSavedParToDom(data: IParResponse, position: EditPosition, show = false) {
         void this.viewctrl.updateDocument(async () => {
             let par: JQuery;
             let action: (e: JQuery, c: JQuery) => void;
@@ -913,6 +878,11 @@ auto_number_headings: 0${CURSOR}
             this.viewctrl.areaHandler.cancelSelection();
             this.removeDefaultPars();
             markPageDirty();
+            if (show) {
+                par.last()[0]?.nextElementSibling?.scrollIntoView({
+                    block: "nearest",
+                });
+            }
         });
     }
 

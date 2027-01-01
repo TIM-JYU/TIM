@@ -35,6 +35,18 @@ msgstr ""
 msgid "Sorry, you don't have permission to use this resource."
 msgstr "Pahoittelut, sinulla ei ole tarvittavia oikeuksia tähän kohteeseen."
 
+#: document/editing/block_buttons.py
+msgid "Reply"
+msgstr "Vastaa"
+
+#: document/editing/block_buttons.py
+msgid "Edit"
+msgstr "Muokkaa"
+
+#: document/editing/block_buttons.py
+msgid "Delete"
+msgstr "Poista"
+
 #: item/routes.py:1143
 msgid "Teacher"
 msgstr "Opettaja"

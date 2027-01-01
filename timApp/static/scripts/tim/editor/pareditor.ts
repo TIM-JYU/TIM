@@ -99,6 +99,7 @@ export interface IEditorParams {
         showDelete: boolean;
         showPlugins: boolean;
         showSettings: boolean;
+        startSimple?: boolean;
         showUpload: boolean;
         showImageUpload: boolean;
         showDocumentImport: boolean;
@@ -1247,9 +1248,9 @@ ${backTicks}
         this.proeditor =
             this.storage.proeditor.get() ??
             (saveTag === "par" || saveTag === TIM_TABLE_CELL);
-        // start pareditor in simple form for chat messages
-        // unless user has changed it to advanced view manually
-        if (documentglobals().docSettings.edit_buttons) {
+        // Start in the simple form for the blocks that have edit_buttons, such as
+        // chat messages, unless the user has changed it to the advanced view.
+        if (this.getOptions().startSimple) {
             if (!this.storage.proeditor.get()) {
                 this.proeditor = false;
             }

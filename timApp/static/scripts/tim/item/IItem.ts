@@ -13,7 +13,8 @@ export interface IDocument extends IItem {
 }
 
 export interface IFullDocument extends IDocument {
-    fulltext: string;
+    // Missing from those who cannot edit the whole document.
+    fulltext?: string;
     errors?: string;
     versions: Array<IChangelogEntry>;
 }

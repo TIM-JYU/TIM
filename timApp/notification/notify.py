@@ -17,6 +17,7 @@ from timApp.auth.sessioninfo import get_current_user_object, get_current_user_id
 from timApp.document.docentry import DocEntry
 from timApp.document.docinfo import DocInfo
 from timApp.document.docparagraph import DocParagraph
+from timApp.document.editing.par_edit_access import can_see_history
 from timApp.document.version import Version, ver_to_str
 from timApp.item.block import Block
 from timApp.notification.notification import NotificationType, Notification
@@ -200,11 +201,7 @@ def get_message_for(
 ):
     msg = ""
     num_chgs = len(ps)
-    if (
-        ps[0].notify_type.is_document_modification
-        and num_chgs > 1
-        and (show_text or show_diff_link)
-    ):
+    if ps[0].notify_type.is_document_modification and num_chgs > 1 and show_diff_link:
         first = ps[0]
         last = ps[-1]
         assert isinstance(
@@ -260,13 +257,17 @@ def get_message_for(
 
         msg += f"{s}: {url}"
 
-        if (show_text or show_diff_link) and p.notify_type.is_document_modification:
+        if show_diff_link and p.notify_type.is_document_modification:
             assert isinstance(p, DocumentNotification)
             v1 = p.version_before
             v2 = p.version_after
             msg += f" (changes: {get_diff_link(d, v1, v2)} )"
         msg += "\n\n"
-        if show_text or not p.notify_type.is_document_modification:
+        if not p.notify_type.is_document_modification or (
+            # The text of a deleted paragraph is a part of the history.
+            show_text
+            and (show_diff_link or p.notify_type != NotificationType.ParDeleted)
+        ):
             msg += p.text + "\n\n"
     return msg.strip()
 
@@ -521,7 +522,7 @@ def process_pending_notifications():
                 ps_to_consider,
                 doc,
                 show_text=show_text,
-                show_diff_link=can_edit,
+                show_diff_link=can_edit and can_see_history(doc, user),
                 show_names=is_annotation or is_teacher,
             )
 
