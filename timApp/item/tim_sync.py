@@ -48,7 +48,7 @@ keyring_failed = False
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 65
+SCRIPT_VERSION = 66
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -81,6 +81,11 @@ TRANSLATION_NAME = re.compile(r"\[([\w-]+)](\.md)?$")
 HASH_CACHE_FILE = ".tim-hashes.json"
 REMOTE_COPY_DIR = ".tim-remote"
 LOCAL_BACKUP_DIR = ".tim-local"
+# The whole lists of the last transfer, in LOCAL_BACKUP_DIR.
+REPORT_FILE = "last-transfer.txt"
+# How many items of a list are shown, and how many names in a thing to do.
+MAX_LISTED = 10
+MAX_LISTED_IN_TASK = 5
 # Each run that replaces local files makes its own folder of this name there.
 BACKUP_NAME_FORMAT = "%Y-%m-%d_%H-%M-%S"
 BACKUP_NAME = re.compile(r"(\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d)(-\d+)?")
@@ -1200,6 +1205,81 @@ def manifest_json(files: dict[str, tuple[str, int]]) -> str:
     )
 
 
+@dataclass
+class TransferReport:
+    """What a transfer told, for its end: the long lists are shown shortened,
+    and what the user has to do is told last."""
+
+    lines: list[str] = field(default_factory=list)
+    """The lines told, with the lists whole."""
+    tasks: list[str] = field(default_factory=list)
+    """What the user has to do."""
+    shortened: bool = False
+    """Whether a list was not shown whole."""
+
+
+REPORT = TransferReport()
+
+
+def tell(text: str) -> None:
+    """Print a text of a transfer and keep it for the whole report.
+
+    :param text: The text.
+    """
+    print(text)
+    REPORT.lines.append(text)
+
+
+def tell_list(title: str | None, items: list[str]) -> None:
+    """Print the first items of a list, and keep the whole list for the report.
+
+    :param title: Text before the items; not printed if there are no items.
+    :param items: The items, one for a line.
+    """
+    if items and title:
+        tell(title)
+    lines = [f"  {item}" for item in items]
+    REPORT.lines.extend(lines)
+    for line in lines[:MAX_LISTED]:
+        print(line)
+    if len(lines) > MAX_LISTED:
+        REPORT.shortened = True
+        print(f"  ... and {len(lines) - MAX_LISTED} more")
+
+
+def add_task(text: str, paths: list[str] | None = None) -> None:
+    """Add a thing that the user has to do after the transfer.
+
+    :param text: What to do.
+    :param paths: The documents or files that it is about.
+    """
+    if paths:
+        text += ": " + ", ".join(paths[:MAX_LISTED_IN_TASK])
+        if len(paths) > MAX_LISTED_IN_TASK:
+            text += f" and {len(paths) - MAX_LISTED_IN_TASK} more"
+    REPORT.tasks.append(text)
+
+
+def finish_report(root: Path) -> None:
+    """Tell last what the user has to do, and where the whole lists are.
+
+    :param root: Root directory of the local TIM folder.
+    """
+    lines, tasks, shortened = REPORT.lines, REPORT.tasks, REPORT.shortened
+    REPORT.lines, REPORT.tasks, REPORT.shortened = [], [], False
+    end = ["", "TO DO:"] if tasks else ["", "OK, you do not need to do anything."]
+    end += [f"{number}. {task}" for number, task in enumerate(tasks, 1)]
+    path = root / LOCAL_BACKUP_DIR / REPORT_FILE
+    if shortened:
+        try:
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("\n".join(lines + end) + "\n", encoding="utf-8")
+            print(f"\nThe whole lists: {path.relative_to(root).as_posix()}")
+        except OSError as e:
+            print(f"\nCould not write the whole lists to {path}: {e}")
+    print("\n".join(end))
+
+
 def refusal_text(body: bytes) -> str:
     """Return the message of an answer that tells of a failure, to be shown.
 
@@ -1313,15 +1393,14 @@ def drop_large_files(
         for path, (_sha1, size) in files.items()
         if size > limit and path not in known
     )
+    if not alone:
+        tell_list(
+            f"Not pushed, larger than the limit of TIM ({megabytes(limit)}); "
+            "--large-files sends them:",
+            [f"{path} ({megabytes(files[path][1])})" for path in large],
+        )
     for path in large:
-        if not alone:
-            print(
-                f"Not pushed, larger than the limit of TIM ({megabytes(limit)}): "
-                f"{path} ({megabytes(files[path][1])})"
-            )
         del files[path]
-    if large and not alone:
-        print("Send them alone with --large-files.")
     return set(large)
 
 
@@ -1370,9 +1449,11 @@ def upload_large_files(
             )
         except (OSError, http.client.HTTPException) as e:
             print(f"  {path}: failed: {e or type(e).__name__}")
+            add_task("Try again with --large-files, as sending failed", [path])
             continue
         if status >= 400:
             print(f"  {path}: failed (HTTP {status}): {refusal_text(body)}")
+            add_task("Try again with --large-files, as sending failed", [path])
             continue
         result = json_object(body) or {}
         attached = [str(i.get("document")) for i in dicts_in(result, "attached")]
@@ -1438,50 +1519,50 @@ def report_left_out_files(
     """
     conflicts = dicts_in(metadata, "file_conflicts")
     if conflicts:
-        print("Left out of the pull, because the folder has another file")
-        print("or a document of the same path (rename one of them in TIM):")
+        names = []
         for item in conflicts:
             document = item.get("document")
             own = f" (the own file of {document})" if document else ""
-            print(f"  {item.get('path')}{own}")
-    for key, why, advice in (
+            names.append(f"{item.get('path')}{own}")
+        tell_list(
+            "Left out of the pull, because the folder has another file "
+            "or a document of the same path:",
+            names,
+        )
+        add_task("Rename in TIM, as another file or document has the path", names)
+    for key, title in (
         (
             "unavailable_files",
-            "TIM did not find them on its disk",
-            "ask the administrator of TIM to restore them",
+            "For information: {} missing from the disk of TIM, so not pulled. The "
+            "documents work, but do not show them:",
         ),
         (
             "not_shown_files",
-            "they are of documents outside the folder and not shown to everyone",
-            "add them to the documents that use them",
+            "For information: {} not pulled, as documents outside the folder own "
+            "them and not everyone may see them:",
         ),
     ):
         listed = dicts_in(metadata, key)
         metadata.pop(key, None)
         if not listed:
             continue
-        print(f"Left out of the pull, because {why}")
-        print(f"({advice}):")
-        by_document: dict[str, list[str]] = {}
-        for item in listed:
-            text = f"{item.get('path')} (id {item.get('id')})"
-            by_document.setdefault(str(item.get("document") or ""), []).append(text)
-        for document, texts in sorted(by_document.items()):
-            if document:
-                print(f"  {document}:")
-            for text in texts:
-                print(("    " if document else "  ") + text)
+        names = []
+        for item in sorted(listed, key=lambda i: str(i.get("document") or "")):
+            document = f"{item['document']}: " if item.get("document") else ""
+            names.append(f"{document}{item.get('path')} (id {item.get('id')})")
+        count = "1 file is" if len(names) == 1 else f"{len(names)} files are"
+        tell_list(title.format(count), names)
     left_out = dicts_in(metadata, "left_out_files")
     metadata.pop("left_out_files", None)
     if left_out:
-        print("Left out of the pull by the size limits of TIM:")
-        for item in left_out:
-            if type(item.get("size")) is int:
-                print(f"  {item.get('path')} ({megabytes(item['size'])})")
-                if found is not None:
-                    found.append(item)
-        if found is None:
-            print("Fetch them one at a time with --large-files.")
+        sized = [item for item in left_out if type(item.get("size")) is int]
+        advice = "; --large-files fetches them" if found is None else ""
+        tell_list(
+            f"Left out of the pull by the size limits of TIM{advice}:",
+            [f"{item.get('path')} ({megabytes(item['size'])})" for item in sized],
+        )
+        if found is not None:
+            found.extend(sized)
 
 
 # The field of a ZIP entry for its times in UTC (extended timestamp).
@@ -2151,10 +2232,15 @@ def extract_pull_zip(
     with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
         no_place = settle_letter_case(root, zf.namelist() + told_file_paths(zf))
         if no_place:
-            print("Not brought here, because this disk does not tell the names from")
-            print("others that differ only in upper and lower case (rename in TIM):")
-            for name in sorted(no_place):
-                print(f"  {name}")
+            tell_list(
+                "Not brought here, because this disk does not tell the names from "
+                "others that differ only in upper and lower case:",
+                sorted(no_place),
+            )
+            add_task(
+                "Rename in TIM, as only upper and lower case differ from another name",
+                sorted(no_place),
+            )
         # The metadata is written last: if this is interrupted, the old Base
         # stays, and the next sync finds the files already written the same.
         for info in sorted(zf.infolist(), key=lambda i: i.filename == METADATA_FILE):
@@ -2390,13 +2476,14 @@ def _print_issues(label: str, items: list[Any]) -> None:
     """
     # Lines by reason, and under it by document ("" for a document itself).
     groups: dict[str, dict[str, list[str]]] = {}
+    single: list[str] = []
     for item in items:
         if not isinstance(item, dict) or not (
             isinstance(item.get("issues"), list)
             or item.get("document")
             or type(item.get("size")) is int
         ):
-            print(f"  {label}: {_issue_text(item)}")
+            single.append(f"{label}: {_issue_text(item)}")
             continue
         group = groups.setdefault(str(item.get("reason", "")), {})
         if isinstance(item.get("issues"), list):
@@ -2410,13 +2497,14 @@ def _print_issues(label: str, items: list[Any]) -> None:
             group.setdefault("", []).append(f"{item.get('path')} ({size})")
         else:
             group.setdefault(f"{item['document']}:", []).append(f"  {item.get('path')}")
+    tell_list(None, single)
     for reason, documents in groups.items():
-        print(f"  {label}: {reason}")
+        texts: list[str] = []
         for document, lines in documents.items():
             if document:
-                print(f"    {document}")
-            for line in lines:
-                print(f"    {line}")
+                texts.append(f"  {document}")
+            texts.extend(f"  {line}" for line in lines)
+        tell_list(f"  {label}: {reason}", texts)
 
 
 def _summary_text(counts: Any) -> str:
@@ -2457,35 +2545,34 @@ def print_push_result(
     coming_names = {PurePosixPath(path).name for path in coming or set()}
     data = json_object(raw)
     if data is None:
-        print("Push succeeded.")
+        tell("Push succeeded.")
         return
     created = len(_result_list(data, "created_documents"))
     updated = len(_result_list(data, "updated_documents"))
     unchanged = len(_result_list(data, "unchanged_documents"))
     folders = len(_result_list(data, "created_folders"))
     skipped = _result_list(data, "skipped")
-    print(
+    tell(
         f"Push completed: {updated} updated, {created} created, "
         f"{unchanged} unchanged, {folders} folders created, {len(skipped)} skipped."
     )
     summary = data.get("summary")
     if isinstance(summary, dict):
-        for path, counts in sorted(summary.items()):
-            text = _summary_text(counts)
-            if text:
-                print(f"  {path}: {text}")
+        texts = {path: _summary_text(c) for path, c in sorted(summary.items())}
+        tell_list(None, [f"{path}: {text}" for path, text in texts.items() if text])
     counts = data.get("file_counts")
     if isinstance(counts, dict) and counts.get("all"):
-        print(f"Files: {counts['all']}, of which attached now {counts['attached']}.")
-    for item in dicts_in(data, "attached_files"):
-        print(f"  {item.get('path')} -> {item.get('document')}")
+        tell(f"Files: {counts['all']}, of which attached now {counts['attached']}.")
+    attached = dicts_in(data, "attached_files")
+    tell_list(
+        None, [f"{item.get('path')} -> {item.get('document')}" for item in attached]
+    )
+    missing = []
     for item in dicts_in(data, "missing_files"):
         if PurePosixPath(str(item.get("path"))).name not in coming_names:
             reason = f" ({item['reason']})" if item.get("reason") else ""
-            print(
-                f"Warning: missing file {item.get('document')}: "
-                f"{item.get('path')}{reason}"
-            )
+            missing.append(f"{item.get('document')}: {item.get('path')}{reason}")
+    tell_list("Warning: documents refer to files that were not found:", missing)
     for key, title in (
         ("deleted", "Moved to the TIM trash (not in the local folder):"),
         (
@@ -2497,11 +2584,7 @@ def print_push_result(
             "Not created again in TIM, because they were deleted there:",
         ),
     ):
-        paths = _result_list(data, key)
-        if paths:
-            print(title)
-        for path in paths:
-            print(f"  {path}")
+        tell_list(title, [str(path) for path in _result_list(data, key)])
     for label, key in (
         ("Skipped", "skipped"),
         ("Partial", "partial"),
@@ -2509,19 +2592,27 @@ def print_push_result(
         ("Rights", "rights_issues"),
     ):
         _print_issues(label, _result_list(data, key))
+    for key, text in (
+        ("skipped", "Read above why these were not sent, and correct the reason"),
+        ("partial", "Read above what was not sent of these, and correct the reason"),
+        ("structure_warnings", "Correct the structure of these, see above"),
+    ):
+        names = [str(item.get("path")) for item in dicts_in(data, key)]
+        if names:
+            add_task(text, list(dict.fromkeys(names)))
 
     marked = _result_list(data, "marked")
     if not marked:
         return
-    print("Red TODO blocks (conflicts or missing blocks) were added or remain in:")
-    for path in marked:
-        if config and config.get("url") and config.get("folder"):
-            print(f"  {path}: {config['url']}/view/{config['folder']}/{path}")
-        else:
-            print(f"  {path}")
-    print(
-        "Resolve the TODO blocks in TIM, then run pull before editing these "
-        "documents locally. Otherwise, the same conflicts appear on the next push."
+    url, folder = (config or {}).get("url"), (config or {}).get("folder")
+    tell_list(
+        "Red TODO blocks (conflicts or missing blocks) were added or remain in:",
+        [f"{p}: {url}/view/{folder}/{p}" if url and folder else str(p) for p in marked],
+    )
+    add_task(
+        "Resolve the red TODO blocks in TIM, then pull before editing these here; "
+        "otherwise the same conflicts come again",
+        [str(path) for path in marked],
     )
 
 
@@ -2769,10 +2860,12 @@ def print_unsent_files(root: Path) -> None:
     """
     unsent = unsent_files(root)
     if unsent:
-        print("Not sent with --fast, as they are new or changed since the last")
-        print("sync without it (run tim_sync without --fast to send them):")
-        for path in unsent:
-            print(f"  {path}")
+        tell_list(
+            "Not sent with --fast, as they are new or changed since the last "
+            "sync without it:",
+            list(unsent),
+        )
+        add_task("Run tim_sync without --fast to send the files", list(unsent))
 
 
 def do_sync(
@@ -2863,10 +2956,12 @@ def print_new_files_in_tim(raw: bytes) -> None:
     items = dicts_in(json_object(raw) or {}, "new_files_in_tim")
     if not items:
         return
-    print("Not pulled with --fast, as TIM got them after the last sync")
-    print("without it (run tim_sync without --fast to get them):")
-    for item in items:
-        print(f"  {item.get('path')} ({item.get('document')})")
+    names = [f"{item.get('path')} ({item.get('document')})" for item in items]
+    tell_list(
+        "Not pulled with --fast, as TIM got them after the last sync without it:",
+        names,
+    )
+    add_task("Run tim_sync without --fast to get the files", names)
 
 
 def large_file_fetcher(
@@ -2922,10 +3017,12 @@ def fetch_large_files(root: Path, config: dict[str, str], items: list[dict]) -> 
         except (OSError, http.client.HTTPException) as e:
             part.unlink(missing_ok=True)
             print(f"  {path}: failed: {e or type(e).__name__}")
+            add_task("Try again with --large-files, as fetching failed", [path])
             continue
         if status != 200:
             part.unlink(missing_ok=True)
             print(f"  {path}: failed (HTTP {status}): {refusal_text(body)}")
+            add_task("Try again with --large-files, as fetching failed", [path])
             continue
         os.replace(part, target)
         print(f"  {path} ({megabytes(target.stat().st_size)})")
@@ -3134,7 +3231,7 @@ def apply_pull(
         keep = {name.rstrip("/") for name in zf.namelist()}
         incomplete = is_incomplete(zf)
     if force and incomplete:
-        print(
+        tell(
             "TIM left out items that you may not copy, so local files that are "
             "not in TIM were not removed."
         )
@@ -3142,39 +3239,46 @@ def apply_pull(
         removed = remove_local_only_files(root, keep, backups, documents)
     elif deleted_in_tim:
         removed = remove_local_files(root, deleted_in_tim - keep - set(edited), backups)
-    print(
+    known = {str(i.get("path")) for i in dicts_in(read_metadata(root), "items")}
+    docs = len(known.intersection(updated))
+    kinds = f" (documents {docs}, other files {len(updated) - docs})"
+    tell(
         f"Pull completed: {len(updated)} "
-        f"{'file' if len(updated) == 1 else 'files'} updated."
+        f"{'file' if len(updated) == 1 else 'files'} updated"
+        f"{kinds if 0 < docs < len(updated) else ''}."
     )
-    for path in updated:
-        print(f"  {path}")
-    if restored:
-        print("Restored from TIM (deleted locally, but kept in TIM):")
-        for path in restored:
-            print(f"  {path}")
+    tell_list(None, updated)
+    tell_list("Restored from TIM (deleted locally, but kept in TIM):", restored)
     # A new file, such as one whose name TIM does not accept, is not in TIM.
     in_tim = {p for p in protected if (root / REMOTE_COPY_DIR / p).is_file()}
     for kept, where in (
         (in_tim, f"; their TIM versions are in {REMOTE_COPY_DIR}/"),
         (protected - in_tim, ", and that are not in TIM"),
     ):
-        if kept:
-            print(f"Kept local files that the push skipped{where}:")
-            for path in sorted(kept):
-                print(f"  {path}")
+        tell_list(f"Kept local files that the push skipped{where}:", sorted(kept))
     if edited:
-        print("Edited during the sync, so kept as they are here; synchronize again")
-        print("to send the edits and to get the changes of TIM:")
-        for path in sorted(edited):
-            print(f"  {path}")
+        tell_list("Edited during the sync, so kept as they are here:", sorted(edited))
+        add_task(
+            "Synchronize again to send the edits made during the sync and to get "
+            "the changes of TIM",
+            sorted(edited),
+        )
     if gone_kept and incomplete:
-        print("TIM left out items that you may not copy, so these may still be there;")
-        print("the local files were kept:")
+        tell_list(
+            "TIM left out items that you may not copy, so these may still be there; "
+            "the local files were kept:",
+            sorted(gone_kept),
+        )
     elif gone_kept:
-        print("Deleted in TIM, but edited here, so the local files were kept. The next")
-        print("sync creates them in TIM again; delete them here if that is not wanted:")
-    for path in sorted(gone_kept):
-        print(f"  {path}")
+        tell_list(
+            "Deleted in TIM, but edited here, so the local files were kept:",
+            sorted(gone_kept),
+        )
+        add_task(
+            "Delete these here, if you do not want the next sync to create them in "
+            "TIM again",
+            sorted(gone_kept),
+        )
     where_backups = backups.relative_to(root).as_posix()
     if backed_up:
         reason = (
@@ -3182,15 +3286,11 @@ def apply_pull(
             if force or only_pull
             else "Updated partially pushed files from TIM"
         )
-        print(f"{reason}; the previous local versions are in {where_backups}/:")
-        for path in backed_up:
-            print(f"  {path}")
-    if removed:
-        print(f"Moved files that are not in TIM to {where_backups}/:")
-        for path in removed:
-            print(f"  {path}")
-    if backed_up or removed:
-        delete_old_backups(root)
+        tell_list(
+            f"{reason}; the previous local versions are in {where_backups}/:",
+            backed_up,
+        )
+    tell_list(f"Moved files that are not in TIM to {where_backups}/:", removed)
 
 
 def may_update_from(base_url: str, source: dict[str, str]) -> bool:
@@ -3832,22 +3932,26 @@ def main() -> None:
                 urls[0],
                 lambda c: do_pull(root, c, force=args.force, large_files=large),
             )
+            finish_report(root)
             return
         if not (args.push or args.force or several):
             run(urls[0], lambda c: do_sync(root, c, large, deletions, args.fast))
+            finish_report(root)
             return
 
         failed: list[str] = []
         for url in urls:
             if several:
-                print(f"== {url} ==")
+                tell(f"== {url} ==")
             try:
                 run(url, lambda c: do_push(root, c, args.force, large, deletions))
             except (SystemExit, OSError) as e:
                 if not several:
                     raise
-                print(f"Push failed: {e}")
+                tell(f"Push failed: {e}")
+                add_task(f"Push again to {url}, as it failed")
                 failed.append(url)
+        finish_report(root)
         if failed:
             raise SystemExit(f"Push failed for: {', '.join(failed)}")
     except SetupNeeded:

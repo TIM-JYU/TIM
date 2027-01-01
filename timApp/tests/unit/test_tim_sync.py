@@ -469,7 +469,7 @@ class TimSyncTest(unittest.TestCase):
         output = self._push_output(
             {"missing_files": [{"document": "aikataulu", "path": "kuvat/u.png"}]}
         )
-        self.assertIn("Warning: missing file aikataulu: kuvat/u.png\n", output)
+        self.assertIn("not found:\n  aikataulu: kuvat/u.png\n", output)
         self.assertNotIn("Files:", self._push_output({"updated_documents": ["a"]}))
 
     def test_print_push_result_marked_documents_and_pull_hint(self):
@@ -478,7 +478,7 @@ class TimSyncTest(unittest.TestCase):
             {"url": "https://tim.example", "folder": "kurssi", "username": "u"},
         )
         self.assertIn("sub/doc: https://tim.example/view/kurssi/sub/doc", output)
-        self.assertIn("run pull", output)
+        self.assertIn("then pull", tim_sync.REPORT.tasks[-1])
 
     def test_print_push_result_merge_summary(self):
         output = self._push_output(
@@ -1592,6 +1592,79 @@ class TimSyncWorkDocumentsTest(unittest.TestCase):
         self.assertEqual({"kuva.png": 21}, self.saved_attachments([], False))
 
 
+class TimSyncReportTest(unittest.TestCase):
+    def setUp(self):
+        """Start each test with an empty report."""
+        report = mock.patch.object(tim_sync, "REPORT", tim_sync.TransferReport())
+        report.start()
+        self.addCleanup(report.stop)
+
+    def finish(self, root: Path) -> str:
+        """End the report.
+
+        :param root: The local folder.
+        :return: What was printed.
+        """
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            tim_sync.finish_report(root)
+        return out.getvalue()
+
+    def test_long_lists_are_shortened(self):
+        """A long list is shown in part, and it is whole in the file."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            report = root / ".tim-local" / "last-transfer.txt"
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                tim_sync.tell_list("Ten:", [f"a{i}" for i in range(10)])
+                tim_sync.tell_list("None:", [])
+            self.assertNotIn("more", out.getvalue())
+            self.assertNotIn("None:", out.getvalue())
+            self.assertEqual(
+                "\nOK, you do not need to do anything.\n", self.finish(root)
+            )
+            self.assertFalse(report.exists())
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                tim_sync.tell_list("Many:", [f"kissa{i}" for i in range(28)])
+            self.assertTrue(out.getvalue().endswith("  kissa9\n  ... and 18 more\n"))
+            self.assertIn(".tim-local/last-transfer.txt", self.finish(root))
+            text = report.read_text(encoding="utf-8")
+            self.assertIn("  kissa27\n", text)
+            self.assertNotIn("more", text)
+            # The report of the next transfer starts empty.
+            self.assertEqual([], tim_sync.REPORT.lines)
+
+    def test_things_to_do_are_told_last(self):
+        """What needs the user is told last, and other things are not there."""
+        answer = {
+            "skipped": [{"path": "kissa", "reason": "No edit right."}],
+            "rights_issues": [{"path": "koira", "reason": "No such group."}],
+            "marked": [f"uinti{i}" for i in range(7)],
+        }
+        with contextlib.redirect_stdout(io.StringIO()):
+            tim_sync.print_push_result(json.dumps(answer).encode())
+        text = self.finish(Path("."))
+        self.assertTrue(text.startswith("\nTO DO:\n1. "))
+        self.assertIn("correct the reason: kissa\n2. Resolve the red TODO", text)
+        self.assertTrue(text.endswith("uinti3, uinti4 and 2 more\n"))
+        self.assertNotIn("koira", text)
+
+    def test_files_missing_in_tim_need_nothing(self):
+        """Files that TIM does not have are only told for information."""
+        files = [
+            {"path": "b.png", "id": 2, "document": "uinti"},
+            {"path": "a.png", "id": 1, "document": "kissa"},
+        ]
+        metadata = {"unavailable_files": files}
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            tim_sync.report_left_out_files(metadata)
+        self.assertEqual({}, metadata)
+        self.assertIn("For information: 2 files are missing", out.getvalue())
+        self.assertTrue(
+            out.getvalue().endswith("  kissa: a.png (id 1)\n  uinti: b.png (id 2)\n")
+        )
+        self.assertIn("OK, you do not need", self.finish(Path(".")))
+
+
 class TimSyncRefusalTest(unittest.TestCase):
     def test_refusal_is_shown_as_text(self):
         """The message of TIM is shown as text, not as JSON or HTML."""
@@ -2146,7 +2219,7 @@ class TimSyncCredentialsTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             tim_sync.print_push_result(result, None, {"sub/luento.mp4"})
         self.assertNotIn("luento.mp4", out.getvalue())
-        self.assertIn("Warning: missing file luennot: kuva.png (No.)", out.getvalue())
+        self.assertIn("not found:\n  luennot: kuva.png (No.)\n", out.getvalue())
 
     def test_url_is_selected_by_host(self):
         urls = ["https://exam04-01.tim.education", "https://exam04.tim.education"]
