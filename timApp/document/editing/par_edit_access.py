@@ -203,17 +203,17 @@ def verify_update_access(
             raise error
 
 
-def can_edit_chat_message(par: DocParagraph, known: KnownAccess) -> bool:
+def can_use_edit_buttons(par: DocParagraph, known: KnownAccess) -> bool:
     """
-    Tell whether the edit and delete links of a chat message are for the current user.
+    Tell whether the edit and delete buttons in a paragraph are for the current user.
 
-    The links follow the right to edit the paragraph. If nothing limits that, they
+    The buttons follow the right to edit the paragraph. If nothing limits that, they
     are only for the authors and the teachers, not for all who can write messages.
-    The browser has the same rule in canEditChatMessage.
+    The browser has the same rule in canUseEditButtons.
 
-    :param par: The paragraph of the message.
+    :param par: The paragraph.
     :param known: What is known of the page. The rules checked here are added to it.
-    :return: Whether the user can use the links.
+    :return: Whether the user can use the buttons.
     """
     d = par.doc.get_docinfo()
     if not verify_edit_access(d, require=False):

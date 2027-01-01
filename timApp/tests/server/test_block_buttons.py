@@ -1,4 +1,4 @@
-"""Server tests for deleting chat messages."""
+"""Server tests for the setting edit_buttons."""
 
 from datetime import timedelta
 from unittest.mock import patch
@@ -6,13 +6,13 @@ from unittest.mock import patch
 from timApp.auth.accesstype import AccessType
 from timApp.document.docinfo import DocInfo
 from timApp.document.document import Document
-from timApp.document.editing.chat_message import DEFAULT_REMOVE_MINUTES
+from timApp.document.editing.block_buttons import DEFAULT_REMOVE_MINUTES
 from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.timdb.sqa import db
 from timApp.util.utils import get_current_time
 
 
-class ChatMessageTest(TimRouteTest):
+class BlockButtonsTest(TimRouteTest):
     def create_chat(self, settings: dict | None = None) -> DocInfo:
         """
         Create a document where the users 2 and 3 can write, and log in the user 2.
@@ -87,21 +87,21 @@ class ChatMessageTest(TimRouteTest):
             (-1, 100000, True),
         ):
             with self.subTest(setting=setting, minutes=minutes):
-                button = {"text": "Delete", "action": "delete_chat"}
+                button = {"text": "Delete", "action": "delete"}
                 if setting is not None:
                     button["remove_minutes"] = setting
-                d = self.create_chat({"edit_buttons": [button]})
+                d = self.create_chat({"edit_buttons": {"chat": [button]}})
                 par_id = self.add(d, ".chat")
                 with patch(
-                    "timApp.document.editing.chat_message.get_current_time",
+                    "timApp.document.editing.block_buttons.get_current_time",
                     return_value=get_current_time() + timedelta(minutes=minutes),
                 ):
                     self.assertEqual(removed, self.is_removed(d, par_id))
 
     def test_message_with_replies_is_kept_without_time_limit(self):
         """A reply prevents removing also when the time is not limited."""
-        button = {"text": "Delete", "action": "delete_chat", "remove_minutes": -1}
-        d = self.create_chat({"edit_buttons": [button]})
+        button = {"text": "Delete", "action": "delete", "remove_minutes": -1}
+        d = self.create_chat({"edit_buttons": {"chat": [button]}})
         par_id = self.add(d, ".chat")
         self.add(d, ".chatReply1 .chatReply .chat")
         self.assertFalse(self.is_removed(d, par_id))
@@ -125,7 +125,7 @@ class ChatMessageTest(TimRouteTest):
                 if level_class:
                     button["level_class"] = level_class
                 name = level_class or "chatReply"
-                d = self.create_chat({"edit_buttons": [button]})
+                d = self.create_chat({"edit_buttons": {"chat": [button]}})
                 first = self.add(d, ".chat")
                 reply = self.add(d, f".{name}1 .{name} .chat")
                 nested = self.add(d, f".{name}2 .{name} .chat")

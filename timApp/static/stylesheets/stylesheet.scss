@@ -2153,9 +2153,10 @@ tim-rights-editor {
     }
 }
 
-// The links of chat messages that would do nothing for the user.
-.hideEditChat {
-    .editChat, .deleteChat {
+// The buttons of a block that would do nothing for the user. Old chat messages
+// have the classes editChat and deleteChat.
+.hideEditButtons {
+    .editBlock, .deleteBlock, .editChat, .deleteChat {
         display: none;
     }
 }

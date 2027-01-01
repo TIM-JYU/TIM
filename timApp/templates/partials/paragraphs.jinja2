@@ -55,9 +55,7 @@
         {%- if ai and ai.is_collapsed is none -%}
             {{ start_area(t) }}
         {%- endif -%}
-        {# The links of a chat message are hidden from those for whom they do nothing. #}
-        {%- set is_chat = "chat" in (attrs.classes or []) -%}
-        <div class="{{ t.html_class }}{% if attrs.float and not preview %} draggable-block{% endif %}{% if is_chat and not t.can_edit_chat %} hideEditChat{% endif %}"
+        <div class="{{ t.html_class }}{% if attrs.float and not preview %} draggable-block{% endif %}{% if t.hide_edit_buttons %} hideEditButtons{% endif %}"
              id="{{ t.id }}"
              t="{{ t.hash }}"
              attrs='{{ t.attrs_str }}'
@@ -113,7 +111,7 @@
             {%- if not t.authorinfo.hide -%}<i class="glyphicon glyphicon-pencil"></i><span class="username">{{t.authorinfo.display_name}}</span>{%- endif -%}
 
             {% if edit_buttons %}
-                {% if t.authorinfo.is_teacher and ("classes" in t.data.attrs and "chat" in t.data.attrs.classes) %}
+                {% if t.authorinfo.is_teacher and (t.data.attrs.classes or []) | select("in", edit_buttons) | list %}
                     <span class="teacher-status">{{ teacher_text }}</span>
                 {% endif %}
             {% endif %}
