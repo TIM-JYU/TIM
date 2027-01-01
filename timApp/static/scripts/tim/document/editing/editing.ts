@@ -269,7 +269,8 @@ export class EditingHandler {
                     options.forcedClasses?.push(
                         `${levelClass}${level + 1}`,
                         levelClass,
-                        "chat"
+                        "chat",
+                        ...(getReplyButton()?.classes?.match(/[^\s.]+/g) ?? [])
                     );
                     if (getReplyButton()?.place === "level_last") {
                         place = getLastReply(par, levelClass);

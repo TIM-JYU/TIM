@@ -6,7 +6,7 @@ from unittest.mock import patch
 from timApp.auth.accesstype import AccessType
 from timApp.document.docinfo import DocInfo
 from timApp.document.document import Document
-from timApp.document.editing.chat_message import MAX_AGE_TO_REMOVE
+from timApp.document.editing.chat_message import DEFAULT_REMOVE_MINUTES
 from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.timdb.sqa import db
 from timApp.util.utils import get_current_time
@@ -75,16 +75,36 @@ class ChatMessageTest(TimRouteTest):
         self.add(d, ".chat")
         self.assertTrue(self.is_removed(d, par_id))
 
-    def test_old_message_is_kept(self):
+    def test_time_to_remove(self):
         """An older message is kept, so that it gets a mark."""
-        d = self.create_chat()
-        par_id = self.add(d, ".chat")
-        later = get_current_time() + MAX_AGE_TO_REMOVE + timedelta(seconds=10)
-        with patch(
-            "timApp.document.editing.chat_message.get_current_time",
-            return_value=later,
+        for setting, minutes, removed in (
+            (None, DEFAULT_REMOVE_MINUTES - 1, True),
+            (None, DEFAULT_REMOVE_MINUTES + 1, False),
+            ("wrong", DEFAULT_REMOVE_MINUTES + 1, False),
+            (60, 59, True),
+            (60, 61, False),
+            (0, 0, False),
+            (-1, 100000, True),
         ):
-            self.assertFalse(self.is_removed(d, par_id))
+            with self.subTest(setting=setting, minutes=minutes):
+                button = {"text": "Delete", "action": "delete_chat"}
+                if setting is not None:
+                    button["remove_minutes"] = setting
+                d = self.create_chat({"edit_buttons": [button]})
+                par_id = self.add(d, ".chat")
+                with patch(
+                    "timApp.document.editing.chat_message.get_current_time",
+                    return_value=get_current_time() + timedelta(minutes=minutes),
+                ):
+                    self.assertEqual(removed, self.is_removed(d, par_id))
+
+    def test_message_with_replies_is_kept_without_time_limit(self):
+        """A reply prevents removing also when the time is not limited."""
+        button = {"text": "Delete", "action": "delete_chat", "remove_minutes": -1}
+        d = self.create_chat({"edit_buttons": [button]})
+        par_id = self.add(d, ".chat")
+        self.add(d, ".chatReply1 .chatReply .chat")
+        self.assertFalse(self.is_removed(d, par_id))
 
     def test_message_of_other_is_kept(self):
         """A message of another user is kept, also if the user has edited it."""
