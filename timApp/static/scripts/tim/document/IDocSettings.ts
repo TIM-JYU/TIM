@@ -26,10 +26,10 @@ export interface ILoginSettings {
 }
 
 /**
- * A button that is added to the end of the blocks that have a class, such as
- * the messages of a chat.
- * text: the text of the button
+ * A button that is shown in the blocks that have a class, such as the messages
+ * of a chat.
  * action: add_below, edit or delete
+ * text: the text of the button, by default the usual one for the action
  * deleteText: the text that is left of a deleted block
  * remove_minutes: how long an own block without replies is deleted without
  *   a mark, by default 5. 0: a mark is always left, -1: there is no limit.
@@ -41,10 +41,10 @@ export interface ILoginSettings {
  */
 export const EditButton = t.intersection([
     t.type({
-        text: t.string,
         action: t.string,
     }),
     t.partial({
+        text: t.string,
         deleteText: t.string,
         place: t.string,
         level_class: t.string,
@@ -91,7 +91,7 @@ export interface IDocSettings {
     disable_answer?: string;
     nonAnswerAnnotationsDisabled?: string;
     showFullLanguageNames?: boolean;
-    edit_buttons?: Record<string, IEditButton[]>; // by the class of the blocks
+    edit_buttons?: Record<string, IEditButton[] | "default">; // by the class of the blocks
 }
 
 export interface ISlideDocSettings extends IDocSettings {

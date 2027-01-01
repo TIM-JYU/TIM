@@ -48,7 +48,6 @@ import {DerefOption} from "tim/document/structure/derefOption";
 import {enumPars, nextParContext} from "tim/document/structure/iteration";
 import {
     getButtonGroup,
-    getButtonsText,
     getDeleteMark,
     getReplyPlace,
     removeButtonsText,
@@ -350,12 +349,13 @@ export class EditingHandler {
         const confirmDi = window.confirm(
             $localize`Are you sure you want to delete this message?`
         );
-        let parClassesString = "";
-        for (const c of par.getClasses()) {
-            parClassesString += "." + c + " ";
-        }
         const mark = getDeleteMark(getButtonGroup(par.getClasses()));
-        const text = `#- {${parClassesString}.${mark.markClass}}\n${mark.text}`;
+        // The element has also classes that are only for the page.
+        const attrs = JSON.parse(
+            par.par.htmlElement.getAttribute("attrs") ?? "{}"
+        ) as {classes?: string[]};
+        const classes = [...(attrs.classes ?? []), mark.markClass];
+        const text = `#- {.${classes.join(" .")}}\n${mark.text}`;
 
         if (!confirmDi) {
             return;
@@ -574,8 +574,8 @@ export class EditingHandler {
         }
         this.viewctrl.editing = true;
 
-        // The attributes and the buttons are not shown when a block of a button
-        // group is written with its buttons.
+        // The attributes and the old buttons are not shown when a block of a
+        // button group is written with its buttons.
         const group = getButtonGroup(options.forcedClasses ?? []);
         let firstLine = "";
         const toEditorText = (text: string) => {
@@ -605,7 +605,7 @@ This will delete the whole ${
 (If you only want to remove selected text, use backspace.)`,
                 localSaveTag: options.localSaveTag ?? "par",
                 showDelete: options.showDelete,
-                // The buttons are added to the text in the save, so the editor
+                // The attributes are added to the text in the save, so the editor
                 // would not show what was saved.
                 allowStayOpen: group === undefined,
                 showUpload: true,
@@ -657,7 +657,7 @@ This will delete the whole ${
             },
             saveCb: async (text, data, stayOpen) => {
                 if (group) {
-                    text = firstLine + text + getButtonsText(group);
+                    text = firstLine + text;
                 }
                 let r = await to(
                     $http.post<IParResponse | IParNotSavedResponse>(url, {

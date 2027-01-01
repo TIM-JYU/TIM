@@ -303,14 +303,13 @@ class ParEditorTest(BrowserTest):
                 }
             }
         )
-        buttons = "[Reply]{.addBelow} [Delete]{.deleteBlock}"
         for name, classes in (
             ("first", ".chat"),
             ("reply", ".chatReply1 .chatReply .chat"),
             ("nested", ".chatReply2 .chatReply .chat"),
             ("second", ".chat"),
         ):
-            self.new_par(d.document, f"#- {{{classes} .{name}}}\n{name}\n{buttons}")
+            self.new_par(d.document, f"#- {{{classes} .{name}}}\n{name}")
 
         def texts() -> list[str]:
             """
@@ -354,6 +353,8 @@ class ParEditorTest(BrowserTest):
         self.assertEqual(["gone", "reply", "nested", "newest"], texts())
         self.wait_until_hidden(".second")
         self.wait_until_present(".deletedChat")
+        mark = Document(d.id).get_paragraphs()[1]
+        self.assertEqual({"chat", "first", "deletedChat"}, set(mark.classes))
 
         # Without the setting a reply goes right after the message.
         Document(d.id).set_settings({"edit_buttons": {"chat": [reply_button]}})
@@ -418,14 +419,49 @@ class ParEditorTest(BrowserTest):
         self.wait_until_present("#HELP_PAR")
         idea = write(".idea .addBelow", "deeper")
         self.assertEqual({"depth2", "depth", "idea"}, set(idea.classes))
-        self.assertTrue(
-            idea.get_markdown().strip().endswith("[More]{.timButton .addBelow}")
-        )
+        self.assertEqual("deeper", idea.get_markdown().strip())
+        self.wait_until_present(".depth2 .blockButtons .addBelow")
         plain = write(".plain .addBelow", "nothing added")
         self.assertIsNone(plain.classes)
         self.assertEqual("nothing added", plain.get_markdown().strip())
         changed = write(".old .editChat", "changed")
         self.assertEqual({"chat", "old"}, set(changed.classes))
-        buttons = "[Reply]{.timButton .addBelow}\n[Change]{.timButton .editBlock}"
-        self.assertTrue(changed.get_markdown().strip().endswith(buttons))
-        self.assertNotIn("Vastaa", changed.get_markdown())
+        self.assertTrue(changed.get_markdown().strip().endswith("changed"))
+        self.assertNotIn("Button", changed.get_markdown())
+        self.wait_until_present(".old .blockButtons .editBlock")
+
+    def test_default_buttons_and_styles(self):
+        """The value default gives the buttons and the looks of a chat."""
+        self.login_test1()
+        d = self.create_doc(
+            settings={"show_authors": True, "edit_buttons": {"chat": "default"}}
+        )
+        for name, classes in (
+            ("first", ".chat"),
+            ("reply", ".chatReply1 .chatReply .chat"),
+            ("gone", ".chatReply2 .chatReply .chat .deletedChat"),
+        ):
+            self.new_par(d.document, f"#- {{{classes} .{name}}}\n{name}")
+        self.login_browser_quick_test1()
+        self.goto_document(d)
+        self.wait_until_present("#HELP_PAR")
+        first, reply, gone = (
+            self.find_element(f".{name} .parContent")
+            for name in ("first", "reply", "gone")
+        )
+        step = reply.location["x"] - first.location["x"]
+        self.assertGreater(step, 10)
+        self.assertAlmostEqual(2 * step, gone.location["x"] - first.location["x"], -1)
+        self.assertEqual("1", first.value_of_css_property("opacity"))
+        self.assertLess(float(gone.value_of_css_property("opacity")), 1)
+        # The author and the buttons are on the same line above the text.
+        author = self.find_element(".first .authorinfo")
+        buttons = self.find_element(".first .blockButtons")
+        self.assertLess(author.location["y"], first.location["y"])
+        self.assertLess(buttons.location["y"], first.location["y"])
+        self.assertGreater(buttons.location["x"], author.location["x"])
+        texts = [b.text for b in buttons.find_elements(By.TAG_NAME, "button")]
+        self.assertEqual(["Reply", "Edit", "Delete"], texts)
+        # The author fits on one line also without buttons.
+        author_of_gone = self.find_element(".gone .authorinfo")
+        self.assertEqual(author.size["height"], author_of_gone.size["height"])

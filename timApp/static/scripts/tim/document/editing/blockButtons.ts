@@ -13,16 +13,16 @@ export interface IButtonGroup {
     buttons: IEditButton[];
 }
 
-/** The classes of the buttons in the text of a block by the action. */
-const BUTTON_CLASSES: Record<string, string | undefined> = {
-    add_below: "addBelow",
-    edit: "editBlock",
-    delete: "deleteBlock",
-};
+/** The buttons of a group that has the value "default", as on the server. */
+const DEFAULT_BUTTONS: IEditButton[] = [
+    {action: "add_below", place: "level_last"},
+    {action: "edit"},
+    {action: "delete"},
+];
 
 /**
- * The buttons at the end of a block. Old chat messages have the classes
- * editChat and deleteChat.
+ * The buttons at the end of the text of an old block. Now the server adds the
+ * buttons to the page.
  */
 const BUTTONS_AT_END =
     /\n\\\n(?:\[[^\]\n]*]\{\.timButton \.(?:addBelow|editBlock|deleteBlock|editChat|deleteChat)}\s*)+$/;
@@ -38,8 +38,13 @@ export function getButtonGroup(
     const names = new Set(classes);
     const groups = documentglobals().docSettings.edit_buttons ?? {};
     for (const [name, buttons] of Object.entries(groups)) {
-        if (names.has(name) && Array.isArray(buttons)) {
-            return {name, buttons};
+        if (names.has(name)) {
+            if (buttons === "default") {
+                return {name, buttons: DEFAULT_BUTTONS};
+            }
+            if (Array.isArray(buttons)) {
+                return {name, buttons};
+            }
         }
     }
     return undefined;
@@ -50,23 +55,7 @@ function findButton(group: IButtonGroup | undefined, action: string) {
 }
 
 /**
- * Returns the markdown of the buttons for the end of a block.
- * @param group The group of the block.
- */
-export function getButtonsText(group: IButtonGroup) {
-    let text = "";
-    for (const button of group.buttons) {
-        const buttonClass = BUTTON_CLASSES[button.action];
-        if (buttonClass) {
-            text += `[${button.text}]{.timButton .${buttonClass}}\n`;
-        }
-    }
-    return "\n\\\n" + text;
-}
-
-/**
- * Removes the buttons from the end of the text of a block. They are found also
- * if the setting has been changed after the block was written.
+ * Removes the buttons from the end of the text of an old block.
  * @param text The text of the block.
  */
 export function removeButtonsText(text: string) {

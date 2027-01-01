@@ -2153,6 +2153,59 @@ tim-rights-editor {
     }
 }
 
+// The blocks that have a class in the setting edit_buttons, such as the messages
+// of a chat. Plain selectors, so that the css of a document can change these.
+.buttonGroup {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    margin-top: 0.5em;
+    margin-left: calc(var(--block-level, 0) * 2em);
+    border-top: 1px solid rgba(128, 128, 128, 0.3);
+
+    > * {
+        flex: 0 0 100%;
+        min-width: 0;
+    }
+
+    > .authorinfo {
+        order: -2;
+        flex: 0 1 auto;
+        top: 0;
+        height: auto;
+    }
+}
+
+.blockButtons {
+    order: -1;
+    flex: 0 0 auto;
+    margin-left: auto;
+    // The area for marking the block as read would cover the buttons.
+    position: relative;
+    z-index: 4;
+
+    .timButton {
+        margin-left: 1em;
+        padding: 0;
+        border: none;
+        background: none;
+        box-shadow: none;
+        color: $link-color;
+        font-size: small;
+
+        &:hover, &:focus {
+            background: none;
+            color: $link-color;
+            text-decoration: underline;
+        }
+    }
+}
+
+.deletedBlock .parContent {
+    font-style: italic;
+    opacity: 0.6;
+}
+
 // The buttons of a block that would do nothing for the user. Old chat messages
 // have the classes editChat and deleteChat.
 .hideEditButtons {
