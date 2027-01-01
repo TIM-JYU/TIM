@@ -5,7 +5,6 @@ from flask import Response, request
 
 from timApp.auth.accesshelper import (
     get_doc_or_abort,
-    verify_edit_access,
     can_see_par_source,
     verify_copy_access,
     AccessDenied,
@@ -14,6 +13,10 @@ from timApp.auth.sessioninfo import get_current_user_object
 from timApp.document.docparagraph import DocParagraph
 from timApp.document.document import Document
 from timApp.document.documentversion import DocumentVersion
+from timApp.document.editing.par_edit_access import (
+    verify_history_access,
+    verify_par_edit_access,
+)
 from timApp.timdb.exceptions import TimDbException
 from timApp.util.flask.requesthelper import NotExist
 from timApp.util.flask.responsehelper import json_response, ok_response
@@ -39,7 +42,7 @@ def return_doc_content(d: Document, format: str = "md", with_tl: bool = False):
 @doc_bp.get("/download/<int:doc_id>/<int:major>/<int:minor>")
 def download_document_version(doc_id: int, major: int, minor: int, format: str = "md"):
     d = get_doc_or_abort(doc_id)
-    verify_edit_access(d)
+    verify_history_access(d)
     doc = DocumentVersion(doc_id, (major, minor))
     if not doc.exists():
         raise NotExist("This document version does not exist.")
@@ -49,7 +52,7 @@ def download_document_version(doc_id: int, major: int, minor: int, format: str =
 @doc_bp.get("/diff/<int:doc_id>/<int:major1>/<int:minor1>/<int:major2>/<int:minor2>")
 def diff_document(doc_id: int, major1: int, minor1: int, major2: int, minor2: int):
     d = get_doc_or_abort(doc_id)
-    verify_edit_access(d)
+    verify_history_access(d)
     doc1 = DocumentVersion(doc_id, (major1, minor1))
     doc2 = DocumentVersion(doc_id, (major2, minor2))
     if not doc1.exists():
@@ -106,10 +109,6 @@ def get_block_2(args: GetBlockModel):
         try:
             p = d.document.get_paragraph(args.par_id)
             if not can_see_par_source(get_current_user_object(), p):
-                from timApp.document.editing.par_edit_access import (
-                    verify_par_edit_access,
-                )
-
                 verify_par_edit_access(p)
             if args.par_hash:
                 par = DocParagraph.get(

@@ -75,6 +75,9 @@ export class PermCtrl implements IController {
     private oldFolderName?: string;
     private oldName?: string;
     private fulltext?: string;
+    // False also for an editor who can edit only own paragraphs: then the server
+    // does not send the text and the history of the document.
+    private readonly canEditAll: boolean;
     private errors?: string;
     private changelogLoading: boolean = false;
     private newAlias: {location: string};
@@ -101,6 +104,9 @@ export class PermCtrl implements IController {
         this.accessTypes = manageglobals().accessTypes;
         this.orgs = manageglobals().orgs;
         this.item = manageglobals().curr_item;
+        this.canEditAll =
+            this.item.rights.editable &&
+            (this.item.isFolder || this.item.fulltext !== undefined);
         this.objName = capitalizeFirstLetter(getItemTypeName(this.item));
         this.newFolderName = this.item.location;
         this.newAlias = {location: this.newFolderName};
@@ -123,7 +129,9 @@ export class PermCtrl implements IController {
             this.oldFolderName = this.newFolderName;
         } else {
             this.errors = this.item.errors;
-            this.updateFullText(this.item.fulltext);
+            if (this.item.fulltext !== undefined) {
+                this.updateFullText(this.item.fulltext);
+            }
             if (this.item.rights.manage) {
                 await this.getAliases();
                 await this.getTranslations();
