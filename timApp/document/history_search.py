@@ -27,7 +27,7 @@ from timApp.util.flask.requesthelper import RouteException
 MAX_FOUND_CHANGES = 500
 """How many of the newest changes a search gives."""
 
-MAX_FOUND_PARAGRAPHS = 50
+MAX_FOUND_PARAGRAPHS = 500
 """How many paragraphs a search for a content gives."""
 
 CONTEXT_LENGTH = 40

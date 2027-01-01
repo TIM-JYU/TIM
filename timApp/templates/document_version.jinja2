@@ -9,7 +9,7 @@
     "Restored": gettext("Returned to version"),
 } %}
 {% macro event(v) -%}
-    {{ events[v.entry.op.op.value] }} {% if v.returned_to %}{{ number(v.returned_to) }}{% else %}{{ v.entry.par_id }}{% endif %}
+    {{ events[v.entry.op.op.value] }}{% if v.entry.op.is_same_text %} ({{ gettext("same text") }}){% endif %} {% if v.returned_to %}{{ number(v.returned_to) }}{% else %}{{ v.entry.par_id }}{% endif %}
     {%- if v.excerpt %}: {{ v.excerpt }}{% endif %}
 {%- endmacro %}
 {% macro version_select(name, label, selected) %}
@@ -159,7 +159,11 @@
         <p><del>-</del> {{ gettext("only in version") }} {{ number(page.compared) }},
             <ins>+</ins> {{ gettext("only in version") }} {{ number(page.version) }}</p>
         {% if page.is_same %}
-            <p>{{ gettext("No differences.") }}</p>
+            <p>{{ gettext("No differences.") }}
+                {% if page.shown and page.shown.entry.op.is_same_text %}
+                    {{ gettext("The change only updated the stored data of the block, not its text.") }}
+                {% endif %}
+            </p>
         {% endif %}
         {% if page.diff %}
             <pre id="diff">

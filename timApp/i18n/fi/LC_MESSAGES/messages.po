@@ -309,3 +309,11 @@ msgstr "Dokumenttia on muutettu sen jälkeen, kun avasit tämän sivun."
 #: templates/document_version.jinja2
 msgid "This version has been undone by returning to version"
 msgstr "Tämä versio on kumottu palaamalla versioon"
+
+#: templates/document_version.jinja2
+msgid "same text"
+msgstr "sama teksti"
+
+#: templates/document_version.jinja2
+msgid "The change only updated the stored data of the block, not its text."
+msgstr "Muutos päivitti vain lohkon tallennustietoja, ei sen tekstiä."

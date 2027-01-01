@@ -958,3 +958,27 @@ class VersionPageTest(TimRouteTest):
         self.test_user_3.remove_access(d.id, "manage")
         db.session.commit()
         self.get(f"/version/{d.path}", expect_status=403)
+
+    def test_change_with_same_text(self):
+        """A change that did not change the text says so."""
+        d = self.create_discussion()
+        doc = Document(d.id)
+        par = doc.get_paragraphs()[0]
+        major, minor = doc.get_version()
+        log = doc.getlogfilename()
+        entry = json.loads(log.read_text().splitlines()[0])
+        entry |= {
+            "par_id": par.get_id(),
+            "ver": [major, minor + 1],
+            "op": "Modified",
+            "op_params": {"old_hash": par.get_hash(), "new_hash": par.get_hash()},
+        }
+        log.write_text(json.dumps(entry) + "\n" + log.read_text())
+        path = doc.get_version_path((major, minor))
+        path.with_name(str(minor + 1)).write_text(path.read_text())
+        url = f"/version/{d.id}/{major}/{minor + 1}?compare={major}.{minor}"
+        text = self.get(url, as_tree=True).text_content()
+        self.assertIn(f"Modified (same text) {par.get_id()}", text)
+        self.assertIn("only updated the stored data", text)
+        text = self.get(f"/version/{d.id}/{major}/{minor}", as_tree=True).text_content()
+        self.assertNotIn("only updated the stored data", text)
