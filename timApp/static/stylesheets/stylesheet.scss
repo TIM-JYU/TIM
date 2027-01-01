@@ -1713,7 +1713,9 @@ tim-rights-editor {
     flex-wrap: wrap;
     align-items: baseline;
     margin-top: 0.5em;
-    margin-left: calc(var(--block-level, 0) * 2em);
+    // The line above starts from the pen, which is at the left side of the text.
+    margin-left: calc(var(--block-level, 0) * 2em - 0.9em);
+    padding-left: 0.9em;
     border-top: 1px solid rgba(128, 128, 128, 0.3);
 
     > * {
