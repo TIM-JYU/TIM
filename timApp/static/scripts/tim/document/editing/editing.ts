@@ -47,6 +47,7 @@ import {DerefOption} from "tim/document/structure/derefOption";
 import {enumPars, nextParContext} from "tim/document/structure/iteration";
 import {
     getButtonGroup,
+    getClassesOfParts,
     getDeleteMark,
     getReplyPlace,
     removeButtonsText,
@@ -256,7 +257,9 @@ export class EditingHandler {
                 options.initialText = undefined;
                 const group = getButtonGroup(par.getClasses());
                 if (group) {
-                    options.forcedClasses?.push(group.name);
+                    options.forcedClasses?.push(
+                        ...getClassesOfParts(par, group)
+                    );
                 }
                 const selection = UnbrokenSelection.explicit(par);
                 return this.toggleParEditor(
