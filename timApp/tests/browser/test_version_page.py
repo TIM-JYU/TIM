@@ -96,9 +96,12 @@ class VersionPageTest(BrowserTest):
         field.submit()
         self.wait_until_present(".found-text")
         self.assertIn("only this", self.find_element(".found-text").text)
-        # The whole block can be opened, but it is not in the current text.
+        # The whole block can be opened, but it is not in the current text. It
+        # opens over the table, so the row does not grow.
+        height = self.find_element(".found-text").size["height"]
         self.find_element(".found-text summary").click()
         self.wait_until_present(".found-text pre")
+        self.assertEqual(height, self.find_element(".found-text").size["height"])
         self.assertIn("only this", self.find_element(".found-text pre").text)
         self.assertIn("id=", self.find_element(".found-text pre").text)
         self.save_screenshot("manage_history_search")

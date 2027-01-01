@@ -534,17 +534,54 @@ div.error {
     }
 }
 
-// The text of a block in the document history.
+// The document history: the columns are only as wide as their contents.
+.history-table.table {
+    width: auto;
+
+    th,
+    td {
+        padding-right: 1.5em;
+    }
+
+    .history-paragraph {
+        white-space: nowrap;
+    }
+}
+
+// The text of a block in the document history. It opens over the table, so that
+// the rows do not move.
 .history-block {
+    display: inline-block;
+    position: relative;
+    white-space: normal;
+
     summary {
         display: list-item;
+        list-style-position: inside;
         cursor: pointer;
     }
 
+    .history-block-text {
+        position: absolute;
+        z-index: 10;
+        top: 100%;
+        left: 0;
+        width: max-content;
+        min-width: 20em;
+        max-width: min(50em, 60vw);
+        padding: 0.5em;
+        border: 1px solid $panel-default-border;
+        border-radius: 4px;
+        background: $panel-bg;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+    }
+
     pre {
-        min-width: 30em;
         max-height: 30em;
+        margin-bottom: 0.5em;
         white-space: pre-wrap;
+        word-break: normal;
+        overflow-wrap: anywhere;
     }
 }
 

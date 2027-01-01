@@ -12,6 +12,7 @@ class HistoryBlockController implements IController {
     private docId!: number;
     private parId!: string;
     private ver!: [number, number];
+    private onShow!: () => void;
     private text?: string;
     private error?: string;
     private loading = false;
@@ -24,10 +25,32 @@ class HistoryBlockController implements IController {
     $onChanges() {
         this.text = undefined;
         this.error = undefined;
+        this.close();
+    }
+
+    close() {
         const details = this.element[0].querySelector("details");
         if (details) {
             details.open = false;
         }
+    }
+
+    /**
+     * Closes the text with Esc.
+     * @param event The event of the key.
+     */
+    keyPressed(event: KeyboardEvent) {
+        if (event.key === "Escape") {
+            this.close();
+        }
+    }
+
+    /**
+     * Shows the block in the editor of the whole document.
+     */
+    show() {
+        this.close();
+        this.onShow();
     }
 
     async toggled(event: Event) {
@@ -64,14 +87,19 @@ timApp.component("timHistoryBlock", {
     },
     controller: HistoryBlockController,
     template: `
-<details class="history-block" ng-on-toggle="$ctrl.toggled($event)">
-    <summary title="Show the text of the block in version {{ $ctrl.ver.join('.') }}">{{ $ctrl.label || "text" }}</summary>
-    <tim-loading ng-if="$ctrl.loading"></tim-loading>
-    <p ng-if="$ctrl.error">{{ $ctrl.error }}</p>
-    <div ng-if="$ctrl.text !== undefined">
-        <pre>{{ $ctrl.text }}</pre>
-        <button type="button" class="btn btn-default btn-xs" ng-click="$ctrl.copy()">Copy</button>
-        <button type="button" class="btn btn-default btn-xs history-show" ng-click="$ctrl.onShow()">Show in the full text</button>
+<details class="history-block" name="history-block" ng-on-toggle="$ctrl.toggled($event)"
+         ng-keydown="$ctrl.keyPressed($event)">
+    <summary title="Show the text of the block in version {{ $ctrl.ver.join('.') }}"
+             aria-label="{{ $ctrl.label || 'Show the text of the block' }}">{{ $ctrl.label }}</summary>
+    <div class="history-block-text">
+        <tim-loading ng-if="$ctrl.loading"></tim-loading>
+        <p ng-if="$ctrl.error">{{ $ctrl.error }}</p>
+        <div ng-if="$ctrl.text !== undefined">
+            <pre>{{ $ctrl.text }}</pre>
+            <button type="button" class="btn btn-default btn-xs" ng-click="$ctrl.copy()">Copy</button>
+            <button type="button" class="btn btn-default btn-xs history-show" ng-click="$ctrl.show()">Show in the full text</button>
+            <button type="button" class="btn btn-default btn-xs history-close" ng-click="$ctrl.close()">Close</button>
+        </div>
     </div>
 </details>`,
 });
