@@ -23,6 +23,7 @@ from timApp.document.version_page import (
     group_by_save,
 )
 from timApp.tests.server.timroutetest import TimRouteTest
+from timApp.timdb.dbaccess import get_files_path
 from timApp.timdb.sqa import db
 
 
@@ -863,6 +864,31 @@ class VersionPageTest(TimRouteTest):
         self.assertEqual(
             [(first.get_id(), returned, deleted, returned)], find("puhelin:")
         )
+
+    def test_search_files(self):
+        """Only administrators get the files whose text matches."""
+        d = self.create_discussion()
+        par = Document(d.id).get_paragraphs()[0]
+        self.post_par(d.document, "Kallen puhelin", par.get_id())
+        with_text = Document(d.id).get_paragraphs()[0]
+        self.post_par(d.document, "removed", par.get_id())
+        # There may be also copies that no version uses.
+        path = with_text.get_path()
+        with open(path, encoding="utf-8") as f, open(
+            f"{path}.bak", "w", encoding="utf-8"
+        ) as copy:
+            copy.write(f.read())
+        self.assertEqual([], self.search(d, "puhelin", content=True)["files"])
+
+        self.make_admin(self.test_user_1)
+        self.login_test1()
+        name = f"pars/{d.id}/{par.get_id()}/{with_text.get_hash()}"
+        r = self.search(d, "puhelin", content=True)
+        self.assertEqual([name, f"{name}.bak"], r["files"])
+        self.assertEqual([par.get_id()], [t["par_id"] for t in r["texts"]])
+        for file in r["files"]:
+            self.assertTrue((get_files_path() / file).is_file())
+        self.assertEqual([], self.search(d, "puhelin")["files"])
 
     def test_search_rights(self):
         """The history can be searched only by those who can see it."""

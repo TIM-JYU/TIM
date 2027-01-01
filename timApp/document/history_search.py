@@ -120,6 +120,10 @@ class HistorySearch:
     has_more: bool
     """Whether something was left out as there was too much of it."""
 
+    files: list[str] = field(default_factory=list)
+    """All the files whose text matches, in the folder of the TIM files. Only for
+    administrators."""
+
 
 class TextMatcher:
     """
@@ -178,6 +182,7 @@ def search_history(
     content: bool,
     regexp: bool = False,
     ignore_case: bool = True,
+    list_files: bool = False,
 ) -> HistorySearch:
     """
     Search the whole history of a document.
@@ -187,6 +192,7 @@ def search_history(
     :param content: Whether to search the contents of the paragraphs too.
     :param regexp: Whether the text is a regular expression.
     :param ignore_case: Whether the case of the letters does not matter.
+    :param list_files: Whether to list the files whose text matches.
     :return: The changes whose paragraph, user, operation or version matches and the
         paragraphs whose content has had the text.
     :raises RouteException: If the regular expression is invalid or too slow.
@@ -196,13 +202,14 @@ def search_history(
     matcher = TextMatcher(text if regexp else text.strip(), regexp, ignore_case)
     entries = doc.get_changelog(-1).entries
     changes = find_changes(doc, entries, matcher)
-    texts, texts_left_out = (
-        find_texts(doc, entries, matcher) if content else ([], False)
+    texts, texts_left_out, files = (
+        find_texts(doc, entries, matcher) if content else ([], False, [])
     )
     return HistorySearch(
         changes[:MAX_FOUND_CHANGES],
         texts,
         texts_left_out or len(changes) > MAX_FOUND_CHANGES,
+        files if list_files else [],
     )
 
 
@@ -343,14 +350,16 @@ def get_context(markdown: str, span: Span) -> str:
 
 def find_texts(
     doc: Document, entries: list[ChangelogEntry], matcher: TextMatcher
-) -> tuple[list[FoundText], bool]:
+) -> tuple[list[FoundText], bool, list[str]]:
     """
     Find the paragraphs that have had a text and when they last had it.
 
     :param doc: The document.
     :param entries: All the changes of the document from the newest to the oldest.
     :param matcher: Finds the searched text.
-    :return: The paragraphs and whether some were left out.
+    :return: The paragraphs, whether some of them were left out, and all the files
+        whose text matches. There are also files that no version uses, such as the
+        backup copies.
     """
     saved = list(read_texts(doc))
     found: dict[str, dict[str, str]] = defaultdict(dict)
@@ -377,6 +386,11 @@ def find_texts(
             if par_hash in found.get(par_id, ()):
                 states[i][par_id] = par_hash
 
+    files = sorted(
+        f"pars/{doc.doc_id}/{par_id}/{name}"
+        for par_id, names in found.items()
+        for name in names
+    )
     texts = []
     for par_id, indexes in places.items():
         having = [n for n, i in enumerate(indexes) if par_id in states[i]]
@@ -397,4 +411,4 @@ def find_texts(
             )
         )
     texts.sort(key=lambda t: t.last_version, reverse=True)
-    return texts, len(changes) > len(picked)
+    return texts, len(changes) > len(picked), files
