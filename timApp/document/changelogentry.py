@@ -9,6 +9,10 @@ from timApp.timdb.sqa import db
 from timApp.user.usergroup import UserGroup
 
 
+SAME_SAVE_SECONDS = 3
+"""The changes of one save are at most this far from each other."""
+
+
 class OperationType(Enum):
     Add = "Added"
     Delete = "Deleted"
@@ -108,6 +112,27 @@ class ChangelogEntry:
         self.par_id = par_id
         self.par_hash: str | None = (op_params or {}).get("hash")
         """The hash of an added or deleted paragraph. Old entries do not have it."""
+        self.undone = False
+        """Whether the document was later returned to a version before this one."""
+        self.same_save = False
+        """Whether the same save made also the next newer change."""
+
+    def is_same_save(self, later: "ChangelogEntry") -> bool:
+        """
+        Check whether one save has made this change and the next newer one.
+
+        The changelog does not tell it, so it is concluded from the user and the time.
+        Returning to a version is always a save of its own.
+
+        :param later: The next newer change.
+        :return: Whether the save is the same.
+        """
+        return (
+            self.group_id == later.group_id
+            and (later.time - self.time).total_seconds() <= SAME_SAVE_SECONDS
+            and not isinstance(self.op, RestoreOperation)
+            and not isinstance(later.op, RestoreOperation)
+        )
 
     def to_json(self):
         return {
@@ -117,4 +142,6 @@ class ChangelogEntry:
             "group": db.session.get(UserGroup, self.group_id).name,
             "par_id": self.par_id,
             "op_params": self.op.to_json(),
+            "undone": self.undone,
+            "same_save": self.same_save,
         }

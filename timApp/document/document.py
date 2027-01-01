@@ -61,6 +61,9 @@ def par_list_to_text(sect: list[DocParagraph], export_hashes=False):
     ).get_text()
 
 
+MAX_CHANGES_PER_SAVE = 50
+"""How many changes are read on average for each save of the history at most."""
+
 MISSING_AREA_END_PAR_ID = "MISSING_END"
 """
 Name for pseudo-paragraph that indicates the end of an area that goes to the end of the document.
@@ -1346,6 +1349,30 @@ class Document:
             if not par.is_dynamic()
         ]
         return get_index_from_html_list(html_list)
+
+    def get_changelog_of_saves(self, max_saves: int) -> tuple[Changelog, bool]:
+        """
+        Get the newest changes so that there are at most the given number of saves.
+
+        The saves that were undone by returning to a version are not counted, so the
+        version that was returned is not left out even if a lot was undone.
+
+        :param max_saves: The maximum number of saves.
+        :return: The changes and whether there are older ones.
+        """
+        log = Changelog()
+        logname = self.getlogfilename()
+        if not logname.is_file():
+            return log, False
+        with logname.open("r") as f:
+            for line in f:
+                self.append_to_log(line, log)
+                if log.num_saves > max_saves:
+                    log.entries.pop()
+                    return log, True
+                if len(log.entries) >= max_saves * MAX_CHANGES_PER_SAVE:
+                    return log, bool(f.readline())
+        return log, False
 
     def get_changelog(
         self, max_entries: int = 100, complete_history: bool = False

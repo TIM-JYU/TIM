@@ -141,14 +141,16 @@ def manage(path: str) -> Response | str:
 def get_complete_changelog(doc_id: int) -> Response:
     doc = get_doc_or_abort(doc_id)
     verify_manage_access(doc)
-    return json_response({"versions": doc.get_changelog_with_names(complete=True)})
+    versions, has_more = doc.get_changelog_with_names(complete=True)
+    return json_response({"versions": versions, "has_more": has_more})
 
 
 @manage_page.get("/changelog/<int:doc_id>/<int:length>")
 def get_changelog(doc_id: int, length: int) -> Response:
     doc = get_doc_or_abort(doc_id)
     verify_manage_access(doc)
-    return json_response({"versions": doc.get_changelog_with_names(length)})
+    versions, has_more = doc.get_changelog_with_names(length)
+    return json_response({"versions": versions, "has_more": has_more})
 
 
 class TimeType(Enum):

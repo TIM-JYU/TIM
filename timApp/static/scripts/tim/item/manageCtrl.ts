@@ -45,11 +45,71 @@ export interface IAlias {
     public: boolean;
 }
 
+/**
+ * The changes of one save in the document history.
+ */
+interface IHistorySave {
+    key: string;
+    changes: IChangelogEntry[]; // the newest first
+    previous?: IChangelogEntry; // the change before the save
+    summary: string;
+    undoneBy?: IHistorySave; // the return to an earlier version
+    numUndone: number; // the number of the changes that this return has undone
+}
+
+/**
+ * Groups the changes by save.
+ * @param versions The changes, the newest first.
+ */
+function groupBySave(versions: IChangelogEntry[]): IHistorySave[] {
+    const saves: IHistorySave[] = [];
+    let restore: IHistorySave | undefined;
+    for (const v of versions) {
+        let save = saves[saves.length - 1];
+        if (save && v.same_save) {
+            save.changes.push(v);
+        } else {
+            if (save) {
+                save.previous = v;
+            }
+            save = {
+                key: v.ver.join("."),
+                changes: [v],
+                summary: "",
+                undoneBy: v.undone ? restore : undefined,
+                numUndone: 0,
+            };
+            saves.push(save);
+            if (v.op === "Restored" && !v.undone) {
+                restore = save;
+            }
+        }
+        if (save.undoneBy) {
+            save.undoneBy.numUndone++;
+        }
+    }
+    for (const save of saves) {
+        const counts = new Map<string, number>();
+        for (const c of save.changes) {
+            counts.set(c.op, (counts.get(c.op) ?? 0) + 1);
+        }
+        save.summary =
+            save.changes.length === 1
+                ? save.changes[0].op
+                : [...counts].map(([op, n]) => `${op} ${n}`).join(", ");
+    }
+    return saves;
+}
+
 export class PermCtrl implements IController {
     private wikiRoot: string;
     private newTitle: string;
     private newFolderName: string;
     private hasMoreChangelog?: boolean;
+    private changelogLength = 100;
+    private historyVersions?: IChangelogEntry[];
+    private historySaves: IHistorySave[] = [];
+    private openHistory = new Set<string>();
     private translations: IEditableTranslation[] = [];
     private sourceLanguages: ILanguage[] = [];
     private targetLanguages: ILanguage[] = [];
@@ -183,19 +243,47 @@ export class PermCtrl implements IController {
         }
     }
 
+    /**
+     * Gets the document history by save. The list is made again only when the
+     * versions have changed, as the template asks for it all the time.
+     */
+    getHistorySaves(): IHistorySave[] {
+        const versions = this.itemAsDocument().versions;
+        if (versions !== this.historyVersions) {
+            this.historyVersions = versions;
+            this.historySaves = groupBySave(versions);
+        }
+        return this.historySaves;
+    }
+
+    /**
+     * Opens or closes the changes of a save, or the ones that a return has undone.
+     * @param save The save.
+     */
+    toggleHistory(save: IHistorySave) {
+        if (!this.openHistory.delete(save.key)) {
+            this.openHistory.add(save.key);
+        }
+    }
+
+    isHistoryOpen(save: IHistorySave): boolean {
+        return this.openHistory.has(save.key);
+    }
+
     async showMoreChangelog() {
         const d = this.itemAsDocument();
-        const newLength = d.versions.length + 100;
+        const newLength = this.changelogLength + 100;
         this.changelogLoading = true;
         const r = await to(
-            $http.get<{versions: IChangelogEntry[]}>(
+            $http.get<{versions: IChangelogEntry[]; has_more: boolean}>(
                 "/changelog/" + this.item.id + "/" + newLength
             )
         );
         this.changelogLoading = false;
         if (r.ok) {
             d.versions = r.result.data.versions;
-            this.hasMoreChangelog = d.versions.length === newLength;
+            this.changelogLength = newLength;
+            this.hasMoreChangelog = r.result.data.has_more;
         } else {
             await showMessageDialog(r.result.data.error);
         }

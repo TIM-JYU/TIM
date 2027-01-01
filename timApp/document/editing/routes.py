@@ -244,7 +244,7 @@ def import_template(docinfo: DocInfo, template: DocInfo):
 
 def manage_response(docentry: DocInfo, pars: list[DocParagraph], ver_before: Version):
     doc = docentry.document_as_current_user
-    chg = doc.get_changelog()
+    chg, _ = docentry.get_changelog_with_names()
     notify_doc_watchers(
         docentry, "", NotificationType.DocModified, old_version=ver_before
     )

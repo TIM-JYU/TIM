@@ -1,12 +1,22 @@
 """Browser tests for the page of a document version."""
 
 from selenium.webdriver.common.by import By
+from selenium.webdriver.remote.webelement import WebElement
 
 from timApp.document.document import Document
 from timApp.tests.browser.browsertest import BrowserTest
 
 
 class VersionPageTest(BrowserTest):
+    def find_elements(self, selector: str) -> list[WebElement]:
+        """
+        Find all the elements of the page that match a selector.
+
+        :param selector: The CSS selector.
+        :return: The elements.
+        """
+        return self.drv.find_elements(By.CSS_SELECTOR, selector)
+
     def test_return_from_manage_page(self):
         """The date of the history opens the version, which can be returned."""
         self.login_browser_quick_test1()
@@ -16,12 +26,18 @@ class VersionPageTest(BrowserTest):
         version = Document(d.id).get_version()
         self.json_post(f"/update/{d.id}", {"fulltext": "only this", "original": text})
         self.goto(f"/manage/{d.path}")
-        link = f"a[href='/version/{d.id}/{version[0]}/{version[1]}']"
+        # All the changes were made at the same time, so they are on one row.
+        group = ".history-save button"
+        self.wait_until_present(group)
+        self.assertEqual(1, len(self.find_elements(".history-save")))
+        self.assertEqual([], self.find_elements(".history-change"))
+        self.find_element(group).click()
+        link = f".history-change a[href='/version/{d.id}/{version[0]}/{version[1]}']"
         self.wait_until_present(link)
         self.find_element(link).click()
         self.drv.switch_to.window(self.drv.window_handles[-1])
         self.wait_until_present("#restore")
-        deleted = self.drv.find_elements(By.CSS_SELECTOR, "#diff del")
+        deleted = self.find_elements("#diff del")
         self.assertIn("only this", [e.text for e in deleted])
         self.find_element("#copy").click()
         self.wait_until_present("#copied:not(:empty)")
@@ -35,3 +51,16 @@ class VersionPageTest(BrowserTest):
         self.find_element("#confirm-restore").click()
         self.wait_until_present("#pars .par")
         self.assertEqual(text, Document(d.id).export_markdown())
+
+        # The undone changes are hidden until they are opened.
+        self.goto(f"/manage/{d.path}")
+        self.wait_until_present(group)
+        rows = [e.text for e in self.find_elements(".history-save")]
+        self.assertEqual(2, len(rows))
+        self.assertIn(f"Restored to {version[0]}.{version[1]}", rows[0])
+        self.assertIn("undone changes", rows[0])
+        self.assertTrue(rows[1].startswith(f"{version[0]}.{version[1]} "))
+        self.find_element(group).click()
+        self.wait_until_present(".history-save button[aria-expanded=true]")
+        self.assertEqual(3, len(self.find_elements(".history-save")))
+        self.save_screenshot("manage_history")

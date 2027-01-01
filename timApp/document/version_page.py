@@ -32,9 +32,6 @@ MIN_LIKENESS = 0.5
 MAX_COMPARING_WORK = 2_000_000
 """The limit for comparing the words of the changed lines of a page, about a second."""
 
-SAME_SAVE_SECONDS = 3
-"""The longest time between two changes of the same save."""
-
 
 @dataclass
 class DiffPart:
@@ -316,19 +313,12 @@ def group_by_save(versions: list[ListedVersion]) -> list[list[ListedVersion]]:
     """
     Group the versions that one save has made.
 
-    The changelog does not tell it, so it is concluded from the user and the time.
-
     :param versions: The versions from the newest to the oldest.
     :return: The groups in the same order.
     """
     groups: list[list[ListedVersion]] = []
     for v in versions:
-        later = groups[-1][-1].entry if groups else None
-        if (
-            later
-            and later.group_id == v.entry.group_id
-            and (later.time - v.entry.time).total_seconds() <= SAME_SAVE_SECONDS
-        ):
+        if groups and v.entry.is_same_save(groups[-1][-1].entry):
             groups[-1].append(v)
         else:
             groups.append([v])
@@ -336,15 +326,21 @@ def group_by_save(versions: list[ListedVersion]) -> list[list[ListedVersion]]:
 
 
 def get_neighbours(
-    versions: list[Version], version: Version
+    entries: list[ChangelogEntry], version: Version
 ) -> tuple[Version | None, Version | None]:
     """
     Get the versions before and after a version.
 
-    :param versions: The versions from the newest to the oldest.
+    The versions that were undone by returning to a version are skipped, unless the
+    given version is one of them.
+
+    :param entries: The changes from the newest to the oldest.
     :param version: The version.
     :return: The previous and the next version, or None for those that do not exist.
     """
+    versions = [e.version for e in entries if not e.undone]
+    if version not in versions:
+        versions = [e.version for e in entries]
     if version not in versions:
         return None, None
     i = versions.index(version)
@@ -474,14 +470,12 @@ def get_version_page(
     entries = doc.get_changelog(-1).entries
     versions = [e.version for e in entries]
     index = versions.index(version) if version in versions else None
+    visible = [e for e in entries if not e.undone]
     text, missing = get_version_text(doc, version)
     other_text, _ = get_version_text(doc, compared)
     reader = ExcerptReader(doc)
-    listed = [
-        ListedVersion(e, reader.read(e))
-        for i, e in enumerate(entries)
-        if i < MAX_LISTED_VERSIONS or e.version in (version, compared)
-    ]
+    picked = {e.version for e in visible[:MAX_LISTED_VERSIONS]} | {version, compared}
+    listed = [ListedVersion(e, reader.read(e)) for e in entries if e.version in picked]
     return VersionPage(
         version=version,
         current=current,
@@ -491,8 +485,8 @@ def get_version_page(
             if index is None
             else ListedVersion(entries[index], reader.read(entries[index]))
         ),
-        neighbours=get_neighbours(versions, version),
-        compared_neighbours=get_neighbours(versions, compared),
+        neighbours=get_neighbours(entries, version),
+        compared_neighbours=get_neighbours(entries, compared),
         listed=group_by_save(listed),
         text=text,
         diff=list(diff_lines(other_text, text, whole)),
