@@ -820,7 +820,9 @@ def render_doc_view(
     else:
         total_tasks = len(task_ids)
     if current_user.has_edit_access(doc_info) and can_change_settings(doc):
-        for error in get_button_errors(doc_settings.get_dict().get("edit_buttons")):
+        for error in get_button_errors(
+            doc_settings.get_safe_dict().get("edit_buttons")
+        ):
             flash(error)
     if points_sum_rule and points_sum_rule.scoreboard_error:
         flash(f"Error in point_sum_rule scoreboard: {points_sum_rule.scoreboard_error}")
