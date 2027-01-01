@@ -632,7 +632,29 @@ class DocSettings:
         return textplain
 
     def show_authors(self, default: bool = False) -> bool:
-        return self.__dict.get(self.show_authors_key, default)
+        """
+        Tells whether the authors are shown in some paragraphs.
+
+        :param default: The value if the setting is missing.
+        :return: Whether the authors are shown. See get_author_classes for where.
+        """
+        return bool(self.__dict.get(self.show_authors_key, default))
+
+    def get_author_classes(self) -> set[str] | None:
+        """
+        Get the classes of the paragraphs whose authors are shown.
+
+        The setting show_authors is true, or the classes as a list or as text
+        separated by commas.
+
+        :return: The classes, or None if the setting does not limit the paragraphs.
+        """
+        value = self.__dict.get(self.show_authors_key)
+        if isinstance(value, str):
+            value = value.replace(",", " ").split()
+        if not isinstance(value, list) or value == ["true"]:
+            return None
+        return {str(name).strip().removeprefix(".") for name in value}
 
     def par_author_only_edit(self) -> str | None:
         """

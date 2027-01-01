@@ -84,6 +84,56 @@ class AuthorsTest(TimRouteTest):
                     pencils, len(page.cssselect(".authorinfo .glyphicon-pencil"))
                 )
 
+    def test_authors_only_in_blocks_with_class(self):
+        """The setting can list the classes of the blocks that show the authors."""
+        self.login_test1()
+        for value, shown in (
+            (True, ["plain", "chat", "both", "idea"]),
+            ("true", ["plain", "chat", "both", "idea"]),
+            ("chat", ["chat", "both"]),
+            (["chat"], ["chat", "both"]),
+            (".chat, idea", ["chat", "both", "idea"]),
+            (["chat", "idea"], ["chat", "both", "idea"]),
+            ("missing", []),
+            ([], []),
+            ("", []),
+            (False, []),
+        ):
+            with self.subTest(value=value):
+                d = self.create_doc(
+                    settings={"show_authors": value},
+                    initial_par=[
+                        "plain",
+                        "#- {.chat}\nchat",
+                        "#- {.big .chat}\nboth",
+                        "#- {.idea}\nidea",
+                    ],
+                )
+                page = self.get(d.url, as_tree=True)
+                self.assertEqual(
+                    shown,
+                    [
+                        par.cssselect(".parContent")[0].text_content().strip()
+                        for par in page.cssselect("#pars .par")
+                        if par.cssselect(".authorinfo .username")
+                        and "settings" not in par.get("attrs", "")
+                    ],
+                )
+
+    def test_own_messages_with_listed_classes(self):
+        """The buttons of an own message do not depend on where authors are shown."""
+        self.login_test1()
+        d = self.create_doc(
+            settings={"show_authors": "other", "edit_buttons": {"chat": "default"}}
+        )
+        self.test_user_2.grant_access(d, AccessType.edit)
+        db.session.commit()
+        self.login_test2()
+        self.new_par(d.document, "#- {.chat}\nmessage")
+        page = self.get(d.url, as_tree=True)
+        self.assertEqual(3, len(page.cssselect("#pars .blockButtons button")))
+        self.assertEqual([], page.cssselect("#pars .username"))
+
     def test_chat_links_only_for_those_who_can_use_them(self):
         """The links of a chat message are hidden if they would do nothing."""
         self.login_test1()

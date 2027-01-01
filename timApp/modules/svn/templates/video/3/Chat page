@@ -1,14 +1,14 @@
 Chat page
 Settings, title and a button for adding messages. Use this in an empty document.
 ``` {settings=""}
-show_authors: true
+show_authors: chat
 parAuthorOnlyEdit: true
 add_par_button_text:
 edit_buttons:
     chat: default
 ```
 
-# ⁞Keskustelu {.noauthor}
+# ⁞Keskustelu
 
-#- {forceclass="chat" .noauthor}
+#- {forceclass="chat"}
 [Lisää viesti]{.timButton .addAbove}
