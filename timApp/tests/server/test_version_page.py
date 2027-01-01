@@ -424,7 +424,7 @@ class VersionPageTest(TimRouteTest):
             :param params: The parameters of the address.
             :return: The picked versions of the lists.
             """
-            page = self.get(url, query_string=params, as_tree=True)
+            page = self.get(url, query_string=params or None, as_tree=True)
             lists = [
                 [o.get("value") for o in page.cssselect(f"select[name={name}] option")]
                 for name in ("version", "compare")
@@ -451,6 +451,13 @@ class VersionPageTest(TimRouteTest):
         self.assertIn(
             f"compare={names[1]}", page.cssselect("[rel=prev]")[0].get("href")
         )
+        # The links below the list change only the compared version. The oldest
+        # one has only the next version and the newest only the previous one.
+        (link,) = page.cssselect("#compared a")
+        self.assertEqual([names[0], names[0]], picked(link.get("href")))
+        page = self.get(f"{url}/{older[0]}/{older[1]}", as_tree=True)
+        (link,) = page.cssselect("#compared a")
+        self.assertEqual([names[1], names[1]], picked(link.get("href")))
         self.get(url, query_string={"version": "x"}, expect_status=404)
         # A version that is not in the changelog is shown as the picked one.
         log = doc.getlogfilename()
