@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Local synchronization script for TIM folder ZIP exports."""
 
+# The script is run on the computers of users, also with Python 3.9, which
+# cannot evaluate annotations such as str | None.
+from __future__ import annotations
+
 import argparse
 import base64
 import getpass
@@ -43,7 +47,7 @@ keyring_failed = False
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 63
+SCRIPT_VERSION = 64
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.

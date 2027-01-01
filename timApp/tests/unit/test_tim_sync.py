@@ -1,3 +1,4 @@
+import ast
 import contextlib
 import hashlib
 import io
@@ -1589,6 +1590,21 @@ class TimSyncWorkDocumentsTest(unittest.TestCase):
             self.saved_attachments([], True),
         )
         self.assertEqual({"kuva.png": 21}, self.saved_attachments([], False))
+
+
+class TimSyncPythonVersionTest(unittest.TestCase):
+    def test_script_suits_python_3_9(self):
+        """Users may have Python 3.9, such as in macOS and Red Hat 9."""
+        source = Path(tim_sync.__file__).read_text(encoding="utf-8")
+        tree = ast.parse(source, feature_version=(3, 9))
+        futures = [
+            name.name
+            for node in tree.body
+            if isinstance(node, ast.ImportFrom) and node.module == "__future__"
+            for name in node.names
+        ]
+        # Without this, annotations such as str | None stop the script.
+        self.assertIn("annotations", futures)
 
 
 class TimSyncCredentialsTest(unittest.TestCase):
