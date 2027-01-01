@@ -138,6 +138,34 @@ def pick_document_version(
     )
 
 
+@doc_bp.get("/version/<path:doc_path>")
+def document_version_by_path(
+    doc_path: str,
+    version: str | None = None,
+    compare: str | None = None,
+    whole: bool = False,
+    seen: str | None = None,
+) -> str:
+    """
+    Show a version of a document that is given by its path, as in the view route.
+
+    :param doc_path: The path of the document.
+    :param version: The version to show, such as "60.1". By default the current one.
+    :param compare: The version to compare with. By default the current one.
+    :param whole: Whether to show the whole text in the differences.
+    :param seen: The version that the user has seen as the current one. The changes
+        after it are told to the user.
+    :return: The page.
+    :raises NotExist: If there is no such document.
+    """
+    d = DocEntry.find_by_url_path(doc_path)
+    if not d:
+        raise NotExist("Document not found")
+    return render_version_page(
+        d.id, parse_version(version) if version else None, compare, whole, seen
+    )
+
+
 def render_version_page(
     doc_id: int,
     version: Version | None,

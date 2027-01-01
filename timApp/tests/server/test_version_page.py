@@ -859,3 +859,17 @@ class VersionPageTest(TimRouteTest):
                     expect_status=400,
                 )
                 self.assertIn(error, r["error"])
+
+    def test_version_by_path(self):
+        """The page can be opened also with the path of the document."""
+        d = self.create_discussion()
+        version, older = [e.version for e in Document(d.id).get_changelog(-1).entries]
+        for query, expected in (("", version), ("?version={}.{}", older)):
+            page = self.get(f"/version/{d.path}{query.format(*older)}", as_tree=True)
+            (picked,) = page.cssselect("select[name=version] option[selected]")
+            self.assertEqual(f"{expected[0]}.{expected[1]}", picked.get("value"))
+        self.get(f"/version/{d.path}-no", expect_status=404)
+        self.login_test3()
+        self.test_user_3.remove_access(d.id, "manage")
+        db.session.commit()
+        self.get(f"/version/{d.path}", expect_status=403)
