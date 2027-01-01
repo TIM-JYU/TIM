@@ -18,6 +18,7 @@ from timApp.document.version_page import (
     diff_lines,
     get_neighbours,
     get_restore_effects,
+    get_undoing_return,
     get_version_text,
     group_by_save,
 )
@@ -726,8 +727,11 @@ class VersionPageTest(TimRouteTest):
         self.restore(d, version, current)
         name = f"{version[0]}.{version[1]}"
         for text, expected in (
-            (first, [("Deleted", True), ("Added", False)]),
-            (f" {second.lower()} ", [("Deleted", True), ("Added", False)]),
+            (first, [("Restored", False), ("Deleted", True), ("Added", False)]),
+            (
+                f" {second.lower()} ",
+                [("Restored", False), ("Deleted", True), ("Added", False)],
+            ),
             ("testuser2", [("Added", False)]),
             ("RESTORED", [("Restored", False)]),
             (name, [("Restored", False), ("Added", False)]),
@@ -751,6 +755,61 @@ class VersionPageTest(TimRouteTest):
         for version, previous in zip(versions, [*versions[1:], None]):
             (found,) = self.search(d, f"{version[0]}.{version[1]}")["changes"]
             self.assertEqual(previous, found["previous"])
+
+    def test_search_returned_paragraph(self):
+        """Searching a paragraph finds the returns that changed it."""
+        d = self.create_discussion()
+        first, second = [p.get_id() for p in Document(d.id).get_paragraphs()]
+        original = Document(d.id).get_version()
+        self.login_test3()
+        self.post_par(d.document, "changed", first)
+        changed = Document(d.id).get_version()
+        self.new_par(d.document, "new")
+        new = Document(d.id).get_paragraphs()[-1].get_id()
+        latest = Document(d.id).get_version()
+        returns = []
+        for version in (original, latest):
+            self.restore(d, version, Document(d.id).get_version())
+            returns.append(list(Document(d.id).get_version()))
+
+        def find_returns(par_id: str) -> list[tuple]:
+            """
+            Search a paragraph.
+
+            :param par_id: The id of the paragraph.
+            :return: The versions of the found returns and what they did to it.
+            """
+            return [
+                (c["change"]["ver"], [(p["par_id"], p["op"]) for p in c["paragraphs"]])
+                for c in self.search(d, par_id)["changes"]
+                if c["change"]["op"] == "Restored"
+            ]
+
+        self.assertEqual(
+            [(v, [(first, "Modified")]) for v in returns[::-1]], find_returns(first)
+        )
+        self.assertEqual([], find_returns(second))
+        self.assertEqual(
+            [(returns[1], [(new, "Added")]), (returns[0], [(new, "Deleted")])],
+            find_returns(new),
+        )
+
+        # The page of an undone version tells what undid it.
+        entries = Document(d.id).get_changelog(-1).entries
+        self.assertIsNone(get_undoing_return(entries, changed))
+        undone = (returns[0][0], returns[0][1])
+        undoing = get_undoing_return(entries, undone)
+        self.assertEqual(returns[1], list(undoing.version) if undoing else None)
+        page = self.get(f"/version/{d.id}/{undone[0]}/{undone[1]}", as_tree=True)
+        text = " ".join(page.cssselect("#undone")[0].text_content().split())
+        self.assertIn(
+            f"returning to version {latest[0]}.{latest[1]}: "
+            f"{returns[1][0]}.{returns[1][1]},",
+            text,
+        )
+        self.assertIn("testuser3", text)
+        page = self.get(f"/version/{d.id}/{changed[0]}/{changed[1]}", as_tree=True)
+        self.assertEqual([], page.cssselect("#undone"))
 
     def test_search_contents(self):
         """A removed text is found with the last version that had it."""

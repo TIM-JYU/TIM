@@ -195,6 +195,7 @@ def render_version_page(
     listed = [v for save in page.listed for v in save]
     shown = [v.entry for v in (*listed, page.shown) if v] + page.effects.later_users
     shown += [v.entry for v in page.new_changes]
+    shown += [page.undone_by] if page.undone_by else []
     groups = {
         g.id: g.name
         for g in run_sql(

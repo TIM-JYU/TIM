@@ -370,6 +370,37 @@ class RestoreEffects:
     """The newest of those changes of each user."""
 
 
+def read_hashes(doc: Document, version: Version) -> dict[str, str]:
+    """
+    Read the paragraphs of a version.
+
+    :param doc: The document.
+    :param version: The version.
+    :return: The hashes of the paragraphs by id.
+    """
+    lines = [line.rstrip("\n").split("/") for line in doc.get_doc_lines(version)]
+    return {par_id: "/".join(par_hash) for par_id, *par_hash in lines if par_id}
+
+
+def get_undoing_return(
+    entries: list[ChangelogEntry], version: Version
+) -> ChangelogEntry | None:
+    """
+    Get the return to an earlier version that undid a version.
+
+    :param entries: The changes of the document from the newest to the oldest.
+    :param version: The version.
+    :return: The change that returned, or None if the version has not been undone.
+    """
+    undoing = None
+    for e in entries:
+        if e.version == version:
+            return undoing if e.undone else None
+        if isinstance(e.op, RestoreOperation) and not e.undone:
+            undoing = e
+    return None
+
+
 def get_restore_effects(
     doc: Document, version: Version, entries: list[ChangelogEntry]
 ) -> RestoreEffects:
@@ -382,17 +413,7 @@ def get_restore_effects(
     :return: The effects.
     """
 
-    def read_hashes(v: Version) -> dict[str, str]:
-        """
-        Read the paragraphs of a version.
-
-        :param v: The version.
-        :return: The hashes of the paragraphs by id.
-        """
-        lines = [line.rstrip("\n").split("/") for line in doc.get_doc_lines(v)]
-        return {par_id: "/".join(par_hash) for par_id, *par_hash in lines if par_id}
-
-    now, then = read_hashes(doc.get_version()), read_hashes(version)
+    now, then = read_hashes(doc, doc.get_version()), read_hashes(doc, version)
     later = [e for e in entries if e.version > version]
     users: dict[int, ChangelogEntry] = {}
     for e in later:
@@ -431,6 +452,9 @@ class VersionPage:
 
     is_same: bool
     """Whether the texts of the versions are the same."""
+
+    undone_by: ChangelogEntry | None
+    """The return to an earlier version that undid the shown one, if any."""
 
     effects: RestoreEffects
     """What returning to the version would do."""
@@ -491,6 +515,7 @@ def get_version_page(
         text=text,
         diff=list(diff_lines(other_text, text, whole)),
         is_same=other_text == text,
+        undone_by=get_undoing_return(entries, version),
         effects=get_restore_effects(doc, version, entries),
         new_changes=[
             ListedVersion(e, reader.read(e))
