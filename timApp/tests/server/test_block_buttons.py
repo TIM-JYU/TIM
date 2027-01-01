@@ -146,3 +146,39 @@ class BlockButtonsTest(TimRouteTest):
             expect_status=403,
         )
         self.assertIn(par_id, self.par_ids(d))
+
+    def test_errors_in_the_setting_are_told(self):
+        """Those who can change the settings see what is wrong in edit_buttons."""
+        button = {"text": "Edit", "action": "edit"}
+        unknown = "the button Edit of chat has an unknown action edit_chat"
+        for setting, error in (
+            ({"chat": [button]}, None),
+            ([button], "edit_buttons must have the buttons under the class"),
+            ({"chat": button}, "chat must have a list of buttons"),
+            ({"chat": ["Edit"]}, "a button of chat does not have a text"),
+            ({"chat": [{**button, "action": "edit_chat"}]}, unknown),
+        ):
+            with self.subTest(setting=setting):
+                d = self.create_chat({"edit_buttons": setting})
+                self.add(d, ".chat")
+                page = self.get(d.url)
+                if error:
+                    self.assertIn(error, page)
+                else:
+                    self.assertNotIn("edit_buttons must", page)
+                    self.assertNotIn("edit_buttons: ", page)
+
+    def test_errors_are_told_only_to_those_who_can_change(self):
+        """Others can do nothing for the errors, so they are not told."""
+        setting = {"edit_buttons": [], "parAuthorOnlyEdit": True}
+        d = self.create_chat(setting)
+        error = "edit_buttons must have"
+        self.assertNotIn(error, self.get(d.url))
+        self.login_test1()
+        self.assertIn(error, self.get(d.url))
+        self.test_user_2.remove_access(d.id, "edit")
+        self.test_user_2.grant_access(d, AccessType.view)
+        Document(d.id).set_settings({"edit_buttons": []})
+        db.session.commit()
+        self.login_test2()
+        self.assertNotIn(error, self.get(d.url))

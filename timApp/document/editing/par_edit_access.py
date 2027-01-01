@@ -216,6 +216,17 @@ def _settings_state(
     return in_use, settings
 
 
+def can_change_settings(doc: Document) -> bool:
+    """
+    Tell whether the current user can change the settings of a document.
+
+    :param doc: The document. The user must have the right to edit it.
+    :return: False if the setting parAuthorOnlyEdit prevents it.
+    """
+    rule = doc.get_settings().par_author_only_edit()
+    return rule is None or matches_edit_rule(doc.get_docinfo(), rule)
+
+
 def verify_settings_change(doc: Document, new_pars: Iterable[DocParagraph]) -> None:
     """
     Verify that the current user can change the settings as an edit would do.
@@ -229,8 +240,7 @@ def verify_settings_change(doc: Document, new_pars: Iterable[DocParagraph]) -> N
     :raises AccessDenied: If the settings change and the user cannot edit the
         paragraphs of others.
     """
-    rule = doc.get_settings().par_author_only_edit()
-    if rule is None or matches_edit_rule(doc.get_docinfo(), rule):
+    if can_change_settings(doc):
         return
     if _settings_state(doc.get_paragraphs()) != _settings_state(new_pars):
         raise AccessDenied(
