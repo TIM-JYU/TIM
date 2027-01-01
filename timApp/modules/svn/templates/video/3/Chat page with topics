@@ -1,19 +1,19 @@
 Chat page with topics
 As Chat page, but users can add topics that have their own messages.
 ``` {settings=""}
-show_authors: true
+show_authors: chat
 parAuthorOnlyEdit: true
 add_par_button_text:
 edit_buttons:
     chat: default
 ```
 
-# ⁞Keskustelu {.noauthor}
+# ⁞Keskustelu
 
-#- {.removePre .noauthor}
+#- {.removePre}
 [Lisää aihe]{.timButton .addAbove}
 
-    ## ⁞Aihe {.noauthor}
+    ## ⁞Aihe
 
-    #- {forceclass="chat" .noauthor}
+    #- {forceclass="chat"}
     [Lisää viesti]{.timButton .addAbove}

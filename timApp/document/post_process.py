@@ -153,6 +153,7 @@ def post_process_pars(
 
     if use_authors:
         hide = not settings.show_authors()
+        author_classes = settings.get_author_classes()
         hide_authors = view_ctx.hide_names_requested
         if hide_authors:
             for ainfo in authors.values():
@@ -163,7 +164,10 @@ def post_process_pars(
             ppar = p.prepare(view_ctx)
             ppar.authorinfo = authors.get(ppar.id)
             if ppar.authorinfo:
-                if hide:
+                if hide or (
+                    author_classes is not None
+                    and author_classes.isdisjoint(p.classes or [])
+                ):
                     ppar.authorinfo.hide = True
                 group = ppar.button_group
                 # The one who deleted a message is not its writer.
