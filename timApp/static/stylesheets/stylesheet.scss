@@ -1728,6 +1728,14 @@ tim-rights-editor {
         height: auto;
     }
 
+    // A float has no effect here. This is at the right end of the author's line.
+    > .headerlink {
+        position: absolute;
+        top: 0;
+        right: 0;
+        z-index: 4;
+    }
+
     // The buttons are close to the text.
     > .parContent > :last-child {
         margin-bottom: 0.2em;
@@ -1737,6 +1745,7 @@ tim-rights-editor {
 .blockButtons {
     flex: 0 0 auto;
     margin-left: auto;
+    margin-top: -0.5em;
     // The area for marking the block as read would cover the buttons.
     position: relative;
     z-index: 4;

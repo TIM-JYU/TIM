@@ -336,7 +336,7 @@ class ParEditorTest(BrowserTest):
         )
         for name, classes in (
             ("first", ".chat"),
-            ("reply", ".chatReply1 .chatReply .chat"),
+            ("reply", ".chatReply1 .chatReply .chat #anchor"),
             ("gone", ".chatReply2 .chatReply .chat .deletedChat"),
         ):
             self.new_par(d.document, f"#- {{{classes} .{name}}}\n{name}")
@@ -358,14 +358,28 @@ class ParEditorTest(BrowserTest):
         self.assertLess(author.location["y"], first.location["y"])
         text = self.find_element(".first .parContent p")
         gap = buttons.location["y"] - text.location["y"] - text.size["height"]
-        self.assertGreaterEqual(gap, 0)
-        self.assertLess(gap, 6)
+        self.assertGreater(gap, -8)
+        self.assertLess(gap, 3)
         right, right_of_text = (
             e.location["x"] + e.size["width"] for e in (buttons, first)
         )
         self.assertAlmostEqual(right_of_text, right, delta=2)
         texts = [b.text for b in buttons.find_elements(By.TAG_NAME, "button")]
         self.assertEqual(["Reply", "Edit", "Delete"], texts)
+        # The anchor is at the right end of the author's line and takes no space.
+        anchor = self.find_element(".reply > .headerlink")
+        author_of_reply = self.find_element(".reply .authorinfo")
+        self.assertAlmostEqual(
+            right_of_text, anchor.location["x"] + anchor.size["width"], delta=2
+        )
+        self.assertAlmostEqual(
+            author_of_reply.location["y"], anchor.location["y"], delta=6
+        )
+        self.assertAlmostEqual(
+            first.location["y"] - author.location["y"],
+            reply.location["y"] - author_of_reply.location["y"],
+            delta=2,
+        )
         # The author fits on one line also without buttons.
         author_of_gone = self.find_element(".gone .authorinfo")
         self.assertEqual(author.size["height"], author_of_gone.size["height"])
