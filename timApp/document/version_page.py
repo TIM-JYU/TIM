@@ -1,6 +1,6 @@
 """The page that shows one version of a document and can return to it."""
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 import re
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
@@ -169,7 +169,11 @@ def diff_lines(old: str, new: str, whole: bool = False) -> Iterator[DiffLine]:
     a, b = old.splitlines(), new.splitlines()
     matcher = SequenceMatcher(None, a, b)
     words = WordComparer()
-    groups = [matcher.get_opcodes()] if whole else list(matcher.get_grouped_opcodes(3))
+    groups: Iterable[list[tuple[str, int, int, int, int]]]
+    if whole:
+        groups = [[*matcher.get_opcodes()]]
+    else:
+        groups = matcher.get_grouped_opcodes(3)
     for n, group in enumerate(groups):
         if n > 0:
             yield DiffLine("gap")
