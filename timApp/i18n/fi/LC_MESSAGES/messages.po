@@ -169,3 +169,79 @@ msgstr "tehtyjä tehtäviä"
 #: templates/partials/task_summary.jinja2:23
 msgid "Refresh (F5) to recount"
 msgstr "Virkistä laskenta painamalla F5-näppäintä"
+
+#: templates/document_version.jinja2:9
+msgid "version"
+msgstr "versio"
+
+#: templates/document_version.jinja2:33
+msgid "The document was changed after you opened this page, so nothing was returned. Check the differences and try again."
+msgstr "Dokumenttia on muutettu sen jälkeen, kun avasit tämän sivun, joten mitään ei palautettu. Tarkista erot ja yritä uudelleen."
+
+#: templates/document_version.jinja2:36
+msgid "The old text of some blocks is no longer saved, so it is not possible to return to this version. Those blocks are left out of the text."
+msgstr "Joidenkin lohkojen vanhaa tekstiä ei ole enää tallessa, joten tähän versioon ei voi palata. Nämä lohkot puuttuvat tekstistä."
+
+#: templates/document_version.jinja2:39
+msgid "Previous version"
+msgstr "Edellinen versio"
+
+#: templates/document_version.jinja2:40
+msgid "Next version"
+msgstr "Seuraava versio"
+
+#: templates/document_version.jinja2:43
+msgid "Copy text"
+msgstr "Kopioi teksti"
+
+#: templates/document_version.jinja2:44
+msgid "Download"
+msgstr "Lataa"
+
+#: templates/document_version.jinja2:46
+msgid "This is the current version."
+msgstr "Tämä on nykyinen versio."
+
+#: templates/document_version.jinja2:48
+msgid "Someone with the manage right can return the document to this version."
+msgstr "Dokumentin hallinnoija (manage-oikeus) voi palauttaa tämän version. Pyydä palautusta häneltä."
+
+#: templates/document_version.jinja2:53
+msgid "Return to this version"
+msgstr "Palaa tähän versioon"
+
+#: templates/document_version.jinja2:59
+msgid "Compare with version"
+msgstr "Vertaa versioon"
+
+#: templates/document_version.jinja2:64
+msgid "current"
+msgstr "nykyinen"
+
+#: templates/document_version.jinja2:69
+msgid "Compare"
+msgstr "Vertaa"
+
+#: templates/document_version.jinja2:72
+msgid "Differences"
+msgstr "Erot"
+
+#: templates/document_version.jinja2:73
+msgid "only in version"
+msgstr "vain versiossa"
+
+#: templates/document_version.jinja2:86
+msgid "No differences."
+msgstr "Ei eroja."
+
+#: templates/document_version.jinja2:90
+msgid "Whole text"
+msgstr "Koko teksti"
+
+#: templates/document_version.jinja2:102
+msgid "Copied."
+msgstr "Kopioitu."
+
+#: templates/document_version.jinja2:107
+msgid "Press Ctrl+C to copy the selected text."
+msgstr "Kopioi valittu teksti painamalla Ctrl+C."

@@ -4,8 +4,13 @@ from typing import TYPE_CHECKING, Union, cast
 
 from sqlalchemy import select
 
-from timApp.document.changelogentry import ChangelogEntry, OperationType
+from timApp.document.changelogentry import (
+    ChangelogEntry,
+    OperationType,
+    RestoreOperation,
+)
 from timApp.document.docparagraph import DocParagraph
+from timApp.document.version import Version
 from timApp.timdb.sqa import run_sql
 
 if TYPE_CHECKING:
@@ -77,12 +82,26 @@ class Changelog:
         back as it was. So moving a paragraph or restoring a document from its history
         keeps the authors.
 
+        When the whole document was returned to a version, the changes between it and
+        the return do not count, as the text has nothing of them.
+
         :param par_ids: The ids of the paragraphs.
         :return: The entries from the newest to the oldest.
         """
         added: dict[str, ChangelogEntry] = {}
+        returned_to: Version | None = None
+        added_after_return: set[str] = set()
         for e in self.entries:
+            is_undone = returned_to is not None and e.version > returned_to
+            if isinstance(e.op, RestoreOperation):
+                if not is_undone:
+                    returned_to = e.op.version
+                    # These were not in the returned version.
+                    added_after_return.update(added)
+                continue
             if e.par_id not in par_ids:
+                continue
+            if is_undone and e.par_id not in added_after_return:
                 continue
             is_delete = e.op.op == OperationType.Delete
             later = added.pop(e.par_id, None)

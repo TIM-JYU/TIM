@@ -379,7 +379,7 @@
                 </tr>
                 </thead>
                 <tr ng-repeat="version in $ctrl.item.versions">
-                    <td><a href="/download/{{ $ctrl.item.id }}/{{ version.ver[0] }}/{{ version.ver[1] }}">{{
+                    <td><a target="_blank" href="/version/{{ $ctrl.item.id }}/{{ version.ver[0] }}/{{ version.ver[1] }}">{{
                         version.time |
                         timdate }}</a></td>
                     <td>{{ version.group }}</td>
@@ -389,6 +389,9 @@
                            href="/diff/{{ $ctrl.item.id }}/{{ $ctrl.item.versions[$index+1].ver[0] }}/{{ $ctrl.item.versions[$index+1].ver[1] }}/{{ version.ver[0] }}/{{ version.ver[1] }}">{{
                             version.op }}</a>
                         <span ng-if="$last">{{ version.op }}</span>
+                        <a ng-if="version.op === 'Restored'" target="_blank"
+                           href="/version/{{ $ctrl.item.id }}/{{ version.op_params.ver[0] }}/{{ version.op_params.ver[1] }}">to
+                            {{ version.op_params.ver[0] }}.{{ version.op_params.ver[1] }}</a>
                     </td>
                 </tr>
             </table>
