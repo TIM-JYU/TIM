@@ -412,28 +412,55 @@
             <table class="table table-condensed">
                 <thead>
                 <tr>
+                    <th>Version</th>
                     <th>Time</th>
                     <th>User / group</th>
                     <th>Paragraph</th>
                     <th>Event</th>
                 </tr>
                 </thead>
-                <tr ng-repeat="version in $ctrl.item.versions">
+                <tbody ng-repeat="save in $ctrl.getHistorySaves() track by $index"
+                       ng-if="!save.undoneBy || $ctrl.isHistoryOpen(save.undoneBy)"
+                       ng-class="{'text-muted': save.undoneBy}" style="border-top: 0">
+                <tr class="history-save">
+                    <td>{{ save.key }}</td>
+                    <td><a target="_blank" href="/version/{{ $ctrl.item.id }}/{{ save.changes[0].ver[0] }}/{{ save.changes[0].ver[1] }}">{{
+                        save.changes[0].time |
+                        timdate }}</a></td>
+                    <td>{{ save.changes[0].group }}</td>
+                    <td>
+                        <a ng-if="save.changes.length === 1"
+                           href="/view/{{ $ctrl.item.path }}#{{ save.changes[0].par_id }}">{{ save.changes[0].par_id }}</a>
+                        <button ng-if="save.changes.length > 1" type="button" class="btn btn-default btn-xs"
+                                aria-expanded="{{ $ctrl.isHistoryOpen(save) }}"
+                                ng-click="$ctrl.toggleHistory(save)">{{ $ctrl.isHistoryOpen(save) ? "▾" : "▸" }}
+                            {{ save.changes.length }} changes</button>
+                    </td>
+                    <td>
+                        <a ng-if="save.previous"
+                           href="/diff/{{ $ctrl.item.id }}/{{ save.previous.ver[0] }}/{{ save.previous.ver[1] }}/{{ save.changes[0].ver[0] }}/{{ save.changes[0].ver[1] }}">{{
+                            save.summary }}</a>
+                        <span ng-if="!save.previous">{{ save.summary }}</span>
+                        <a ng-if="save.changes[0].op === 'Restored'" target="_blank"
+                           href="/version/{{ $ctrl.item.id }}/{{ save.changes[0].op_params.ver[0] }}/{{ save.changes[0].op_params.ver[1] }}">to
+                            {{ save.changes[0].op_params.ver[0] }}.{{ save.changes[0].op_params.ver[1] }}</a>
+                        <button ng-if="save.numUndone" type="button" class="btn btn-default btn-xs"
+                                aria-expanded="{{ $ctrl.isHistoryOpen(save) }}"
+                                ng-click="$ctrl.toggleHistory(save)">{{ $ctrl.isHistoryOpen(save) ? "▾" : "▸" }}
+                            {{ save.numUndone }} undone changes</button>
+                    </td>
+                </tr>
+                <tr ng-repeat="version in save.changes track by $index"
+                    ng-if="save.changes.length > 1 && $ctrl.isHistoryOpen(save)" class="history-change">
+                    <td style="padding-left: 1.5em">{{ version.ver[0] }}.{{ version.ver[1] }}</td>
                     <td><a target="_blank" href="/version/{{ $ctrl.item.id }}/{{ version.ver[0] }}/{{ version.ver[1] }}">{{
                         version.time |
                         timdate }}</a></td>
                     <td>{{ version.group }}</td>
                     <td><a href="/view/{{ $ctrl.item.path }}#{{ version.par_id }}">{{ version.par_id }}</a></td>
-                    <td>
-                        <a ng-if="!$last"
-                           href="/diff/{{ $ctrl.item.id }}/{{ $ctrl.item.versions[$index+1].ver[0] }}/{{ $ctrl.item.versions[$index+1].ver[1] }}/{{ version.ver[0] }}/{{ version.ver[1] }}">{{
-                            version.op }}</a>
-                        <span ng-if="$last">{{ version.op }}</span>
-                        <a ng-if="version.op === 'Restored'" target="_blank"
-                           href="/version/{{ $ctrl.item.id }}/{{ version.op_params.ver[0] }}/{{ version.op_params.ver[1] }}">to
-                            {{ version.op_params.ver[0] }}.{{ version.op_params.ver[1] }}</a>
-                    </td>
+                    <td>{{ version.op }}</td>
                 </tr>
+                </tbody>
             </table>
             <p ng-show="$ctrl.hasMoreChangelog">Showing {{ $ctrl.item.versions.length }} latest
                 entries.</p>

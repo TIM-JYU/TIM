@@ -67,8 +67,26 @@ class AuthorInfo:
 class Changelog:
     def __init__(self) -> None:
         self.entries: list[ChangelogEntry] = []
+        self.num_saves = 0
+        """The number of the saves that have not been undone."""
+        self._returned_to: Version | None = None
 
-    def append(self, entry: ChangelogEntry):
+    def append(self, entry: ChangelogEntry) -> None:
+        """
+        Add an entry that is older than the earlier ones.
+
+        :param entry: The entry. It is marked as undone if the document was later
+            returned to a version before it.
+        """
+        entry.undone = (
+            self._returned_to is not None and entry.version > self._returned_to
+        )
+        entry.same_save = bool(self.entries) and entry.is_same_save(self.entries[-1])
+        if not entry.undone:
+            if isinstance(entry.op, RestoreOperation):
+                self._returned_to = entry.op.version
+            if not entry.same_save:
+                self.num_saves += 1
         self.entries.append(entry)
 
     def to_json(self):
@@ -89,19 +107,16 @@ class Changelog:
         :return: The entries from the newest to the oldest.
         """
         added: dict[str, ChangelogEntry] = {}
-        returned_to: Version | None = None
         added_after_return: set[str] = set()
         for e in self.entries:
-            is_undone = returned_to is not None and e.version > returned_to
             if isinstance(e.op, RestoreOperation):
-                if not is_undone:
-                    returned_to = e.op.version
+                if not e.undone:
                     # These were not in the returned version.
                     added_after_return.update(added)
                 continue
             if e.par_id not in par_ids:
                 continue
-            if is_undone and e.par_id not in added_after_return:
+            if e.undone and e.par_id not in added_after_return:
                 continue
             is_delete = e.op.op == OperationType.Delete
             later = added.pop(e.par_id, None)

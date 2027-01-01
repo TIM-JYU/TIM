@@ -620,7 +620,7 @@ def update_document(doc_id):
                     # review the merge in the editor before anything is saved.
                     return json_response(
                         {
-                            "versions": doc.get_changelog(),
+                            "versions": docinfo.get_changelog_with_names()[0],
                             "fulltext": original,
                             "editor_text": merged_text,
                             # For showing whose each line of the text is.
@@ -763,7 +763,7 @@ def manage_response(
     has_conflicts: bool = False,
 ):
     doc = docentry.document_as_current_user
-    chg = doc.get_changelog()
+    chg, _ = docentry.get_changelog_with_names()
     notify_doc_watchers(
         docentry, "", NotificationType.DocModified, old_version=ver_before
     )

@@ -1,5 +1,6 @@
 """Server tests for the page of a document version and returning to a version."""
 
+import json
 import os
 from time import perf_counter
 
@@ -8,12 +9,13 @@ from timApp.document.changelog import Changelog
 from timApp.document.changelogentry import ChangelogEntry
 from timApp.document.docinfo import DocInfo
 from timApp.document.docparagraph import DocParagraph
-from timApp.document.document import Document
+from timApp.document.document import MAX_CHANGES_PER_SAVE, Document
 from timApp.document.version import Version
 from timApp.document.version_page import (
     ExcerptReader,
     ListedVersion,
     diff_lines,
+    get_neighbours,
     get_restore_effects,
     group_by_save,
 )
@@ -284,19 +286,25 @@ class VersionPageTest(TimRouteTest):
         self.replace_all(d, settings)
         added = Document(d.id).get_paragraphs()[0]
         current = Document(d.id).get_version()
-        self.restore(d, version, current)
-        page = self.get(f"/version/{d.id}/{version[0]}/{version[1]}", as_tree=True)
-        saves = [
-            (g.get("label").split(", ")[1], [o.text_content() for o in g])
-            for g in page.cssselect("select[name=compare] optgroup")
-        ]
-        # The save and the return were made by the same user one after the other.
+
+        def read_saves() -> list[tuple[str, list[str]]]:
+            """
+            Read the list from the page.
+
+            :return: The user and the changes of each save.
+            """
+            page = self.get(f"/version/{d.id}/{version[0]}/{version[1]}", as_tree=True)
+            return [
+                (g.get("label").split(", ")[1], [o.text_content() for o in g])
+                for g in page.cssselect("select[name=compare] optgroup")
+            ]
+
+        saves = read_saves()
         user, versions = saves[0]
         self.assertEqual("testuser3", user)
         self.assertEqual(
             [
-                f"(current) Returned to version {version[0]}.{version[1]}",
-                f"Added {added.get_id()}: (settings) show_authors: true",
+                f"(current) Added {added.get_id()}: (settings) show_authors: true",
                 f"Deleted {second.get_id()}: a long text " + "x" * 28 + "…",
                 f"Deleted {first.get_id()}: first",
             ],
@@ -310,6 +318,17 @@ class VersionPageTest(TimRouteTest):
                 f"Added {second.get_id()}: second <script>x</script>",
             ],
             [v.partition(" ")[2] for v in versions],
+        )
+        # After returning only the changes up to the returned version are left.
+        self.restore(d, version, current)
+        saves = read_saves()
+        self.assertEqual(
+            [f"(current) Returned to version {version[0]}.{version[1]}"],
+            [v.partition(" ")[2] for v in saves[0][1]],
+        )
+        self.assertEqual(
+            [f"Added {second.get_id()}: second <script>x</script>"],
+            [v.partition(" ")[2] for v in saves[1][1]],
         )
         self.assertEqual("testuser1", saves[2][0])
 
@@ -561,3 +580,107 @@ class VersionPageTest(TimRouteTest):
         (alert,) = page.cssselect("[role=alert]")
         self.assertIn("nothing was returned", alert.text_content())
         self.assertIn("a new message", alert.text_content())
+
+    def write_changelog(self, d: DocInfo, changes: list[tuple]) -> None:
+        """
+        Replace the changelog of a document.
+
+        :param d: The document.
+        :param changes: The major version, the operation, the minute of the change and
+            the version that was returned, if any, from the newest to the oldest.
+        """
+        doc = Document(d.id)
+        par_id = doc.get_paragraphs()[0].get_id()
+        group_id = self.test_user_1.get_personal_group().id
+        lines = [
+            json.dumps(
+                {
+                    "par_id": par_id,
+                    "ver": [major, 0],
+                    "op": op,
+                    "time": f"2027-01-01 10:{minute:02}:00",
+                    "group_id": group_id,
+                    "op_params": {"ver": [returned, 0]} if returned else None,
+                }
+            )
+            for major, op, minute, returned in changes
+        ]
+        doc.getlogfilename().write_text("\n".join(lines) + "\n")
+
+    def test_undone_changes(self):
+        """The undone changes are marked and do not use up the length of the history."""
+        d = self.create_discussion()
+        self.login_test1()
+        # The version 90 returns to 2, and 50 was a return that was undone by it.
+        undone = [(v, "Deleted", 30, None) for v in range(89, 50, -1)]
+        undone += [(50, "Restored", 20, 40)]
+        undone += [(v, "Added", 10, None) for v in range(49, 2, -1)]
+        kept = [(2, "Added", 5, None), (1, "Added", 1, None)]
+        self.write_changelog(
+            d, [(91, "Added", 50, None), (90, "Restored", 40, 2)] + undone + kept
+        )
+
+        def read(length: int | str) -> tuple[list[dict], bool]:
+            """
+            Read the history as the manage page does.
+
+            :param length: The number of saves or "complete".
+            :return: The changes and whether there are older ones.
+            """
+            r = self.get(f"/changelog/{d.id}/{length}")
+            return r["versions"], r["has_more"]
+
+        versions, has_more = read(3)
+        self.assertTrue(has_more)
+        self.assertEqual(
+            [91, 90, 2], [v["ver"][0] for v in versions if not v["undone"]]
+        )
+        self.assertEqual(
+            [c[0] for c in undone], [v["ver"][0] for v in versions if v["undone"]]
+        )
+        # Each save begins with a change that does not belong to the previous one.
+        self.assertEqual(
+            [91, 90, 89, 50, 49, 2],
+            [v["ver"][0] for v in versions if not v["same_save"]],
+        )
+        for length in (4, "complete"):
+            versions, has_more = read(length)
+            self.assertFalse(has_more)
+            self.assertEqual(len(undone) + 4, len(versions))
+
+        # The lists of the version page do not have the undone ones either.
+        entries = Document(d.id).get_changelog(-1).entries
+        self.assertEqual(((90, 0), None), get_neighbours(entries, (91, 0)))
+        self.assertEqual(((2, 0), (91, 0)), get_neighbours(entries, (90, 0)))
+        self.assertEqual(((1, 0), (90, 0)), get_neighbours(entries, (2, 0)))
+        self.assertEqual(((59, 0), (61, 0)), get_neighbours(entries, (60, 0)))
+        self.assertEqual((None, None), get_neighbours(entries, (99, 0)))
+
+    def test_lists_without_undone(self):
+        """The lists of the page leave out the undone versions but not a picked one."""
+        d = self.create_discussion()
+        version = Document(d.id).get_version()
+        self.login_test3()
+        self.new_par(d.document, "new")
+        undone = Document(d.id).get_version()
+        self.restore(d, version, undone)
+        current = Document(d.id).get_version()
+        for shown, is_listed in ((current, False), (undone, True)):
+            page = self.get(f"/version/{d.id}/{shown[0]}/{shown[1]}", as_tree=True)
+            options = [
+                o.get("value") for o in page.cssselect("select[name=version] option")
+            ]
+            self.assertEqual(is_listed, f"{undone[0]}.{undone[1]}" in options)
+            self.assertIn(f"{version[0]}.{version[1]}", options)
+
+    def test_history_of_big_saves(self):
+        """A big save is one row, and there is a limit for reading many of them."""
+        d = self.create_discussion()
+        self.login_test1()
+        changes = [(v, "Deleted", 30, None) for v in range(300, 180, -1)]
+        self.write_changelog(d, changes + [(1, "Added", 1, None)])
+        versions = self.get(f"/changelog/{d.id}/100")["versions"]
+        self.assertEqual(121, len(versions))
+        r = self.get(f"/changelog/{d.id}/2")
+        self.assertEqual(2 * MAX_CHANGES_PER_SAVE, len(r["versions"]))
+        self.assertTrue(r["has_more"])

@@ -29,6 +29,7 @@ from timApp.util.utils import get_current_time, partition
 from tim_common.utils import safe_parse_item_list
 
 if TYPE_CHECKING:
+    from timApp.document.changelog import Changelog
     from timApp.document.translation.translation import Translation
     from timApp.document.docentry import DocEntry
     from timApp.user.user import User
@@ -441,10 +442,21 @@ class DocInfo(Item):
 
         return result
 
-    def get_changelog_with_names(self, length=None, complete: bool = False):
-        if not length:
-            length = getattr(self, "changelog_length", 100)
-        return self.document.get_changelog(length, complete)
+    def get_changelog_with_names(
+        self, length: int | None = None, complete: bool = False
+    ) -> tuple["Changelog", bool]:
+        """
+        Get the newest changes of the document for the manage page.
+
+        :param length: The maximum number of saves that have not been undone.
+        :param complete: Whether to get all the changes.
+        :return: The changes and whether there are older ones.
+        """
+        if complete:
+            return self.document.get_changelog(complete_history=True), False
+        return self.document.get_changelog_of_saves(
+            length or getattr(self, "changelog_length", 100)
+        )
 
     def get_notifications(self, condition) -> list[Notification]:
         items = set()
@@ -490,7 +502,7 @@ class DocInfo(Item):
             do_validation = DoValidation.CHECK if add_errors else DoValidation.NONE
             result.update(
                 {
-                    "versions": self.get_changelog_with_names(),
+                    "versions": self.get_changelog_with_names()[0],
                     "fulltext": self.document.export_markdown(
                         do_validation=do_validation
                     ),
