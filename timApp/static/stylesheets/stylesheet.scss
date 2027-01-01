@@ -1722,23 +1722,26 @@ tim-rights-editor {
     }
 
     > .authorinfo {
-        order: -2;
+        order: -1;
         flex: 0 1 auto;
         top: 0;
         height: auto;
     }
+
+    // The buttons are close to the text.
+    > .parContent > :last-child {
+        margin-bottom: 0.2em;
+    }
 }
 
 .blockButtons {
-    order: -1;
     flex: 0 0 auto;
-    margin-left: auto;
     // The area for marking the block as read would cover the buttons.
     position: relative;
     z-index: 4;
 
     .timButton {
-        margin-left: 1em;
+        margin: 0 1em 0 0;
         padding: 0;
         border: none;
         background: none;
