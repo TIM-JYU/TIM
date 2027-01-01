@@ -76,6 +76,11 @@ class VersionPageTest(BrowserTest):
         events = [e.text for e in self.find_elements(".found-change")]
         self.assertEqual(2, len(events))
         self.assertIn("Deleted (undone)", events[0])
+        self.find_element(".found-change a[href^='/diff/']")
+        # The magnifier of a found paragraph searches its changes.
+        field.clear()
+        self.find_element(".found-change .history-lens").click()
+        self.wait.until(lambda _: field.get_attribute("value") == first)
         self.assertFalse(self.find_element("#history-open-all").is_displayed())
         field.clear()
         field.send_keys(r"ONLY \w+is$")
