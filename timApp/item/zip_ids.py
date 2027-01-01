@@ -343,19 +343,19 @@ def collision_message(
     if separate:
         if is_official(current_app.config.get("TIM_MACHINE_ID", -1)):
             advice = _(
-                "On the other machine, pull the folder from this machine with the "
-                "option Match the same paths by id, or push it from here with the same "
-                "option: the documents there keep their answers and get the ids of this "
-                "machine, and transfers work both ways after that. Or rename or delete "
-                "the folder on one of the machines."
+                "If each pair is meant to be one document, pull the folder from this "
+                "machine on the other machine with the option Match the same paths by "
+                "id, or push it from here with the same option. The documents there "
+                "keep their answers and get the ids of this machine, and transfers "
+                "work both ways after that."
             )
         else:
             advice = _(
-                "To give the documents here the ids of the other machine, so that they "
-                "keep their answers, transfer the folder again: pull it from the other "
-                "machine or push it from there with the option Match the same paths by "
-                "id, or import its ZIP with the option Use the ids of the ZIP. Or "
-                "rename or delete the folder on one of the machines."
+                "If each pair is meant to be one document, pull the folder from the "
+                "other machine or push it from there with the option Match the same "
+                "paths by id, or import its ZIP with the option Use the ids of the "
+                "ZIP. The documents here keep their answers and get the ids of the "
+                "other machine."
             )
         parts.append(
             _(
@@ -364,11 +364,16 @@ def collision_message(
                 "example when the folder was imported as a copy."
             )
             % {"count": len(separate)}
-            + " "
-            + advice
             + "\n"
             + _("Documents: %(paths)s") % {"paths": listed(separate, ", ")}
         )
+        parts.append(
+            _(
+                "If they are different documents, transfer to another folder, or "
+                "rename the documents on one of the machines."
+            )
+        )
+        parts.append(advice)
     if not_adopted:
         parts.append(
             _("%(count)s documents here cannot get the ids of the other machine:")

@@ -1592,6 +1592,32 @@ class TimSyncWorkDocumentsTest(unittest.TestCase):
         self.assertEqual({"kuva.png": 21}, self.saved_attachments([], False))
 
 
+class TimSyncRefusalTest(unittest.TestCase):
+    def test_refusal_is_shown_as_text(self):
+        """The message of TIM is shown as text, not as JSON or HTML."""
+        for body, text in (
+            (json.dumps({"error": "Mitään ei tuotu."}).encode(), "Mitään ei tuotu."),
+            (
+                json.dumps({"error": "Mitään ei tuotu.\n\nDokumentit: a, b"}).encode(),
+                "\nMitään ei tuotu.\n\nDokumentit: a, b",
+            ),
+            (
+                b"<html><head><title>502 Bad\n Gateway</title></head><p>x</p></html>",
+                "502 Bad Gateway",
+            ),
+            (b"<p>No title</p>", "<p>No title</p>"),
+            (b'{"error": 5}', '{"error": 5}'),
+            (b"[1]", "[1]"),
+            (b"", ""),
+        ):
+            with self.subTest(body=body):
+                with self.assertRaises(SystemExit) as raised:
+                    tim_sync.check_answer("Sync", 502, body)
+                self.assertEqual(
+                    f"Sync failed (HTTP 502): {text}", str(raised.exception)
+                )
+
+
 class TimSyncPythonVersionTest(unittest.TestCase):
     def test_script_suits_python_3_9(self):
         """Users may have Python 3.9, such as in macOS and Red Hat 9."""
@@ -1686,9 +1712,11 @@ class TimSyncCredentialsTest(unittest.TestCase):
         def action(key, pin):
             used.append(key)
             if key == "old":
-                raise SystemExit(
-                    'Sync failed (HTTP 403): {"error": "This API key works only '
-                    'in the folder tim/ohjeita and its subfolders."}'
+                tim_sync.check_answer(
+                    "Sync",
+                    403,
+                    b'{"error": "This API key works only in the folder tim/ohjeita '
+                    b'and its subfolders."}',
                 )
             return "done"
 
@@ -1720,7 +1748,9 @@ class TimSyncCredentialsTest(unittest.TestCase):
         # noinspection PyUnusedParameter
         def action(key, pin):
             if key == "old":
-                raise SystemExit(f'Sync failed (HTTP 400): {{"error":"{error}"}}')
+                tim_sync.check_answer(
+                    "Sync", 400, json.dumps({"error": error}).encode()
+                )
             return "done"
 
         # The settings are right also when the owner has disabled the key.
