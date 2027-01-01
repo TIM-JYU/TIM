@@ -507,3 +507,57 @@ class VersionPageTest(TimRouteTest):
         ):
             self.assertIn(part, shown)
         self.assertEqual(text, self.restore(d, version, current).export_markdown())
+
+    def test_change_while_page_is_open(self):
+        """The user is told of new changes also when another version is picked."""
+        d = self.create_discussion()
+        newest, older = [e.version for e in Document(d.id).get_changelog(-1).entries][
+            :2
+        ]
+        self.login_test3()
+        url = f"/version/{d.id}"
+        page = self.get(f"{url}/{newest[0]}/{newest[1]}", as_tree=True)
+        self.assertEqual([], page.cssselect("[role=alert]"))
+        # The fields that the browser sends when the older version is picked.
+        fields = {
+            "version": f"{older[0]}.{older[1]}",
+            "compare": f"{newest[0]}.{newest[1]}",
+            "seen": page.cssselect("#pick [name=seen]")[0].get("value"),
+        }
+        previous = page.cssselect("[rel=prev]")[0].get("href")
+        page = self.get(url, query_string=fields, as_tree=True)
+        self.assertEqual([], page.cssselect("[role=alert]"))
+
+        self.login_test2()
+        self.new_par(d.document, "a new message")
+        current = Document(d.id).get_version()
+        self.login_test3()
+        for page in (
+            self.get(url, query_string=fields, as_tree=True),
+            self.get(previous, as_tree=True),
+        ):
+            (alert,) = page.cssselect("[role=alert]")
+            self.assertIn("testuser2: Added", alert.text_content())
+            self.assertIn("a new message", alert.text_content())
+            # The new current version is compared instead of the one that was current.
+            deleted = [e.text_content() for e in page.cssselect("#diff del")]
+            self.assertIn("a new message", deleted)
+            # After this the user has seen it.
+            seen = page.cssselect("#pick [name=seen]")[0].get("value")
+            self.assertEqual(f"{current[0]}.{current[1]}", seen)
+
+        # Also a refused return tells what was changed.
+        self.post(
+            f"{url}/{older[0]}/{older[1]}/restore",
+            data={"current": fields["seen"]},
+            expect_status=302,
+        )
+        self.assertEqual(current, Document(d.id).get_version())
+        page = self.get(
+            f"{url}/{older[0]}/{older[1]}",
+            query_string={"changed": "true", "seen": fields["seen"]},
+            as_tree=True,
+        )
+        (alert,) = page.cssselect("[role=alert]")
+        self.assertIn("nothing was returned", alert.text_content())
+        self.assertIn("a new message", alert.text_content())

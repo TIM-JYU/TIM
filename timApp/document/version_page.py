@@ -439,12 +439,19 @@ class VersionPage:
     effects: RestoreEffects
     """What returning to the version would do."""
 
+    new_changes: list[ListedVersion]
+    """The changes made after the version that the user has seen as the current one."""
+
     missing: int
     """The number of the paragraphs whose text in the version is not saved."""
 
 
 def get_version_page(
-    d: DocInfo, version: Version, compare: str | None, whole: bool = False
+    d: DocInfo,
+    version: Version,
+    compare: str | None,
+    whole: bool = False,
+    seen: str | None = None,
 ) -> VersionPage:
     """
     Collect what the page of a version shows.
@@ -453,12 +460,17 @@ def get_version_page(
     :param version: The version to show.
     :param compare: The version to compare with, or None for the current one.
     :param whole: Whether to show the whole text in the differences.
+    :param seen: The version that the user has seen as the current one, if any. If it
+        was compared, the new current version is compared instead.
     :return: The contents of the page.
     :raises NotExist: If one of the versions does not exist.
     """
     doc = Document(d.id)
     current = doc.get_version()
+    seen_version = parse_version(seen) if seen else current
     compared = parse_version(compare) if compare else current
+    if compared == seen_version:
+        compared = current
     entries = doc.get_changelog(-1).entries
     versions = [e.version for e in entries]
     index = versions.index(version) if version in versions else None
@@ -486,5 +498,10 @@ def get_version_page(
         diff=list(diff_lines(other_text, text, whole)),
         is_same=other_text == text,
         effects=get_restore_effects(doc, version, entries),
+        new_changes=[
+            ListedVersion(e, reader.read(e))
+            for e in entries[:MAX_LISTED_VERSIONS]
+            if e.version > seen_version
+        ],
         missing=missing,
     )

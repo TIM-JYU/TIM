@@ -1,6 +1,6 @@
 {# A plain page without the frame of TIM. Shows a version of a document. #}
 {% macro number(v) %}{{ v[0] }}.{{ v[1] }}{% endmacro %}
-{% macro version_url(v, compared) %}{{ url_for('document.document_version_page', doc_id=doc.id, major=v[0], minor=v[1], whole='true' if whole else none, compare=none if compared == page.current else number(compared)) }}{% endmacro %}
+{% macro version_url(v, compared) %}{{ url_for('document.document_version_page', doc_id=doc.id, major=v[0], minor=v[1], whole='true' if whole else none, compare=none if compared == page.current else number(compared), seen=number(page.current)) }}{% endmacro %}
 {% set events = {
     "Added": gettext("Added"),
     "Inserted": gettext("Added"),
@@ -67,13 +67,29 @@
 <main>
     <h1><a href="/view/{{ doc.path }}">{{ doc.title }}</a>: {{ gettext("version") }} {{ number(page.version) }}</h1>
     {# Both lists and the checkbox belong to this form. #}
-    <form id="pick" method="get" action="{{ url_for('document.pick_document_version', doc_id=doc.id) }}"></form>
+    <form id="pick" method="get" action="{{ url_for('document.pick_document_version', doc_id=doc.id) }}">
+        <input type="hidden" name="seen" value="{{ number(page.current) }}">
+    </form>
     {{ version_select("version", gettext("Show version"), page.version) }}
     {% if page.shown %}
         <p>{{ time_text(page.shown.entry) }}, {{ group_name(page.shown.entry) }}</p>
     {% endif %}
-    {% if changed %}
-        <p class="alert alert-warning" role="alert">{{ gettext("The document was changed after you opened this page, so nothing was returned. Check the differences and try again.") }}</p>
+    {% if changed or page.new_changes %}
+        <div class="alert alert-warning" role="alert">
+            {% if changed %}
+                {{ gettext("The document was changed after you opened this page, so nothing was returned. Check the differences and try again.") }}
+            {% else %}
+                {{ gettext("The document was changed after you opened this page.") }}
+            {% endif %}
+            {% if page.new_changes %}
+                <ul>
+                    {% for v in page.new_changes[:10] %}
+                        <li>{{ time_text(v.entry) }}, {{ group_name(v.entry) }}: {{ event(v) }}</li>
+                    {% endfor %}
+                    {% if page.new_changes|length > 10 %}<li>… ({{ page.new_changes|length }})</li>{% endif %}
+                </ul>
+            {% endif %}
+        </div>
     {% endif %}
     {% if page.missing %}
         <p class="alert alert-warning" role="alert">{{ gettext("The old text of some blocks is no longer saved, so it is not possible to return to this version. Those blocks are left out of the text.") }}</p>
