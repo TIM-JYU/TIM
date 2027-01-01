@@ -43,6 +43,7 @@ from timApp.document.editing.documenteditresult import DocumentEditResult
 from timApp.document.editing.editrequest import get_pars_from_editor_text, EditRequest
 from timApp.document.editing.globalparid import GlobalParId
 from timApp.document.editing.par_edit_access import (
+    can_see_history,
     denied_pars,
     verify_par_edit_access,
     verify_settings_change,
@@ -599,6 +600,9 @@ def update_document(doc_id):
         original = request_json["original"]
         strict_validation = not request_json.get("ignore_warnings", False)
         base_version = parse_editor_version(request_json.get("version"))
+        if not can_see_history(docinfo):
+            # A merge would tell the text of the version.
+            base_version = None
 
     if original is None:
         raise RouteException("Missing parameter: original")
@@ -764,7 +768,10 @@ def manage_response(
     has_conflicts: bool = False,
 ):
     doc = docentry.document_as_current_user
-    chg, _ = docentry.get_changelog_with_names()
+    # The list of the versions tells who has deleted paragraphs.
+    chg = []
+    if can_see_history(docentry):
+        chg, _ = docentry.get_changelog_with_names()
     notify_doc_watchers(
         docentry, "", NotificationType.DocModified, old_version=ver_before
     )

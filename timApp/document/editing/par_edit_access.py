@@ -16,6 +16,7 @@ from timApp.document.changelog import AuthorInfo
 from timApp.document.docinfo import DocInfo
 from timApp.document.docparagraph import DocParagraph
 from timApp.document.document import Document
+from timApp.user.user import User
 
 
 @dataclass
@@ -72,6 +73,45 @@ def matches_edit_rule(d: DocInfo, rule: str, known: KnownAccess | None = None) -
     ):
         return True
     return any(verify_access(d, right, require=False) for right in rights)
+
+
+def can_see_history(d: DocInfo, user: User | None = None) -> bool:
+    """
+    Tell whether a user can see the earlier versions of a document.
+
+    If parAuthorOnlyEdit limits the editing, those who can edit only their own
+    paragraphs do not see the texts that others have deleted, nor who deleted them.
+
+    :param d: The document.
+    :param user: The user, or None for the current one.
+    :return: False if the setting prevents it. The edit right is not checked here.
+    """
+    rule = d.document.get_settings().par_author_only_edit()
+    if rule is None:
+        return True
+    user = user or get_current_user_object()
+    if user.has_manage_access(d):
+        return True
+    rights, group_names = split_edit_rule(rule)
+    if group_names and any(g.name in group_names for g in user.effective_groups):
+        return True
+    return any(user.has_access(d, right) for right in rights)
+
+
+def verify_history_access(d: DocInfo) -> None:
+    """
+    Verify that the current user can see the earlier versions of a document.
+
+    :param d: The document.
+    :raises AccessDenied: If the user cannot edit the document or can edit only his
+        own paragraphs.
+    """
+    verify_edit_access(d)
+    if not can_see_history(d):
+        raise AccessDenied(
+            "Only users who can edit the paragraphs of others can see "
+            "the history of this document."
+        )
 
 
 def is_par_author(par: DocParagraph, known: KnownAccess | None = None) -> bool | None:

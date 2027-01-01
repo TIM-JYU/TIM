@@ -4,6 +4,8 @@ from timApp.auth.accesstype import AccessType
 from timApp.document.docinfo import DocInfo
 from timApp.document.docparagraph import DocParagraph
 from timApp.document.randutils import random_id
+from timApp.notification.notify import process_pending_notifications
+from timApp.notification.send_email import sent_mails_in_testing
 from timApp.tests.server.timroutetest import TimRouteTest
 from timApp.timdb.sqa import db
 
@@ -351,3 +353,128 @@ class ParEditAccessTest(TimRouteTest):
         )
         d.document.clear_mem_cache()
         self.assertEqual(error is not None, before == d.document.get_version())
+
+    def history_urls(self, d: DocInfo) -> list[str]:
+        """
+        Get the addresses that show the earlier texts of a document.
+
+        :param d: The document.
+        :return: The addresses.
+        """
+        major, minor = d.document.get_version()
+        return [
+            f"/download/{d.id}/{major}/{minor}",
+            f"/diff/{d.id}/1/0/{major}/{minor}",
+            f"/version/{d.id}/{major}/{minor}",
+            f"/version/{d.id}",
+            f"/version/{d.path}",
+            f"/changelog/{d.id}/block/{self.pars(d)[0].get_id()}/{major}/{minor}",
+        ]
+
+    def test_history_is_not_for_writers(self):
+        """Those who can edit only their own blocks do not see what was deleted."""
+        d = self.limited_doc()
+        self.new_par(d.document, "secret")
+        secret = self.pars(d)[-1].get_id()
+        self.post_par(d.document, "Deleted", secret)
+        for url in self.history_urls(d):
+            self.get(url, expect_status=403)
+        item = self.get(f"/manage/{d.path}", as_tree=True)
+        scripts = "".join(s.text or "" for s in item.cssselect("script"))
+        self.assertIn(d.path, scripts)
+        self.assertNotIn('"fulltext"', scripts)
+        self.assertNotIn('"versions"', scripts)
+        self.json_put(
+            f"/changeTitle/{d.id}", {"new_title": "changed"}, expect_status=403
+        )
+        # The notifications can be ordered.
+        self.json_post(
+            f"/notify/{d.id}",
+            {
+                "email_doc_modify": True,
+                "email_comment_add": False,
+                "email_comment_modify": False,
+                "email_answer_add": False,
+                "email_annotation_add": False,
+                "email_annotation_modify": False,
+            },
+        )
+        # Saving a document where everything is his own does not tell the versions.
+        d = self.limited_doc(in_preamble=True)
+        self.new_par(d.document, "own")
+        text = d.document.export_markdown()
+        r = self.json_post(f"/update/{d.id}", {"fulltext": text, "original": text})
+        self.assertEqual([], r["versions"])
+        # An old version is not merged, as the answer would tell its text.
+        r = self.json_post(
+            f"/update/{d.id}",
+            {"fulltext": text, "original": text, "version": [1, 0]},
+        )
+        self.assertEqual([], r["versions"])
+        self.assertNotIn("base_text", r)
+
+    def test_who_sees_history(self):
+        """The setting tells who sees the history; a manager sees it always."""
+        group = self.test_user_3.get_personal_group().name
+        for setting, right, allowed in (
+            (True, AccessType.edit, False),
+            (True, AccessType.teacher, False),
+            (True, AccessType.manage, True),
+            ("teacher", AccessType.edit, False),
+            ("teacher", AccessType.teacher, True),
+            (group, AccessType.edit, True),
+            (False, AccessType.edit, True),
+        ):
+            with self.subTest(setting=setting, right=right):
+                d = self.limited_doc(setting=setting)
+                self.test_user_3.grant_access(d, right)
+                db.session.commit()
+                for url in self.history_urls(d):
+                    self.get(url, expect_status=200 if allowed else 403)
+                self.json_post(
+                    f"/changelog/{d.id}/search",
+                    {"text": "x", "content": True},
+                    expect_status=200 if allowed else 403,
+                )
+                self.json_put(
+                    f"/changeTitle/{d.id}",
+                    {"new_title": "changed"},
+                    expect_status=200 if allowed else 403,
+                )
+        # The edit right is needed too.
+        self.test_user_3.remove_access(d.id, "edit")
+        self.test_user_3.grant_access(d, AccessType.view)
+        db.session.commit()
+        for url in self.history_urls(d):
+            self.get(url, expect_status=403)
+
+    def test_mails_do_not_tell_history(self):
+        """A mail has the new text, but not the deleted one or a link to changes."""
+        for setting, tells in ((True, False), (False, True)):
+            with self.subTest(setting=setting):
+                d = self.limited_doc(setting=setting)
+                self.json_post(
+                    f"/notify/{d.id}",
+                    {
+                        "email_doc_modify": True,
+                        "email_comment_add": False,
+                        "email_comment_modify": False,
+                        "email_answer_add": False,
+                        "email_annotation_add": False,
+                        "email_annotation_modify": False,
+                    },
+                )
+                self.login_test1()
+                process_pending_notifications()
+                self.new_par(d.document, "written")
+                process_pending_notifications()
+                added = sent_mails_in_testing[-1]
+                self.assertEqual(self.test_user_3.email, added["rcpt"])
+                self.assertIn("written", added["msg"])
+                self.assertEqual(tells, "/diff/" in added["msg"])
+                self.delete_par(d, self.pars(d)[-1].get_id())
+                process_pending_notifications()
+                deleted = sent_mails_in_testing[-1]
+                self.assertIn("Paragraph deleted", deleted["msg"])
+                self.assertEqual(tells, "written" in deleted["msg"])
+                self.assertEqual(tells, "/diff/" in deleted["msg"])

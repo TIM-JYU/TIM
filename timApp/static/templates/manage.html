@@ -48,7 +48,7 @@
         </uib-tabset>
     </div>
 </div>
-<div ng-if="$ctrl.item.rights.editable" class="panel panel-default">
+<div ng-if="$ctrl.canEditAll" class="panel panel-default">
     <div class="panel-heading" id="title">{{ $ctrl.objName }} title
         <span class="headerlink">
             <a href="#title" title="Permanent link to paragraph" class="">
@@ -90,7 +90,7 @@
     </div>
 </div>
 
-<bootstrap-panel title="Relevance" ng-if="$ctrl.item.rights.editable" show-heading-anchors="true" anchor-id="relevance">
+<bootstrap-panel title="Relevance" ng-if="$ctrl.canEditAll" show-heading-anchors="true" anchor-id="relevance">
         <tim-relevance-edit [item]="$ctrl.item"></tim-relevance-edit>
 </bootstrap-panel>
 
@@ -288,14 +288,14 @@
 
     <!-- One closed line to those who only read; the editors see the panels as such. -->
     <details class="manage-more-actions" ng-if="$ctrl.loggedIn()" ng-open="$ctrl.showMoreActions">
-        <summary ng-hide="$ctrl.item.rights.editable">{{ $ctrl.moreActionsLabel }}</summary>
+        <summary ng-hide="$ctrl.canEditAll">{{ $ctrl.moreActionsLabel }}</summary>
     <bootstrap-panel ng-if="$ctrl.item.rights.copy" title="Copy this document" show-heading-anchors="true" anchor-id="copy">
         <create-item item-type="document"
                      [item-location]="$ctrl.item.location"
                      [params]="$ctrl.copyParams"></create-item>
     </bootstrap-panel>
 
-    <div ng-if="$ctrl.item.rights.editable" class="panel panel-default">
+    <div ng-if="$ctrl.canEditAll" class="panel panel-default">
         <div class="panel-heading" id="edit">Edit the full document
             <span class="headerlink">
                 <a href="#edit" title="Permanent link to paragraph" class="">
@@ -400,7 +400,7 @@
         </div>
     </div>
     </details>
-    <div ng-if="$ctrl.item.rights.editable" class="panel panel-default">
+    <div ng-if="$ctrl.canEditAll" class="panel panel-default">
         <div class="panel-heading" id="history">Document version history
             <span class="headerlink">
                 <a href="#history" title="Permanent link to paragraph" class="">
@@ -628,13 +628,13 @@
     </div>
     <!-- One closed line to those who only read; the editors see the panels as such. -->
     <details class="manage-more-actions" ng-if="$ctrl.loggedIn()" ng-open="$ctrl.showMoreActions">
-        <summary ng-hide="$ctrl.item.rights.editable">{{ $ctrl.moreActionsLabel }}</summary>
+        <summary ng-hide="$ctrl.canEditAll">{{ $ctrl.moreActionsLabel }}</summary>
     <!-- Seeing the folder is enough: the rights of each document decide what is copied. -->
     <bootstrap-panel title="Copy contents" show-heading-anchors="true" anchor-id="copy">
         <tim-copy-folder></tim-copy-folder>
     </bootstrap-panel>
     </details>
-    <tim-import-folder ng-if="$ctrl.item.rights.editable"></tim-import-folder>
+    <tim-import-folder ng-if="$ctrl.canEditAll"></tim-import-folder>
     <div ng-if="$ctrl.item.rights.manage" class="panel panel-default">
         <div class="panel-heading" id="misc">Other actions
             <span class="headerlink">

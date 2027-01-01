@@ -35,6 +35,10 @@ from timApp.auth.sessioninfo import (
 )
 from timApp.document.docentry import DocEntry
 from timApp.document.docinfo import find_free_name, DocInfo
+from timApp.document.editing.par_edit_access import (
+    can_see_history,
+    verify_history_access,
+)
 from timApp.document.history_search import search_history
 from timApp.document.version_page import get_block_text
 from timApp.folder.folder import Folder
@@ -124,7 +128,7 @@ def manage(path: str) -> Response | str:
     if isinstance(item, Folder):
         translations = None
     else:
-        if has_edit_access(item):
+        if has_edit_access(item) and can_see_history(item):
             item.serialize_content = True
             item.changelog_length = get_option(request, "history", 100)
         item.serialization_route = "manage"
@@ -172,7 +176,7 @@ def get_block_of_version(doc_id: int, par_id: str, major: int, minor: int) -> Re
     :return: The text.
     """
     doc = get_doc_or_abort(doc_id)
-    verify_edit_access(doc)
+    verify_history_access(doc)
     return json_response({"text": get_block_text(doc.document, par_id, (major, minor))})
 
 
@@ -199,7 +203,7 @@ def search_changelog(
         found texts.
     """
     doc = get_doc_or_abort(doc_id)
-    verify_edit_access(doc)
+    verify_history_access(doc)
     return json_response(
         search_history(
             doc.document,
@@ -1165,6 +1169,11 @@ def delete_folder(folder_id: int) -> Response:
 def change_title(item_id: int, new_title: str) -> Response:
     item = get_item_or_abort(item_id)
     verify_edit_access(item)
+    if isinstance(item, DocInfo) and not can_see_history(item):
+        raise AccessDenied(
+            "Only users who can edit the paragraphs of others can change "
+            "the title of this document."
+        )
     item.title = new_title
     db.session.commit()
     return ok_response()

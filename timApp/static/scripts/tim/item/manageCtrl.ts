@@ -194,6 +194,9 @@ export class PermCtrl implements IController {
     private fulltext?: string;
     // The error of the latest save, closed when saving again.
     private saveErrorDialog?: AngularDialogComponent<unknown, unknown>;
+    // False also for an editor who can edit only own paragraphs: then the server
+    // does not send the text and the history of the document.
+    private readonly canEditAll: boolean;
     private errors?: string;
     private changelogLoading: boolean = false;
     private newAlias: {location: string};
@@ -245,9 +248,12 @@ export class PermCtrl implements IController {
         this.accessTypes = manageglobals().accessTypes;
         this.orgs = manageglobals().orgs;
         this.item = manageglobals().curr_item;
+        this.canEditAll =
+            this.item.rights.editable &&
+            (this.item.isFolder || this.item.fulltext !== undefined);
         const params = new URLSearchParams(window.location.search);
         this.showMoreActions =
-            this.item.rights.editable ||
+            this.canEditAll ||
             ["#copy", "#misc"].includes(window.location.hash) ||
             [
                 "destination",
@@ -278,8 +284,10 @@ export class PermCtrl implements IController {
             this.oldFolderName = this.newFolderName;
         } else {
             this.errors = this.item.errors;
-            this.updateFullText(this.item.fulltext);
-            void this.showStoredConflict();
+            if (this.item.fulltext !== undefined) {
+                this.updateFullText(this.item.fulltext);
+                void this.showStoredConflict();
+            }
             if (this.item.rights.manage) {
                 await this.getAliases();
                 await this.getTranslations();

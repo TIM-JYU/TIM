@@ -15,6 +15,10 @@ from timApp.document.docentry import DocEntry
 from timApp.document.docparagraph import DocParagraph
 from timApp.document.document import Document
 from timApp.document.documentversion import DocumentVersion
+from timApp.document.editing.par_edit_access import (
+    verify_history_access,
+    verify_par_edit_access,
+)
 from timApp.document.macroquery import expand_selected_blocks, explain_macros
 from timApp.document.macrosource import find_macro_sources, is_builtin_macro
 from timApp.document.translation.synchronize_translations import (
@@ -66,7 +70,7 @@ def return_doc_content(d: Document, doc_format: str = "md", with_tl: bool = Fals
 @doc_bp.get("/download/<int:doc_id>/<int:major>/<int:minor>")
 def download_document_version(doc_id: int, major: int, minor: int, format: str = "md"):
     d = get_doc_or_abort(doc_id)
-    verify_edit_access(d)
+    verify_history_access(d)
     doc = DocumentVersion(doc_id, (major, minor))
     if not doc.exists():
         raise NotExist("This document version does not exist.")
@@ -76,7 +80,7 @@ def download_document_version(doc_id: int, major: int, minor: int, format: str =
 @doc_bp.get("/diff/<int:doc_id>/<int:major1>/<int:minor1>/<int:major2>/<int:minor2>")
 def diff_document(doc_id: int, major1: int, minor1: int, major2: int, minor2: int):
     d = get_doc_or_abort(doc_id)
-    verify_edit_access(d)
+    verify_history_access(d)
     doc1 = DocumentVersion(doc_id, (major1, minor1))
     doc2 = DocumentVersion(doc_id, (major2, minor2))
     if not doc1.exists():
@@ -188,7 +192,7 @@ def render_version_page(
     :return: The page.
     """
     d = get_doc_or_abort(doc_id)
-    verify_edit_access(d)
+    verify_history_access(d)
     page = get_version_page(
         d, version or d.document.get_version(), compare, whole, seen
     )
@@ -406,10 +410,6 @@ def get_block_2(args: GetBlockModel):
         try:
             p = d.document.get_paragraph(args.par_id)
             if not can_see_par_source(get_current_user_object(), p):
-                from timApp.document.editing.par_edit_access import (
-                    verify_par_edit_access,
-                )
-
                 verify_par_edit_access(p)
             if args.par_hash:
                 par = DocParagraph.get(
