@@ -398,21 +398,34 @@ export class PermCtrl implements IController {
     }
 
     /**
+     * Finds a block in the editor of the whole document.
+     * @param parId The id of the block.
+     * @returns The editor and the place of the id in its text, or undefined if
+     * the text does not have the block.
+     */
+    private findBlockInText(parId: string) {
+        const area = document.getElementById("doctext");
+        if (!(area instanceof HTMLTextAreaElement)) {
+            return undefined;
+        }
+        const place = area.value.indexOf(`id="${parId}"`);
+        return place < 0 ? undefined : {area, place};
+    }
+
+    isBlockInText(parId: string) {
+        return this.findBlockInText(parId) !== undefined;
+    }
+
+    /**
      * Shows a block in the editor of the whole document.
      * @param parId The id of the block.
      */
-    async showBlockInText(parId: string) {
-        const area = document.getElementById("doctext");
-        if (!(area instanceof HTMLTextAreaElement)) {
+    showBlockInText(parId: string) {
+        const found = this.findBlockInText(parId);
+        if (!found) {
             return;
         }
-        const place = area.value.indexOf(`id="${parId}"`);
-        if (place < 0) {
-            await showMessageDialog(
-                "The block is not in the current text of the document."
-            );
-            return;
-        }
+        const {area, place} = found;
         // The editor may be in a closed section.
         area.closest("details")?.setAttribute("open", "");
         const start = area.value.lastIndexOf("\n", place) + 1;

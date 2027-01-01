@@ -73,23 +73,31 @@ class VersionPageTest(BrowserTest):
         field.send_keys(first)
         field.submit()
         self.wait_until_present(".found-change")
-        events = [e.text for e in self.find_elements(".found-change")]
+        events = [" ".join(e.text.split()) for e in self.find_elements(".found-change")]
         self.assertEqual(3, len(events))
         self.assertIn(f"{first} Added", events[0])
         self.assertIn(f"Restored to {version[0]}.{version[1]}", events[0])
         self.assertIn("Deleted (undone)", events[1])
         self.find_element(".found-change a[href*='?compare=']")
-        # The magnifier of a found paragraph searches its changes.
+        # The id of a block opens its text and actions, and stays on one line.
         field.clear()
-        # The id, the magnifier and the button of the text are on the same line.
-        cell = self.find_element(".history-paragraph:has(> .history-lens)")
-        places = [
-            cell.find_element(By.CSS_SELECTOR, selector).rect
-            for selector in ("a", ".history-lens", "summary")
-        ]
-        middles = [r["y"] + r["height"] / 2 for r in places]
-        self.assertLess(max(middles) - min(middles), 8)
-        self.find_element(".found-change .history-lens").click()
+        block = self.find_element(".found-change .history-block")
+        summary = block.find_element(By.CSS_SELECTOR, "summary")
+        self.assertEqual(first, summary.text)
+        self.assertLess(summary.size["height"], 30)
+        summary.click()
+        self.wait_until_present(".history-block[open] pre")
+        for selector, part in (
+            (".history-version", "?compare="),
+            (".history-view", f"/view/{d.path}#{first}"),
+        ):
+            link = block.find_element(By.CSS_SELECTOR, selector)
+            self.assertIn(part, link.get_attribute("href"))
+            self.assertEqual("_blank", link.get_attribute("target"))
+        block.find_element(By.CSS_SELECTOR, ".history-close").click()
+        self.assertIsNone(block.get_attribute("open"))
+        summary.click()
+        block.find_element(By.CSS_SELECTOR, ".history-par").click()
         self.wait.until(lambda _: field.get_attribute("value") == first)
         self.assertFalse(self.find_element("#history-open-all").is_displayed())
         field.clear()
@@ -113,16 +121,22 @@ class VersionPageTest(BrowserTest):
         self.assertIn("only this", self.find_element(".found-text pre").text)
         self.assertIn("id=", self.find_element(".found-text pre").text)
         self.save_screenshot("manage_history_search")
-        self.find_element(".found-text .history-show").click()
-        self.wait_until_present("tim-message-dialog button.timButton")
-        self.find_element("tim-message-dialog button.timButton").click()
+        for selector in (".history-show", ".history-view"):
+            button = self.find_element(f".found-text {selector}")
+            self.assertFalse(button.is_enabled())
+            self.assertIn("not in the current text", button.get_attribute("title"))
+        self.assertEqual(
+            "Show version", self.find_element(".found-text .history-version").text
+        )
         # A block that is in the current text is selected in the editor.
         field.clear()
         field.send_keys("first")
         field.submit()
-        self.wait_until_present(f".found-text a[href$='#{first}']")
+        self.wait.until(
+            lambda _: self.find_element(".found-text summary").text == first
+        )
         self.find_element(".found-text summary").click()
-        self.wait_until_present(".found-text .history-show")
+        self.wait_until_present(".found-text .history-show:enabled")
         self.find_element(".found-text .history-show").click()
         selected = self.drv.execute_script(
             "const a = document.activeElement;"

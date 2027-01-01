@@ -439,12 +439,12 @@
                         </thead>
                         <tr ng-repeat="t in $ctrl.historySearch.texts track by $index" class="found-text">
                             <td><a target="_blank" href="/version/{{ $ctrl.item.id }}/{{ t.last_version[0] }}/{{ t.last_version[1] }}">{{ t.last_version[0] }}.{{ t.last_version[1] }}</a></td>
-                            <td><tim-history-block doc-id="$ctrl.item.id" par-id="t.par_id" label="t.excerpt" 
+                            <td>{{ t.excerpt }}</td>
+                            <td class="history-paragraph"><tim-history-block doc-id="$ctrl.item.id" doc-path="$ctrl.item.path" par-id="t.par_id"
                                            ver="t.last_version"
+                                           is-current="$ctrl.isBlockInText(t.par_id)"
+                                           on-history="$ctrl.searchHistory(t.par_id)"
                                            on-show="$ctrl.showBlockInText(t.par_id)"></tim-history-block></td>
-                            <td class="history-paragraph"><a href="/view/{{ $ctrl.item.path }}#{{ t.par_id }}">{{ t.par_id }}</a>
-                        <button type="button" class="history-lens" title="Show all the changes of this paragraph"
-                                ng-click="$ctrl.searchHistory(t.par_id)"><i class="glyphicon glyphicon-search"></i></button></td>
                             <td><a target="_blank" href="/version/{{ $ctrl.item.id }}/{{ t.added.ver[0] }}/{{ t.added.ver[1] }}">{{ t.added.ver[0] }}.{{ t.added.ver[1] }}</a> {{ t.added.time | timdate }}, {{ t.added.group }}</td>
                             <td ng-if="t.removed"><a target="_blank" href="/version/{{ $ctrl.item.id }}/{{ t.removed.ver[0] }}/{{ t.removed.ver[1] }}">{{ t.removed.ver[0] }}.{{ t.removed.ver[1] }}</a> <a target="_blank" href="/version/{{ $ctrl.item.id }}/{{ t.removed.ver[0] }}/{{ t.removed.ver[1] }}?compare={{ t.last_version[0] }}.{{ t.last_version[1] }}">{{ t.removed.time | timdate }}</a>, {{ t.removed.group }}</td>
                             <td ng-if="!t.removed">still in the document</td>
@@ -468,17 +468,18 @@
                             <td>{{ f.change.ver[0] }}.{{ f.change.ver[1] }}</td>
                             <td><a target="_blank" href="/version/{{ $ctrl.item.id }}/{{ f.change.ver[0] }}/{{ f.change.ver[1] }}">{{ f.change.time | timdate }}</a></td>
                             <td>{{ f.change.group }}</td>
-                            <td class="history-paragraph"><a href="/view/{{ $ctrl.item.path }}#{{ f.change.par_id }}">{{ f.change.par_id }}</a>
-                        <button ng-if="f.change.par_id" type="button" class="history-lens" title="Show all the changes of this paragraph"
-                                ng-click="$ctrl.searchHistory(f.change.par_id)"><i class="glyphicon glyphicon-search"></i></button>
-                        <tim-history-block ng-if="f.change.par_id" doc-id="$ctrl.item.id" par-id="f.change.par_id" 
+                            <td class="history-paragraph"><tim-history-block ng-if="f.change.par_id" doc-id="$ctrl.item.id" doc-path="$ctrl.item.path" par-id="f.change.par_id"
                                            ver="$ctrl.getBlockVersion(f.change.op, f.change.ver, f.previous)"
+                                           change="f.change.ver" previous="f.previous"
+                                           is-current="$ctrl.isBlockInText(f.change.par_id)"
+                                           on-history="$ctrl.searchHistory(f.change.par_id)"
                                            on-show="$ctrl.showBlockInText(f.change.par_id)"></tim-history-block>
-                                <div ng-repeat="p in f.paragraphs track by $index"><a
-                                        href="/view/{{ $ctrl.item.path }}#{{ p.par_id }}">{{ p.par_id }}</a> {{ p.op }}
-                                <tim-history-block doc-id="$ctrl.item.id" par-id="p.par_id" 
+                                <div ng-repeat="p in f.paragraphs track by $index"><tim-history-block doc-id="$ctrl.item.id" doc-path="$ctrl.item.path" par-id="p.par_id"
                                            ver="$ctrl.getBlockVersion(p.op, f.change.ver, f.previous)"
-                                           on-show="$ctrl.showBlockInText(p.par_id)"></tim-history-block></div></td>
+                                           change="f.change.ver" previous="f.previous"
+                                           is-current="$ctrl.isBlockInText(p.par_id)"
+                                           on-history="$ctrl.searchHistory(p.par_id)"
+                                           on-show="$ctrl.showBlockInText(p.par_id)"></tim-history-block> {{ p.op }}</div></td>
                             <td><a ng-if="f.previous"
                                    target="_blank" href="/version/{{ $ctrl.item.id }}/{{ f.change.ver[0] }}/{{ f.change.ver[1] }}?compare={{ f.previous[0] }}.{{ f.previous[1] }}">{{ $ctrl.getOperationName(f.change) }}</a>
                                 <span ng-if="!f.previous">{{ $ctrl.getOperationName(f.change) }}</span>
@@ -522,12 +523,11 @@
                         timdate }}</a></td>
                     <td>{{ save.changes[0].group }}</td>
                     <td class="history-paragraph">
-                        <a ng-if="save.changes.length === 1"
-                           href="/view/{{ $ctrl.item.path }}#{{ save.changes[0].par_id }}">{{ save.changes[0].par_id }}</a>
-                        <button ng-if="save.changes.length === 1 && save.changes[0].par_id" type="button" class="history-lens" title="Show all the changes of this paragraph"
-                                ng-click="$ctrl.searchHistory(save.changes[0].par_id)"><i class="glyphicon glyphicon-search"></i></button>
-                        <tim-history-block ng-if="save.changes.length === 1 && save.changes[0].par_id" doc-id="$ctrl.item.id" par-id="save.changes[0].par_id" 
+                        <tim-history-block ng-if="save.changes.length === 1 && save.changes[0].par_id" doc-id="$ctrl.item.id" doc-path="$ctrl.item.path" par-id="save.changes[0].par_id"
                                            ver="$ctrl.getBlockVersion(save.changes[0].op, save.changes[0].ver, save.previous.ver)"
+                                           change="save.changes[0].ver" previous="save.previous.ver"
+                                           is-current="$ctrl.isBlockInText(save.changes[0].par_id)"
+                                           on-history="$ctrl.searchHistory(save.changes[0].par_id)"
                                            on-show="$ctrl.showBlockInText(save.changes[0].par_id)"></tim-history-block>
                         <button ng-if="save.changes.length > 1" type="button" class="btn btn-default btn-xs"
                                 aria-expanded="{{ $ctrl.isHistoryOpen(save) }}"
@@ -555,11 +555,11 @@
                         version.time |
                         timdate }}</a></td>
                     <td>{{ version.group }}</td>
-                    <td class="history-paragraph"><a href="/view/{{ $ctrl.item.path }}#{{ version.par_id }}">{{ version.par_id }}</a>
-                        <button ng-if="version.par_id" type="button" class="history-lens" title="Show all the changes of this paragraph"
-                                ng-click="$ctrl.searchHistory(version.par_id)"><i class="glyphicon glyphicon-search"></i></button>
-                        <tim-history-block ng-if="version.par_id" doc-id="$ctrl.item.id" par-id="version.par_id" 
+                    <td class="history-paragraph"><tim-history-block ng-if="version.par_id" doc-id="$ctrl.item.id" doc-path="$ctrl.item.path" par-id="version.par_id"
                                            ver="$ctrl.getBlockVersion(version.op, version.ver, $ctrl.getOlderChange(save, $index).ver)"
+                                           change="version.ver" previous="$ctrl.getOlderChange(save, $index).ver"
+                                           is-current="$ctrl.isBlockInText(version.par_id)"
+                                           on-history="$ctrl.searchHistory(version.par_id)"
                                            on-show="$ctrl.showBlockInText(version.par_id)"></tim-history-block></td>
                     <td><a ng-if="$ctrl.getOlderChange(save, $index)"
                                    target="_blank" href="/version/{{ $ctrl.item.id }}/{{ version.ver[0] }}/{{ version.ver[1] }}?compare={{ $ctrl.getOlderChange(save, $index).ver[0] }}.{{ $ctrl.getOlderChange(save, $index).ver[1] }}">{{ $ctrl.getOperationName(version) }}</a>
