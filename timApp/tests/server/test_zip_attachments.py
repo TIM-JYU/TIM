@@ -14,6 +14,7 @@ from timApp.item.zip_attachments import (
     Attachment,
     REFERENCE,
     document_references,
+    file_references,
     is_attachment,
     referred_file_names,
 )
@@ -266,6 +267,34 @@ class ZipAttachmentTest(TimRouteTest):
             [],
             [m for m in result["missing_files"] if m["document"] in ("a", "b", "c")],
         )
+
+    def test_preamble_setting_changes_after_the_preambles_are_found(self):
+        """An import finds the preambles of a new document first when it is empty.
+        The references are then still found with the preamble that its text sets."""
+        self.login_test1()
+        root_path = self.get_personal_item_path("zip-attach-new-preamble")
+        for name in ("preamble", "muu"):
+            self.try_create_doc(
+                f"{root_path}/templates/preambles/{name}",
+                initial_par=f'``` {{settings=""}}\nmacros:\n  kuvat: {name}\n```',
+            )
+        doc = self.try_create_doc(f"{root_path}/b")
+        for preambles in (None, {}):
+            with self.subTest(shared=preambles is not None):
+                doc.document.update(
+                    "![u](/images/%%kuvat%%/x.png)", doc.document.export_markdown()
+                )
+                doc.forget_preamble_docs()
+                self.assertEqual(
+                    ["preamble"], [d.short_name for d in doc.get_preamble_docs()]
+                )
+                doc.document.update(
+                    '``` {settings=""}\npreamble: muu\n```\n\n'
+                    "![u](/images/%%kuvat%%/x.png)",
+                    doc.document.export_markdown(),
+                )
+                found = file_references(doc, lambda md: "images" in md, preambles)
+                self.assertEqual([("", "muu", "x.png")], found.by_path)
 
     def test_macros_name_the_library(self):
         """A macro of the settings or of a preamble gives the library document."""
