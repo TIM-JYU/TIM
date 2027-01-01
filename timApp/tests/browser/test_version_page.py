@@ -74,9 +74,11 @@ class VersionPageTest(BrowserTest):
         field.submit()
         self.wait_until_present(".found-change")
         events = [e.text for e in self.find_elements(".found-change")]
-        self.assertEqual(2, len(events))
-        self.assertIn("Deleted (undone)", events[0])
-        self.find_element(".found-change a[href^='/diff/']")
+        self.assertEqual(3, len(events))
+        self.assertIn(f"{first} Added", events[0])
+        self.assertIn(f"Restored to {version[0]}.{version[1]}", events[0])
+        self.assertIn("Deleted (undone)", events[1])
+        self.find_element(".found-change a[href*='?compare=']")
         # The magnifier of a found paragraph searches its changes.
         field.clear()
         self.find_element(".found-change .history-lens").click()

@@ -305,3 +305,7 @@ msgstr "Peruuta"
 #: templates/document_version.jinja2
 msgid "The document was changed after you opened this page."
 msgstr "Dokumenttia on muutettu sen jälkeen, kun avasit tämän sivun."
+
+#: templates/document_version.jinja2
+msgid "This version has been undone by returning to version"
+msgstr "Tämä versio on kumottu palaamalla versioon"

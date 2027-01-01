@@ -64,6 +64,8 @@ interface IHistorySearch {
     changes: Array<{
         change: IChangelogEntry;
         previous: [number, number] | null; // the version before the change
+        // The found paragraphs that returning to a version has changed.
+        paragraphs: Array<{par_id: string; op: string}>;
     }>;
     texts: Array<{
         par_id: string;

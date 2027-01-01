@@ -73,6 +73,12 @@
     {{ version_select("version", gettext("Show version"), page.version) }}
     {% if page.shown %}
         <p>{{ time_text(page.shown.entry) }}, {{ group_name(page.shown.entry) }}</p>
+        {% if page.undone_by %}
+            <p id="undone">{{ gettext("This version has been undone by returning to version") }}
+                {{ number(page.undone_by.op.version) }}:
+                <a href="{{ version_url(page.undone_by.version, page.version) }}">{{ number(page.undone_by.version) }}</a>,
+                {{ time_text(page.undone_by) }}, {{ group_name(page.undone_by) }}</p>
+        {% endif %}
     {% endif %}
     {% if changed or page.new_changes %}
         <div class="alert alert-warning" role="alert">

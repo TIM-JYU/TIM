@@ -7,14 +7,19 @@ import subprocess
 import sys
 from collections import defaultdict
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy import select
 
-from timApp.document.changelogentry import ChangelogEntry, RestoreOperation
+from timApp.document.changelogentry import (
+    ChangelogEntry,
+    OperationType,
+    RestoreOperation,
+)
 from timApp.document.docparagraph import DocParagraph
 from timApp.document.document import Document
 from timApp.document.version import Version
+from timApp.document.version_page import read_hashes
 from timApp.timdb.sqa import run_sql
 from timApp.user.usergroup import UserGroup
 from timApp.util.flask.requesthelper import RouteException
@@ -27,6 +32,9 @@ MAX_FOUND_PARAGRAPHS = 50
 
 CONTEXT_LENGTH = 40
 """How many letters are shown before and after the found text."""
+
+MAX_RETURNED_PARAGRAPHS = 5
+"""How many found paragraphs are told for returning to a version."""
 
 MAX_SHOWN_MATCH = 200
 """How many letters are shown of the found text."""
@@ -74,6 +82,17 @@ class FoundText:
 
 
 @dataclass
+class ChangedParagraph:
+    """What returning to a version did to a paragraph."""
+
+    par_id: str
+    """The id of the paragraph."""
+
+    op: str
+    """The name of the operation that would do the same to the paragraph."""
+
+
+@dataclass
 class FoundChange:
     """A change that matches the search."""
 
@@ -82,6 +101,10 @@ class FoundChange:
 
     previous: Version | None
     """The version before the change, or None if the change is the first one."""
+
+    paragraphs: list[ChangedParagraph] = field(default_factory=list)
+    """The found paragraphs that were changed by returning to a version. There are at
+    most MAX_RETURNED_PARAGRAPHS of them."""
 
 
 @dataclass
@@ -172,7 +195,7 @@ def search_history(
         return HistorySearch([], [], False)
     matcher = TextMatcher(text if regexp else text.strip(), regexp, ignore_case)
     entries = doc.get_changelog(-1).entries
-    changes = find_changes(entries, matcher)
+    changes = find_changes(doc, entries, matcher)
     texts, texts_left_out = (
         find_texts(doc, entries, matcher) if content else ([], False)
     )
@@ -183,12 +206,46 @@ def search_history(
     )
 
 
+def get_returned_paragraphs(
+    doc: Document, version: Version, previous: Version, par_ids: set[str]
+) -> list[ChangedParagraph]:
+    """
+    Find out what returning to a version did to paragraphs.
+
+    The change does not tell it, as it is about the whole document.
+
+    :param doc: The document.
+    :param version: The version that the return made.
+    :param previous: The version before it.
+    :param par_ids: The ids of the paragraphs that are of interest.
+    :return: The changed ones of the paragraphs.
+    """
+    before, after = read_hashes(doc, previous), read_hashes(doc, version)
+    changed = []
+    for par_id in [*after, *(p for p in before if p not in after)]:
+        if par_id not in par_ids or before.get(par_id) == after.get(par_id):
+            continue
+        if par_id not in before:
+            op = OperationType.Add
+        elif par_id not in after:
+            op = OperationType.Delete
+        else:
+            op = OperationType.Modify
+        changed.append(ChangedParagraph(par_id, op.value))
+        if len(changed) == MAX_RETURNED_PARAGRAPHS:
+            break
+    return changed
+
+
 def find_changes(
-    entries: list[ChangelogEntry], matcher: TextMatcher
+    doc: Document, entries: list[ChangelogEntry], matcher: TextMatcher
 ) -> list[FoundChange]:
     """
     Find the changes whose paragraph, user, operation or version matches.
 
+    Returning to a version matches also if it changed a matching paragraph.
+
+    :param doc: The document.
     :param entries: The changes.
     :param matcher: Finds the searched text. A version must match wholly.
     :return: The matching changes in the same order.
@@ -225,13 +282,22 @@ def find_changes(
 
     texts = list({t for e in entries for t in (*get_versions(e), *get_names(e))})
     spans = dict(zip(texts, matcher.find(texts)))
+    par_ids = {e.par_id for e in entries if e.par_id and spans[e.par_id]}
     older = [*(e.version for e in entries[1:]), None]
-    return [
-        FoundChange(e, previous)
-        for e, previous in zip(entries, older)
-        if any(spans[t] for t in get_names(e))
-        or any(spans[t] == (0, len(t)) for t in get_versions(e))
-    ]
+    found = []
+    for e, previous in zip(entries, older):
+        paragraphs = (
+            get_returned_paragraphs(doc, e.version, previous, par_ids)
+            if par_ids and previous and isinstance(e.op, RestoreOperation)
+            else []
+        )
+        if (
+            paragraphs
+            or any(spans[t] for t in get_names(e))
+            or any(spans[t] == (0, len(t)) for t in get_versions(e))
+        ):
+            found.append(FoundChange(e, previous, paragraphs))
+    return found
 
 
 def read_texts(doc: Document) -> Iterator[tuple[str, str, str]]:
