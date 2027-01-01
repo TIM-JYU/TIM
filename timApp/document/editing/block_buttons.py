@@ -16,6 +16,41 @@ MAX_ENTRIES_TO_READ = 1000
 """How many of the newest changes are read to find out when a message was sent."""
 
 
+BUTTON_ACTIONS = ("add_below", "edit", "delete")
+"""The actions that a button can have, as in blockButtons.ts."""
+
+
+def get_button_errors(groups: Any) -> list[str]:
+    """
+    Find the errors in the setting edit_buttons, as they are otherwise not seen.
+
+    :param groups: The value of the setting as it is written, None if it is not set.
+    :return: The errors, empty if there are none.
+    """
+    if groups is None:
+        return []
+    if not isinstance(groups, dict):
+        return [
+            "edit_buttons must have the buttons under the class of the blocks that "
+            "get them, for example chat:"
+        ]
+    errors = []
+    for name, buttons in groups.items():
+        if not isinstance(buttons, list):
+            errors.append(f"edit_buttons: {name} must have a list of buttons")
+            continue
+        for button in buttons:
+            if not isinstance(button, dict) or "text" not in button:
+                errors.append(f"edit_buttons: a button of {name} does not have a text")
+            elif (action := button.get("action")) not in BUTTON_ACTIONS:
+                errors.append(
+                    f"edit_buttons: the button {button['text']} of {name} has an "
+                    f"unknown action {action}. "
+                    f"The actions are: {', '.join(BUTTON_ACTIONS)}"
+                )
+    return errors
+
+
 def get_button_group(par: DocParagraph) -> str | None:
     """
     Get the class by which a paragraph gets its buttons.

@@ -77,6 +77,8 @@ from timApp.document.document import (
     Document,
 )
 from timApp.document.docviewparams import DocViewParams, ViewModelSchema
+from timApp.document.editing.block_buttons import get_button_errors
+from timApp.document.editing.par_edit_access import can_change_settings
 from timApp.document.hide_names import is_hide_names, force_hide_names
 from timApp.document.post_process import (
     post_process_pars,
@@ -816,6 +818,9 @@ def render_doc_view(
         total_tasks = len(points_sum_rule.groups)
     else:
         total_tasks = len(task_ids)
+    if current_user.has_edit_access(doc_info) and can_change_settings(doc):
+        for error in get_button_errors(doc_settings.get_dict().get("edit_buttons")):
+            flash(error)
     if points_sum_rule and points_sum_rule.scoreboard_error:
         flash(f"Error in point_sum_rule scoreboard: {points_sum_rule.scoreboard_error}")
     usergroups = m.group if m.group is not None else None
