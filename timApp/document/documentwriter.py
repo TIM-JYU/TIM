@@ -1,5 +1,7 @@
 """Defines the DocumentWriter class."""
-from typing import Optional
+
+from collections.abc import Iterable
+from typing import Any, Optional
 
 from timApp.document.documentparser import DocumentParser
 from timApp.document.documentparseroptions import DocumentParserOptions
@@ -9,7 +11,12 @@ from timApp.util.utils import count_chars_from_beginning
 class DocumentWriter:
     """Converts a sequence of document blocks to text."""
 
-    def __init__(self, pars, export_hashes=False, export_ids=True):
+    def __init__(
+        self,
+        pars: Iterable[dict[str, Any]],
+        export_hashes: bool = False,
+        export_ids: bool = True,
+    ) -> None:
         """Initializes a DocumentWriter object.
 
         :param export_hashes: Whether to include hash attributes in the exported markdown.
@@ -33,7 +40,7 @@ class DocumentWriter:
         if not export_ids:
             self.ignored_attrs.append("id")
 
-    def get_text(self, options: DocumentParserOptions | None = None):
+    def get_text(self, options: DocumentParserOptions | None = None) -> str:
         """Gets the full text for the document.
 
         :return: The full text of the document.
