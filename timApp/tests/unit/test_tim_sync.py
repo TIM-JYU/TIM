@@ -1613,6 +1613,53 @@ class TimSyncCredentialsTest(unittest.TestCase):
             self.assertIsNone(tim_sync.load_credentials("https://t", "u", "tim"))
             self.assertIsNone(tim_sync.load_credentials("https://o", "u", "kurssit"))
 
+    def test_computer_without_key_store(self):
+        """The package is installed but does not work: the key is asked, and the
+        reason is told once instead of stopping in an error."""
+
+        def broken(*_args):
+            """Fail as the package does without a key store.
+
+            :param _args: The arguments of the replaced function.
+            :raises KeyringError: Always.
+            """
+            raise tim_sync.KeyringError("No recommended backend. Install one.")
+
+        for broken_call in ("get_password", "set_password"):
+            with self.subTest(broken_call):
+                ring = FakeKeyring()
+                setattr(ring, broken_call, broken)
+                output = io.StringIO()
+                with (
+                    mock.patch.object(tim_sync, "keyring", ring),
+                    mock.patch.object(tim_sync, "keyring_failed", False),
+                    mock.patch.object(
+                        tim_sync, "prompt_credentials", return_value=("k", "p")
+                    ) as prompt,
+                    contextlib.redirect_stdout(output),
+                ):
+                    for _i in range(2):
+                        self.assertEqual(
+                            ("k", "p"),
+                            tim_sync.get_credentials("https://t", "u", "f", {}),
+                        )
+                    self.assertEqual(2, prompt.call_count)
+                text = output.getvalue()
+                self.assertEqual(1, text.count("(No recommended backend)"), text)
+                self.assertNotIn("Install", text)
+                self.assertNotIn("Saved", text)
+
+    def test_computer_without_keyring_package(self):
+        """Without the package the user is told to install it."""
+        output = io.StringIO()
+        with (
+            mock.patch.object(tim_sync, "keyring", None),
+            mock.patch.object(tim_sync, "prompt_credentials", return_value=("k", "p")),
+            contextlib.redirect_stdout(output),
+        ):
+            tim_sync.get_credentials("https://t", "u", "f", {})
+        self.assertIn("pip install keyring", output.getvalue())
+
     def test_key_of_another_folder_is_asked_again(self):
         ring = FakeKeyring()
         config = {"username": "u", "folder": "kurssit/uinti"}
