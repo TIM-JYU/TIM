@@ -30,6 +30,10 @@ export interface ILoginSettings {
  * text: text for button
  * action: button handler name
  * deleteText: text to replace chat paragraph content for delete button
+ * place: where add_below puts the new block: "below" (the default) is right
+ *   after the message, "level_last" after all the replies to the message
+ * level_class: the start of the class that tells the level of a reply when a
+ *   number is added to it, by default chatReply
  */
 export const EditButton = t.intersection([
     t.type({
@@ -38,6 +42,8 @@ export const EditButton = t.intersection([
     }),
     t.partial({
         deleteText: t.string,
+        place: t.string,
+        level_class: t.string,
     }),
 ]);
 

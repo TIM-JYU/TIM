@@ -38,6 +38,7 @@ from timApp.document.docentry import DocEntry, create_document_and_block
 from timApp.document.docinfo import DocInfo
 from timApp.document.docparagraph import DocParagraph
 from timApp.document.docsettings import DocSettings
+from timApp.document.editing.chat_message import can_remove_message
 from timApp.document.editing.documenteditresult import DocumentEditResult
 from timApp.document.editing.editrequest import get_pars_from_editor_text, EditRequest
 from timApp.document.editing.globalparid import GlobalParId
@@ -1818,8 +1819,12 @@ def add_paragraph_common(md: str, doc_id: int, par_next_id: str | None):
 def delete_paragraph(doc_id):
     """Route for deleting a paragraph from a document.
 
+    With the parameter only_new_message, the paragraph is a chat message, and it is
+    deleted only if that needs no mark for the others.
+
     :param doc_id: The id of the document.
-    :return: A JSON object containing the version of the new document.
+    :return: A JSON object containing the version of the new document, or only kept if
+        the message was not deleted.
 
     """
     docinfo = get_doc_or_abort(doc_id)
@@ -1843,6 +1848,9 @@ def delete_paragraph(doc_id):
             raise RouteException(f"Paragraph {par_id} does not exist")
         par = doc.get_paragraph(par_id)
         verify_par_edit_access(par)
+        (only_new_message,) = verify_json_params("only_new_message", require=False)
+        if only_new_message and not can_remove_message(doc, par):
+            return json_response({"kept": True})
         verify_settings_edit(doc, removed={par_id})
         md = par.get_markdown()
         doc.delete_paragraph(par_id)

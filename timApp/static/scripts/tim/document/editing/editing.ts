@@ -112,6 +112,8 @@ export interface IParEditorOptions {
     showSettings?: boolean;
     localSaveTag?: string;
     initialText?: string;
+    /** Scrolls to the new block after saving, if it is not seen. */
+    showSaved?: boolean;
 }
 
 export enum SelectionUpdateType {
@@ -143,6 +145,53 @@ function prepareOptions(
             forcedClasses: forcedClasses,
         },
     ];
+}
+
+function getReplyButton() {
+    return documentglobals().docSettings.edit_buttons?.find(
+        (b) => b.action === "add_below"
+    );
+}
+
+/**
+ * Returns the class that tells the level of a reply when a number is added to
+ * it. The server has the same rule in get_level_class.
+ */
+function getLevelClass() {
+    return getReplyButton()?.level_class ?? "chatReply";
+}
+
+/**
+ * Returns the level of a message: 0 if it is not a reply.
+ * @param par The message.
+ * @param levelClass The start of the class that tells the level.
+ */
+function getMessageLevel(par: ParContext, levelClass: string) {
+    let level = 0;
+    for (const c of par.getClasses()) {
+        const end = c.substring(levelClass.length);
+        if (c.startsWith(levelClass) && /^\d+$/.test(end)) {
+            level = Math.max(level, parseInt(end, 10));
+        }
+    }
+    return level;
+}
+
+/**
+ * Returns the last block of the replies to a message, with their replies, or
+ * the message if it has no replies.
+ * @param par The message.
+ * @param levelClass The start of the class that tells the level.
+ */
+function getLastReply(par: ParContext, levelClass: string) {
+    const level = getMessageLevel(par, levelClass);
+    let last = par;
+    let next = nextParContext(par);
+    while (next && getMessageLevel(next, levelClass) > level) {
+        last = next;
+        next = nextParContext(next);
+    }
+    return last;
 }
 
 export function getNextId(params: EditPosition) {
@@ -240,33 +289,24 @@ export class EditingHandler {
                 this.viewctrl.closePopupIfOpen();
                 const [par, options] = prepareOptions($this[0], "addBelow");
 
+                let place = par;
                 if (documentglobals().docSettings.edit_buttons) {
-                    let indent = 0;
-
-                    const chatClasses = par.getClasses();
-                    for (const c of chatClasses) {
-                        if (
-                            c.startsWith("chatReply") &&
-                            c.length > "chatReply".length
-                        ) {
-                            indent = parseInt(
-                                c.substring("chatReply".length),
-                                10
-                            );
-                        }
+                    const levelClass = getLevelClass();
+                    const level = getMessageLevel(par, levelClass);
+                    options.forcedClasses?.push(
+                        `${levelClass}${level + 1}`,
+                        levelClass,
+                        "chat"
+                    );
+                    if (getReplyButton()?.place === "level_last") {
+                        place = getLastReply(par, levelClass);
+                        options.showSaved = true;
                     }
-                    if (indent === 0) {
-                        options.forcedClasses?.push("chatReply1");
-                    } else {
-                        options.forcedClasses?.push("chatReply" + (indent + 1));
-                    }
-                    options.forcedClasses?.push("chatReply");
-                    options.forcedClasses?.push("chat");
                 }
 
                 return this.showAddParagraphBelow(
                     e.originalEvent,
-                    par,
+                    place,
                     options
                 );
             });
@@ -370,6 +410,21 @@ export class EditingHandler {
             type: EditType.Edit,
             pars: selection,
         };
+        // A mistake that is corrected at once leaves no mark.
+        const removed = await to(
+            $http.post<{kept?: boolean}>(`/deleteParagraph/${docId}`, {
+                par: parId,
+                only_new_message: true,
+            })
+        );
+        if (!removed.ok) {
+            await showMessageDialog(removed.result.data.error);
+            return;
+        }
+        if (!removed.result.data.kept) {
+            this.handleDelete(params);
+            return;
+        }
         const r = await to(
             $http.post<IParResponse>("/postParagraph/", {
                 text: text,
@@ -818,7 +873,7 @@ This will delete the whole ${
                     // The saved blocks were not found: the editor closes.
                     return {};
                 }
-                this.addSavedParToDom(domData, position);
+                this.addSavedParToDom(domData, position, options.showSaved);
                 if (saveData.warnings && saveData.warnings.length > 0) {
                     const chs = "Changes made:<br>\n" + saveData.warnings;
                     await showMessageDialog(chs);
@@ -1117,8 +1172,14 @@ auto_number_headings: 0${CURSOR}
         this.toggleParEditor({type: EditType.AddBelow, par: par}, options);
     }
 
-    addSavedParToDom(data: IParResponse, position: EditPosition) {
-        void this.savedParsToDom(data, position);
+    /**
+     * Puts a saved block on the page.
+     * @param data The answer of the server.
+     * @param position Where the block was saved.
+     * @param show Whether to scroll to a block that was added below another.
+     */
+    addSavedParToDom(data: IParResponse, position: EditPosition, show = false) {
+        void this.savedParsToDom(data, position, show);
     }
 
     /**
@@ -1160,7 +1221,11 @@ auto_number_headings: 0${CURSOR}
         return {position, text: r.result.data.text};
     }
 
-    private savedParsToDom(data: IParResponse, position: EditPosition) {
+    private savedParsToDom(
+        data: IParResponse,
+        position: EditPosition,
+        show = false
+    ) {
         return this.viewctrl.updateDocument(async () => {
             let par: JQuery;
             let action: (e: JQuery, c: JQuery) => void;
@@ -1203,6 +1268,11 @@ auto_number_headings: 0${CURSOR}
             this.viewctrl.areaHandler.cancelSelection();
             this.removeDefaultPars();
             markPageDirty();
+            if (show) {
+                par.last()[0]?.nextElementSibling?.scrollIntoView({
+                    block: "nearest",
+                });
+            }
         });
     }
 
