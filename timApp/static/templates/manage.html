@@ -441,6 +441,11 @@
                 </div>
                 <p ng-if="!$ctrl.historySearch.texts.length && !$ctrl.historySearch.changes.length">Nothing was found.</p>
                 <p ng-if="$ctrl.historySearch.has_more">Only the newest matches are shown.</p>
+                <details ng-if="$ctrl.historySearch.files.length" id="history-files">
+                    <summary>Files of the search results ({{ $ctrl.historySearch.files.length }})</summary>
+                    <p>All the files of the blocks whose content matches, in the folder tim_files. Only administrators see this.</p>
+                    <pre>{{ $ctrl.historySearch.files.join("\n") }}</pre>
+                </details>
             </div>
             <div ng-show="!$ctrl.historySearch">
             <label style="font-weight: normal"><input type="checkbox" id="history-open-all"

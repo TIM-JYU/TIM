@@ -173,12 +173,20 @@ def search_changelog(
     :param content: Whether to search the contents of the paragraphs too.
     :param regexp: Whether the text is a regular expression.
     :param ignore_case: Whether the case of the letters does not matter.
-    :return: The found changes and paragraphs.
+    :return: The found changes and paragraphs, and for administrators the files of the
+        found texts.
     """
     doc = get_doc_or_abort(doc_id)
     verify_edit_access(doc)
     return json_response(
-        search_history(doc.document, text, content, regexp, ignore_case)
+        search_history(
+            doc.document,
+            text,
+            content,
+            regexp,
+            ignore_case,
+            list_files=verify_admin(require=False),
+        )
     )
 
 

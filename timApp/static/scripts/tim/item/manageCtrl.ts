@@ -75,6 +75,7 @@ interface IHistorySearch {
         last_version: [number, number];
     }>;
     has_more: boolean;
+    files: string[]; // the files of the found texts, only for administrators
 }
 
 /**
