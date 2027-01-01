@@ -122,13 +122,15 @@ class ChangelogEntry:
         Check whether one save has made this change and the next newer one.
 
         The changelog does not tell it, so it is concluded from the user and the time.
-        Returning to a version is always a save of its own.
+        Returning to a version is always a save of its own, and an undone change is never
+        in the same save as one that was not undone.
 
         :param later: The next newer change.
         :return: Whether the save is the same.
         """
         return (
             self.group_id == later.group_id
+            and self.undone == later.undone
             and (later.time - self.time).total_seconds() <= SAME_SAVE_SECONDS
             and not isinstance(self.op, RestoreOperation)
             and not isinstance(later.op, RestoreOperation)
