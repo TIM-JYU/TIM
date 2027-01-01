@@ -96,7 +96,28 @@ class VersionPageTest(BrowserTest):
         field.submit()
         self.wait_until_present(".found-text")
         self.assertIn("only this", self.find_element(".found-text").text)
+        # The whole block can be opened, but it is not in the current text.
+        self.find_element(".found-text summary").click()
+        self.wait_until_present(".found-text pre")
+        self.assertIn("only this", self.find_element(".found-text pre").text)
+        self.assertIn("id=", self.find_element(".found-text pre").text)
         self.save_screenshot("manage_history_search")
+        self.find_element(".found-text .history-show").click()
+        self.wait_until_present("tim-message-dialog button.timButton")
+        self.find_element("tim-message-dialog button.timButton").click()
+        # A block that is in the current text is selected in the editor.
+        field.clear()
+        field.send_keys("first")
+        field.submit()
+        self.wait_until_present(f".found-text a[href$='#{first}']")
+        self.find_element(".found-text summary").click()
+        self.wait_until_present(".found-text .history-show")
+        self.find_element(".found-text .history-show").click()
+        selected = self.drv.execute_script(
+            "const a = document.activeElement;"
+            "return a.value.substring(a.selectionStart, a.selectionEnd);"
+        )
+        self.assertIn(f'id="{first}"', selected)
         self.find_element("#history-clear").click()
         self.wait_until_present(".history-save")
         self.assertEqual([], self.find_elements("#history-found"))

@@ -534,6 +534,20 @@ div.error {
     }
 }
 
+// The text of a block in the document history.
+.history-block {
+    summary {
+        display: list-item;
+        cursor: pointer;
+    }
+
+    pre {
+        min-width: 30em;
+        max-height: 30em;
+        white-space: pre-wrap;
+    }
+}
+
 .headerlink {
     float: right;
     visibility: hidden;

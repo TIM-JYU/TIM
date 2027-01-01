@@ -40,6 +40,7 @@ from timApp.document.docentry import DocEntry
 from timApp.document.docinfo import find_free_name, DocInfo
 from timApp.document.exceptions import ValidationException
 from timApp.document.history_search import search_history
+from timApp.document.version_page import get_block_text
 from timApp.folder.createopts import FolderCreationOptions
 from timApp.folder.folder import Folder, path_includes
 from timApp.item.block import BlockType, Block, copy_default_rights
@@ -152,6 +153,22 @@ def get_changelog(doc_id: int, length: int) -> Response:
     verify_manage_access(doc)
     versions, has_more = doc.get_changelog_with_names(length)
     return json_response({"versions": versions, "has_more": has_more})
+
+
+@manage_page.get("/changelog/<int:doc_id>/block/<par_id>/<int:major>/<int:minor>")
+def get_block_of_version(doc_id: int, par_id: str, major: int, minor: int) -> Response:
+    """
+    Get the text that a block had in a version of a document.
+
+    :param doc_id: The id of the document.
+    :param par_id: The id of the block.
+    :param major: The major number of the version.
+    :param minor: The minor number of the version.
+    :return: The text.
+    """
+    doc = get_doc_or_abort(doc_id)
+    verify_edit_access(doc)
+    return json_response({"text": get_block_text(doc.document, par_id, (major, minor))})
 
 
 @manage_page.post("/changelog/<int:doc_id>/search")
