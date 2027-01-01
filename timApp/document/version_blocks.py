@@ -42,17 +42,22 @@ def _parse_version(ver_raw: Any) -> Version:
     return 0, 0
 
 
-def _copy_attrs(attrs: Any) -> dict[str, str]:
-    """Return a shallow copy of paragraph attributes as a string dictionary.
+def _copy_attrs(attrs: Any) -> dict[str, str | list[str]]:
+    """Return a copy of paragraph attributes with the values as strings.
+
+    The classes stay a list as in the other sides of a merge. As a string, each
+    of its characters would be written as a class.
 
     :param attrs: Raw attributes object from a DocParagraph.
-    :return: A dictionary mapping attribute keys to string values.
+    :return: A dictionary mapping attribute keys to values.
     """
     if not isinstance(attrs, dict):
         return {}
-    copied: dict[str, str] = {}
+    copied: dict[str, str | list[str]] = {}
     for k, v in attrs.items():
-        if v is not None:
+        if isinstance(v, list):
+            copied[str(k)] = [str(item) for item in v]
+        elif v is not None:
             copied[str(k)] = str(v)
     return copied
 
@@ -175,12 +180,14 @@ def read_version(
             continue
         par = doc_ver.get_paragraph(par_id)
         blocks.append(
+            # In the same order as in DocParagraph.dict, so that the blocks
+            # are written in the same way as the manage page has them.
             {
+                "attrs": _copy_attrs(par.attrs),
                 "id": par.get_id(),
                 "t": par.get_hash(),
                 "expected_t": expected_hash,
                 "md": par.get_markdown(),
-                "attrs": _copy_attrs(par.attrs),
             }
         )
     return VersionBlocks(blocks, frozenset(missing))

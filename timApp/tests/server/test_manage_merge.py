@@ -115,6 +115,34 @@ class ManageMergeTest(TimRouteTest):
         self.assertTrue(result["saved"])
         self.assertIn("first resolved", result["fulltext"])
 
+    def test_classes_stay_in_the_loaded_text(self):
+        """The loaded text has the classes as they were, not as changes."""
+        self.login_test1()
+        d = self.create_doc(initial_par="#- {.chatReply1 .chat}\nfirst\n#-\nsecond")
+        text, version = self.load(d)
+        self.assertIn(".chatReply1 .chat id=", text)
+        self.edit_elsewhere(d, "second", "second by other")
+        edited = text.replace("first", "first edited")
+        self.review_and_save(d, edited, text, version)
+        saved = self.load(d)[0]
+        self.assertRegex(saved, r'\.chatReply1 \.chat id="\w+"}\nfirst edited')
+        self.assertIn("second by other", saved)
+
+    def test_changes_to_classes_and_text_are_merged(self):
+        """Changes to the classes and to the text of a block do not conflict."""
+        self.login_test1()
+        for mine, other in (
+            ((".chat id", ".chat .blue id"), ("first", "first edited")),
+            (("first", "first edited"), (".chat id", ".chat .blue id")),
+        ):
+            with self.subTest(mine=mine):
+                d = self.create_doc(initial_par="#- {.chat}\nfirst")
+                text, version = self.load(d)
+                self.edit_elsewhere(d, *other)
+                self.review_and_save(d, text.replace(*mine), text, version)
+                saved = self.load(d)[0]
+                self.assertRegex(saved, r'\.chat \.blue id="\w+"}\nfirst edited')
+
     def test_block_added_elsewhere_is_kept(self):
         self.login_test1()
         d = self.try_create_doc(initial_par=["first", "second"])
