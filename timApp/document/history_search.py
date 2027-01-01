@@ -13,6 +13,7 @@ from sqlalchemy import select
 
 from timApp.document.changelogentry import (
     ChangelogEntry,
+    ModifyOperation,
     OperationType,
     RestoreOperation,
 )
@@ -348,6 +349,74 @@ def get_context(markdown: str, span: Span) -> str:
     return f"{'…' if begin else ''}{part}{'…' if end < len(markdown) else ''}"
 
 
+def get_known_state(
+    entries: list[ChangelogEntry], i: int, newer: int | None
+) -> tuple[bool, str | None]:
+    """
+    Conclude the state of a paragraph after a change from the changelog.
+
+    :param entries: The changes from the newest to the oldest.
+    :param i: The index of the change. It is about the paragraph or a return to a
+        version.
+    :param newer: The index of the next newer such change, if any.
+    :return: Whether the state is known, and the hash of the paragraph, or None if the
+        document did not have it.
+    """
+    e = entries[i]
+    if e.op.op == OperationType.Delete:
+        return True, None
+    if isinstance(e.op, RestoreOperation):
+        return False, None
+    if isinstance(e.op, ModifyOperation):
+        return bool(e.op.new_hash), e.op.new_hash
+    if e.par_hash:
+        return True, e.par_hash
+    # Old changes do not tell what was added, but the next change may tell it.
+    if newer is not None:
+        later = entries[newer]
+        if isinstance(later.op, ModifyOperation) and later.op.old_hash:
+            return True, later.op.old_hash
+        if later.op.op == OperationType.Delete and later.par_hash:
+            return True, later.par_hash
+    return False, None
+
+
+def read_states(
+    doc: Document, entries: list[ChangelogEntry], places: dict[str, list[int]]
+) -> dict[tuple[int, str], str | None]:
+    """
+    Find out the states of paragraphs after the changes that may have changed them.
+
+    Reading the files of the versions takes time in a big document, so they are read
+    only when the changelog does not tell enough.
+
+    :param doc: The document.
+    :param entries: The changes from the newest to the oldest.
+    :param places: The indexes of the changes of each paragraph from the newest to the
+        oldest.
+    :return: The hash of the paragraph, or None if the document did not have it, by the
+        index of the change and the id of the paragraph.
+    """
+    states: dict[tuple[int, str], str | None] = {}
+    unknown: dict[int, list[str]] = defaultdict(list)
+    for par_id, indexes in places.items():
+        for newer, i in zip([None, *indexes], indexes):
+            is_known, par_hash = get_known_state(entries, i, newer)
+            if is_known:
+                states[i, par_id] = par_hash
+            elif newer is None:
+                # There are no later changes, so the newest version has the same.
+                unknown[0].append(par_id)
+            else:
+                unknown[i].append(par_id)
+    for i, par_ids in unknown.items():
+        hashes = read_hashes(doc, entries[i].version)
+        for par_id in par_ids:
+            newest = places[par_id][0]
+            states[newest if i == 0 else i, par_id] = hashes.get(par_id)
+    return states
+
+
 def find_texts(
     doc: Document, entries: list[ChangelogEntry], matcher: TextMatcher
 ) -> tuple[list[FoundText], bool, list[str]]:
@@ -378,13 +447,7 @@ def find_texts(
     picked = list(changes)[:MAX_FOUND_PARAGRAPHS]
     places = {p: sorted({*changes[p], *returns}) for p in picked}
 
-    states: dict[int, dict[str, str]] = {}
-    for i in sorted({i for indexes in places.values() for i in indexes}):
-        states[i] = {}
-        for line in doc.get_doc_lines(entries[i].version):
-            par_id, _, par_hash = line.rstrip("\n").partition("/")
-            if par_hash in found.get(par_id, ()):
-                states[i][par_id] = par_hash
+    states = read_states(doc, entries, places)
 
     files = sorted(
         f"pars/{doc.doc_id}/{par_id}/{name}"
@@ -393,7 +456,8 @@ def find_texts(
     )
     texts = []
     for par_id, indexes in places.items():
-        having = [n for n, i in enumerate(indexes) if par_id in states[i]]
+        hashes = found[par_id]
+        having = [n for n, i in enumerate(indexes) if states[i, par_id] in hashes]
         if not having:
             continue
         having_set = set(having)
@@ -404,7 +468,7 @@ def find_texts(
         texts.append(
             FoundText(
                 par_id=par_id,
-                excerpt=found[par_id][states[indexes[newest]][par_id]],
+                excerpt=hashes[states[indexes[newest], par_id] or ""],
                 added=entries[indexes[first]],
                 removed=None if removed is None else entries[removed],
                 last_version=entries[0 if removed is None else removed + 1].version,

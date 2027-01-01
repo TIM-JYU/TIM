@@ -225,6 +225,24 @@ def get_version_text(doc: Document, version: Version) -> tuple[str, int]:
     return DocumentWriter(pars).get_text(), len(unsaved)
 
 
+def get_block_text(doc: Document, par_id: str, version: Version) -> str:
+    """
+    Get the text that a block had in a version, as in the text of the whole document.
+
+    :param doc: The document.
+    :param par_id: The id of the block.
+    :param version: The version.
+    :return: The text with the attributes.
+    :raises NotExist: If the version does not have the block or its text is not saved.
+    """
+    par_hash = read_hashes(doc, version).get(par_id)
+    if par_hash is None:
+        raise NotExist("The version does not have this block.")
+    if not DocParagraph.is_stored(doc, par_id, par_hash):
+        raise NotExist("The text of the block has not been saved.")
+    return DocumentWriter([DocParagraph.get(doc, par_id, par_hash).dict()]).get_text()
+
+
 def get_excerpt(p: DocParagraph) -> str:
     """
     Get the beginning of a paragraph for recognizing it.

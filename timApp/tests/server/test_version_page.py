@@ -982,3 +982,82 @@ class VersionPageTest(TimRouteTest):
         self.assertIn("only updated the stored data", text)
         text = self.get(f"/version/{d.id}/{major}/{minor}", as_tree=True).text_content()
         self.assertNotIn("only updated the stored data", text)
+
+    def test_block_text(self):
+        """The text of a block can be read from each version that has it."""
+        d = self.create_discussion()
+        par_id = Document(d.id).get_paragraphs()[0].get_id()
+        old = Document(d.id).get_version()
+        self.post_par(d.document, '#- {.chat x="1"}\nchanged', par_id)
+        new = Document(d.id).get_version()
+        self.login_test3()
+        self.delete_par(d, par_id)
+        deleted = Document(d.id).get_version()
+
+        def read(version: tuple[int, int], **kwargs) -> dict:
+            """
+            Read the text of the block.
+
+            :param version: The version.
+            :param kwargs: The other parameters of the request.
+            :return: The response.
+            """
+            url = f"/changelog/{d.id}/block/{par_id}/{version[0]}/{version[1]}"
+            return self.get(url, **kwargs)
+
+        self.assertEqual(f'#- {{id="{par_id}"}}\nfirst', read(old)["text"].strip())
+        text = read(new)["text"]
+        self.assertIn("changed", text)
+        for attribute in (".chat", 'x="1"', f'id="{par_id}"'):
+            self.assertIn(attribute, text)
+        read(deleted, expect_status=404)
+        read((99, 0), expect_status=404)
+        self.test_user_3.remove_access(d.id, "manage")
+        self.test_user_3.grant_access(d, AccessType.view)
+        db.session.commit()
+        read(new, expect_status=403)
+
+    def test_states_from_changelog(self):
+        """The places of a text are the same without the hashes in the changelog."""
+        d = self.create_discussion()
+        doc = Document(d.id)
+        first, second = [p.get_id() for p in doc.get_paragraphs()]
+        original = doc.get_version()
+        self.login_test3()
+        self.post_par(d.document, "secret one", first)
+        secret = Document(d.id).get_version()
+        self.post_par(d.document, "other", first)
+        self.new_par(d.document, "secret two")
+        self.delete_par(d, second)
+        self.restore(d, secret, Document(d.id).get_version())
+        self.new_par(d.document, "secret three")
+        self.restore(d, original, Document(d.id).get_version())
+        self.new_par(d.document, "secret four")
+
+        def find() -> list[tuple]:
+            """
+            Search the contents.
+
+            :return: The places of the found paragraphs.
+            """
+            return [
+                (t["par_id"], t["added"]["ver"], t["removed"] and t["removed"]["ver"])
+                + (t["last_version"],)
+                for text in ("secret", "first", "second", "other")
+                for t in self.search(d, text, content=True)["texts"]
+            ]
+
+        found = find()
+        self.assertEqual(7, len(found))
+        with patch(
+            "timApp.document.history_search.get_known_state",
+            return_value=(False, None),
+        ):
+            self.assertEqual(found, find())
+        log = Document(d.id).getlogfilename()
+        entries = [json.loads(line) for line in log.read_text().splitlines()]
+        for e in entries:
+            if e["op"] in ("Added", "Inserted", "Deleted") and e["op_params"]:
+                e["op_params"].pop("hash", None)
+        log.write_text("".join(json.dumps(e) + "\n" for e in entries))
+        self.assertEqual(found, find())

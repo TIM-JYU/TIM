@@ -44,6 +44,8 @@ import type {
     ITranslator,
 } from "tim/item/IItem";
 import {redirectToItem, getItemTypeName} from "tim/item/IItem";
+import {selectInTextArea} from "tim/item/textArea";
+import "tim/item/historyBlock";
 
 markAsUsed(snv, tem);
 
@@ -378,6 +380,44 @@ export class PermCtrl implements IController {
 
     getOperationName(change: IChangelogEntry): string {
         return getOperationName(change);
+    }
+
+    /**
+     * Gets the version where the text of a changed block can be seen: the one
+     * that the change made or, for a deleted block, the one before it.
+     * @param op The operation of the change.
+     * @param ver The version that the change made.
+     * @param previous The version before the change.
+     */
+    getBlockVersion(
+        op: string,
+        ver: [number, number],
+        previous?: [number, number] | null
+    ): [number, number] {
+        return op === "Deleted" && previous ? previous : ver;
+    }
+
+    /**
+     * Shows a block in the editor of the whole document.
+     * @param parId The id of the block.
+     */
+    async showBlockInText(parId: string) {
+        const area = document.getElementById("doctext");
+        if (!(area instanceof HTMLTextAreaElement)) {
+            return;
+        }
+        const place = area.value.indexOf(`id="${parId}"`);
+        if (place < 0) {
+            await showMessageDialog(
+                "The block is not in the current text of the document."
+            );
+            return;
+        }
+        // The editor may be in a closed section.
+        area.closest("details")?.setAttribute("open", "");
+        const start = area.value.lastIndexOf("\n", place) + 1;
+        const end = area.value.indexOf("\n", place);
+        selectInTextArea(area, start, end < 0 ? area.value.length : end);
     }
 
     allHistoryOpenChanged() {
@@ -1045,20 +1085,7 @@ export class PermCtrl implements IController {
             return;
         }
         const [start, end] = lineOffsets(area.value, range.start, range.end);
-        const copy = area.cloneNode() as HTMLTextAreaElement;
-        copy.style.position = "absolute";
-        copy.style.visibility = "hidden";
-        copy.style.height = "0";
-        copy.style.width = `${area.clientWidth}px`;
-        copy.value = area.value.substring(0, start);
-        area.parentElement?.appendChild(copy);
-        const above = copy.scrollHeight;
-        copy.remove();
-        area.focus({preventScroll: true});
-        area.setSelectionRange(start, end);
-        const lineHeight = parseFloat(getComputedStyle(area).lineHeight) || 20;
-        area.scrollTop = Math.max(0, above - 2 * lineHeight);
-        area.scrollIntoView({block: "nearest"});
+        selectInTextArea(area, start, end);
     }
 
     /**
