@@ -154,7 +154,7 @@ def render_version_page(
     verify_edit_access(d)
     page = get_version_page(d, version or d.document.get_version(), compare, whole)
     listed = [v for save in page.listed for v in save]
-    shown = [v.entry for v in (*listed, page.shown) if v]
+    shown = [v.entry for v in (*listed, page.shown) if v] + page.effects.later_users
     groups = {
         g.id: g.name
         for g in run_sql(

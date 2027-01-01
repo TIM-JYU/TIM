@@ -355,6 +355,62 @@ def get_neighbours(
 
 
 @dataclass
+class RestoreEffects:
+    """What returning to a version would do to the current one."""
+
+    added: int
+    """The number of the paragraphs that would come back."""
+
+    deleted: int
+    """The number of the paragraphs that would disappear."""
+
+    changed: int
+    """The number of the paragraphs whose text would change."""
+
+    later_changes: int
+    """The number of the changes made after the version."""
+
+    later_users: list[ChangelogEntry]
+    """The newest of those changes of each user."""
+
+
+def get_restore_effects(
+    doc: Document, version: Version, entries: list[ChangelogEntry]
+) -> RestoreEffects:
+    """
+    Find out what returning to a version would do to the current one.
+
+    :param doc: The document.
+    :param version: The version to return to.
+    :param entries: The changes of the document from the newest to the oldest.
+    :return: The effects.
+    """
+
+    def read_hashes(v: Version) -> dict[str, str]:
+        """
+        Read the paragraphs of a version.
+
+        :param v: The version.
+        :return: The hashes of the paragraphs by id.
+        """
+        lines = [line.rstrip("\n").split("/") for line in doc.get_doc_lines(v)]
+        return {par_id: "/".join(par_hash) for par_id, *par_hash in lines if par_id}
+
+    now, then = read_hashes(doc.get_version()), read_hashes(version)
+    later = [e for e in entries if e.version > version]
+    users: dict[int, ChangelogEntry] = {}
+    for e in later:
+        users.setdefault(e.group_id, e)
+    return RestoreEffects(
+        added=len(then.keys() - now.keys()),
+        deleted=len(now.keys() - then.keys()),
+        changed=sum(now[i] != then[i] for i in now.keys() & then.keys()),
+        later_changes=len(later),
+        later_users=list(users.values()),
+    )
+
+
+@dataclass
 class VersionPage:
     """What the page of a version shows."""
 
@@ -379,6 +435,9 @@ class VersionPage:
 
     is_same: bool
     """Whether the texts of the versions are the same."""
+
+    effects: RestoreEffects
+    """What returning to the version would do."""
 
     missing: int
     """The number of the paragraphs whose text in the version is not saved."""
@@ -426,5 +485,6 @@ def get_version_page(
         text=text,
         diff=list(diff_lines(other_text, text, whole)),
         is_same=other_text == text,
+        effects=get_restore_effects(doc, version, entries),
         missing=missing,
     )

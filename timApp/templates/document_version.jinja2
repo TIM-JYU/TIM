@@ -44,6 +44,8 @@
         select { max-width: 100%; }
         nav, .actions { display: flex; flex-wrap: wrap; gap: 0.5em; align-items: center; margin: 1em 0; }
         .actions form { margin: 0; }
+        dialog { max-width: 40em; border: 1px solid; border-radius: 0.5em; padding: 1em 1.5em; }
+        dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
         pre { white-space: pre-wrap; overflow-wrap: anywhere; }
         summary { display: list-item; cursor: pointer; font-weight: bold; margin: 1em 0 0.5em; }
         ins, del { text-decoration: none; padding: 0 0.3em; }
@@ -89,11 +91,31 @@
         {% elif not can_restore %}
             <span>{{ gettext("Someone with the manage right can return the document to this version.") }}</span>
         {% elif not page.missing %}
-            <form method="post" action="{{ url_for('document.restore_document_version', doc_id=doc.id, major=page.version[0], minor=page.version[1]) }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <input type="hidden" name="current" value="{{ number(page.current) }}">
-                <button class="timButton" id="restore">{{ gettext("Return to this version") }}</button>
-            </form>
+            <button type="button" class="timButton" id="restore" onclick="document.getElementById('confirm').showModal()">{{ gettext("Return to this version") }}</button>
+            <dialog id="confirm" aria-labelledby="confirm-title">
+                <h2 id="confirm-title">{{ gettext("Return to version") }} {{ number(page.version) }}?</h2>
+                {% if page.shown %}
+                    <p><strong>{{ time_text(page.shown.entry) }}, {{ group_name(page.shown.entry) }}</strong><br>{{ event(page.shown) }}</p>
+                {% endif %}
+                {% set effects = page.effects %}
+                <p>{{ gettext("In the current version") }} {{ number(page.current) }}:</p>
+                <ul>
+                    <li>{{ gettext("blocks that come back") }}: {{ effects.added }}</li>
+                    <li>{{ gettext("blocks that disappear") }}: {{ effects.deleted }}</li>
+                    <li>{{ gettext("blocks whose text changes") }}: {{ effects.changed }}</li>
+                </ul>
+                {% if effects.later_changes %}
+                    <p>{{ gettext("Changes made after the version to return to") }}: {{ effects.later_changes }}
+                        ({% for e in effects.later_users[:10] %}{{ group_name(e) }}{% if not loop.last %}, {% endif %}{% endfor %}{% if effects.later_users|length > 10 %}, …{% endif %})</p>
+                {% endif %}
+                <p>{{ gettext("You can undo this by returning to version") }} {{ number(page.current) }}.</p>
+                <form method="post" class="actions" action="{{ url_for('document.restore_document_version', doc_id=doc.id, major=page.version[0], minor=page.version[1]) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="current" value="{{ number(page.current) }}">
+                    <button class="timButton" id="confirm-restore">{{ gettext("Return to this version") }}</button>
+                    <button type="button" class="btn btn-default" autofocus onclick="this.closest('dialog').close()">{{ gettext("Cancel") }}</button>
+                </form>
+            </dialog>
         {% endif %}
         <span id="copied" role="status"></span>
     </div>
