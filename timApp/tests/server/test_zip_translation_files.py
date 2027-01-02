@@ -5,6 +5,7 @@ import zipfile
 from io import BytesIO
 
 from timApp.document.docentry import DocEntry
+from timApp.document.docsettings import resolve_settings_for_pars
 from timApp.document.docinfo import DocInfo
 from timApp.item.block import Block, BlockType
 from timApp.item.zip_attachments import has_own_uploads
@@ -214,3 +215,23 @@ class TranslationFilesTest(TimRouteTest):
             other.block.children.append(db.session.get(Block, file_id))
         db.session.commit()
         self.assertFalse(has_own_uploads(doc.id))
+
+    def test_reading_settings_keeps_the_attributes(self):
+        """Reading the settings of a translation changes nothing in an export of it,
+        also if the reference to the original is broken."""
+        self.login_test1()
+        doc = self.create_doc(initial_par='``` {settings=""}\nmacros:\n  a: b\n```')
+        tr = self.create_translation(doc)
+        assert tr is not None
+        for broken in ({}, {"rp": "doesnotexist"}, {"rd": "x"}, {"rd": "99999999"}):
+            with self.subTest(broken=broken):
+                tr.document.clear_mem_cache()
+                par = tr.document.get_paragraphs()[0]
+                for name, value in broken.items():
+                    par.set_attr(name, value)
+                self.assertEqual("tr", par.get_attr("r"))
+                before = list(par.get_attrs().items())
+                exported = par.get_exported_markdown(export_ids=True)
+                resolve_settings_for_pars([par])
+                self.assertEqual(before, list(par.get_attrs().items()))
+                self.assertEqual(exported, par.get_exported_markdown(export_ids=True))

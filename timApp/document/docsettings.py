@@ -1150,19 +1150,21 @@ def __resolve_final_settings_impl(
                 if with_sources:
                     _set_block_source(curr_own_settings, curr, via)
 
+            # We temporarily pretend that this isn't a translated paragraph
+            # so that we always get the original markdown.
+            attrs = dict(curr.attrs)
+            curr.set_attr("r", None)
             try:
-                from timApp.document.document import Document
-
-                # We temporarily pretend that this isn't a translated paragraph
-                # so that we always get the original markdown.
-                tr_attr = curr.get_attr("r")
-                curr.set_attr("r", None)
                 refs = curr.get_referenced_pars(
                     blind_settings=False
                 )  # Don't blind when resolving and parsing settings
-                curr.set_attr("r", tr_attr)
             except InvalidReferenceException:
                 break
+            finally:
+                # Also the order must stay, as the paragraph may be exported.
+                curr.attrs.clear()
+                curr.attrs.update(attrs)
+                curr.set_attr("r", attrs.get("r"))
             ref_settings, ref_had_settings = __resolve_final_settings_impl(
                 refs, with_sources, via or BlockRef(curr.get_doc_id(), curr.get_id())
             )
