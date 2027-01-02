@@ -12590,6 +12590,10 @@ Syötä useiden käyttäjien osoitteet allekkain tai pilkulla erotettuina.</targ
         <source>Files that the documents refer to but that are missing (<x id="INTERPOLATION" equiv-text="{{result.missing_files?.length}}"/>)</source>
         <target state="translated">Tiedostot, joihin dokumentit viittaavat mutta jotka puuttuvat (<x id="INTERPOLATION" equiv-text="{{result.missing_files?.length}}"/>)</target>
       </trans-unit>
+      <trans-unit id="zipTransferUnreferencedFiles" datatype="html">
+        <source>Attached files that their documents do not refer to (<x id="INTERPOLATION" equiv-text="{{r.unreferenced_files?.length}}"/>)</source>
+        <target state="translated">Liitetyt tiedostot, joihin niiden dokumentit eivät viittaa (<x id="INTERPOLATION" equiv-text="{{r.unreferenced_files?.length}}"/>)</target>
+      </trans-unit>
       <trans-unit id="zipTransferAttachedFiles" datatype="html">
         <source>Attached files</source>
         <target state="translated">Liitetyt tiedostot</target>

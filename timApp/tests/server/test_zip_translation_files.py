@@ -134,6 +134,8 @@ class TranslationFilesTest(TimRouteTest):
         result = self.receive(dest["id"], files)
         self.assertEqual([], result["skipped"])
         self.assertEqual([], result["missing_files"])
+        # The documents refer to them by the id.
+        self.assertEqual([], result["unreferenced_files"])
         # Each file is counted once, though orig.png is in two documents.
         self.assertEqual({"all": 3, "attached": 3}, result["file_counts"])
         copy = DocEntry.find_by_path(f"{target}/doc")

@@ -63,6 +63,9 @@ interface ImportResult {
     attached_files?: {path: string; document: string}[];
     // Files that a document refers to but that are not in this TIM.
     missing_files?: {path: string; document: string; reason?: string}[];
+    // Files attached to the document whose folder in local.files they are in,
+    // though it does not refer to them.
+    unreferenced_files?: {path: string; document: string}[];
     source_owners: {path: string; owners: string[]}[];
     // Set by sync and force transfers between TIM instances.
     sync_state_saved?: boolean;
@@ -261,6 +264,14 @@ interface RemoteConnection {
                 <summary i18n="@@zipTransferMissingFiles">Files that the documents refer to but that are missing ({{r.missing_files?.length}})</summary>
                 <ul>
                     <li *ngFor="let file of r.missing_files">{{file.document}}: {{file.path}}<ng-container *ngIf="file.reason"> &ndash; {{file.reason}}</ng-container></li>
+                </ul>
+            </details>
+            <details *ngIf="r.unreferenced_files?.length">
+                <summary i18n="@@zipTransferUnreferencedFiles">Attached files that their documents do not refer to ({{r.unreferenced_files?.length}})</summary>
+                <ul>
+                    <li *ngFor="let file of r.unreferenced_files">
+                        {{file.path}} &rarr; <a [href]="transferUrl(place, file.document)" target="_blank" rel="noopener">{{file.document}}</a>
+                    </li>
                 </ul>
             </details>
             <details *ngIf="r.attached_files?.length">

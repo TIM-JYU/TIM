@@ -598,6 +598,24 @@ msgstr "Tällä ID:llä ei ole tiedostoa täällä, eikä sitä ollut siirrossa.
 msgid "There is no document %(document)s."
 msgstr "Dokumenttia %(document)s ei ole."
 
+msgid "The file has changed, but documents refer to it by its id, which always gives the old file. Give the file a new name and refer to it as /images/%%docpath%%/name."
+msgstr "Tiedosto on muuttunut, mutta dokumentit viittaavat siihen id:llä, joka antaa aina vanhan tiedoston. Anna tiedostolle uusi nimi ja viittaa siihen muodossa /images/%%docpath%%/nimi."
+
+msgid "The document has another file of this name in TIM, which was not replaced."
+msgstr "Dokumentilla on TIMissä toinen tämänniminen tiedosto, jota ei korvattu."
+
+msgid "The id of the file is something else here."
+msgstr "Tiedoston id on täällä jokin muu kohde."
+
+msgid "The documents that refer to the file have their own file of this name in local.files, so this one was not used."
+msgstr "Tiedostoon viittaavilla dokumenteilla on hakemistossa local.files oma tämänniminen tiedosto, joten tätä ei käytetty."
+
+msgid "A file in local.files must be right in the folder of a document, as local.files/document/image.png."
+msgstr "Hakemiston local.files tiedoston pitää olla suoraan jonkin dokumentin hakemistossa, esimerkiksi local.files/dokumentti/kuva.png."
+
+msgid "The file is not in the ZIP and TIM does not have it; push again."
+msgstr "Tiedosto ei ole ZIPissä eikä TIMissä. Lähetä uudelleen."
+
 #, python-format
 msgid "The document %(document)s has no file of this name."
 msgstr "Dokumentissa %(document)s ei ole tämännimistä tiedostoa."

@@ -1056,7 +1056,7 @@ class AttachedFiles:
 
     unreferenced: list[dict[str, str]] = field(default_factory=list)
     """{path, document} of each new file of local.files that its document does
-    not refer to."""
+    not refer to, without those that the ZIP metadata lists."""
 
     ids: dict[str, int] = field(default_factory=dict)
     """The id here of each file of the ZIP that is in a document, by path."""
@@ -1587,6 +1587,8 @@ def attach_files(
         and item["document"] == file.owner
         and PurePosixPath(item["document"]).name != FILES_DOCUMENT_NAME
         and (file.owner, file.name) not in references
+        # TIM exports only files that the documents refer to, maybe by the id.
+        and file.path not in (kept or {})
     ]
     result.missing = missing_files(
         root_path, by_document, changed, attachments, index, told_paths
