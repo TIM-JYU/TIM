@@ -48,7 +48,7 @@ keyring_failed = False
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 72
+SCRIPT_VERSION = 73
 # Seconds to wait for a TIM that is asked for a newer version of this script.
 UPDATE_CHECK_TIMEOUT = 15
 T = TypeVar("T")
@@ -4493,6 +4493,13 @@ def make_parser() -> argparse.ArgumentParser:
         f"{LOCAL_FILES_FOLDER}/<document>/. Changes nothing in TIM",
     )
     parser.add_argument(
+        "--new-translation",
+        metavar="LANGUAGE",
+        help="Only make an empty translation of the named documents here, such "
+        "as document[en-US]: each block refers to the original, and you write "
+        "the texts. The next sync sends it to TIM",
+    )
+    parser.add_argument(
         "--no-self-update",
         action="store_true",
         help="Do not replace this script with a newer version from TIM",
@@ -4505,15 +4512,154 @@ def make_parser() -> argparse.ArgumentParser:
     return parser
 
 
+# The attributes at the end of the first line of a block, such as
+# {#x .y area="z" id="abc"}, as timApp.document.attributeparser reads them.
+_ATTRIBUTE = r'[#.][^\s}]+|[^\s={}"]+=(?:"(?:\\.|[^"\\])*"|[^\s}"]*)'
+ATTRIBUTE_LIST = re.compile(
+    rf"\{{\s*((?:{_ATTRIBUTE})(?:\s+(?:{_ATTRIBUTE}))*)\s*\}}\s*$"
+)
+NAMED_ATTRIBUTE = re.compile(
+    r'(?:^|\s)(?:[#.]\S+|([^\s={}"#.][^\s={}"]*)=(?:"((?:\\.|[^"\\])*)"|(\S*)))'
+)
+LANGUAGE_CODE = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z0-9]+)*")
+
+
+def block_attributes(line: str) -> dict[str, str]:
+    """Read the named attributes of the first line of a block.
+
+    :param line: The line, such as # Heading {id="abc"}.
+    :return: The values by name, as written in the text. The anchor and the
+        classes are left out.
+    """
+    found = ATTRIBUTE_LIST.search(line)
+    if found is None:
+        return {}
+    return {
+        m[1]: m[2] if m[2] is not None else m[3]
+        for m in NAMED_ATTRIBUTE.finditer(found[1])
+        if m[1]
+    }
+
+
+def first_lines(text: str) -> Iterator[str]:
+    """List the first lines of the blocks of a document.
+
+    :param text: The document.
+    :return: The lines that start a block: a heading, #- or a code block.
+        Text before the first of them is a block too.
+    :raises ValueError: If a conflict has not been resolved.
+    """
+    fence = ""
+    started = False
+    for line in text.splitlines():
+        if fence:
+            if line.startswith(fence):
+                fence = ""
+            continue
+        if line.startswith("<<<<<<< [conflict]"):
+            raise ValueError("it has an unresolved conflict")
+        code = re.match("`{3,}|~{3,}", line)
+        if code:
+            fence = code[0]
+        elif not line.startswith("#") and (started or not line.strip()):
+            continue
+        started = True
+        yield line
+
+
+def translation_template(text: str) -> tuple[str, int]:
+    """Make the blocks of an empty translation, as TIM makes them.
+
+    Each block refers to its block in the original. The other attributes
+    come from the original. The blocks get their ids in TIM.
+
+    :param text: The original document.
+    :return: The text of the translation and the number of its blocks.
+    :raises ValueError: If a block of the original has no id yet, there are
+        no blocks, or a conflict has not been resolved.
+    """
+    blocks = []
+    for line in first_lines(text):
+        attributes = block_attributes(line)
+        if not attributes.get("id"):
+            raise ValueError(f"a block has no id yet: {line[:60]}")
+        refs = ['r="tr"', f'rp="{attributes["id"]}"']
+        # References to areas need the names in the translation too.
+        for name in ("area", "area_end"):
+            if attributes.get(name):
+                refs.append(f'{name}="{attributes[name]}"')
+                break
+        if "settings" in attributes:
+            refs.append('settings=""')
+        blocks.append(f"#- {{{' '.join(refs)}}}\n")
+    if not blocks:
+        raise ValueError("it is empty")
+    return "\n".join(blocks), len(blocks)
+
+
+def new_translations(root: Path, language: str, names: list[str]) -> None:
+    """Make empty translations of documents, without a connection to TIM.
+
+    If one of them cannot be made, none is.
+
+    :param root: Root directory of the local TIM folder.
+    :param language: Language of the translations, such as en-US.
+    :param names: The documents, as in set_work_documents.
+    :raises SystemExit: If a translation exists already or cannot be made.
+    """
+    if not LANGUAGE_CODE.fullmatch(language):
+        raise SystemExit(f"Not a language code, such as en-US: {language}")
+    known = document_hashes(read_metadata(root)).keys()
+    made: list[tuple[str, str, int]] = []
+    for document in set_work_documents(root, names):
+        stem = document[:-3] if document.endswith(".md") else document
+        target = f"{stem}[{language}]{document[len(stem):]}"
+        if (root / target).exists() or target in known:
+            raise SystemExit(f"The translation exists already: {target}")
+        try:
+            text = (root / document).read_bytes().decode("utf-8-sig")
+            made.append((target, *translation_template(text)))
+        except OSError as e:
+            raise SystemExit(f"Cannot read {document}: {e}") from None
+        except ValueError as e:
+            # Also text that is not UTF-8.
+            raise SystemExit(
+                f"Cannot make a translation of {document}: {e}\n"
+                "If the document has new blocks, synchronize it first."
+            ) from None
+    for target, text, count in made:
+        write_file(root / target, text.encode())
+        print(f"Created {target}, empty blocks: {count}.")
+    print(
+        "\nAn empty block shows the original. Write the text of a block under its\n"
+        "line, and keep the line. The attributes of a heading or a code block are\n"
+        "on its own first line instead of #-, for example:\n"
+        '  # Heading {r="tr" rp="..."}\n'
+        "Then synchronize to send the translation to TIM."
+    )
+
+
 def run_offline(root: Path, args: argparse.Namespace) -> None:
-    """Do --to-zip, --clip, --from-zip or --files, which need no connection.
+    """Do --to-zip, --clip, --from-zip, --files or --new-translation.
+
+    They need no connection.
 
     :param root: Root directory of the local TIM folder.
     :param args: The command line.
     :raises SystemExit: If the options do not go together.
     """
     to_zip = args.clip or args.to_zip is not None
-    others = ("documents", "status", "setup", "push", "pull", "force", "url", "fast")
+    others = ["status", "setup", "push", "pull", "force", "url", "fast"]
+    if args.new_translation is not None:
+        others += ["from_zip", "files"]
+        if not args.documents or to_zip or any(getattr(args, name) for name in others):
+            raise SystemExit(
+                "Use --new-translation with a language and documents, without "
+                "other options: --new-translation en-US document"
+            )
+        new_translations(root, args.new_translation, args.documents)
+        return
+    others.append("documents")
     chosen = [to_zip, bool(args.from_zip), bool(args.files)]
     if sum(chosen) > 1 or any(getattr(args, name) for name in others):
         raise SystemExit(
@@ -4558,7 +4704,9 @@ def main() -> None:
         metadata = read_metadata(root)
         found = get_source_config(metadata)
         to_zip = early.clip or early.to_zip is not None
-        offline = to_zip or early.from_zip or early.files
+        offline = (
+            to_zip or early.from_zip or early.files or early.new_translation is not None
+        )
         if found is not None and not early.no_self_update and not offline:
             check_url = split_urls(found["url"])[0]
             if early.url:
@@ -4572,7 +4720,7 @@ def main() -> None:
 
         if root != start:
             print(f"Folder: {root}")
-        if to_zip or args.from_zip or args.files:
+        if offline:
             run_offline(root, args)
             return
 

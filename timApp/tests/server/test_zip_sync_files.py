@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import re
 import tempfile
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -273,6 +274,57 @@ class SyncFilesTest(TimRouteTest):
             [PNG + b"c"],
             [p.read_bytes() for p in backups.rglob("local.files/c/k.png")],
         )
+
+    def test_new_translation(self) -> None:
+        """A translation started here is like one started in TIM."""
+        original = (
+            '``` {settings=""}\nmacros:\n  a: b\n```\n'
+            "# Heading {#h}\n\ntext\n"
+            '#- {area="z"}\n#-\ninside\n#- {area_end="z"}\n'
+            '``` {#t plugin="csPlugin"}\ntype: cs\n```\n'
+            '``` {atom="true"}\n## One\n\n## Two\n```\n'
+        )
+        self.write({"a": original, "b.md": original})
+        self.sync()
+        a = DocEntry.find_by_path(f"{self.path}/a")
+        assert a is not None
+        self.create_translation(a, lang="en-US")
+        self.sync()
+
+        def without_ids(name: str) -> str:
+            """Read a local translation without the ids of its own blocks.
+
+            :param name: Path of the file.
+            :return: Its lines, attributes in order.
+            """
+            text = (self.root / name).read_text(encoding="utf-8")
+            text = re.sub(r' id="[^"]+"', "", text)
+            return re.sub(
+                r"\{(.*)}", lambda m: " ".join(sorted(m[1].split())), text
+            ).strip()
+
+        with redirect_stdout(io.StringIO()):
+            tim_sync.new_translations(self.root, "sv", ["a"])
+            tim_sync.new_translations(self.root, "en-US", ["b.md"])
+        tim_sync._outside_work.clear()
+        tim_sync._work.clear()
+        self.assertEqual(without_ids("a[en-US]"), without_ids("a[sv]"))
+        # The first block after the settings is translated before sending.
+        path = self.root / "b[en-US].md"
+        lines = path.read_text(encoding="utf-8").split("\n")
+        self.assertTrue(lines[2].startswith("#- {"))
+        lines[2] = lines[2].replace("#- ", "# Title ")
+        path.write_bytes("\n".join(lines).encode())
+        self.sync_twice()
+        self.assertEqual(without_ids("a[en-US]"), without_ids("a[sv]"))
+        for name, lang in (("a", "sv"), ("b.md", "en-US")):
+            doc = DocEntry.find_by_path(f"{self.path}/{name}")
+            assert doc is not None
+            self.assertIn(lang, [tr.lang_id for tr in doc.translations])
+        html = self.get(f"/view/{self.path}/b.md/en-US")
+        self.assertIn("Title", html)
+        self.assertIn("inside", html)
+        self.assertNotIn("Heading", html)
 
     def test_named_documents(self) -> None:
         """A sync of one document leaves the files of the others alone."""

@@ -1514,6 +1514,124 @@ class TimSyncExcludeTest(unittest.TestCase):
             )
 
 
+class TimSyncNewTranslationTest(unittest.TestCase):
+    """--new-translation makes an empty translation without TIM."""
+
+    def setUp(self) -> None:
+        """Make a folder with one document."""
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.addCleanup(tim_sync._outside_work.clear)
+        self.addCleanup(tim_sync._work.clear)
+        self.root = Path(directory.name)
+        (self.root / "a").write_bytes(b'#- {id="aaa"}\ntext\n')
+
+    def make(self, *names: str, language: str = "en-US") -> str:
+        """Make translations.
+
+        :param names: The documents.
+        :param language: The language.
+        :return: What was printed.
+        """
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            tim_sync.new_translations(self.root, language, list(names))
+        return out.getvalue()
+
+    def test_blocks(self):
+        """Every block gets a reference; areas and settings are kept."""
+        text = (
+            "\n"
+            '``` {settings="" id="s"}\n# not a heading\n```\n'
+            '# Heading {#anchor .class id="h"}\n\ntext {id="no"}\n'
+            '```` {id="c" plugin="csPlugin" stem="a \\"b\\" {c} id=x"}\n'
+            "```\n#- {no}\n<<<<<<< [conflict]\n```\n````\n"
+            '#- {area="z" collapse="true" id="a1"}\n'
+            '#- {area_end="z" id="a2"}\n'
+            '~~~ {id="t"}\n# no\n~~~\n'
+            '#- {rd="12" rp="xyz" id="q"}\n'
+        )
+        self.assertEqual(
+            (
+                '#- {r="tr" rp="s" settings=""}\n\n'
+                '#- {r="tr" rp="h"}\n\n'
+                '#- {r="tr" rp="c"}\n\n'
+                '#- {r="tr" rp="a1" area="z"}\n\n'
+                '#- {r="tr" rp="a2" area_end="z"}\n\n'
+                '#- {r="tr" rp="t"}\n\n'
+                '#- {r="tr" rp="q"}\n',
+                7,
+            ),
+            tim_sync.translation_template(text),
+        )
+
+    def test_block_without_an_id(self):
+        """Nothing can refer to a block that TIM has not seen."""
+        for text in (
+            "text",
+            'text\n#- {id="a"}',
+            '#- {id="a"}\n\n# New',
+            '#- {id="a"}\n#-\nb',
+            '#- {id="a"}\n```\ncode\n```',
+            " \n",
+            '#- {id="a"}\n<<<<<<< [conflict]\nx',
+        ):
+            with self.subTest(text), self.assertRaises(ValueError):
+                tim_sync.translation_template(text)
+
+    def test_files(self):
+        """The name has the language before .md."""
+        (self.root / "b.md").write_bytes(b'\xef\xbb\xbf#- {id="b"}\r\nx\r\n')
+        self.assertIn("a[en-US], empty blocks: 1.", self.make("a", "b.md"))
+        self.assertEqual(
+            b'#- {r="tr" rp="aaa"}\n', (self.root / "a[en-US]").read_bytes()
+        )
+        self.assertEqual(
+            b'#- {r="tr" rp="b"}\n', (self.root / "b[en-US].md").read_bytes()
+        )
+        self.make("a", language="sv")
+        self.assertTrue((self.root / "a[sv]").is_file())
+
+    def test_nothing_is_replaced_or_half_done(self):
+        """An existing translation, here or only in the metadata, stays."""
+        (self.root / "b").write_bytes(b'#- {id="b"}\nx')
+        (self.root / "b[en-US]").write_bytes(b"old")
+        (self.root / ".tim-metadata.json").write_text(
+            json.dumps(
+                {"version": 1, "items": [{"path": "a[sv]", "type": "document"}]}
+            ),
+            encoding="utf-8",
+        )
+        (self.root / "c").write_bytes(b"no id")
+        (self.root / "k.png").write_bytes(b"\x89PNG")
+        for names, language in (
+            (["a", "b"], "en-US"),
+            (["a", "c"], "en-US"),
+            (["a", "k.png"], "en-US"),
+            (["a", "missing"], "en-US"),
+            (["a"], "sv"),
+            (["a"], "../x"),
+        ):
+            with self.subTest(names), self.assertRaises(SystemExit):
+                self.make(*names, language=language)
+        self.assertEqual(b"old", (self.root / "b[en-US]").read_bytes())
+        self.assertFalse((self.root / "a[en-US]").exists())
+
+    def test_command_line(self):
+        """The documents are needed, and other options are refused."""
+        for arguments in (
+            ["--new-translation", "en-US"],
+            ["--new-translation", "en-US", "a", "--fast"],
+            ["--new-translation", "en-US", "a", "--to-zip"],
+        ):
+            args = tim_sync.make_parser().parse_args(arguments)
+            with self.subTest(arguments), self.assertRaises(SystemExit):
+                tim_sync.run_offline(self.root, args)
+        args = tim_sync.make_parser().parse_args(["--new-translation", "en-US", "a"])
+        with contextlib.redirect_stdout(io.StringIO()):
+            tim_sync.run_offline(self.root, args)
+        self.assertTrue((self.root / "a[en-US]").is_file())
+
+
 class TimSyncWorkDocumentsTest(unittest.TestCase):
     """Documents named on the command line are the only ones synchronized."""
 
