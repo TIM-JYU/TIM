@@ -472,3 +472,44 @@ class SyncFilesTest(TimRouteTest):
         self.assertEqual(expected, self.files())
         self.assertEqual(PNG + b"edited", self.newest("a"))
         self.assertIn(first, [u.id for u in uploads(f"{self.path}/a")])
+
+    def test_extra_copies(self):
+        """A file that was in two places stays in one, and is not attached again."""
+        for layout in (tim_sync.FLAT, tim_sync.FOLDERS):
+            with self.subTest(layout=layout):
+                one, two = f"{layout}-1/a", f"{layout}-2/b"
+                for name in (one, two):
+                    self.create_doc(f"{self.path}/{name}", initial_par="No names.")
+                file_id = self.add_to_tim(one, PNG + layout.encode(), "image.png")
+                for name in (one, two):
+                    doc = DocEntry.find_by_path(f"{self.path}/{name}")
+                    assert doc is not None
+                    block = UploadedFile.find_by_id(file_id).block
+                    if block not in doc.block.children:
+                        doc.block.children.append(block)
+                    doc.document.add_paragraph(f"![k](/images/{file_id}/image.png)")
+                db.session.commit()
+                self.sync(pull=True)
+                metadata = tim_sync.read_metadata(self.root)
+                (item,) = [a for a in metadata["attachments"] if a["id"] == file_id]
+                (self.root / item["path"]).unlink()
+                # As an earlier TIM listed it.
+                copies = []
+                for name in (one, two):
+                    path = tim_sync.own_file_path(name, f"{file_id}_image.png")
+                    if layout == tim_sync.FLAT:
+                        path = tim_sync.beside_document(path)
+                    copies.append({**item, "path": path, "documents": [name]})
+                    self.write({path: PNG + layout.encode()})
+                metadata["attachments"].remove(item)
+                metadata["attachments"] += copies
+                metadata[tim_sync.LAYOUT_KEY] = layout
+                tim_sync.save_metadata(self.root, metadata)
+                self.sync_twice()
+                here = [p for p in self.files() if p.startswith(layout)]
+                self.assertEqual([copies[0]["path"]], here)
+                for name in (one, two):
+                    found = [u.id for u in uploads(f"{self.path}/{name}")]
+                    self.assertEqual([file_id], found)
+                folder = f"{self.path}/{layout}-2/files"
+                self.assertIsNone(DocEntry.find_by_path(folder))

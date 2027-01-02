@@ -48,7 +48,7 @@ keyring_failed = False
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 70
+SCRIPT_VERSION = 71
 # Seconds to wait for a TIM that is asked for a newer version of this script.
 UPDATE_CHECK_TIMEOUT = 15
 T = TypeVar("T")
@@ -2607,10 +2607,18 @@ def place_files(root: Path, zip_bytes: bytes) -> tuple[bytes, dict[str, str]]:
                 item["path"] = chosen.get(str(item.get("path")), item.get("path"))
         moved: dict[str, str] = {}
         targets = set(chosen.values())
-        for item in pulled:
-            old = places.old_places.get(item["id"])
-            if old is not None and old in places.here and old not in targets:
-                moved[old] = item["path"]
+        new_paths = {item["id"]: item["path"] for item in pulled}
+        for item in places.listed:
+            # A file may have been in several places, but TIM gives it once. The
+            # others must go, or the next push would attach them as new files.
+            old, new = item["path"], new_paths.get(item["id"])
+            if (
+                new is not None
+                and old in places.here
+                and old not in targets
+                and not is_ignored_by_rules(root, old)
+            ):
+                moved[old] = new
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as out:
             written: set[str] = set()
