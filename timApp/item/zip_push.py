@@ -63,6 +63,15 @@ from timApp.item.zip_export import (
     transfer_storage,
     transfer_temp_file,
 )
+from timApp.item.zip_ids import (
+    KeptFile,
+    NO_MACHINE_ID,
+    files_here,
+    is_own_id,
+    kept_files,
+    renamed_copies,
+    this_machine,
+)
 from timApp.item.zip_import import (
     MAX_ENTRIES,
     MAX_UNCOMPRESSED_SIZE,
@@ -538,7 +547,12 @@ def send_separate_files(
             try:
                 with file.upload.filesystem_path.open("rb") as content:
                     answer = remote.upload_file(
-                        file.path, file.sha1, file.size, content, file.documents
+                        file.path,
+                        file.sha1,
+                        file.size,
+                        content,
+                        file.documents,
+                        file.upload.id if this_machine() != NO_MACHINE_ID else None,
                     )
                 attached.extend(answer["attached"])
                 unchanged.extend(answer["unchanged"])
@@ -1059,6 +1073,8 @@ def sync_with_local_folder() -> Response:
     result then lists as new_files_in_tim the files attached in TIM after
     files_since, the files_exported_at of the last pull with the files.
     With only, the pulled ZIP is limited to those items, see read_only_items.
+    With list_known, it has a manifest of the files that are left out because
+    the local folder has them.
 
     :return: The folder ZIP, with the push result as SYNC_RESULT_NAME.
     :raises AccessDenied: If authentication or authorization fails.
@@ -1098,7 +1114,12 @@ def sync_with_local_folder() -> Response:
             get_current_user_object(),
         )
     archive = build_folder_zip(
-        folder, exclude, local_files=local, with_files=not fast, only=only
+        folder,
+        exclude,
+        local_files=local,
+        with_files=not fast,
+        list_known=request.form.get("list_known") == "true",
+        only=only,
     )
     with zipfile.ZipFile(archive, "a", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(SYNC_RESULT_NAME, to_json_str(result))
@@ -1193,9 +1214,9 @@ def receive_file() -> Response:
     has folder, path (relative to the folder) and sha1. The file is attached
     as in a push: to the documents of the folder that refer to it, or to
     the files document of its folder; a file in local.files, to the document
-    that its path tells. The query may have id, the id of the upload that the
-    file was before it was changed (see attach_files); documents, a JSON list
-    of the documents that share a file of local.files; and not_to, a JSON list of document paths (relative to the folder) that get no file: their
+    that its path tells. The query may have id, the id of the file in the ZIP
+    metadata, if the TIM that gave it has a machine id; documents, a JSON list
+    of the documents that the file belongs to there; and not_to, a JSON list of document paths (relative to the folder) that get no file: their
     own file of the name was left out of a pull (file_conflicts).
 
     :return: attached, unchanged and skipped as in a push result.
@@ -1271,6 +1292,20 @@ def receive_file() -> Response:
                     doc_path.rpartition("/")[0], doc.lang_id
                 )
             documents.add(doc_path)
+        index = UploadIndex(folder.path)
+        old = UploadedFile.find_by_id(old_id) if old_id is not None else None
+        if old is None or not any(index.in_folder(p.id) for p in old.block.parents):
+            # Not a file of this folder, maybe of another TIM.
+            old = None
+        kept: dict[str, KeptFile] = {}
+        if old_id is not None:
+            kept = kept_files([{"path": path, "id": old_id, "documents": shared}])
+        if old is not None:
+            kept = files_here(kept, {path: sha1})
+        elif this_machine() == NO_MACHINE_ID or (
+            old_id is not None and is_own_id(old_id)
+        ):
+            kept = renamed_copies(kept)
         result = attach_files(
             folder.path,
             [Attachment(path, b"", known_sha1=sha1, source=received)],
@@ -1280,7 +1315,8 @@ def receive_file() -> Response:
             user,
             user.get_personal_group(),
             {(path, document) for document in not_to},
-            replaced_ids={path: old_id} if old_id is not None else None,
+            kept=kept,
+            replaced_ids={path: old.id} if old is not None else None,
             shared={path: shared},
         )
         db.session.commit()

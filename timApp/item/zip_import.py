@@ -7,6 +7,7 @@ import re
 import stat
 import struct
 import zipfile
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
@@ -84,6 +85,7 @@ from timApp.item.plain_files import (
 from timApp.item.validation import has_special_chars, validate_item
 from timApp.timdb.exceptions import TimDbException
 from timApp.timdb.dbaccess import get_files_path
+from timApp.upload.uploadedfile import UploadedFile
 from timApp.item.zip_file_places import (
     beside_document,
     in_local_files,
@@ -2030,6 +2032,7 @@ def _link_shared_files(
     :return: {path, document} of each file attached.
     """
     attached: list[dict[str, str]] = []
+    paths = Counter(item["path"] for item in zip_source.get("attachments", []))
     for item in zip_source.get("attachments", []):
         path, documents = item["path"], item.get("documents")
         file_id = file_ids.get(path)
@@ -2046,6 +2049,19 @@ def _link_shared_files(
                 doc is None
                 or block in doc.block.children
                 or not user.has_edit_access(doc)
+            ):
+                continue
+            # Files of the same content may have one path, see KeptFile.also.
+            own = (
+                UploadedFile.find_first_child(doc.block, path.rsplit("/", 1)[-1])
+                if paths[path] > 1
+                else None
+            )
+            upload = UploadedFile.find_by_id(file_id) if own is not None else None
+            if (
+                own is not None
+                and upload is not None
+                and own.sha1_digest == upload.sha1_digest
             ):
                 continue
             doc.block.children.append(block)

@@ -407,14 +407,14 @@ class ZipAttachmentTest(TimRouteTest):
             f for f in uploads(f"{root_path}/a") if f.filename == "missing.pdf"
         )
         upload.filesystem_path.unlink()
-        exclude = f"^{re.escape(root_path)}/(video\\.mp4|missing\\.pdf)$"
+        exclude = f"^{re.escape(root_path)}/a/(video\\.mp4|missing\\.pdf)$"
         exported = self.json_post(f"/zip/{root['id']}", {"exclude": exclude})
         with zipfile.ZipFile(BytesIO(exported)) as zf:
             names = set(zf.namelist())
             metadata = json.loads(zf.read(".tim-metadata.json"))
         self.assertIn("a", names)
         self.assertIn("local.files/a/kuva.png", names)
-        # The pattern sees the file as if it were beside its document.
+        # The pattern sees the file as if its document were a folder.
         self.assertNotIn("local.files/a/video.mp4", names)
         # An excluded file missing from the disk is no reason for a note.
         self.assertEqual([], metadata.get("unavailable_files", []))

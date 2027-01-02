@@ -277,7 +277,7 @@ class ZipPushNetworkTest(unittest.TestCase):
         }
         with answer(good):
             self.assertEqual(
-                good, remote.upload_file("a.png", "0" * 40, 1, BytesIO(b"a"), [])
+                good, remote.upload_file("a.png", "0" * 40, 1, BytesIO(b"a"), [], 5)
             )
         for value in ([], {**good, "attached": [1]}, {**good, "skipped": None}):
             with (
@@ -285,4 +285,4 @@ class ZipPushNetworkTest(unittest.TestCase):
                 answer(value),
                 self.assertRaises(RouteException),
             ):
-                remote.upload_file("a.png", "0" * 40, 1, BytesIO(b"a"), [])
+                remote.upload_file("a.png", "0" * 40, 1, BytesIO(b"a"), [], None)

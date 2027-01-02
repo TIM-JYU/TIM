@@ -595,6 +595,10 @@ class KeptFile:
     is_copy: bool = False
     """The file is saved here with a new id."""
 
+    also: tuple[str, ...] = ()
+    """Documents whose own file has the same content and the same path in the ZIP.
+    They get this file only if they do not have one."""
+
 
 def files_here(
     files: dict[str, KeptFile], sha1s: Mapping[str, str]
@@ -615,6 +619,9 @@ def files_here(
     file_types = (BlockType.Image.value, BlockType.File.value)
     kept: dict[str, KeptFile] = {}
     for path, file in files.items():
+        if file.is_copy:
+            kept[path] = file
+            continue
         block = db.session.get(Block, file.id)
         if block is None or block.type_id not in file_types:
             continue
@@ -666,7 +673,9 @@ def kept_files(listed: list[dict[str, Any]]) -> dict[str, KeptFile]:
     :param listed: The attachments of the ZIP metadata, each with a path.
     :return: The files that belong to documents, by path in the ZIP. A file
         with an id of this machine that nothing has here is left out, so it is
-        attached by its name and gets a new id.
+        attached by its name and gets a new id; one named <id>_<name> is a
+        copy, to get its own name back. If files of the same content
+        have one path, as tim_sync may have them, the first gives the id.
     """
     files: dict[str, KeptFile] = {}
     for item in listed:
@@ -674,11 +683,20 @@ def kept_files(listed: list[dict[str, Any]]) -> dict[str, KeptFile]:
         documents = item.get("documents")
         if file_id is None or not isinstance(documents, list):
             continue
-        if is_own_id(file_id) and db.session.get(Block, file_id) is None:
+        name = item["path"].rsplit("/", 1)[-1]
+        is_gone = is_own_id(file_id) and db.session.get(Block, file_id) is None
+        if is_gone and not name.startswith(f"{file_id}_"):
             continue
         paths = tuple(d for d in documents if isinstance(d, str))
-        if paths:
-            files[item["path"]] = KeptFile(file_id, paths, given_time(item))
+        if not paths:
+            continue
+        first = files.get(item["path"])
+        if first is None:
+            files[item["path"]] = KeptFile(
+                file_id, paths, None if is_gone else given_time(item), is_gone
+            )
+        else:
+            files[item["path"]] = replace(first, also=first.also + paths)
     return files
 
 

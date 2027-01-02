@@ -31,9 +31,10 @@ from timApp.item.zip_attachments import (
     same_content,
     files_manifest_json,
     files_to_export,
+    tim_item_path,
     translation_zip_path,
 )
-from timApp.item.zip_file_places import beside_document
+from timApp.item.zip_file_places import beside_document, owner_path
 from timApp.item.plain_files import (
     PLAIN_TEMPLATE_KEY,
     plain_content,
@@ -375,19 +376,20 @@ def build_folder_zip(
         files = {
             path: upload
             for path, upload in found.files.items()
-            if not compiled.search(join_location(f.path, beside_document(path)))
+            if not compiled.search(excluded_path(f.path, path))
         }
         unavailable = [
             note
             for note in found.unavailable
-            if not compiled.search(join_location(f.path, beside_document(note["path"])))
+            if not compiled.search(excluded_path(f.path, note["path"]))
         ]
         # Also the files that the importing side has are listed with their
         # ids: it may have one under another id, as from a transfer before
         # machine ids, and then saves it with this id from its own copy.
         attachments = attachment_metadata(files, exported, found.outside)
         # The importing side may have a file in another place of the same folder:
-        # beside the documents, or in the folder of another document.
+        # beside the documents, or in the folder of another document; and without
+        # the id in its name.
         local_ids: dict[int, FileInfo] = {}
         local_places: dict[str, list[FileInfo]] = {}
         for path, info in (local_files or {}).items():
@@ -399,6 +401,12 @@ def build_folder_zip(
             for info in (
                 *([same_id] if same_id is not None else []),
                 *local_places.get(beside_document(path), []),
+                *local_places.get(
+                    join_location(
+                        beside_document(path).rpartition("/")[0], upload.filename
+                    ),
+                    [],
+                ),
             ):
                 if same_content(upload, info):
                     known[path] = info
@@ -519,6 +527,21 @@ def build_folder_zip(
                 script_path.read_text(encoding="utf-8"),
             )
     return archive
+
+
+def excluded_path(root_path: str, path: str) -> str:
+    """Return the path by which an exclusion pattern tells whether a file is left out.
+
+    :param root_path: TIM path of the exported folder.
+    :param path: Path of the file in the ZIP.
+    :return: The file as if its document were a folder, such as
+        courses/moniste/kuva.png, so that what matches a document matches its
+        files too. A file that is not in local.files is where it is.
+    """
+    owner = owner_path(path)
+    if owner is None:
+        return join_location(root_path, path)
+    return f"{tim_item_path(root_path, owner)}/{path.rsplit('/', 1)[-1]}"
 
 
 def attachment_metadata(

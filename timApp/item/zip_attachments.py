@@ -804,6 +804,7 @@ def attachment_documents(
     references: Iterable[tuple[str, str]],
     documents: set[str],
     left_out: Callable[[str], bool] | None = None,
+    own: set[tuple[str, str]] | None = None,
 ) -> dict[str, list[str]]:
     """Tell which documents each attachment goes to.
 
@@ -819,10 +820,14 @@ def attachment_documents(
     :param left_out: Tells whether a document that the ZIP lacks was left
         out on purpose but is in TIM, as tim_sync leaves out the documents
         not worked on; its files go to it as usual.
+    :param own: Pairs of document path and file name that have a file in
+        local.files, also those not in attachments.
     :return: Paths of the target documents by attachment path; empty if all the
         documents that refer to it have a file of their own.
     """
-    own = {(a.owner, a.name) for a in attachments if a.owner is not None}
+    own = (own or set()) | {
+        (a.owner, a.name) for a in attachments if a.owner is not None
+    }
     referred: dict[tuple[str, str], set[str]] = {}
     for doc_path, name in references:
         if (
@@ -1162,7 +1167,7 @@ class FileAttacher:
             if block is None:
                 continue
             self.result.ids[attachment.path] = block.id
-            for doc_path in file.documents:
+            for doc_path in (*file.documents, *file.also):
                 if doc_path in self.skipped_documents:
                     left.append((file.id, doc_path, attachment.path))
                     continue
@@ -1171,7 +1176,14 @@ class FileAttacher:
                     continue
                 self.result.documents.add(doc_path)
                 placed.add(file.id)
-                if block in doc.block.children:
+                newest = (
+                    self.index.newest(doc.block, attachment.name)
+                    if doc_path in file.also
+                    else None
+                )
+                if block in doc.block.children or (
+                    newest is not None and newest.sha1_digest == attachment.sha1
+                ):
                     item = {"path": attachment.path, "document": doc_path}
                     self.result.unchanged.append(item)
                 else:
@@ -1291,6 +1303,7 @@ class FileAttacher:
         may_get_files: Callable[[str], bool],
         replaced_ids: dict[str, int],
         shared: dict[str, list[str]],
+        own: set[tuple[str, str]],
     ) -> None:
         """Leave out the documents that must not get a file, and report them.
 
@@ -1301,13 +1314,27 @@ class FileAttacher:
             out of it on purpose, and not deleted on the other side.
         :param replaced_ids: As in attach_files.
         :param shared: As in attach_files.
+        :param own: As in attachment_documents.
         """
-        own = {(a.owner, a.name) for a in attachments if a.owner is not None}
+        # A document that shares a changed file of local.files gets that.
+        sharing_changed = {
+            (doc_path, attachment.name)
+            for attachment in attachments
+            if attachment.owner is not None
+            and (old := self.replaced_upload(attachment, replaced_ids)) is not None
+            for doc_path, name in references
+            if name == attachment.name and self.has_upload(doc_path, old)
+        }
         for attachment in attachments:
             path, name = attachment.path, attachment.name
             owner = attachment.owner
             old = self.replaced_upload(attachment, replaced_ids)
             if owner is None:
+                targets[path] = [
+                    doc_path
+                    for doc_path in targets[path]
+                    if (doc_path, name) not in sharing_changed
+                ]
                 if not targets[path]:
                     self.skip(
                         attachment,
@@ -1316,6 +1343,13 @@ class FileAttacher:
                             "of this name in local.files, so this one was not used."
                         ),
                     )
+                elif (
+                    old is not None
+                    and not any(ref_name == name for _doc, ref_name in references)
+                    and self.is_referred_by_id(old)
+                ):
+                    targets[path] = []
+                    self.skip(attachment, changed_id_file_reason())
                 elif old is not None:
                     targets[path] = [
                         doc_path
@@ -1352,15 +1386,27 @@ class FileAttacher:
                 and self.has_upload(doc_path, old)
             ]
             targets[path] += sharing
-            doc = self.index.document(tim_item_path(self.root_path, owner))
             if (
-                doc is not None
-                and not sharing
+                not sharing
                 and (owner, name) not in references
-                and f"/{old.id}/" in doc.document.export_markdown()
+                and self.is_referred_by_id(old)
             ):
                 targets[path] = []
                 self.skip(attachment, changed_id_file_reason())
+
+    def is_referred_by_id(self, upload: UploadedFile) -> bool:
+        """Tell whether a document that has a file refers to it by its id.
+
+        :param upload: The file.
+        :return: True if one in the transferred folder does.
+        """
+        for block in upload.block.parents:
+            if not self.index.in_folder(block.id):
+                continue
+            doc = DocEntry.find_by_id(block.id)
+            if doc is not None and f"/{upload.id}/" in doc.document.export_markdown():
+                return True
+        return False
 
     def replaced_upload(
         self, attachment: Attachment, replaced_ids: dict[str, int]
@@ -1492,6 +1538,13 @@ def attach_files(
     """
     index = index or UploadIndex(root_path)
     attacher = FileAttacher(root_path, documents, imported, user, owner, index)
+    own = {(a.owner, a.name) for a in attachments if a.owner is not None}
+    for attachment in attachments:
+        if attachment.owner is not None and attachment.path in (kept or {}):
+            # The other documents that share the file have it too.
+            own |= {
+                (d, attachment.name) for d in (kept or {})[attachment.path].documents
+            }
     if kept:
         attachments = attacher.attach_kept(attachments, kept)
     by_document, by_id = zip_references(
@@ -1512,7 +1565,9 @@ def attach_files(
         )
 
     references = set().union(*by_document.values())
-    targets = attachment_documents(attachments, references, documents, excluded_in_tim)
+    targets = attachment_documents(
+        attachments, references, documents, excluded_in_tim, own
+    )
     attacher.check_targets(
         attachments,
         targets,
@@ -1520,6 +1575,7 @@ def attach_files(
         lambda path: path in documents or excluded_in_tim(path),
         replaced_ids or {},
         shared or {},
+        own,
     )
     attacher.attach_by_name(attachments, targets, left_out or set())
     result = attacher.result
@@ -1586,9 +1642,11 @@ def files_to_export(
     """Find the files of exported documents that the documents refer to.
 
     A file goes once to the folder of a document in local.files (see
-    FilePlaces), with its name: that of the first document that has it as the
-    newest of its name. An older file, which is referred to by its id, goes to
-    its first document as <id>_<name> if the newer one is there. One that
+    FilePlaces): that of the first document that has it as the newest of its
+    name, or else of its first document. A file that a document refers to by its
+    name has its name. One that documents refer to only by its id is
+    <id>_<name>, so its name does not change when they get others of the same
+    name, such as screenshots, and it tells which reference is to it. One that
     belongs to no exported document goes to the first document that refers to it, but only
     if everyone may see it: in the other TIM, it shows to all who can view
     that document, and anyone who can edit the document could have written the
@@ -1646,6 +1704,7 @@ def files_to_export(
     taken: set[str] = set()
     for upload in (by_path | by_id_only).values():
         name = upload.filename
+        name_with_id = f"{upload.id}_{name}"
         owners = sorted(
             by_id[p.id] for p in upload.block.parents if p.id in by_id
         ) or sorted(outside[upload.id])
@@ -1659,9 +1718,9 @@ def files_to_export(
             ),
             owners[0],
         )
-        zip_path = places.place(owner, name)
+        zip_path = places.place(owner, name if upload.id in by_path else name_with_id)
         if zip_path.lower() in taken:
-            zip_path = places.place(owner, f"{upload.id}_{name}")
+            zip_path = places.place(owner, name_with_id)
         if not upload.filesystem_path.is_file():
             found_files.unavailable.append(
                 {"path": zip_path, "id": upload.id, "document": owner}

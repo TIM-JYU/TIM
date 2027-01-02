@@ -119,9 +119,9 @@ class TranslationFilesTest(TimRouteTest):
         both = ["doc", "doc[en-US]"]
         self.assertEqual(
             {
-                "local.files/doc/orig.png": both,
-                "local.files/doc[en-US]/plain.png": ["doc[en-US]"],
-                "local.files/doc[en-US]/thumb.png": ["doc[en-US]"],
+                f"local.files/doc/{ids['orig.png']}_orig.png": both,
+                f"local.files/doc[en-US]/{ids['plain.png']}_plain.png": ["doc[en-US]"],
+                f"local.files/doc[en-US]/{ids['thumb.png']}_thumb.png": ["doc[en-US]"],
             },
             documents,
         )
@@ -156,7 +156,12 @@ class TranslationFilesTest(TimRouteTest):
         db.session.commit()
         result = self.receive(dest["id"], files)
         self.assertEqual(
-            [{"path": "local.files/doc[en-US]/thumb.png", "document": "doc[en-US]"}],
+            [
+                {
+                    "path": f"local.files/doc[en-US]/{moved['thumb.png']}_thumb.png",
+                    "document": "doc[en-US]",
+                }
+            ],
             result["attached_files"],
         )
         self.assertEqual([], result["updated_documents"])
@@ -173,7 +178,7 @@ class TranslationFilesTest(TimRouteTest):
         new |= {doc.id: OTHER_BASE + 80, tr.id: OTHER_BASE + 81}
         files = as_other_machine(exported, new)
         # As an export of a TIM that does not look for the files of translations.
-        thumb = "local.files/doc[en-US]/thumb.png"
+        thumb = f"local.files/doc[en-US]/{new[ids['thumb.png']]}_thumb.png"
         del files[thumb]
         metadata = json.loads(files[ZIP_METADATA_NAME])
         metadata["attachments"] = [

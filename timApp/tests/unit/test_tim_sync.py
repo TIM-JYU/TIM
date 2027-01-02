@@ -15,6 +15,7 @@ from typing import Any
 from unittest import mock
 
 from timApp.item import tim_sync
+from timApp.util.safe_regex import compile_user_regex
 
 
 def only_backup(root: Path) -> Path:
@@ -161,7 +162,8 @@ class TimSyncTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / ".timignore").write_text("/*\n!/moniste*\n", encoding="utf-8")
-            pattern = re.compile(tim_sync.ignore_pattern(root, "k") or "")
+            # TIM must accept the pattern too.
+            pattern = compile_user_regex(tim_sync.ignore_pattern(root, "k") or "")
             for path, ignored in [
                 ("moniste", False),
                 ("moniste/a", False),
@@ -174,6 +176,21 @@ class TimSyncTest(unittest.TestCase):
                 with self.subTest(path=path):
                     self.assertEqual(ignored, tim_sync.is_ignored_by_rules(root, path))
                     self.assertEqual(ignored, bool(pattern.search(f"k/{path}")))
+            # The files of a document are ignored with it.
+            for path, is_dir, ignored in [
+                ("local.files", True, False),
+                ("local.files/moniste", True, False),
+                ("local.files/moniste/k.png", False, False),
+                ("local.files/moniste[en-US]/k.png", False, False),
+                ("local.files/muu", True, True),
+                ("local.files/muu/k.png", False, True),
+                ("moniste/local.files/b/k.png", False, False),
+                ("k.png", False, True),
+            ]:
+                with self.subTest(path=path):
+                    self.assertEqual(
+                        ignored, tim_sync.is_ignored_by_rules(root, path, is_dir)
+                    )
 
     def test_build_push_zip_excludes_script_and_dotfiles(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -773,13 +790,12 @@ class TimSyncTest(unittest.TestCase):
         config = {"url": "https://a.example", "folder": "f", "username": "u", **KEY}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            conflicts = [{"path": "k.png", "document": "doc"}]
             (root / tim_sync.METADATA_FILE).write_text(
                 json.dumps(
                     {
                         "version": 1,
                         "items": [{"path": "doc", "type": "document"}],
-                        "file_conflicts": conflicts,
+                        "files_layout": "flat",
                         "files_exported_at": "2026-12-24T10:00:00+00:00",
                     }
                 ),
@@ -825,7 +841,7 @@ class TimSyncTest(unittest.TestCase):
             self.assertEqual("merged", (root / "doc").read_text(encoding="utf-8"))
             self.assertTrue((root / "kuva.png").exists())
             kept = tim_sync.read_metadata(root)
-            self.assertEqual(conflicts, kept["file_conflicts"])
+            self.assertEqual("flat", kept["files_layout"])
             self.assertEqual("2026-12-24T10:00:00+00:00", kept["files_exported_at"])
         self.assertIn("Not sent with --fast", out.getvalue())
         self.assertIn("  kuva.png", out.getvalue())
@@ -1976,15 +1992,6 @@ class TimSyncCredentialsTest(unittest.TestCase):
         self.assertNotIn("unavailable_files", kept)
         self.assertIn("A1-1.mp4 (id 630696)", out.getvalue())
 
-    def test_file_conflicts_are_told_and_kept(self):
-        """A push sends the conflicts back, so that TIM keeps the own files."""
-        conflicts = [{"path": "kuva.png", "document": "y"}]
-        kept = {"version": 1, "items": [], "file_conflicts": conflicts}
-        with contextlib.redirect_stdout(io.StringIO()) as out:
-            tim_sync.report_left_out_files(kept)
-        self.assertEqual(conflicts, kept["file_conflicts"])
-        self.assertIn("kuva.png (the own file of y)", out.getvalue())
-
     def test_large_files_are_fetched_alone(self):
         import tempfile
 
@@ -2069,7 +2076,7 @@ class TimSyncCredentialsTest(unittest.TestCase):
         self.assertIn("valtava.mp4 (0.0 MB): not sent", text)
 
     def test_large_file_is_not_given_to_a_document_with_its_own(self):
-        """The file conflicts of the last pull go with an upload."""
+        """An upload tells who shares the file, or who has an own file of the name."""
         import tempfile
 
         sent: list[dict[str, str]] = []
@@ -2082,23 +2089,38 @@ class TimSyncCredentialsTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            conflicts = [
-                {"path": "video.mp4", "document": "y"},
-                {"path": "muu.mp4", "document": "z"},
-            ]
+            own = "local.files/y/video.mp4"
+            (root / own).parent.mkdir(parents=True)
+            (root / own).write_bytes(b"own")
+            attachments = [{"path": own, "id": 5, "documents": ["y", "z"]}]
             (root / tim_sync.METADATA_FILE).write_text(
-                json.dumps({"version": 1, "items": [], "file_conflicts": conflicts})
+                json.dumps(
+                    {
+                        "version": 1,
+                        "source": {"machine_id": 100},
+                        "items": [],
+                        "attachments": attachments,
+                    }
+                )
             )
             config = {"url": "https://t", "username": "u", "folder": "f", **KEY}
             large = {"video.mp4": ("a" * 40, 5), "vapaa.mp4": ("b" * 40, 5)}
+            large[own] = ("c" * 40, 3)
             with (
                 mock.patch.object(tim_sync, "post_file", side_effect=post),
                 contextlib.redirect_stdout(io.StringIO()),
             ):
                 tim_sync.upload_large_files(root, config, large, None)
         self.assertEqual(
-            {"vapaa.mp4": None, "video.mp4": '["y"]'},
-            {q["path"]: q.get("not_to") for q in sent},
+            {
+                "vapaa.mp4": (None, None, None),
+                "video.mp4": ('["y"]', None, None),
+                own: (None, '["y", "z"]', "5"),
+            },
+            {
+                q["path"]: (q.get("not_to"), q.get("documents"), q.get("id"))
+                for q in sent
+            },
         )
 
     def test_push_sends_large_files_only_when_asked(self):

@@ -31,7 +31,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
-from typing import Any, BinaryIO, Callable, Iterator, TypeVar
+from typing import Any, BinaryIO, Callable, Iterable, Iterator, TypeVar
 
 try:
     import keyring  # type: ignore[import-not-found]
@@ -48,11 +48,18 @@ keyring_failed = False
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 67
+SCRIPT_VERSION = 68
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
 FILES_MANIFEST_NAME = ".tim-files.json"
+# The files of a document are beside it, or in a folder of its own here, as
+# local.files/moniste/kuva.png (timApp.item.zip_file_places).
+LOCAL_FILES_FOLDER = "local.files"
+# Where the files that are new here are put: beside the documents or in the
+# folders of the documents. This is the key in the metadata.
+LAYOUT_KEY = "files_layout"
+FLAT, FOLDERS = "flat", "folders"
 # The push result in the ZIP that a sync returns (timApp.item.zip_push).
 SYNC_RESULT_NAME = ".tim-push-result.json"
 SCRIPT_FILE = Path(__file__).name
@@ -276,11 +283,68 @@ def is_ignored_by_rules(root: Path, rel_path: str, is_dir: bool = False) -> bool
                     whole = True
         return whole and not kept
 
-    parts = TRANSLATION_NAME.sub(r"\2/\1", rel_path).split("/")
+    parts = path_for_rules(rel_path).split("/")
+    if parts == [""]:
+        return False
     return any(
         matches("/".join(parts[:i]), i < len(parts) or is_dir)
         for i in range(1, len(parts) + 1)
     )
+
+
+def owner_path(rel_path: str) -> str | None:
+    """Tell which document a file in local.files belongs to.
+
+    :param rel_path: Path of the file relative to the root.
+    :return: Such as sub/moniste for sub/local.files/moniste/kuva.png; None if
+        the file is not right in the folder of a document there.
+    """
+    *folder, document, _name = ["", "", *rel_path.split("/")]
+    if folder[-1] != LOCAL_FILES_FOLDER or LOCAL_FILES_FOLDER in (
+        *folder[:-1],
+        document,
+    ):
+        return None
+    return "/".join([*(part for part in folder[:-1] if part), document])
+
+
+def own_file_path(document: str, name: str) -> str:
+    """Return the place in local.files of a file of a document.
+
+    :param document: Relative path of the document.
+    :param name: Name of the file.
+    :return: Such as sub/local.files/moniste/kuva.png.
+    """
+    *folder, document_name = document.split("/")
+    return "/".join([*folder, LOCAL_FILES_FOLDER, document_name, name])
+
+
+def beside_document(rel_path: str) -> str:
+    """Return the place of a file if it were beside its document.
+
+    :param rel_path: Path of the file relative to the root.
+    :return: Such as sub/kuva.png for sub/local.files/moniste/kuva.png.
+    """
+    owner = owner_path(rel_path)
+    if owner is None:
+        return rel_path
+    return "/".join([*owner.split("/")[:-1], rel_path.rsplit("/", 1)[-1]])
+
+
+def path_for_rules(rel_path: str) -> str:
+    """Return the path by which the ignore rules look at an item.
+
+    :param rel_path: Path relative to root.
+    :return: The path in TIM. What is in local.files is as if its document were
+        a folder, as sub/moniste/kuva.png for sub/local.files/moniste/kuva.png,
+        so the files of an ignored document are ignored too.
+    """
+    parts = rel_path.split("/")
+    if LOCAL_FILES_FOLDER not in parts:
+        return TRANSLATION_NAME.sub(r"\2/\1", rel_path)
+    i = parts.index(LOCAL_FILES_FOLDER)
+    document = [TRANSLATION_NAME.sub(r"\2/\1", part) for part in parts[i + 1 : i + 2]]
+    return "/".join([*parts[:i], *document, *parts[i + 2 :]])
 
 
 # How many folder levels below an ignored folder ignore_pattern checks
@@ -339,9 +403,10 @@ def rules_pattern(root: Path, folder: str) -> str | None:
     # same folder: the number of levels below it fixes which folder it is.
     inside = "|".join(
         f"(?=(?:{ignored})/{rest}$)(?!(?:{kept})/{rest}$)"
-        for rest in (f"[^/]+(?:/[^/]+){{{levels}}}" for levels in range(PATTERN_DEPTH))
+        # Written out, as TIM refuses a repeat in a repeat, such as (?:/[^/]+){12}.
+        for rest in ("[^/]+" + "/[^/]+" * levels for levels in range(PATTERN_DEPTH))
     )
-    deep = f"(?:{ignored})/(?:[^/]+/){{{PATTERN_DEPTH}}}.+$"
+    deep = f"(?:{ignored})/{'[^/]+/' * PATTERN_DEPTH}.+$"
     itself = f"(?!{prefix}(?:{kept})$){prefix}(?:{ignored})$"
     return f"(?i:^{prefix}(?:{inside}|{deep})|^{itself})"
 
@@ -1070,11 +1135,21 @@ def is_binary(path: Path) -> bool:
     return "\0" in text
 
 
+def is_file_name(rel_path: str) -> bool:
+    """Tell from the path of a file whether it may be an attachment.
+
+    :param rel_path: Path of the file relative to the root.
+    :return: True if its name has a dot or it is in local.files.
+    """
+    *folders, name = rel_path.split("/")
+    return "." in name or LOCAL_FILES_FOLDER in folders
+
+
 def candidate_files(root: Path) -> Iterator[tuple[str, Path]]:
     """Find the local files that may be attachments.
 
     They are the files that the metadata does not list as documents and
-    whose name has a dot, or that are binary. TIM decides
+    whose name has a dot, or that are binary or in local.files. TIM decides
     which of them are attachments; a document among them is always sent.
 
     :param root: Root directory of the local TIM folder.
@@ -1097,7 +1172,7 @@ def candidate_files(root: Path) -> Iterator[tuple[str, Path]]:
                 or rel == METADATA_FILE
             ):
                 continue
-            if "." in name or is_binary(cur_path / name):
+            if is_file_name(rel) or is_binary(cur_path / name):
                 yield rel, cur_path / name
 
 
@@ -1131,7 +1206,7 @@ def cached_sha1(cache: dict[str, Any], rel: str, path: Path) -> tuple[str, list[
     return sha1, [*stamp, sha1]
 
 
-def local_files(root: Path) -> dict[str, tuple[str, int]]:
+def local_files(root: Path, save: bool = True) -> dict[str, tuple[str, int]]:
     """Find the local files that may be attachments, with their SHA-1.
 
     See candidate_files. The SHA-1 of a file is computed only if the file
@@ -1139,6 +1214,8 @@ def local_files(root: Path) -> dict[str, tuple[str, int]]:
     updates.
 
     :param root: Root directory of the local TIM folder.
+    :param save: Whether to update the cache. It tells also which files are
+        sent, so it is updated only when they are.
     :return: SHA-1 and size by relative path.
     """
     result: dict[str, tuple[str, int]] = {}
@@ -1150,7 +1227,7 @@ def local_files(root: Path) -> dict[str, tuple[str, int]]:
         sha1, entry = cached_sha1(cache, rel, path)
         seen[rel] = entry
         result[rel] = (sha1, entry[0])
-    if seen != cache:
+    if save and seen != cache:
         save_hash_cache(root, seen)
     return result
 
@@ -1206,18 +1283,40 @@ def save_hash_cache(root: Path, cache: dict[str, list[Any]]) -> None:
         part.unlink(missing_ok=True)
 
 
-def manifest_json(files: dict[str, tuple[str, int]]) -> str:
-    """Return a files manifest as JSON: a list of {path, sha1, size}.
+def manifest_json(
+    files: dict[str, tuple[str, int]], metadata: dict[str, Any] | None = None
+) -> str:
+    """Return a files manifest as JSON: a list of {path, sha1, size, id}.
 
     :param files: SHA-1 and size by relative path.
+    :param metadata: The local metadata, which tells the ids, by which TIM
+        knows a file that is in another place there.
     :return: The JSON text.
     """
+    ids = {item["path"]: item["id"] for item in attachments_of(metadata or {})}
     return json.dumps(
         [
             {"path": path, "sha1": sha1, "size": size}
+            | ({"id": ids[path]} if path in ids else {})
             for path, (sha1, size) in sorted(files.items())
         ]
     )
+
+
+def attachments_of(metadata: dict[str, Any]) -> list[dict[str, Any]]:
+    """Give the valid attachments of metadata.
+
+    :param metadata: The metadata.
+    :return: The attachments that have a path, an id and documents.
+    """
+    return [
+        item
+        for item in dicts_in(metadata, "attachments")
+        if isinstance(item.get("path"), str)
+        and type(item.get("id")) is int
+        and isinstance(item.get("documents"), list)
+        and all(isinstance(path, str) for path in item["documents"])
+    ]
 
 
 @dataclass
@@ -1334,10 +1433,11 @@ def check_answer(what: str, status: int, body: bytes) -> None:
 
 
 def known_files(
-    config: dict[str, str], files: dict[str, tuple[str, int]]
+    root: Path, config: dict[str, str], files: dict[str, tuple[str, int]]
 ) -> tuple[set[str], int | None, int | None]:
     """Ask TIM which files it has already with the same content.
 
+    :param root: Root directory of the local TIM folder.
     :param config: Sync configuration dictionary with a single URL, and the key and pin.
     :param files: SHA-1 and size by relative path.
     :return: Paths that TIM has, the largest file that TIM takes in a push
@@ -1350,7 +1450,7 @@ def known_files(
         {
             **credentials(config),
             "folder": config["folder"],
-            "files": manifest_json(files),
+            "files": manifest_json(files, read_metadata(root)),
         },
     )
     check_answer("Checking files", status, body)
@@ -1437,7 +1537,11 @@ def upload_large_files(
     :param limit: The largest file that TIM takes alone, or None.
     """
     print("Sending the files left out of the push for their size:")
-    conflicts = dicts_in(read_metadata(root), "file_conflicts")
+    metadata = read_metadata(root)
+    listed = {item["path"]: item for item in attachments_of(metadata)}
+    source = metadata.get("source")
+    # Without the machine id, an id may be of another file in another TIM.
+    has_global_ids = isinstance(source, dict) and "machine_id" in source
     for path, (sha1, size) in sorted(large.items()):
         if limit is not None and size > limit:
             print(
@@ -1446,14 +1550,20 @@ def upload_large_files(
             )
             continue
         query = {"folder": config["folder"], "path": path, "sha1": sha1}
-        # The documents whose own file of the name TIM left out of a pull.
-        not_to = [
-            item["document"]
-            for item in conflicts
-            if item.get("path") == path and isinstance(item.get("document"), str)
-        ]
-        if not_to:
-            query["not_to"] = json.dumps(not_to)
+        if path in listed:
+            query["documents"] = json.dumps(listed[path]["documents"])
+            if has_global_ids:
+                query["id"] = str(listed[path]["id"])
+        if owner_path(path) is None:
+            # The documents that have their own file of the name.
+            folder, _, name = path.rpartition("/")
+            not_to = sorted(
+                f"{folder}/{own.parent.name}" if folder else own.parent.name
+                for own in (root / folder / LOCAL_FILES_FOLDER).glob("*/*")
+                if own.name == name
+            )
+            if not_to:
+                query["not_to"] = json.dumps(not_to)
         try:
             status, body = post_file(
                 config["url"],
@@ -1524,27 +1634,11 @@ def report_left_out_files(
     everyone.
 
     The files left out for their size are not kept in the local metadata,
-    so that the list is not pushed back. The file conflicts (another file
-    or a document has the path in the folder) are kept: a push sends them
-    back, so that TIM does not attach the local file to the documents
-    whose own file of the name was left out.
+    so that the list is not pushed back.
 
     :param metadata: The pulled metadata; changed in place.
     :param found: If given, the entries of the list are added to it.
     """
-    conflicts = dicts_in(metadata, "file_conflicts")
-    if conflicts:
-        names = []
-        for item in conflicts:
-            document = item.get("document")
-            own = f" (the own file of {document})" if document else ""
-            names.append(f"{item.get('path')}{own}")
-        tell_list(
-            "Left out of the pull, because the folder has another file "
-            "or a document of the same path:",
-            names,
-        )
-        add_task("Rename in TIM, as another file or document has the path", names)
     for key, title in (
         (
             "unavailable_files",
@@ -1650,7 +1744,9 @@ def build_push_zip(
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         if manifest:
-            zf.writestr(FILES_MANIFEST_NAME, manifest_json(manifest))
+            zf.writestr(
+                FILES_MANIFEST_NAME, manifest_json(manifest, read_metadata(root))
+            )
         for current, dirs, files in os.walk(root):
             cur_path = Path(current)
             rel_dir = cur_path.relative_to(root)
@@ -2133,7 +2229,8 @@ def remove_local_only_files(
 
     Only files that a push would send are considered, and not files that
     may be attachments (see local_files): those are moved only if they are
-    known as documents or are Markdown. Folders left empty
+    known as documents, are Markdown, or are in local.files and their document is
+    not in keep. Folders left empty
     and not in keep are removed.
 
     :param root: Root directory of the local TIM folder.
@@ -2145,6 +2242,7 @@ def remove_local_only_files(
     """
     backups = backups or new_backup_folder(root)
     moved: list[str] = []
+    listed = {item["path"] for item in attachments_of(read_metadata(root))}
     folders: list[Path] = []
     for current, dirs, files in os.walk(root):
         cur_path = Path(current)
@@ -2158,8 +2256,16 @@ def remove_local_only_files(
                 continue
             # A pull does not bring a file that the local folder has with
             # the same content, so an attachment is kept.
-            is_document = rel.as_posix() in (documents or ()) or name.endswith(".md")
-            if not is_document and ("." in name or is_binary(cur_path / name)):
+            owner = owner_path(rel.as_posix())
+            if owner is not None:
+                # The files of a document go with it.
+                if owner in keep or rel.as_posix() in listed:
+                    continue
+            elif (
+                rel.as_posix() not in (documents or ())
+                and (LOCAL_FILES_FOLDER in rel.parts or not name.endswith(".md"))
+                and (is_file_name(rel.as_posix()) or is_binary(cur_path / name))
+            ):
                 continue
             path = cur_path / name
             _back_up(backups, rel.as_posix(), path.read_bytes())
@@ -2194,6 +2300,372 @@ def remove_local_files(
         path.unlink()
         moved.append(rel)
     return moved
+
+
+def files_of(root: Path, documents: set[str]) -> set[str]:
+    """List the files in the folders of documents in local.files.
+
+    :param root: Root directory of the local TIM folder.
+    :param documents: Relative paths of the documents.
+    :return: Relative paths of the files, without those that the metadata lists,
+        as another document may use them.
+    """
+    listed = {item["path"] for item in attachments_of(read_metadata(root))}
+    return {
+        rel
+        for rel, _path in candidate_files(root)
+        if owner_path(rel) in documents and rel not in listed
+    }
+
+
+def files_layout(
+    metadata: dict[str, Any], files: Iterable[str], documents: Iterable[str]
+) -> str:
+    """Tell where the files that are new here are put.
+
+    The files documents do not count, as their files may be beside them in both.
+
+    :param metadata: The local metadata.
+    :param files: Relative paths of the local files that may be attachments.
+    :param documents: Relative paths of the documents.
+    :return: FLAT or FOLDERS: as the metadata tells, or else as most of the
+        files that it lists are. If it lists none, as in a folder made by hand, as
+        the files are that are in the folders of the documents.
+    """
+    layout = metadata.get(LAYOUT_KEY)
+    if layout in (FLAT, FOLDERS):
+        return str(layout)
+    places = [
+        owner_path(item["path"]) is None
+        for item in attachments_of(metadata)
+        if any(path.rsplit("/", 1)[-1] != "files" for path in item["documents"])
+    ]
+    if not places:
+        folders = {
+            path.rpartition("/")[0]
+            for path in documents
+            if path.rsplit("/", 1)[-1] != "files"
+        }
+        places = [
+            owner_path(path) is None
+            for path in files
+            if beside_document(path).rpartition("/")[0] in folders
+        ]
+    return FLAT if 2 * sum(places) > len(places) else FOLDERS
+
+
+def has_id_name(item: dict[str, Any]) -> bool:
+    """Tell whether the name of a file has its id.
+
+    TIM names so the files that the documents refer to only by the id.
+
+    :param item: The attachment in the metadata.
+    :return: True if the name is <id>_<name>.
+    """
+    return str(item["path"].rsplit("/", 1)[-1]).startswith(f"{item['id']}_")
+
+
+class LocalPlaces:
+    """Chooses the local places of the files of a pulled ZIP.
+
+    In the ZIP, they are in the folders of their documents in local.files. A
+    file that is here already stays where it is, and a new version goes to the
+    place of the old one. A new file goes where files_layout tells, but not in the
+    place of another file.
+    """
+
+    def __init__(
+        self,
+        root: Path,
+        pulled: dict[str, Any],
+        sha1s: dict[str, str],
+    ) -> None:
+        """Find out what is here.
+
+        :param root: Root directory of the local TIM folder.
+        :param pulled: The metadata of the ZIP.
+        :param sha1s: SHA-1 of the files of TIM by path in the ZIP, those
+            that are known.
+        """
+        self.root = root
+        self.sha1s = sha1s
+        local = read_metadata(root)
+        self.here = {path: sha1 for path, (sha1, _) in local_files(root, False).items()}
+        self.layout = files_layout(
+            local,
+            self.here,
+            [
+                item["path"]
+                for item in dicts_in(pulled, "items")
+                if item.get("type") == "document" and isinstance(item.get("path"), str)
+            ],
+        )
+        self.listed = attachments_of(local)
+        # The documents that this pull leaves out may use the file too.
+        self.left_out = {
+            item["id"]: [d for d in item["documents"] if is_ignored_by_rules(root, d)]
+            for item in self.listed
+        }
+        self.old_places = {item["id"]: item["path"] for item in reversed(self.listed)}
+        self.pulled = attachments_of(pulled)
+        self.pulled_names = {
+            item["id"]: item["path"].rsplit("/", 1)[-1] for item in self.pulled
+        }
+        self.items = {
+            path.lower()
+            for _, path in items_with_paths(pulled) + items_with_paths(local)
+        }
+        # What each place chosen gets, by the path in lower case.
+        self.taken: dict[str, str | None] = {}
+
+    def is_right(self, path: str, item: dict[str, Any]) -> bool:
+        """Tell whether a place is one where TIM takes a file to its documents.
+
+        :param path: The place.
+        :param item: The attachment in the pulled metadata.
+        :return: False if the place is ignored, in the folder of a document that
+            does not have the file, or beside other documents than those that have.
+        """
+        if is_ignored_by_rules(self.root, path):
+            return False
+        documents = [*item["documents"], *self.left_out.get(item["id"], [])]
+        owner = owner_path(path)
+        if owner is not None:
+            return owner in documents
+        folder = path.rpartition("/")[0]
+        return any(d.rpartition("/")[0] == folder for d in documents)
+
+    def old_place(self, item: dict[str, Any]) -> str | None:
+        """Find the place of a file by its id, or that of its previous version.
+
+        :param item: The attachment in the pulled metadata.
+        :return: The place, or None if there is none that is right.
+        """
+        zip_path = item["path"]
+        name = zip_path.rsplit("/", 1)[-1]
+        sha1 = self.sha1s.get(zip_path)
+        old = self.old_places.get(item["id"])
+        if old is not None and not self.is_right(old, item):
+            old = None
+        if old in self.here:
+            return self.named_place(old, item)
+        for path in [own_file_path(d, name) for d in item["documents"]]:
+            if path in self.here and self.is_right(path, item):
+                return path
+        # Put here by hand, or got from another TIM, where it has another id.
+        own_name = name.removeprefix(f"{item['id']}_")
+        for a_name in dict.fromkeys((name, own_name)):
+            places = [own_file_path(d, a_name) for d in item["documents"]]
+            folder = beside_document(zip_path).rpartition("/")[0]
+            for path in [*places, f"{folder}/{a_name}" if folder else a_name]:
+                if (
+                    sha1 is not None
+                    and self.here.get(path) == sha1
+                    and self.is_right(path, item)
+                ):
+                    return path
+        for other in self.listed:
+            path = other["path"]
+            if (
+                path in self.here
+                and path.rsplit("/", 1)[-1] == name
+                and set(other["documents"]) & set(item["documents"])
+                and self.pulled_names.get(other["id"]) != name
+                and self.is_right(path, item)
+            ):
+                return str(path)
+        # Removed here, but TIM has it.
+        return self.named_place(old, item) if old is not None else None
+
+    def named_place(self, old: str, item: dict[str, Any]) -> str | None:
+        """Give a file in its old place the name that it has now.
+
+        :param old: The old place.
+        :param item: The attachment in the pulled metadata.
+        :return: The place, or None if the file needs another one.
+        """
+        name = item["path"].rsplit("/", 1)[-1]
+        folder, _, old_name = old.rpartition("/")
+        if old_name == name:
+            return old
+        if old_name == f"{item['id']}_{name}":
+            # It had this name because another file had its own name. Now it has a
+            # place of its own, unless it was edited here.
+            edited = self.here.get(old) not in (None, self.sha1s.get(item["path"]))
+            return old if edited else None
+        # The documents refer to it by its id, so here it can keep the name that it
+        # has, unless another one needs that (see choose).
+        return old
+
+    def is_free(self, path: str, item: dict[str, Any]) -> bool:
+        """Tell whether a new file can be put beside the documents.
+
+        :param path: The place.
+        :param item: The attachment in the pulled metadata.
+        :return: False if it is ignored or something else is there.
+        """
+        sha1 = self.sha1s.get(item["path"])
+        return (
+            path.lower() not in self.items
+            and not should_ignore(Path(path), self.root)
+            and path != METADATA_FILE
+            and (path not in self.here or self.here[path] == sha1)
+            and (path in self.here or not (self.root / path).exists())
+        )
+
+    def choose(self) -> dict[str, str]:
+        """Choose the places.
+
+        :return: The local path of each file by its path in the ZIP.
+        """
+        chosen: dict[str, str] = {}
+        new: list[dict[str, Any]] = []
+        # The files that the documents refer to by their names come first.
+        for item in sorted(self.pulled, key=has_id_name):
+            name = item["path"].rsplit("/", 1)[-1]
+            old = self.old_place(item)
+            if old is None:
+                new.append(item)
+                continue
+            folder = old.rpartition("/")[0]
+            for place in (old, f"{folder}/{name}" if folder else name):
+                if self.take(place, item):
+                    chosen[item["path"]] = place
+                    break
+            else:
+                new.append(item)
+        for item in new:
+            zip_path = item["path"]
+            beside = beside_document(zip_path)
+            folder, _, name = zip_path.rpartition("/")
+            renamed = f"{item['id']}_{name}"
+            if (
+                self.layout == FLAT
+                and self.is_free(beside, item)
+                and self.take(beside, item)
+            ):
+                chosen[zip_path] = beside
+            elif self.take(zip_path, item):
+                chosen[zip_path] = zip_path
+            else:
+                chosen[zip_path] = f"{folder}/{renamed}" if folder else renamed
+        return chosen
+
+    def take(self, path: str, item: dict[str, Any]) -> bool:
+        """Reserve a place for a file.
+
+        :param path: The place.
+        :param item: The attachment in the pulled metadata.
+        :return: False if another file with other content has the place.
+        """
+        sha1 = self.sha1s.get(item["path"])
+        key = path.lower()
+        if key in self.taken and (sha1 is None or self.taken[key] != sha1):
+            return False
+        self.taken[key] = sha1
+        return True
+
+
+def place_files(root: Path, zip_bytes: bytes) -> tuple[bytes, dict[str, str]]:
+    """Change the paths of the files in a pulled ZIP to their local places.
+
+    A file that TIM left out, because it is here in another place, is added
+    from there.
+
+    :param root: Root directory of the local TIM folder.
+    :param zip_bytes: The pulled ZIP.
+    :return: The ZIP with the local paths, also in its metadata, and the files that
+        got another place: the new path by the old one.
+    """
+    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
+        metadata = zip_metadata(zf)
+        names = set(zf.namelist())
+        pulled = attachments_of(metadata)
+        if not pulled:
+            return zip_bytes, {}
+        sha1s = {
+            item["path"]: hashlib.sha1(zf.read(item["path"])).hexdigest()
+            for item in pulled
+            if item["path"] in names
+        }
+        if FILES_MANIFEST_NAME in names:
+            known = {"files": json.loads(zf.read(FILES_MANIFEST_NAME))}
+            for entry in dicts_in(known, "files"):
+                sha1s.setdefault(str(entry.get("path")), str(entry.get("sha1")))
+        places = LocalPlaces(root, metadata, sha1s)
+        chosen = places.choose()
+        by_sha1 = {sha1: path for path, sha1 in places.here.items()}
+        metadata[LAYOUT_KEY] = places.layout
+        for key in ("attachments", "left_out_files", "unavailable_files"):
+            for item in dicts_in(metadata, key):
+                item["path"] = chosen.get(str(item.get("path")), item.get("path"))
+        moved: dict[str, str] = {}
+        targets = set(chosen.values())
+        for item in pulled:
+            old = places.old_places.get(item["id"])
+            if old is not None and old in places.here and old not in targets:
+                moved[old] = item["path"]
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as out:
+            written: set[str] = set()
+            for info in zf.infolist():
+                target = chosen.get(info.filename, info.filename)
+                if info.filename == FILES_MANIFEST_NAME or target in written:
+                    continue
+                written.add(target)
+                data = zf.read(info)
+                if info.filename == METADATA_FILE:
+                    text = json.dumps(metadata, ensure_ascii=False, indent=2)
+                    data = text.encode("utf-8")
+                copy = zipfile.ZipInfo(target, info.date_time)
+                copy.extra = info.extra
+                copy.external_attr = info.external_attr
+                copy.compress_type = info.compress_type
+                out.writestr(copy, data)
+            for path, target in sorted(chosen.items()):
+                sha1 = sha1s.get(path, "")
+                if target in written or (root / target).exists() or sha1 not in by_sha1:
+                    continue
+                written.add(target)
+                source = root / by_sha1[sha1]
+                out.writestr(zip_entry(target, source), source.read_bytes())
+    return buffer.getvalue(), moved
+
+
+def remove_moved_files(root: Path, moved: dict[str, str]) -> None:
+    """Remove the files that a pull put in another place, from the old place.
+
+    :param root: Root directory of the local TIM folder.
+    :param moved: The new path by the old one. A file that does not have the same
+        content in both is kept.
+    """
+    for old, new in moved.items():
+        source, target = root / old, root / new
+        if (
+            source.is_file()
+            and target.is_file()
+            and not os.path.samefile(source, target)
+            and file_sha1(source) == file_sha1(target)
+        ):
+            source.unlink()
+    remove_empty_file_folders(root)
+
+
+def remove_empty_file_folders(root: Path) -> None:
+    """Remove the empty folders of documents in local.files, and it if empty.
+
+    :param root: Root directory of the local TIM folder.
+    """
+    for current, dirs, _files in os.walk(root):
+        rel_dir = Path(current).relative_to(root)
+        dirs[:] = [d for d in dirs if not should_ignore(rel_dir / d, root, True)]
+        if LOCAL_FILES_FOLDER not in dirs:
+            continue
+        dirs.remove(LOCAL_FILES_FOLDER)
+        place = Path(current) / LOCAL_FILES_FOLDER
+        for folder in [*(d for d in place.iterdir() if d.is_dir()), place]:
+            if not any(folder.iterdir()):
+                folder.rmdir()
 
 
 def extract_pull_zip(
@@ -2260,7 +2732,9 @@ def extract_pull_zip(
         # stays, and the next sync finds the files already written the same.
         for info in sorted(zf.infolist(), key=lambda i: i.filename == METADATA_FILE):
             name = info.filename
-            if name in (SCRIPT_FILE, SYNC_RESULT_NAME) or name in no_place:
+            if name in (SCRIPT_FILE, SYNC_RESULT_NAME, FILES_MANIFEST_NAME):
+                continue
+            if name in no_place:
                 continue
             target = (root / name).resolve()
             if target != resolved_root and resolved_root not in target.parents:
@@ -2326,16 +2800,14 @@ def extract_pull_zip(
 
 
 # What the metadata tells of the files; a pull without them keeps these.
-FILE_METADATA_KEYS = ("file_conflicts", "files_exported_at")
+FILE_METADATA_KEYS = ("files_exported_at",)
 
 
 def keep_local_file_metadata(local: dict[str, Any], pulled: dict[str, Any]) -> None:
     """Keep what the local metadata tells of the files in pulled metadata.
 
-    A pull with --fast has no files, so TIM does not find the file
-    conflicts, which the next push without --fast must still send (see
-    report_left_out_files), and the time when the files were last pulled
-    stays that of the last pull with them.
+    A pull with --fast has no files, so the time when the files were last
+    pulled stays that of the last pull with them.
 
     :param local: The local metadata.
     :param pulled: The pulled metadata; changed in place.
@@ -2379,26 +2851,14 @@ def keep_attachment_ids(
     :param pulled: The pulled metadata; changed in place.
     :param without_files: Whether TIM left all files out (--fast).
     """
-
-    def entries(metadata: dict[str, Any]) -> list[dict[str, Any]]:
-        """Give the valid attachments of metadata.
-
-        :param metadata: The metadata.
-        :return: The attachments that have a path and documents.
-        """
-        return [
-            item
-            for item in dicts_in(metadata, "attachments")
-            if isinstance(item.get("path"), str)
-            and isinstance(item.get("documents"), list)
-        ]
-
-    listed = entries(pulled)
+    listed = attachments_of(pulled)
     present = {item["path"] for item in listed}
+    present_ids = {item["id"] for item in listed}
     kept = [
         item
-        for item in entries(local)
+        for item in attachments_of(local)
         if item["path"] not in present
+        and item["id"] not in present_ids
         and (root / item["path"]).is_file()
         and (
             without_files
@@ -2445,6 +2905,8 @@ def metadata_to_save(
             ]
     if without_files:
         keep_local_file_metadata(local, pulled)
+    if local.get(LAYOUT_KEY):
+        pulled.setdefault(LAYOUT_KEY, local[LAYOUT_KEY])
     report_left_out_files(pulled, left_out)
     keep_local_urls(local, pulled)
     keep_local_exclude(local, pulled)
@@ -2582,6 +3044,13 @@ def print_push_result(
     tell_list(
         None, [f"{item.get('path')} -> {item.get('document')}" for item in attached]
     )
+    tell_list(
+        "For information: attached, but their documents do not refer to them:",
+        [
+            f"{item.get('path')} -> {item.get('document')}"
+            for item in dicts_in(data, "unreferenced_files")
+        ],
+    )
     missing = []
     for item in dicts_in(data, "missing_files"):
         if PurePosixPath(str(item.get("path"))).name not in coming_names:
@@ -2700,7 +3169,7 @@ def files_to_send(root: Path, config: dict[str, str], large_files: bool) -> File
     """
     files = local_files(root)
     known, limit, upload_limit = (
-        known_files(config, files) if files else (set(), None, None)
+        known_files(root, config, files) if files else (set(), None, None)
     )
     listed = dict(files)
     too_large = drop_large_files(listed, limit, known, large_files)
@@ -2858,7 +3327,8 @@ def do_pull(
                 **credentials(config),
                 "folder": config["folder"],
                 # TIM leaves out the files that the local folder has already.
-                "files": manifest_json(local_files(root)),
+                "files": manifest_json(local_files(root), read_metadata(root)),
+                "list_known": "true",
                 "progress": progress,
                 **exclude_fields(root, config["folder"]),
             },
@@ -2923,7 +3393,10 @@ def do_sync(
             fields["files_since"] = since
     else:
         sent = files_to_send(root, config, large_files)
-        fields = {"files": manifest_json(sent.listed)}
+        fields = {
+            "files": manifest_json(sent.listed, read_metadata(root)),
+            "list_known": "true",
+        }
     if allow_deletions:
         fields["allow_deletions"] = "true"
     with watch_progress(config) as progress:
@@ -3188,6 +3661,7 @@ def apply_pull(
     :param sent: The files as they were sent in the same sync; those edited
         after that are kept.
     """
+    body, moved = place_files(root, body)
     backups = new_backup_folder(root)
     documents = set(document_hashes(read_metadata(root)))
     edited: list[str] = []
@@ -3253,7 +3727,10 @@ def apply_pull(
     elif force:
         removed = remove_local_only_files(root, keep, backups, documents)
     elif deleted_in_tim:
-        removed = remove_local_files(root, deleted_in_tim - keep - set(edited), backups)
+        gone = deleted_in_tim - keep - set(edited)
+        removed = remove_local_files(root, gone | files_of(root, gone), backups)
+        protected -= set(removed)
+    remove_moved_files(root, moved)
     known = {str(i.get("path")) for i in dicts_in(read_metadata(root), "items")}
     docs = len(known.intersection(updated))
     kinds = f" (documents {docs}, other files {len(updated) - docs})"
@@ -3644,6 +4121,9 @@ def read_zip_file(root: Path, name: str) -> None:
             if METADATA_FILE not in names:
                 raise SystemExit(f"Not a ZIP made in TIM, no {METADATA_FILE}: {name}")
             new = json.loads(zf.read(METADATA_FILE))
+        body, moved = place_files(root, body)
+        with zipfile.ZipFile(io.BytesIO(body)) as zf:
+            names = set(zf.namelist())
     except (OSError, ValueError, zipfile.BadZipFile) as e:
         raise SystemExit(f"Cannot read the ZIP {name}: {e}") from e
     old = read_metadata(root)
@@ -3661,6 +4141,7 @@ def read_zip_file(root: Path, name: str) -> None:
     updated, backed_up = extract_pull_zip(
         root, body, backup=edited_files(root, names), backups=backups
     )
+    remove_moved_files(root, moved)
     print(f"Updated from the ZIP: {len(updated)}")
     for path in updated:
         print(f"  {path}")

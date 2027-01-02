@@ -68,14 +68,14 @@ class ZipOutsideFilesTest(TimRouteTest):
                 root, image = self.make_course(name, group)
                 _data, metadata, names = self.export(root["id"])
                 self.assertEqual(
-                    [("local.files/a/logo.png", image.id, ["a", "sub/b"])],
+                    [(f"local.files/a/{image.id}_logo.png", image.id, ["a", "sub/b"])],
                     [
                         (i["path"], i["id"], i["documents"])
                         for i in metadata["attachments"]
                     ],
                 )
                 self.assertEqual(
-                    ["local.files/a/logo.png"],
+                    [f"local.files/a/{image.id}_logo.png"],
                     [n for n in names if n.endswith("logo.png")],
                 )
                 self.assertNotIn("not_shown_files", metadata)
