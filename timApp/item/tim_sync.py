@@ -48,7 +48,7 @@ keyring_failed = False
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 71
+SCRIPT_VERSION = 72
 # Seconds to wait for a TIM that is asked for a newer version of this script.
 UPDATE_CHECK_TIMEOUT = 15
 T = TypeVar("T")
@@ -226,7 +226,8 @@ def set_work_documents(root: Path, names: list[str]) -> list[str]:
     the named documents only if it is new or changed.
 
     :param root: Root directory of the local TIM folder.
-    :param names: Paths of the documents, relative to root or absolute.
+    :param names: Paths of the documents or their translations, relative to
+        root or absolute.
     :return: The documents as paths relative to root.
     :raises SystemExit: If a name is not a document of the folder.
     """
@@ -244,7 +245,11 @@ def set_work_documents(root: Path, names: list[str]) -> list[str]:
             rel = name.replace("\\", "/").removeprefix("./")
         if rel not in known and not (root / rel).is_file():
             raise SystemExit(f"Not a document of this folder: {name}")
-        work.append(rel)
+        # The translations go with their document, so the name of a
+        # translation means the document.
+        document = TRANSLATION_NAME.sub(r"\2", rel)
+        if document not in work:
+            work.append(document)
     _outside_work.clear()
     _outside_work.update(
         path for path in known if TRANSLATION_NAME.sub(r"\2", path) not in work
@@ -4424,8 +4429,8 @@ def make_parser() -> argparse.ArgumentParser:
         "documents",
         nargs="*",
         help="Synchronize only these documents (paths relative to the folder), "
-        "with their translations; the other documents are left alone, as if "
-        ".timignore named them",
+        "with their translations (also when a translation is named); the other "
+        "documents are left alone, as if .timignore named them",
     )
     parser.add_argument(
         "--allow-deletions",

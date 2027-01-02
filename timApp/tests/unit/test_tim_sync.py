@@ -1576,6 +1576,40 @@ class TimSyncWorkDocumentsTest(unittest.TestCase):
             for path in ("k/f/sub/c", "k/f/sub", "k/f/kuva.png", "k/f/bb"):
                 self.assertIsNone(pattern.search(path), path)
 
+    def test_name_of_a_translation(self):
+        """The name of a translation means its document and all its
+        translations: nothing was sent and no error given before."""
+        for names in (["a[en-US]"], ["a[en-US]", "a"]):
+            with self.subTest(names), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                self.make_folder(root)
+                self.assertEqual(["a"], tim_sync.set_work_documents(root, names))
+                with zipfile.ZipFile(io.BytesIO(tim_sync.build_push_zip(root))) as zf:
+                    sent = set(zf.namelist())
+                self.assertLessEqual({"a", "a[en-US]"}, sent)
+                self.assertFalse({"b", "sub/c"} & sent)
+                fields = tim_sync.exclude_fields(root, "k/f")
+                self.assertEqual(["a"], json.loads(fields["only"])["documents"])
+
+    def test_name_of_a_markdown_translation(self):
+        """The translation of x.md is x[en-US].md."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.make_folder(root)
+            for name in ("d.md", "d[en-US].md"):
+                (root / name).write_bytes(b"d")
+            self.assertEqual(
+                ["d.md"], tim_sync.set_work_documents(root, ["d[en-US].md"])
+            )
+
+    def test_unknown_translation_is_an_error(self):
+        """A misspelt language stops the run."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.make_folder(root)
+            with self.assertRaises(SystemExit):
+                tim_sync.set_work_documents(root, ["a[en]"])
+
     def test_unknown_document_is_an_error(self):
         """A misspelt name stops the run before anything is sent."""
         with tempfile.TemporaryDirectory() as tmp:
