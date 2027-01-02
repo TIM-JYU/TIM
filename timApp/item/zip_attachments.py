@@ -12,6 +12,10 @@ so an image shows only to those who can view the document it is attached to.
 A file that no document refers to is attached to the ``files`` document of
 its folder, which gets a list item that shows or links each of its files.
 
+A file in ``local.files/<document>/`` belongs to that document, whatever
+refers to it; see zip_file_places. The document then does not get a file of
+the same name from its folder.
+
 An attachment whose newest upload of the same name in the document has
 the same content is not uploaded again, and one content is uploaded only
 once in an import: the other documents get the same upload.
@@ -50,6 +54,12 @@ from timApp.item.reference_cache import (
     watch_filters,
 )
 from timApp.item.validation import validate_item
+from timApp.item.zip_file_places import (
+    beside_document,
+    in_local_files,
+    own_file_path,
+    owner_path,
+)
 from timApp.item.zip_ids import KeptFile, valid_id
 from timApp.timdb.exceptions import TimDbException
 from timApp.timdb.newest import newest_first
@@ -351,7 +361,13 @@ class Attachment:
 
     @property
     def folder(self) -> str:
-        return folder_of(self.path)
+        """The folder of the document of the file, not local.files."""
+        return folder_of(beside_document(self.path))
+
+    @property
+    def owner(self) -> str | None:
+        """Path of the document whose folder in local.files has the file."""
+        return owner_path(self.path)
 
     @property
     def name(self) -> str:
@@ -490,7 +506,7 @@ def is_attachment(
 
     Many documents have a dot in the name, such as lib.js for a plugin or
     luento.tex, so the content decides more than the extension. In order:
-    the metadata; binary content is an attachment, also with a name
+    everything in local.files is an attachment; the metadata; binary content is an attachment, also with a name
     without a dot, because an upload may have such a name; text with a name
     without a dot is a document; text with TIM blocks, such as a settings block, is a
     document; a file that was an attachment at the export stays one; the
@@ -507,6 +523,8 @@ def is_attachment(
     :param known: Paths of the attachments that the ZIP metadata lists.
     :return: True if the file is an attachment.
     """
+    if in_local_files(path):
+        return True
     meta_type = metadata.get(path, {}).get("type")
     if meta_type is not None:
         return meta_type != "document"
@@ -784,6 +802,10 @@ def attachment_documents(
 ) -> dict[str, list[str]]:
     """Tell which documents each attachment goes to.
 
+    One in local.files goes to its document. Any other goes to the documents of
+    its folder that refer to it and have no file of its name in local.files,
+    or to the files document if nothing refers to it.
+
     :param attachments: Attachments of the ZIP.
     :param references: Pairs of document path and file name that the
         documents refer to, relative to the imported folder.
@@ -792,8 +814,10 @@ def attachment_documents(
     :param left_out: Tells whether a document that the ZIP lacks was left
         out on purpose but is in TIM, as tim_sync leaves out the documents
         not worked on; its files go to it as usual.
-    :return: Paths of the target documents by attachment path.
+    :return: Paths of the target documents by attachment path; empty if all the
+        documents that refer to it have a file of their own.
     """
+    own = {(a.owner, a.name) for a in attachments if a.owner is not None}
     referred: dict[tuple[str, str], set[str]] = {}
     for doc_path, name in references:
         if (
@@ -805,11 +829,30 @@ def attachment_documents(
         referred.setdefault((folder_of(doc_path), name), set()).add(doc_path)
     result: dict[str, list[str]] = {}
     for attachment in attachments:
-        targets = sorted(referred.get((attachment.folder, attachment.name), set()))
+        name = attachment.name
+        if attachment.owner is not None:
+            result[attachment.path] = [attachment.owner]
+            continue
+        targets = sorted(referred.get((attachment.folder, name), set()))
         if not targets:
             targets = [join_location(attachment.folder, FILES_DOCUMENT_NAME)]
-        result[attachment.path] = targets
+        result[attachment.path] = [t for t in targets if (t, name) not in own]
     return result
+
+
+def zip_document_path(path: str, documents: set[str]) -> str:
+    """Return the path in a ZIP of a document that is referred to.
+
+    :param path: TIM path of the document relative to the folder. In a
+        translation, %%docpath%% is such as kissat/en-GB.
+    :param documents: Paths of the ZIP documents.
+    :return: Such as kissat[en-GB] if the ZIP has that translation; else path.
+    """
+    document, _slash, language = path.rpartition("/")
+    if path in documents or not document:
+        return path
+    translation = translation_zip_path(document, language)
+    return translation if translation in documents else path
 
 
 def zip_references(
@@ -853,7 +896,10 @@ def zip_references(
         doc = index.document(tim_item_path(root_path, path))
         if doc is not None:
             found = file_references(doc, wanted, preambles)
-            result[path] = document_references(found.by_path, root_path, host)
+            result[path] = {
+                (zip_document_path(target, documents), name)
+                for target, name in document_references(found.by_path, root_path, host)
+            }
             if path in changed:
                 by_id[path] = {
                     (int(file_id), name)
@@ -896,7 +942,7 @@ def missing_files(
     """Find the files that changed documents refer to but that are nowhere.
 
     A file is missing if the ZIP does not have it in the folder of the
-    document referred to and that document in TIM has no file of the name.
+    document referred to, nor in its folder in local.files, and that document in TIM has no file of the name.
     A reference to a document or a folder, such as a macro for the start of
     addresses, is not a reference to a file.
 
@@ -915,7 +961,7 @@ def missing_files(
     for doc_path in sorted(changed & references.keys()):
         for target, name in sorted(references[doc_path]):
             path = join_location(folder_of(target), name)
-            if path in in_zip:
+            if path in in_zip or own_file_path(target, name) in in_zip:
                 continue
             doc = index.document(join_location(root_path, target))
             if doc is not None and index.newest(doc.block, name):
@@ -988,6 +1034,10 @@ class AttachedFiles:
     documents: set[str] = field(default_factory=set)
     """The paths of the documents that got files or had them, which an import
     must not delete."""
+
+    unreferenced: list[dict[str, str]] = field(default_factory=list)
+    """{path, document} of each new file of local.files that its document does
+    not refer to."""
 
     ids: dict[str, int] = field(default_factory=dict)
     """The id here of each file of the ZIP that is in a document, by path."""
@@ -1219,6 +1269,130 @@ class FileAttacher:
                 self.result.ids.setdefault(attachment.path, block.id)
         self.result.skipped.extend(skipped_document_files(left, set(self.result.ids)))
 
+    def check_targets(
+        self,
+        attachments: list[Attachment],
+        targets: dict[str, list[str]],
+        references: set[tuple[str, str]],
+        may_get_files: Callable[[str], bool],
+        replaced_ids: dict[str, int],
+    ) -> None:
+        """Leave out the documents that must not get a file, and report them.
+
+        :param attachments: The files that are attached by name.
+        :param targets: As attachment_documents tells; changed in place.
+        :param references: As in attachment_documents.
+        :param may_get_files: Tells whether a document is in the ZIP or left
+            out of it on purpose, and not deleted on the other side.
+        :param replaced_ids: As in attach_files.
+        """
+        own = {(a.owner, a.name) for a in attachments if a.owner is not None}
+        for attachment in attachments:
+            path, name = attachment.path, attachment.name
+            owner = attachment.owner
+            old = self.replaced_upload(attachment, replaced_ids)
+            if owner is None:
+                if not targets[path]:
+                    self.skip(
+                        attachment,
+                        _(
+                            "The documents that refer to the file have their own file "
+                            "of this name in local.files, so this one was not used."
+                        ),
+                    )
+                elif old is not None:
+                    targets[path] = [
+                        doc_path
+                        for doc_path in targets[path]
+                        if not self.has_other_file(attachment, doc_path, old)
+                    ]
+                continue
+            if (
+                not may_get_files(owner)
+                and PurePosixPath(owner).name != FILES_DOCUMENT_NAME
+            ):
+                targets[path] = []
+                self.skip(
+                    attachment,
+                    _("There is no document %(document)s.") % {"document": owner},
+                )
+                continue
+            if old is None:
+                continue
+            # The documents that share the file with its owner get the new one.
+            sharing = [
+                doc_path
+                for doc_path, ref_name in sorted(references)
+                if ref_name == name
+                and doc_path != owner
+                and (doc_path, name) not in own
+                and self.has_upload(doc_path, old)
+            ]
+            targets[path] += sharing
+            doc = self.index.document(tim_item_path(self.root_path, owner))
+            if (
+                doc is not None
+                and not sharing
+                and (owner, name) not in references
+                and f"/{old.id}/" in doc.document.export_markdown()
+            ):
+                targets[path] = []
+                self.skip(attachment, changed_id_file_reason())
+
+    def replaced_upload(
+        self, attachment: Attachment, replaced_ids: dict[str, int]
+    ) -> UploadedFile | None:
+        """Find the upload whose changed content a file is.
+
+        :param attachment: The file.
+        :param replaced_ids: As in attach_files.
+        :return: The upload, or None if it is not known or has the same content.
+        """
+        file_id = replaced_ids.get(attachment.path)
+        upload = UploadedFile.find_by_id(file_id) if file_id is not None else None
+        if upload is None or upload.sha1_digest == attachment.sha1:
+            return None
+        return upload
+
+    def has_upload(self, doc_path: str, upload: UploadedFile) -> bool:
+        """Tell whether an upload belongs to a document.
+
+        :param doc_path: Path of the document in the ZIP.
+        :param upload: The upload.
+        :return: True if it does.
+        """
+        doc = self.index.document(tim_item_path(self.root_path, doc_path))
+        return doc is not None and upload.block in doc.block.children
+
+    def has_other_file(
+        self, attachment: Attachment, doc_path: str, old: UploadedFile
+    ) -> bool:
+        """Tell whether a document has another file of the name of a changed file.
+
+        The changed file must not replace it. A file with the content that the
+        changed file had before is not another file.
+
+        :param attachment: The changed file.
+        :param doc_path: Path of a document that refers to the name.
+        :param old: The upload that the file was before.
+        :return: True if it has; that is reported.
+        """
+        doc = self.index.document(tim_item_path(self.root_path, doc_path))
+        newest = self.index.newest(doc.block, attachment.name) if doc else None
+        if (
+            newest is None
+            or newest.sha1_digest in (old.sha1_digest, attachment.sha1)
+            or self.has_upload(doc_path, old)
+        ):
+            return False
+        reason = _(
+            "The document has another file of this name in TIM, which was not replaced."
+        )
+        self.result.skipped.append(
+            {"path": attachment.path, "document": doc_path, "reason": reason}
+        )
+        return True
+
     def target_document(self, attachment: Attachment, doc_path: str) -> DocInfo | None:
         """Find the document that a file goes to; a files document may be created.
 
@@ -1226,7 +1400,7 @@ class FileAttacher:
         :param doc_path: Path of the document in the ZIP.
         :return: The document, or None if the user lacks access; that is reported.
         """
-        target = join_location(self.root_path, doc_path)
+        target = tim_item_path(self.root_path, doc_path)
         doc = self.index.document(target)
         if doc is not None:
             return doc if self.may_edit(attachment, doc) else None
@@ -1255,6 +1429,7 @@ def attach_files(
     kept: dict[str, KeptFile] | None = None,
     told_ids: set[int] | None = None,
     told_paths: set[str] | None = None,
+    replaced_ids: dict[str, int] | None = None,
 ) -> AttachedFiles:
     """Attach the files of a ZIP to TIM documents.
 
@@ -1284,6 +1459,9 @@ def attach_files(
         reported as missing.
     :param told_paths: Paths of the files that the ZIP metadata tells to be
         left out; they are not reported as missing.
+    :param replaced_ids: Ids here of the uploads that the files of the ZIP were
+        before they were maybe changed, by path in the ZIP. A changed file does
+        not replace a file of a document that did not have the old one.
     :return: What was done to the files.
     """
     index = index or UploadIndex(root_path)
@@ -1309,8 +1487,24 @@ def attach_files(
 
     references = set().union(*by_document.values())
     targets = attachment_documents(attachments, references, documents, excluded_in_tim)
+    attacher.check_targets(
+        attachments,
+        targets,
+        references,
+        lambda path: path in documents or excluded_in_tim(path),
+        replaced_ids or {},
+    )
     attacher.attach_by_name(attachments, targets, left_out or set())
     result = attacher.result
+    owners = {a.path: a for a in attachments if a.owner is not None}
+    result.unreferenced = [
+        item
+        for item in result.attached
+        if (file := owners.get(item["path"])) is not None
+        and item["document"] == file.owner
+        and PurePosixPath(item["document"]).name != FILES_DOCUMENT_NAME
+        and (file.owner, file.name) not in references
+    ]
     result.missing = missing_files(
         root_path, by_document, changed, attachments, index, told_paths
     )
@@ -1550,8 +1744,8 @@ def find_known_upload(
 ) -> Block | None:
     """Find an upload in TIM that a pushed file need not be sent for.
 
-    It is the newest upload of the name in a document of the file's folder,
-    or the upload of the same id in any document of the folder pushed to, as
+    It is the newest upload of the name in a document of the file's folder (in
+    local.files, in the document that the file belongs to), or the upload of the same id in any document of the folder pushed to, as
     many uploads can have the same name. It has the same content and is in a
     document that the user can view. An upload that is only outside the folder
     does not count: a copy in the same TIM must not share it.
@@ -1564,7 +1758,17 @@ def find_known_upload(
     :return: The block of the upload, or None.
     """
     folder, name = folder_of(path), PurePosixPath(path).name
-    docs = index.documents_in(join_location(root_path, folder) if folder else root_path)
+    docs: list[DocInfo] | None
+    if in_local_files(path):
+        owner = owner_path(path)
+        if owner is None:
+            return None
+        owner_doc = index.document(tim_item_path(root_path, owner))
+        docs = [owner_doc] if owner_doc is not None else []
+    else:
+        docs = index.documents_in(
+            join_location(root_path, folder) if folder else root_path
+        )
     for doc in docs or []:
         if not user.has_view_access(doc):
             continue

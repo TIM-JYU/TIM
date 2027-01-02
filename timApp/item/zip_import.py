@@ -84,6 +84,11 @@ from timApp.item.plain_files import (
 from timApp.item.validation import has_special_chars, validate_item
 from timApp.timdb.exceptions import TimDbException
 from timApp.timdb.dbaccess import get_files_path
+from timApp.item.zip_file_places import (
+    beside_document,
+    in_local_files,
+    owner_path,
+)
 from timApp.item.zip_no_base import settle_blocks
 from timApp.timdb.machine_id import is_official
 from timApp.timdb.sqa import db, run_sql
@@ -879,6 +884,46 @@ def _bad_name_skip(path: str, directory: bool) -> dict[str, str]:
     }
 
 
+def _bad_place_skip(path: str) -> dict[str, str] | None:
+    """Tell why a file in local.files is skipped because of its place or name.
+
+    :param path: Path of the file in the ZIP.
+    :return: The skip, or None if the file is in the folder of a document and
+        the names are valid. Whether there is such a document is not checked.
+    """
+    owner = owner_path(path)
+    if owner is None:
+        return {
+            "path": path,
+            "reason": _(
+                "A file in local.files must be right in the folder of a document, "
+                "as local.files/document/image.png."
+            ),
+        }
+    folder, name = owner.rpartition("/")[0], path.rsplit("/", 1)[-1]
+    if folder and not _valid_item_path(folder, True):
+        return _bad_name_skip(folder, True)
+    if not _valid_item_path(owner, False):
+        return {
+            "path": path,
+            "reason": _("There is no document %(document)s.") % {"document": owner},
+        }
+    if not _valid_item_path(name, False):
+        return {**_bad_name_skip(name, False), "path": path}
+    return None
+
+
+def _valid_file_path(path: str) -> bool:
+    """Tell whether a path of a ZIP may be that of a file of a document.
+
+    :param path: Path relative to the folder of the ZIP.
+    :return: True if the path is valid.
+    """
+    if in_local_files(path):
+        return safe_relative_path(path) and _bad_place_skip(path) is None
+    return _valid_item_path(path, False)
+
+
 def listed_aliases(meta: dict[str, Any]) -> list[tuple[str, bool]]:
     """Return the other paths of a document that its ZIP metadata lists.
 
@@ -1141,7 +1186,15 @@ def read_zip(file: IO[bytes]) -> ZipContents:
                 contents.metadata = _read_items(value["items"])
                 continue
             path = name[:-1] if info.is_dir() else name
-            if not _valid_item_path(path, info.is_dir()):
+            if in_local_files(path) and safe_relative_path(path):
+                # Its folders are not folders of TIM.
+                if info.is_dir():
+                    continue
+                skip = _bad_place_skip(path)
+                if skip is not None:
+                    contents.bad_names[path] = skip
+                    continue
+            elif not _valid_item_path(path, info.is_dir()):
                 # A path like ../a is an error in the ZIP or an attack.
                 if not safe_relative_path(path):
                     raise RouteException(f"Invalid TIM path in ZIP: {name}")
@@ -2555,6 +2608,7 @@ class ZipImport:
             "attached_files": files.attached,
             "unchanged_files": files.unchanged,
             "missing_files": files.missing,
+            "unreferenced_files": files.unreferenced,
             "deleted": self.deleted,
             "not_recreated": self.not_recreated,
             "skipped": self.skipped,
@@ -2578,7 +2632,8 @@ class ZipImport:
                 self.attachments.append(Attachment(entry.path, entry.data))
             else:
                 self.docs.append(entry)
-            parent_path = PurePosixPath(entry.path).parent
+            # The folders of local.files are not folders of TIM.
+            parent_path = PurePosixPath(beside_document(entry.path)).parent
             while str(parent_path) != ".":
                 self.dirs.setdefault(str(parent_path), None)
                 parent_path = parent_path.parent
@@ -2622,7 +2677,7 @@ class ZipImport:
             path = item["path"]
             if (
                 path not in in_zip
-                and _valid_item_path(path, False)
+                and _valid_file_path(path)
                 and type(item.get("id")) is int
             ):
                 wanted.setdefault(path, item)
@@ -3389,6 +3444,7 @@ class ZipImport:
                 for key in ("left_out_files", "unavailable_files", "file_conflicts")
                 for item in source.get(key, [])
             },
+            self.replaced_file_ids(),
         )
         db.session.commit()
         if not self.keeps_ids:
@@ -3439,6 +3495,16 @@ class ZipImport:
             for item in self.source.get(key, [])
             if type(item.get("id")) is int
         }
+
+    def replaced_file_ids(self) -> dict[str, int]:
+        """Tell which uploads here the files of a ZIP that comes back were.
+
+        :return: The ids by path in the ZIP; empty for other ZIPs.
+        """
+        if self.options.as_copy or not comes_back(self.source, self.root.path):
+            return {}
+        files = kept_files(self.source.get("attachments", []))
+        return {path: file.id for path, file in files.items()}
 
     def files_with_ids(self) -> dict[str, KeptFile]:
         """Give the files of the ZIP that are saved by the metadata.

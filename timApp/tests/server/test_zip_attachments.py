@@ -581,6 +581,7 @@ class ZipAttachmentTest(TimRouteTest):
             file: str = "luento.mp4",
             digest: str = sha1,
             not_to: str | None = None,
+            old_id: int | None = None,
             **kwargs,
         ):
             auth = json.dumps({"username": "testuser1", "key": key, "pin": pin})
@@ -594,6 +595,8 @@ class ZipAttachmentTest(TimRouteTest):
             query = {"folder": path, "path": file, "sha1": digest}
             if not_to is not None:
                 query["not_to"] = not_to
+            if old_id is not None:
+                query["id"] = str(old_id)
             return self.post(
                 "/api/zip-transfer/upload",
                 query_string=query,
@@ -647,6 +650,32 @@ class ZipAttachmentTest(TimRouteTest):
         self.assertEqual([], uploads(f"{path}/toiset"))
         upload(not_to="toiset", expect_status=400)
         upload(not_to="[1]", expect_status=400)
+
+        # A file in local.files goes to its document, and a changed file does
+        # not replace the own file of another document.
+        own = video + b"own"
+        result = upload(
+            data=own,
+            file="local.files/toiset/luento.mp4",
+            digest=hashlib.sha1(own).hexdigest(),
+        )
+        self.assertEqual(
+            [{"path": "local.files/toiset/luento.mp4", "document": "toiset"}],
+            result["attached"],
+        )
+        for bad in ("local.files/luento.mp4", "local.files/a/b/luento.mp4"):
+            upload(file=bad, expect_status=400)
+        changed = video + b"3"
+        result = upload(
+            data=changed,
+            digest=hashlib.sha1(changed).hexdigest(),
+            old_id=uploads(f"{path}/luennot")[0].id,
+        )
+        self.assertEqual(
+            [{"path": "luento.mp4", "document": "luennot"}], result["attached"]
+        )
+        self.assertEqual(["toiset"], [s["document"] for s in result["skipped"]])
+        self.assertEqual([own], [f.data for f in uploads(f"{path}/toiset")])
 
         upload(pin="wrong", expect_status=403)
         self.assertEqual([], list(storage.glob(".transfer-*")))

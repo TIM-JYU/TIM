@@ -33,6 +33,7 @@ from timApp.auth.api_key import (
 )
 from timApp.auth.sessioninfo import get_current_user_object
 from timApp.document.docentry import DocEntry
+from timApp.document.translation.translation import Translation
 from timApp.folder.folder import Folder
 from timApp.item.zip_attachments import (
     Attachment,
@@ -46,8 +47,10 @@ from timApp.item.zip_attachments import (
     folder_files,
     is_shown_to_all,
     read_files_manifest,
+    translation_zip_path,
     with_translations,
 )
+from timApp.item.zip_file_places import in_local_files, owner_path
 from timApp.item.zip_export import (
     ImporterLimits,
     OnlyItems,
@@ -1185,7 +1188,9 @@ def receive_file() -> Response:
     Authorization header as base64 of JSON {username, key, pin}; the query
     has folder, path (relative to the folder) and sha1. The file is attached
     as in a push: to the documents of the folder that refer to it, or to
-    the files document of its folder. The query may have not_to, a JSON
+    the files document of its folder; a file in local.files, to the document
+    that its path tells. The query may have id, the id of the upload that the
+    file was before it was changed (see attach_files), and not_to, a JSON
     list of document paths (relative to the folder) that get no file: their
     own file of the name was left out of a pull (file_conflicts).
 
@@ -1208,8 +1213,13 @@ def receive_file() -> Response:
     verify_view_access(folder)
     path = request.args.get("path") or ""
     sha1 = (request.args.get("sha1") or "").lower()
-    if not safe_relative_path(path) or len(path) > 1024:
+    if (
+        not safe_relative_path(path)
+        or len(path) > 1024
+        or (in_local_files(path) and owner_path(path) is None)
+    ):
         raise RouteException("Invalid file path.")
+    old_id = request.args.get("id", type=int)
     if len(sha1) != 40 or any(c not in "0123456789abcdef" for c in sha1):
         raise RouteException("Invalid SHA-1.")
     try:
@@ -1253,10 +1263,14 @@ def receive_file() -> Response:
             raise RouteException("The file differs from its SHA-1.")
         user = get_current_user_object()
         prefix = folder.path + "/"
-        documents = {
-            doc.path[len(prefix) :]
-            for doc in folder.get_all_documents(include_subdirs=True)
-        }
+        documents: set[str] = set()
+        for doc in with_translations(folder.get_all_documents(include_subdirs=True)):
+            doc_path = doc.path[len(prefix) :]
+            if isinstance(doc, Translation):
+                doc_path = translation_zip_path(
+                    doc_path.rpartition("/")[0], doc.lang_id
+                )
+            documents.add(doc_path)
         result = attach_files(
             folder.path,
             [Attachment(path, b"", known_sha1=sha1, source=received)],
@@ -1266,6 +1280,7 @@ def receive_file() -> Response:
             user,
             user.get_personal_group(),
             {(path, document) for document in not_to},
+            replaced_ids={path: old_id} if old_id is not None else None,
         )
         db.session.commit()
     finally:
