@@ -413,8 +413,9 @@ class ZipAttachmentTest(TimRouteTest):
             names = set(zf.namelist())
             metadata = json.loads(zf.read(".tim-metadata.json"))
         self.assertIn("a", names)
-        self.assertIn("kuva.png", names)
-        self.assertNotIn("video.mp4", names)
+        self.assertIn("local.files/a/kuva.png", names)
+        # The pattern sees the file as if it were beside its document.
+        self.assertNotIn("local.files/a/video.mp4", names)
         # An excluded file missing from the disk is no reason for a note.
         self.assertEqual([], metadata.get("unavailable_files", []))
 
@@ -485,11 +486,15 @@ class ZipAttachmentTest(TimRouteTest):
         exported = self.json_post(f"/zip/{root['id']}", {"exclude": ""})
         with zipfile.ZipFile(BytesIO(exported)) as zf:
             names = set(zf.namelist())
-            self.assertEqual(PNG, zf.read("kuva.png"))
+            self.assertEqual(PNG, zf.read("local.files/a/kuva.png"))
+            # The folder has only the files document.
             self.assertEqual(PNG + b"2", zf.read("kuvat/k.png"))
-        self.assertLessEqual({"kuva.png", "muu.png", "kuvat/k.png"}, names)
+        self.assertLessEqual(
+            {"local.files/a/kuva.png", "local.files/files/muu.png", "kuvat/k.png"},
+            names,
+        )
         # The metadata tells the id, so the name does not.
-        self.assertNotIn(f"{image.id}_kuva.png", names)
+        self.assertFalse([n for n in names if f"{image.id}_" in n])
 
         result = self.post(
             f"/unzip/{root['id']}", data={"file": (BytesIO(exported), "t.zip")}
@@ -497,13 +502,16 @@ class ZipAttachmentTest(TimRouteTest):
         self.assertEqual([], result["attached_files"])
         self.assertEqual([], result["skipped"])
         self.assertEqual([], result["missing_files"])
-        self.assertIn({"path": "kuva.png", "document": "a"}, result["unchanged_files"])
+        self.assertIn(
+            {"path": "local.files/a/kuva.png", "document": "a"},
+            result["unchanged_files"],
+        )
         self.assertEqual(["kuva.png"], [f.filename for f in uploads(f"{root_path}/a")])
 
         # A changed file is a new version by its name.
         with zipfile.ZipFile(BytesIO(exported)) as zf:
             files = {n: zf.read(n) for n in zf.namelist() if not n.endswith("/")}
-        files["kuva.png"] = PNG + b"changed"
+        files["local.files/a/kuva.png"] = PNG + b"changed"
         result = self.post(
             f"/unzip/{root['id']}", data={"file": (make_zip(files), "t.zip")}
         )
@@ -513,8 +521,7 @@ class ZipAttachmentTest(TimRouteTest):
         self.assertEqual(PNG + b"changed", newest.data)
 
     def test_files_of_the_same_name_in_one_folder(self):
-        """Only one file of a name fits in a folder of the ZIP; the import
-        does not give it to the document whose own file was left out."""
+        """Each goes in the folder of its document, and comes back to it."""
         self.login_test1()
         root_path = self.get_personal_item_path("zip-attach-same-name")
         root = self.create_folder(root_path)
@@ -529,27 +536,25 @@ class ZipAttachmentTest(TimRouteTest):
         self.assertEqual(PNG + b"y", uploads(f"{root_path}/y")[0].data)
         exported = self.json_post(f"/zip/{root['id']}", {"exclude": ""})
         with zipfile.ZipFile(BytesIO(exported)) as zf:
-            self.assertEqual(PNG + b"x", zf.read("kuva.png"))
-            metadata = json.loads(zf.read(".tim-metadata.json"))
-        self.assertEqual(
-            [{"path": "kuva.png", "document": "y"}], metadata["file_conflicts"]
-        )
+            for name in ("x", "y"):
+                self.assertEqual(
+                    PNG + name.encode(), zf.read(f"local.files/{name}/kuva.png")
+                )
 
-        # Back to the same folder: the file of y stays.
+        # Back to the same folder.
         result = self.post(
             f"/unzip/{root['id']}", data={"file": (BytesIO(exported), "t.zip")}
         )
-        self.assertEqual(
-            [("kuva.png", "file")], [(s["path"], s["kind"]) for s in result["skipped"]]
-        )
+        self.assertEqual([], result["skipped"])
+        self.assertEqual([], result["attached_files"])
         self.assertEqual([PNG + b"y"], [u.data for u in uploads(f"{root_path}/y")])
 
-        # To another folder: y gets no file rather than the file of x.
+        # To another folder.
         other_path = self.get_personal_item_path("zip-attach-same-name-2")
         other = self.create_folder(other_path)
         self.post(f"/unzip/{other['id']}", data={"file": (BytesIO(exported), "t.zip")})
         self.assertEqual([PNG + b"x"], [u.data for u in uploads(f"{other_path}/x")])
-        self.assertEqual([], uploads(f"{other_path}/y"))
+        self.assertEqual([PNG + b"y"], [u.data for u in uploads(f"{other_path}/y")])
 
     def test_large_file_is_received_alone(self):
         """A file too large for a push is streamed to TIM and attached."""
@@ -703,11 +708,12 @@ class ZipAttachmentTest(TimRouteTest):
         with zipfile.ZipFile(BytesIO(exported)) as zf:
             names = set(zf.namelist())
             # The smallest first, so c.png no longer fits.
-            self.assertIn("small.png", names)
-            self.assertNotIn("big.png", names)
-            self.assertNotIn("c.png", names)
-            self.assertEqual(PNG, zf.read("small.png"))
-            self.assertEqual(zipfile.ZIP_STORED, zf.getinfo("small.png").compress_type)
+            self.assertIn("local.files/a/small.png", names)
+            self.assertNotIn("local.files/a/big.png", names)
+            self.assertNotIn("local.files/a/c.png", names)
+            small = "local.files/a/small.png"
+            self.assertEqual(PNG, zf.read(small))
+            self.assertEqual(zipfile.ZIP_STORED, zf.getinfo(small).compress_type)
             self.assertEqual(zipfile.ZIP_DEFLATED, zf.getinfo("a").compress_type)
             metadata = json.loads(zf.read(".tim-metadata.json"))
         big = uploads(f"{self.get_personal_item_path('zip-attach-large')}/a")
@@ -715,13 +721,13 @@ class ZipAttachmentTest(TimRouteTest):
         self.assertEqual(
             [
                 {
-                    "path": "big.png",
+                    "path": "local.files/a/big.png",
                     "size": len(PNG) + 100,
                     "limit": "file",
                     "id": ids["big.png"],
                 },
                 {
-                    "path": "c.png",
+                    "path": "local.files/a/c.png",
                     "size": len(PNG) + 1,
                     "limit": "total",
                     "id": ids["c.png"],
@@ -774,7 +780,7 @@ class ZipAttachmentTest(TimRouteTest):
             f"/unzip/{other['id']}", data={"file": (BytesIO(exported), "t.zip")}
         )
         self.assertEqual(
-            ["big.png", "c.png"],
+            ["local.files/a/big.png", "local.files/a/c.png"],
             [s["path"] for s in result["skipped"] if s["path"].endswith(".png")],
         )
         self.assertTrue(
@@ -848,11 +854,11 @@ class ZipAttachmentTest(TimRouteTest):
         with zipfile.ZipFile(BytesIO(exported)) as zf:
             names = set(zf.namelist())
             metadata = json.loads(zf.read(".tim-metadata.json"))
-        self.assertIn("kept.png", names)
-        self.assertNotIn("gone.png", names)
+        self.assertIn("local.files/a/kept.png", names)
+        self.assertNotIn("local.files/a/gone.png", names)
         # Once, though both a path and an id refer to it.
         self.assertEqual(
-            [{"path": "gone.png", "id": gone.id, "document": "a"}],
+            [{"path": "local.files/a/gone.png", "id": gone.id, "document": "a"}],
             metadata["unavailable_files"],
         )
 
@@ -861,7 +867,7 @@ class ZipAttachmentTest(TimRouteTest):
             f"/unzip/{other['id']}", data={"file": (BytesIO(exported), "t.zip")}
         )
         notes = [s for s in result["skipped"] if "missing from its disk" in s["reason"]]
-        self.assertEqual(["gone.png"], [s["path"] for s in notes])
+        self.assertEqual(["local.files/a/gone.png"], [s["path"] for s in notes])
         self.assertTrue(all(s["kind"] == "file" for s in notes))
         # So that the files can be listed by the document that uses them.
         self.assertEqual(["a"], [s["document"] for s in notes])
@@ -897,7 +903,7 @@ class ZipAttachmentTest(TimRouteTest):
         left_out = [item["path"] for item in metadata["left_out_files"]]
         self.assertGreater(len(sent), 2)
         self.assertGreater(len(left_out), 0)
-        self.assertEqual(names, sorted(sent + left_out))
+        self.assertEqual([f"local.files/a/{n}" for n in names], sorted(sent + left_out))
         storage = get_storage_path(BlockType.File)
         self.assertEqual([], list(storage.glob(".transfer-*")))
 

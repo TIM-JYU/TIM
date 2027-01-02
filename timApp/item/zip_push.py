@@ -50,7 +50,7 @@ from timApp.item.zip_attachments import (
     translation_zip_path,
     with_translations,
 )
-from timApp.item.zip_file_places import in_local_files, owner_path
+from timApp.item.zip_file_places import beside_document, in_local_files, owner_path
 from timApp.item.zip_export import (
     ImporterLimits,
     OnlyItems,
@@ -538,7 +538,7 @@ def send_separate_files(
             try:
                 with file.upload.filesystem_path.open("rb") as content:
                     answer = remote.upload_file(
-                        file.path, file.sha1, file.size, content, file.not_to
+                        file.path, file.sha1, file.size, content, file.documents
                     )
                 attached.extend(answer["attached"])
                 unchanged.extend(answer["unchanged"])
@@ -552,18 +552,22 @@ def send_separate_files(
             "error": error
         }
         skipped.append({"path": file.path, "reason": reason})
-    arrived = {item["path"] for item in [*attached, *unchanged]}
+    arrived = {
+        (beside_document(item["path"]), item["document"])
+        for item in [*attached, *unchanged]
+    }
     missing = result.get("missing_files")
     if isinstance(missing, list):
         # The import did not know that the files were coming.
         result["missing_files"] = [
             item
             for item in missing
-            if not isinstance(item, dict) or item.get("path") not in arrived
+            if not isinstance(item, dict)
+            or (item.get("path"), item.get("target")) not in arrived
         ]
     counts = result.get("file_counts")
     if isinstance(counts, dict):
-        counts["all"] += len(arrived)
+        counts["all"] += len({item["path"] for item in [*attached, *unchanged]})
         counts["attached"] += len({item["path"] for item in attached})
     for name, items in (
         ("attached_files", attached),
@@ -1190,8 +1194,8 @@ def receive_file() -> Response:
     as in a push: to the documents of the folder that refer to it, or to
     the files document of its folder; a file in local.files, to the document
     that its path tells. The query may have id, the id of the upload that the
-    file was before it was changed (see attach_files), and not_to, a JSON
-    list of document paths (relative to the folder) that get no file: their
+    file was before it was changed (see attach_files); documents, a JSON list
+    of the documents that share a file of local.files; and not_to, a JSON list of document paths (relative to the folder) that get no file: their
     own file of the name was left out of a pull (file_conflicts).
 
     :return: attached, unchanged and skipped as in a push result.
@@ -1222,12 +1226,8 @@ def receive_file() -> Response:
     old_id = request.args.get("id", type=int)
     if len(sha1) != 40 or any(c not in "0123456789abcdef" for c in sha1):
         raise RouteException("Invalid SHA-1.")
-    try:
-        not_to = json.loads(request.args.get("not_to") or "[]")
-    except ValueError as e:
-        raise RouteException("Invalid not_to.") from e
-    if not isinstance(not_to, list) or not all(isinstance(d, str) for d in not_to):
-        raise RouteException("Invalid not_to.")
+    not_to = documents_argument("not_to")
+    shared = documents_argument("documents")
     size = request.content_length
     if size is None:
         raise RouteException("The size of the file is missing.")
@@ -1281,6 +1281,7 @@ def receive_file() -> Response:
             user.get_personal_group(),
             {(path, document) for document in not_to},
             replaced_ids={path: old_id} if old_id is not None else None,
+            shared={path: shared},
         )
         db.session.commit()
     finally:
@@ -1292,6 +1293,22 @@ def receive_file() -> Response:
             "skipped": result.skipped,
         }
     )
+
+
+def documents_argument(name: str) -> list[str]:
+    """Read an optional JSON list of document paths from the query.
+
+    :param name: Name of the argument.
+    :return: The paths; empty if there is no such argument.
+    :raises RouteException: If the list is invalid.
+    """
+    try:
+        paths = json.loads(request.args.get(name) or "[]")
+    except ValueError as e:
+        raise RouteException(f"Invalid {name}.") from e
+    if not isinstance(paths, list) or not all(isinstance(p, str) for p in paths):
+        raise RouteException(f"Invalid {name}.")
+    return paths
 
 
 def size_field(name: str) -> int | None:

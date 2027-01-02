@@ -494,7 +494,7 @@ class RemoteTim:
         )
 
     def upload_file(
-        self, path: str, sha1: str, size: int, content: IO[bytes], not_to: list[str]
+        self, path: str, sha1: str, size: int, content: IO[bytes], documents: list[str]
     ) -> dict[str, list[dict[str, str]]]:
         """Send one file that did not go in the ZIP of a push.
 
@@ -502,13 +502,13 @@ class RemoteTim:
         :param sha1: SHA-1 of the file.
         :param size: Size of the file.
         :param content: The file, positioned at its beginning.
-        :param not_to: Documents that must not get the file.
+        :param documents: The documents that the file belongs to.
         :return: attached, unchanged and skipped as in an import result.
         :raises RouteException: If the transfer or remote response is invalid.
         """
         query = {"folder": self.folder, "path": path, "sha1": sha1}
-        if not_to:
-            query["not_to"] = json.dumps(not_to)
+        if len(documents) > 1:
+            query["documents"] = json.dumps(documents)
         credentials = json.dumps(
             {"username": self.username, "key": self.key, "pin": self.pin}
         )

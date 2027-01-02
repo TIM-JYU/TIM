@@ -60,7 +60,7 @@ class FastSyncTest(TimRouteTest):
         ) as expand:
             data = self.json_post(f"/zip/{folder_id}", {"exclude": ""})
         with zipfile.ZipFile(BytesIO(data)) as zf:
-            names = {n for n in zf.namelist() if n.endswith(".png")}
+            names = {n.rsplit("/", 1)[-1] for n in zf.namelist() if n.endswith(".png")}
         return names, expand.call_count
 
     def test_pull_of_named_documents(self):
@@ -106,10 +106,12 @@ class FastSyncTest(TimRouteTest):
         self.assertLessEqual({*docs, "sub", "muut", "a[en]"}, everything.keys())
         asked = json.dumps({"documents": ["a"], "folders": ["sub"]})
         result = pull(asked)
-        self.assertEqual({"a", "a[en]", "sub", "k.png"}, result.keys())
+        self.assertEqual({"a", "a[en]", "sub", "local.files/a/k.png"}, result.keys())
         # The folder of a named document comes, although it was not asked.
         asked = json.dumps({"documents": ["sub/c"], "folders": []})
-        self.assertEqual({"sub", "sub/c", "sub/k.png"}, pull(asked).keys())
+        self.assertEqual(
+            {"sub", "sub/c", "sub/local.files/c/k.png"}, pull(asked).keys()
+        )
         for invalid in ("[", "[]", '{"documents": ["a"]}', '{"documents": 1}'):
             with self.subTest(only=invalid):
                 pull(invalid, 400)

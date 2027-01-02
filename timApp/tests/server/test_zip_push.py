@@ -2177,11 +2177,20 @@ class ZipPushTest(TimRouteTest):
                 return set(pulled.namelist())
 
         sha1 = hashlib.sha1(png).hexdigest()
-        self.assertIn("kuva.png", pull([]))
-        self.assertNotIn(
-            "kuva.png", pull([{"path": "kuva.png", "sha1": sha1, "size": len(png)}])
-        )
-        self.assertIn("kuva.png", pull([{"path": "kuva.png", "sha1": sha1, "size": 1}]))
+        name = "local.files/a/kuva.png"
+        self.assertIn(name, pull([]))
+        # Also if the other side has it beside the document or in the folder of
+        # another document.
+        for path in (name, "kuva.png", "local.files/b/kuva.png"):
+            with self.subTest(path=path):
+                known = {"path": path, "sha1": sha1, "size": len(png)}
+                self.assertNotIn(name, pull([known]))
+                self.assertIn(name, pull([{**known, "size": 1}]))
+        for path in ("muu.png", "sub/kuva.png"):
+            with self.subTest(path=path):
+                self.assertIn(
+                    name, pull([{"path": path, "sha1": sha1, "size": len(png)}])
+                )
 
     def test_sync_leaves_out_and_keeps_excluded_items(self):
         import json
@@ -2386,12 +2395,13 @@ class ZipPushTest(TimRouteTest):
         self.assertEqual([], result["attached_files"])
         self.assertEqual([], result["missing_files"])
         self.assertIn("a", names)
-        self.assertNotIn("kuva.png", names)
+        self.assertFalse([n for n in names if n.endswith(".png")])
         self.assertNotIn(".tim-files.json", names)
         self.assertNotIn("left_out_files", metadata)
         self.assertNotIn("files_exported_at", metadata)
         self.assertEqual(
-            [{"path": "uusi.png", "document": "b"}], result["new_files_in_tim"]
+            [{"path": "local.files/b/uusi.png", "document": "b"}],
+            result["new_files_in_tim"],
         )
         doc = DocEntry.find_by_path(f"{dest}/a")
         if doc is None:
@@ -2515,7 +2525,8 @@ class TransferFilesTest(TimRouteTest):
         self.assertEqual([], result["missing_files"])
         self.assertEqual([], result["deleted"])
         self.assertEqual(
-            [{"path": "iso.png", "document": "a"}], result["attached_files"]
+            [{"path": "local.files/a/iso.png", "document": "a"}],
+            result["attached_files"],
         )
         self.assertEqual([b"i" * 5000], self.contents(f"{path}/a")["iso.png"])
         self.assertEqual(
@@ -2534,7 +2545,7 @@ class TransferFilesTest(TimRouteTest):
         self.assertEqual(["a"], result["created_documents"])
         self.assertEqual({"iso0.png": [bytes([0]) * 2000]}, self.contents(f"{path}/a"))
         self.assertEqual(
-            [(name, "file") for name in names[1:]],
+            [(f"local.files/a/{name}", "file") for name in names[1:]],
             [(s["path"], s["kind"]) for s in result["skipped"]],
         )
 
@@ -2587,13 +2598,13 @@ class TransferFilesTest(TimRouteTest):
             # The files that do not fit in the ZIP are fetched alone, but
             # not the one that is too large by itself.
             result = self.transfer("/pull", force=True)
-            self.assertIn("irrallinen.png", sent)
+            self.assertIn("local.files/files/irrallinen.png", sent)
             self.assertGreater(len(sent), 2)
             self.assertGreater(len(fetched), 1)
             self.assertEqual({900}, set(fetched))
             self.assertEqual(11, len(sent) + len(fetched))
             self.assertEqual(
-                [("iso.png", "file")],
+                [("local.files/a/iso.png", "file")],
                 [(s["path"], s["kind"]) for s in result["skipped"]],
             )
             self.assertTrue(result["sync_state_saved"])
@@ -2617,7 +2628,8 @@ class TransferFilesTest(TimRouteTest):
             result = self.transfer("/pull", large_files=True)
             self.assertEqual((set(), []), (sent, fetched))
             self.assertEqual(
-                [{"path": "iso.png", "document": "b"}], result["attached_files"]
+                [{"path": "local.files/b/iso.png", "document": "b"}],
+                result["attached_files"],
             )
             self.assertEqual(
                 {"iso.png": [b"i" * 5000]}, self.contents(f"{self.local}/b")
@@ -2657,17 +2669,15 @@ class TransferFilesTest(TimRouteTest):
             )
         )
 
-    def test_pulled_large_file_is_not_given_to_a_document_with_its_own(self):
-        """The file conflicts of the export apply also to fetched files."""
+    def test_pulled_large_files_of_the_same_name(self):
+        """Each document gets its own also when they are fetched alone."""
         reference = "![k](/images/%%docpath%%/iso.png)\n"
         self.start_transfer("pull-own", {"x": reference, "iso.png": b"x" * 2000})
         self.add_files(self.remote, {"y": reference, "iso.png": b"y" * 2000})
         result = self.transfer("/pull", large_files=True)
         self.assertEqual({"iso.png": [b"x" * 2000]}, self.contents(f"{self.local}/x"))
-        self.assertEqual({}, self.contents(f"{self.local}/y"))
-        self.assertEqual(
-            [("iso.png", "file")], [(s["path"], s["kind"]) for s in result["skipped"]]
-        )
+        self.assertEqual({"iso.png": [b"y" * 2000]}, self.contents(f"{self.local}/y"))
+        self.assertEqual([], result["skipped"])
 
     def test_push_sends_only_the_files_that_are_needed(self):
         """Known files do not move, and those that do not fit go alone."""
@@ -2717,16 +2727,20 @@ class TransferFilesTest(TimRouteTest):
             patch.object(RemoteTim, "upload_file", autospec=True, side_effect=upload),
         ):
             result = self.transfer(force=True)
-            self.assertIn("irrallinen.png", in_zip)
+            self.assertIn("local.files/files/irrallinen.png", in_zip)
             self.assertGreater(len(in_zip), 2)
             self.assertGreater(len(uploaded), 1)
             self.assertEqual(
-                {*middle, "irrallinen.png"}, in_zip.union(uploaded), uploaded
+                {
+                    *(f"local.files/a/{name}" for name in middle),
+                    "local.files/files/irrallinen.png",
+                },
+                in_zip.union(uploaded),
             )
             self.assertEqual(11, len(in_zip) + len(uploaded))
             # Only the file that did not go is told, and only once.
             self.assertEqual(
-                [("iso.png", "file")],
+                [("local.files/a/iso.png", "file")],
                 [(s["path"], s["kind"]) for s in result["skipped"]],
             )
             self.assertEqual([], result["missing_files"])
@@ -2739,7 +2753,7 @@ class TransferFilesTest(TimRouteTest):
 
             uploaded.clear()
             result = self.transfer(force=True, large_files=True)
-            self.assertEqual((set(), ["iso.png"]), (in_zip, uploaded))
+            self.assertEqual((set(), ["local.files/a/iso.png"]), (in_zip, uploaded))
             self.check_large_file(result, self.remote)
 
             # Nothing moves, also when a new document refers to a known file
@@ -2759,7 +2773,8 @@ class TransferFilesTest(TimRouteTest):
             result = self.transfer(large_files=True)
             self.assertEqual((set(), []), (in_zip, uploaded))
             self.assertEqual(
-                [{"path": "iso.png", "document": "b"}], result["attached_files"]
+                [{"path": "local.files/b/iso.png", "document": "b"}],
+                result["attached_files"],
             )
             self.assertEqual([], result["skipped"])
 
@@ -2787,21 +2802,32 @@ class TransferFilesTest(TimRouteTest):
 
         with patch.object(RemoteTim, "upload_file", autospec=True, side_effect=upload):
             result = self.transfer(large_files=True)
-        self.assertEqual(names[:4], calls)
+        self.assertEqual([f"local.files/a/{name}" for name in names[:4]], calls)
         self.check_only_first_file(result, self.remote, names)
         self.assertEqual(names[1:], [m["path"] for m in result["missing_files"]])
 
-    def test_pushed_large_file_is_not_given_to_a_document_with_its_own(self):
-        """The file conflicts of the export apply also to files sent alone."""
+    def test_pushed_large_files_of_the_same_name(self):
+        """Each document gets its own also when they are sent alone, and a file
+        that documents share goes to all of them."""
         self.start_transfer("push-own", {})
         reference = "![k](/images/%%docpath%%/iso.png)\n"
         for name in ("x", "y"):
             self.add_files(
                 self.local, {name: reference, "iso.png": name.encode() * 2000}
             )
-        self.transfer(large_files=True)
+        shared = "![k](/images/%%docpath%%/yhteinen.png)\n"
+        self.add_files(
+            self.local, {"u": shared, "v": shared, "yhteinen.png": b"s" * 2000}
+        )
+        result = self.transfer(large_files=True)
+        self.assertEqual([], result["skipped"])
+        self.assertEqual([], result["missing_files"])
         self.assertEqual({"iso.png": [b"x" * 2000]}, self.contents(f"{self.remote}/x"))
-        self.assertEqual({}, self.contents(f"{self.remote}/y"))
+        self.assertEqual({"iso.png": [b"y" * 2000]}, self.contents(f"{self.remote}/y"))
+        for name in ("u", "v"):
+            self.assertEqual(
+                {"yhteinen.png": [b"s" * 2000]}, self.contents(f"{self.remote}/{name}")
+            )
 
     def test_sync_moves_large_files_both_ways(self):
         """After a sync both folders have the files, and the next moves none."""

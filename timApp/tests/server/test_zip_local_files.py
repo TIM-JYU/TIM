@@ -6,6 +6,7 @@ from io import BytesIO
 
 from timApp.document.docentry import DocEntry
 from timApp.folder.folder import Folder
+from timApp.item.zip_attachments import folder_files
 from timApp.item.zip_export import ZIP_METADATA_NAME
 from timApp.tests.server.test_zip_attachments import PNG, make_zip, uploads
 from timApp.tests.server.timroutetest import TimRouteTest
@@ -228,6 +229,12 @@ class ZipLocalFilesTest(TimRouteTest):
         self.assertEqual([], result["skipped"])
         self.assertEqual([], result["unreferenced_files"])
         self.assertEqual([], result["missing_files"])
+        # The file is not missing when only TIM has it.
+        del files["local.files/a[en-US]/k.png"]
+        files["a[en-US]"] = files["a[en-US]"].replace(b"![k]", b"![uusi]")
+        again = self.send(folder_id, files)
+        self.assertEqual(["a[en-US]"], again["updated_documents"])
+        self.assertEqual([], again["missing_files"])
         self.assertEqual(
             [("local.files/a[en-US]/k.png", "a[en-US]")],
             pairs(result["attached_files"]),
@@ -284,6 +291,87 @@ class ZipLocalFilesTest(TimRouteTest):
         result = self.send(folder_id, {**docs, file: PNG + b"new"})
         self.assertEqual([(file, "a"), (file, "b")], pairs(result["attached_files"]))
         self.assertEqual(PNG + b"new", self.newest(f"{path}/b"))
+
+    def export(self, folder_id: int, exclude: str = "") -> dict[str, bytes]:
+        """Export a folder as machine 7.
+
+        :param folder_id: The folder.
+        :param exclude: The exclusion pattern.
+        :return: Content of the files by path, without the metadata.
+        """
+        with self.temp_config({"TIM_MACHINE_ID": 7}):
+            exported = self.json_post(f"/zip/{folder_id}", {"exclude": exclude})
+        with zipfile.ZipFile(BytesIO(exported)) as zf:
+            return {n: zf.read(n) for n in zf.namelist() if n != ZIP_METADATA_NAME}
+
+    def test_export_of_a_library(self):
+        """The files of a files document that is alone are in its folder."""
+        folder_id, path = self.make_root("local-files-library")
+        self.send(
+            folder_id,
+            {
+                "a": IMAGE,
+                "k.png": PNG,
+                "irti.png": PNG + b"i",
+                "kuvat/1.png": PNG + b"1",
+                "kuvat/tim_sync.py": PNG + b"s",
+                "kuvat/sub/2.png": PNG + b"2",
+            },
+        )
+        files = {
+            "local.files/a/k.png",
+            "local.files/files/irti.png",
+            "kuvat/1.png",
+            # A name that the transfer uses itself.
+            "kuvat/local.files/files/tim_sync.py",
+            "kuvat/sub/2.png",
+        }
+        exported = self.export(folder_id)
+        documents = {"a", "files", "kuvat/files", "kuvat/sub/files"}
+        folders = {"kuvat/", "kuvat/sub/"}
+        self.assertEqual(files | documents, exported.keys() - folders)
+        # Leaving a document out does not move the files of the others.
+        self.assertEqual(
+            files - {"local.files/a/k.png"} | documents - {"a"},
+            self.export(folder_id, "/a$").keys() - folders,
+        )
+        self.create_doc(f"{path}/kuvat/teksti")
+        self.assertIn("kuvat/local.files/files/1.png", self.export(folder_id))
+
+    def test_manifest_has_the_places_of_an_export(self):
+        """The other TIM finds the files of the folder by the same paths."""
+        folder_id, path = self.make_root("local-files-manifest")
+        self.send(
+            folder_id,
+            {
+                "a": IMAGE,
+                "b": IMAGE,
+                "k.png": PNG,
+                "local.files/b/k.png": PNG + b"b",
+                "kuvat/1.png": PNG + b"1",
+            },
+        )
+        folder = Folder.find_by_path(path)
+        assert folder is not None
+        manifest = folder_files(path, folder.get_all_documents(include_subdirs=True))
+        files = {n for n in self.export(folder_id) if n.endswith(".png")}
+        self.assertEqual(files, manifest.keys())
+
+    def test_copy_of_a_shared_file(self):
+        """A copy of documents that share a file shares its copy, and the file
+        is not told to be missing."""
+        folder_id, _path = self.make_root("local-files-copy-from")
+        self.send(folder_id, {"a": IMAGE, "b": IMAGE, "k.png": PNG})
+        with self.temp_config({"TIM_MACHINE_ID": 7}):
+            exported = self.json_post(f"/zip/{folder_id}", {"exclude": ""})
+            target_id, target = self.make_root("local-files-copy-to")
+            result = self.post(
+                f"/unzip/{target_id}", data={"file": (BytesIO(exported), "t.zip")}
+            )
+        self.assertEqual([], result["missing_files"])
+        self.assertEqual([], result["skipped"])
+        (of_a,), (of_b,) = uploads(f"{target}/a"), uploads(f"{target}/b")
+        self.assertEqual((of_a.id, PNG), (of_b.id, of_b.data))
 
     def test_changed_file_referred_to_by_id(self):
         """The id always gives the old file, so the change is not taken silently."""

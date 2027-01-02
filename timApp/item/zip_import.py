@@ -87,6 +87,7 @@ from timApp.timdb.dbaccess import get_files_path
 from timApp.item.zip_file_places import (
     beside_document,
     in_local_files,
+    own_file_path,
     owner_path,
 )
 from timApp.item.zip_no_base import settle_blocks
@@ -1083,11 +1084,6 @@ def _read_source(value: dict[str, Any]) -> dict[str, Any]:
         lambda item: type(item.get("size")) is int
         and item.get("limit") in ("file", "total"),
     )
-    # Left out for their path, or a local folder got them so from TIM.
-    source["file_conflicts"] = _files_in(
-        value.get("file_conflicts"),
-        lambda item: isinstance(item.get("document", ""), str),
-    )
     # Not found on the disk of the source TIM, or not shown to everyone there.
     for key in ("unavailable_files", "not_shown_files"):
         source[key] = _files_in(value.get(key))
@@ -1692,27 +1688,6 @@ def _file_notes(
         if zip_source is not None:
             note.update(_source_file_link(item, zip_source))
         notes.append(note)
-    return notes
-
-
-def _file_conflict_notes(conflicts: list[dict[str, str]]) -> list[dict[str, str]]:
-    """Tell which files are left out of the ZIP for their path.
-
-    :param conflicts: The file_conflicts of the source.
-    :return: Skipped entries for the import result.
-    """
-    notes = []
-    for item in conflicts:
-        document = item.get("document")
-        if document:
-            reason = _(
-                "Not attached to %(document)s: it has its own file of this "
-                "name, but another document of the folder has a different "
-                "one. Rename one of them in TIM."
-            ) % {"document": document}
-        else:
-            reason = _("Left out of the ZIP: a document or folder has the same path.")
-        notes.append({"path": item["path"], "reason": reason})
     return notes
 
 
@@ -3419,11 +3394,9 @@ class ZipImport:
         source = self.source
         unavailable = source.get("unavailable_files", [])
         not_shown = source.get("not_shown_files", [])
-        conflicts = source.get("file_conflicts", [])
         self.file_skips += [
             *_file_notes(unavailable, _unavailable_file_reason()),
             *_file_notes(not_shown, _not_shown_file_reason(), source),
-            *_file_conflict_notes(conflicts),
         ]
         report_progress(_("Attaching files"))
         files = attach_files(
@@ -3434,17 +3407,12 @@ class ZipImport:
             set(self.created_documents) | set(self.updated_documents),
             self.user,
             self.owner,
-            {(c["path"], c["document"]) for c in conflicts if c.get("document")},
-            self.upload_index,
-            self.exclude_re,
-            self.files_with_ids(),
-            self.told_file_ids() if self.keeps_ids else None,
-            {
-                item["path"]
-                for key in ("left_out_files", "unavailable_files", "file_conflicts")
-                for item in source.get(key, [])
-            },
-            self.replaced_file_ids(),
+            index=self.upload_index,
+            exclude_re=self.exclude_re,
+            kept=self.files_with_ids(),
+            told_ids=self.told_file_ids() if self.keeps_ids else None,
+            told_paths=self.told_file_paths(),
+            replaced_ids=self.replaced_file_ids(),
         )
         db.session.commit()
         if not self.keeps_ids:
@@ -3476,6 +3444,30 @@ class ZipImport:
         # Marked, so that a skipped file does not stop saving the sync state.
         self.skipped.extend({**item, "kind": "file"} for item in self.file_skips)
         return files, remapped
+
+    def told_file_paths(self) -> set[str]:
+        """List the files that are not missing although the ZIP lacks them.
+
+        :return: Paths of the files that the import tells about otherwise, and
+            the path that a file shared by documents would have in the folder
+            of each of them.
+        """
+        paths = {
+            item["path"]
+            for key in ("left_out_files", "unavailable_files")
+            for item in self.source.get(key, [])
+        }
+        here = paths | {attachment.path for attachment in self.attachments}
+        for item in self.source.get("attachments", []):
+            path, documents = item["path"], item.get("documents")
+            if path in here and isinstance(documents, list):
+                name = path.rsplit("/", 1)[-1]
+                paths |= {
+                    own_file_path(document, name)
+                    for document in documents
+                    if isinstance(document, str)
+                }
+        return paths
 
     def told_file_ids(self) -> set[int]:
         """List the files that the ZIP metadata tells about.

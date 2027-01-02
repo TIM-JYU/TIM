@@ -33,6 +33,7 @@ from timApp.item.zip_attachments import (
     files_to_export,
     translation_zip_path,
 )
+from timApp.item.zip_file_places import beside_document
 from timApp.item.plain_files import (
     PLAIN_TEMPLATE_KEY,
     plain_content,
@@ -201,9 +202,8 @@ class SeparateFile:
     upload: UploadedFile
     sha1: str
     size: int
-    # Documents that must not get the file: they have their own file of the
-    # name, which was left out of the export (file_conflicts).
-    not_to: list[str]
+    # The documents that it belongs to.
+    documents: list[str]
 
 
 @dataclass
@@ -375,21 +375,32 @@ def build_folder_zip(
         files = {
             path: upload
             for path, upload in found.files.items()
-            if not compiled.search(join_location(f.path, path))
+            if not compiled.search(join_location(f.path, beside_document(path)))
         }
         unavailable = [
             note
             for note in found.unavailable
-            if not compiled.search(join_location(f.path, note["path"]))
+            if not compiled.search(join_location(f.path, beside_document(note["path"])))
         ]
         # Also the files that the importing side has are listed with their
         # ids: it may have one under another id, as from a transfer before
         # machine ids, and then saves it with this id from its own copy.
         attachments = attachment_metadata(files, exported, found.outside)
-        local_ids = {info.id: info for info in (local_files or {}).values() if info.id}
+        # The importing side may have a file in another place of the same folder:
+        # beside the documents, or in the folder of another document.
+        local_ids: dict[int, FileInfo] = {}
+        local_places: dict[str, list[FileInfo]] = {}
+        for path, info in (local_files or {}).items():
+            if info.id:
+                local_ids[info.id] = info
+            local_places.setdefault(beside_document(path), []).append(info)
         for path, upload in list(files.items()):
-            for info in ((local_files or {}).get(path), local_ids.get(upload.id)):
-                if info is not None and same_content(upload, info):
+            same_id = local_ids.get(upload.id)
+            for info in (
+                *([same_id] if same_id is not None else []),
+                *local_places.get(beside_document(path), []),
+            ):
+                if same_content(upload, info):
                     known[path] = info
                     del files[path]
                     break
@@ -430,12 +441,11 @@ def build_folder_zip(
         left_out = add_files_to_zip(
             zf,
             files,
-            item_paths,
-            found.conflicts,
             max_file_size,
             min(rooms, default=None),
         )
         if target is not None:
+            documents_of = {item["path"]: item["documents"] for item in attachments}
             separate: set[str] = set()
             for item in left_out:
                 if target.large_files or item["limit"] != "file":
@@ -446,11 +456,7 @@ def build_folder_zip(
                     files[path],
                     manifest[path].sha1,
                     files[path].size,
-                    [
-                        c["document"]
-                        for c in found.conflicts
-                        if c["path"] == path and "document" in c
-                    ],
+                    documents_of[path],
                 )
                 for path in sorted(separate)
             ]
@@ -483,8 +489,6 @@ def build_folder_zip(
             metadata["merge_again"] = sorted(merge_again)
         if left_out:
             metadata["left_out_files"] = left_out
-        if found.conflicts:
-            metadata["file_conflicts"] = found.conflicts
         if unavailable:
             # Missing from the disk of this TIM, so not in the ZIP; told to
             # the importer so that it can list them.
@@ -986,8 +990,6 @@ def add_folder_to_zip(
 def add_files_to_zip(
     zf: zipfile.ZipFile,
     uploads: dict[str, UploadedFile],
-    used: set[str],
-    conflicts: list[dict[str, str]],
     max_file: int | None,
     room: int | None,
 ) -> list[dict]:
@@ -999,10 +1001,6 @@ def add_files_to_zip(
 
     :param zf: Open ZIP file handle.
     :param uploads: The files by their path in the ZIP.
-    :param used: ZIP paths of the documents and folders; a file of the same
-        path is left out.
-    :param conflicts: Gets {path} for the files left out because a document
-        or folder has the path.
     :param max_file: Size of the largest file to add; None: no limit.
     :param room: Bytes that the files may take in the ZIP; None: no limit.
     :return: The files left out for their size: path, size, limit ("file"
@@ -1010,12 +1008,7 @@ def add_files_to_zip(
         alone (/api/zip-transfer/file).
     """
     max_total = current_app.config.get("ZIP_EXPORT_MAX_FILES_TOTAL")
-    files: list[tuple[int, str, UploadedFile]] = []
-    for path, upload in sorted(uploads.items()):
-        if path in used or path == ZIP_METADATA_NAME:
-            conflicts.append({"path": path})
-            continue
-        files.append((upload.size, path, upload))
+    files = [(upload.size, path, upload) for path, upload in uploads.items()]
     if room is not None:
         max_total = room if max_total is None else min(max_total, room)
     total = 0

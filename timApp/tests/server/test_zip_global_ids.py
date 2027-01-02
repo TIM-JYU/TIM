@@ -4,7 +4,7 @@ created with a given id."""
 import hashlib
 import json
 import zipfile
-from datetime import datetime
+from datetime import datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
@@ -26,6 +26,7 @@ from timApp.timdb.dbaccess import get_files_path
 from timApp.timdb.sqa import db
 from timApp.upload.uploadedfile import UploadedFile
 from timApp.util.flask.requesthelper import RouteException
+from timApp.util.utils import get_current_time
 
 OTHER_MACHINE_ID = 7 * 10**11 + 5
 """An id of machine 7, which the test database does not give."""
@@ -91,7 +92,7 @@ class ZipExportIdsTest(TimRouteTest):
         self.assertEqual(
             [
                 {
-                    "path": "x/kuva.png",
+                    "path": "x/local.files/orig/kuva.png",
                     "id": image_id,
                     "created": image_created.isoformat(),
                     "documents": ["x/orig", "y/kopio"],
@@ -959,12 +960,12 @@ class OwnFileNamesTest(TimRouteTest):
     def make_folder(
         self, name: str, image_name: str = "kuva.png"
     ) -> tuple[dict, int, int]:
-        """Make a folder where a refers to the image of b by id, and the
-        folder has another kuva.png of c, referred to by path.
+        """Make a folder where a refers to an old image of c by id, and c has
+        a newer kuva.png, which it refers to by path.
 
         :param name: Name of the folder.
-        :param image_name: Name of the image of b.
-        :return: The folder, and the ids of the images of b and c.
+        :param image_name: Name of the old image.
+        :return: The folder, and the ids of the old and the new image.
         """
         self.login_test1()
         path = self.get_personal_item_path(name)
@@ -977,18 +978,19 @@ class OwnFileNamesTest(TimRouteTest):
                         {
                             "c": "![k](/images/%%docpath%%/kuva.png)\n",
                             "kuva.png": PNG + b"c",
-                            "b": "text\n",
                         }
                     ),
                     "t.zip",
                 )
             },
         )
-        b = DocEntry.find_by_path(f"{path}/b")
-        assert b is not None
+        c_id = uploads(f"{path}/c")[0].id
+        c = DocEntry.find_by_path(f"{path}/c")
+        assert c is not None
         image = UploadedFile.save_new(image_name, BlockType.Image, file_data=PNG)
         image.block.set_owner(self.test_user_1.get_personal_group())
-        b.block.children.append(image.block)
+        image.block.created = get_current_time() - timedelta(days=1)
+        c.block.children.append(image.block)
         db.session.commit()
         image_id = image.id
         self.post(
@@ -1000,7 +1002,7 @@ class OwnFileNamesTest(TimRouteTest):
                 )
             },
         )
-        return root, image_id, uploads(f"{path}/c")[0].id
+        return root, image_id, c_id
 
     def test_names_that_differ_only_in_case(self):
         """KUVA.png and kuva.png are one file in Windows, so the one referred
@@ -1012,7 +1014,10 @@ class OwnFileNamesTest(TimRouteTest):
             with zipfile.ZipFile(BytesIO(exported)) as zf:
                 attachments = json.loads(zf.read(ZIP_METADATA_NAME))["attachments"]
             self.assertEqual(
-                {"kuva.png": c_id, f"{image_id}_KUVA.png": image_id},
+                {
+                    "local.files/c/kuva.png": c_id,
+                    f"local.files/c/{image_id}_KUVA.png": image_id,
+                },
                 {i["path"]: i["id"] for i in attachments},
             )
             blocks = db.session.scalar(select(func.count()).select_from(Block))
@@ -1025,7 +1030,7 @@ class OwnFileNamesTest(TimRouteTest):
         )
 
     def test_export_names_and_sync_back(self):
-        """The name is <id>_<name> only when another file has it. A ZIP
+        """The name is <id>_<name> when the document has a newer one. A ZIP
         that comes back to its folder, as from tim_sync, finds the files
         by their ids, so no copies are made; a changed one is a new version
         by its name."""
@@ -1038,10 +1043,9 @@ class OwnFileNamesTest(TimRouteTest):
                 i["path"]: i["id"]
                 for i in json.loads(zf.read(ZIP_METADATA_NAME))["attachments"]
             }
-        self.assertIn(f"{image_id}_kuva.png", names)
-        self.assertEqual({"kuva.png": c_id, f"{image_id}_kuva.png": image_id}, files)
-        # The same name is free in another folder.
-        self.assertNotIn(f"{image_id}_kuva.png", self.names_without_c(root))
+        old_name = f"local.files/c/{image_id}_kuva.png"
+        self.assertIn(old_name, names)
+        self.assertEqual({"local.files/c/kuva.png": c_id, old_name: image_id}, files)
 
         blocks = db.session.scalar(select(func.count()).select_from(Block))
         with self.temp_config({"TIM_MACHINE_ID": 100}):
@@ -1059,9 +1063,8 @@ class OwnFileNamesTest(TimRouteTest):
         ) as target:
             for info in source.infolist():
                 data = source.read(info)
-                target.writestr(
-                    info, PNG + b"new" if info.filename == "kuva.png" else data
-                )
+                is_new = info.filename == "local.files/c/kuva.png"
+                target.writestr(info, PNG + b"new" if is_new else data)
         changed.seek(0)
         with self.temp_config({"TIM_MACHINE_ID": 100}):
             result = self.post(
@@ -1085,14 +1088,14 @@ class OwnFileNamesTest(TimRouteTest):
                 f"/unzip/{dest['id']}", data={"file": (BytesIO(exported), "t.zip")}
             )
         self.assertEqual([], result["skipped"])
-        (b_image,) = uploads(f"{target}/b")
-        (c_image,) = uploads(f"{target}/c")
-        self.assertEqual(("kuva.png", PNG), (b_image.filename, b_image.data))
+        # The newer one is the newest in the copy too.
+        c_image, old_image = uploads(f"{target}/c")
+        self.assertEqual(("kuva.png", PNG), (old_image.filename, old_image.data))
         self.assertEqual(("kuva.png", PNG + b"c"), (c_image.filename, c_image.data))
-        self.assertFalse({image_id, c_id} & {b_image.id, c_image.id})
+        self.assertFalse({image_id, c_id} & {old_image.id, c_image.id})
         a = DocEntry.find_by_path(f"{target}/a")
         assert a is not None
-        self.assertIn(f"/images/{b_image.id}/kuva.png", a.document.export_markdown())
+        self.assertIn(f"/images/{old_image.id}/kuva.png", a.document.export_markdown())
         # No document of files is made for the file.
         self.assertIsNone(DocEntry.find_by_path(f"{target}/files"))
 
@@ -1100,7 +1103,7 @@ class OwnFileNamesTest(TimRouteTest):
         """A changed file named <id>_<name> is skipped with the reason, as
         nothing refers to that name."""
         root, image_id, _c_id = self.make_folder("zip-own-names-changed")
-        name = f"{image_id}_kuva.png"
+        name = f"local.files/c/{image_id}_kuva.png"
         with self.temp_config({"TIM_MACHINE_ID": 100}):
             exported = self.json_post(f"/zip/{root['id']}", {"exclude": ""})
             with zipfile.ZipFile(BytesIO(exported)) as zf:
@@ -1115,16 +1118,3 @@ class OwnFileNamesTest(TimRouteTest):
                 self.get_personal_item_path("zip-own-names-changed/files")
             )
         )
-
-    def names_without_c(self, root: dict) -> set[str]:
-        """Export the folder without c, whose kuva.png takes the name.
-
-        :param root: The folder.
-        :return: The names in the ZIP.
-        """
-        with self.temp_config({"TIM_MACHINE_ID": 100}):
-            exported = self.json_post(f"/zip/{root['id']}", {"exclude": "/c$"})
-        with zipfile.ZipFile(BytesIO(exported)) as zf:
-            names = set(zf.namelist())
-        self.assertIn("kuva.png", names)
-        return names

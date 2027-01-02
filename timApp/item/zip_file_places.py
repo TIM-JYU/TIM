@@ -10,6 +10,8 @@ A folder in TIM cannot have a dot in its name, so local.files is never a
 folder of TIM.
 """
 
+from collections.abc import Iterable
+
 LOCAL_FILES_FOLDER = "local.files"
 
 
@@ -59,3 +61,54 @@ def beside_document(path: str) -> str:
     if owner is None:
         return path
     return "/".join([*owner.split("/")[:-1], path.rsplit("/", 1)[-1]])
+
+
+FILES_DOCUMENT_NAME = "files"
+"""Name of the document that gets the files that no document refers to."""
+
+
+def is_library_name(path: str) -> bool:
+    """Tell whether a document is the one that has the files of its folder.
+
+    :param path: Path of the document.
+    :return: True if it is the files document.
+    """
+    return path.rsplit("/", 1)[-1] == FILES_DOCUMENT_NAME
+
+
+class FilePlaces:
+    """Decides where an export puts the files of the documents.
+
+    They go to local.files, but those of a folder that has only the files
+    document, such as a folder of images, are right in the folder.
+    """
+
+    def __init__(self, libraries: set[str], items: Iterable[str] = ()) -> None:
+        """Remember the folders.
+
+        :param libraries: Paths of the files documents that are alone in their
+            folder.
+        :param items: Paths of the documents and folders in the ZIP.
+        """
+        self._libraries = libraries
+        # Names that differ only in case are the same file in Windows.
+        self._items = {path.lower() for path in items}
+
+    def place(self, document: str, name: str) -> str:
+        """Return the place of a file of a document.
+
+        :param document: Path of the document in the ZIP.
+        :param name: Name of the file.
+        :return: Path of the file in the ZIP.
+        """
+        beside = "/".join([*document.split("/")[:-1], name])
+        own_name = name.lower()
+        if (
+            document in self._libraries
+            and beside.lower() not in self._items
+            # The names that the ZIP itself and tim_sync use.
+            and not own_name.startswith(".tim")
+            and own_name not in ("tim_sync.py", LOCAL_FILES_FOLDER)
+        ):
+            return beside
+        return own_file_path(document, name)

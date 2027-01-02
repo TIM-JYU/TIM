@@ -119,9 +119,9 @@ class TranslationFilesTest(TimRouteTest):
         both = ["doc", "doc[en-US]"]
         self.assertEqual(
             {
-                "orig.png": both,
-                "plain.png": ["doc[en-US]"],
-                "thumb.png": ["doc[en-US]"],
+                "local.files/doc/orig.png": both,
+                "local.files/doc[en-US]/plain.png": ["doc[en-US]"],
+                "local.files/doc[en-US]/thumb.png": ["doc[en-US]"],
             },
             documents,
         )
@@ -156,7 +156,7 @@ class TranslationFilesTest(TimRouteTest):
         db.session.commit()
         result = self.receive(dest["id"], files)
         self.assertEqual(
-            [{"path": "thumb.png", "document": "doc[en-US]"}],
+            [{"path": "local.files/doc[en-US]/thumb.png", "document": "doc[en-US]"}],
             result["attached_files"],
         )
         self.assertEqual([], result["updated_documents"])
@@ -173,10 +173,11 @@ class TranslationFilesTest(TimRouteTest):
         new |= {doc.id: OTHER_BASE + 80, tr.id: OTHER_BASE + 81}
         files = as_other_machine(exported, new)
         # As an export of a TIM that does not look for the files of translations.
-        del files["thumb.png"]
+        thumb = "local.files/doc[en-US]/thumb.png"
+        del files[thumb]
         metadata = json.loads(files[ZIP_METADATA_NAME])
         metadata["attachments"] = [
-            a for a in metadata["attachments"] if a["path"] != "thumb.png"
+            a for a in metadata["attachments"] if a["path"] != thumb
         ]
         files[ZIP_METADATA_NAME] = json.dumps(metadata).encode()
         dest = self.create_folder(self.get_personal_item_path("tr-missing-target"))

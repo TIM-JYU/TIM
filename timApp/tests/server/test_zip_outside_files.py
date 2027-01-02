@@ -68,14 +68,16 @@ class ZipOutsideFilesTest(TimRouteTest):
                 root, image = self.make_course(name, group)
                 _data, metadata, names = self.export(root["id"])
                 self.assertEqual(
-                    [("logo.png", image.id, ["a", "sub/b"])],
+                    [("local.files/a/logo.png", image.id, ["a", "sub/b"])],
                     [
                         (i["path"], i["id"], i["documents"])
                         for i in metadata["attachments"]
                     ],
                 )
-                self.assertIn("logo.png", names)
-                self.assertNotIn("sub/logo.png", names)
+                self.assertEqual(
+                    ["local.files/a/logo.png"],
+                    [n for n in names if n.endswith("logo.png")],
+                )
                 self.assertNotIn("not_shown_files", metadata)
 
     def test_file_not_shown_to_all_stays_and_is_told(self):
@@ -243,7 +245,7 @@ class ZipOutsideFilesTest(TimRouteTest):
         result = self.import_as_other_machine("outside-large-to", data)
         # The reason is the same for all such files, and the size is beside it.
         self.assertEqual(
-            [("iso.png", len(PNG * 40))],
+            [("local.files/a/iso.png", len(PNG * 40))],
             [(s["path"], s["size"]) for s in result["skipped"]],
         )
         self.assertNotIn("MB", result["skipped"][0]["reason"])
@@ -257,8 +259,8 @@ class ZipOutsideFilesTest(TimRouteTest):
         self.assertIn("a has no file", result["missing_files"][0]["reason"])
 
     def test_file_of_the_same_path_as_a_document(self):
-        """The file goes as <id>_<name>, and gets its own name in the other
-        TIM. A ZIP that comes back makes no copy of it."""
+        """The file is not in the way of the document, and has its own name in
+        the other TIM. A ZIP that comes back makes no copy of it."""
         self.login_test1()
         path = self.get_personal_item_path("same-path")
         root = self.create_folder(path)
@@ -270,10 +272,8 @@ class ZipOutsideFilesTest(TimRouteTest):
         self.post(f"/unzip/{root['id']}", data={"file": (make_zip(archive), "t.zip")})
         (image,) = uploads(f"{path}/a")
         self.create_doc(f"{path}/k.svg", initial_par="document")
-        data, metadata, names = self.export(root["id"])
-        name = f"{image.id}_k.svg"
-        self.assertTrue({name, "k.svg"} <= names)
-        self.assertNotIn("file_conflicts", metadata)
+        data, _metadata, names = self.export(root["id"])
+        self.assertTrue({"local.files/a/k.svg", "k.svg"} <= names)
 
         result = self.import_as_other_machine("same-path-to", data)
         self.assertEqual([], result["skipped"])

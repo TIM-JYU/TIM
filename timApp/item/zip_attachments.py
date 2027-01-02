@@ -55,6 +55,9 @@ from timApp.item.reference_cache import (
 )
 from timApp.item.validation import validate_item
 from timApp.item.zip_file_places import (
+    FILES_DOCUMENT_NAME,
+    FilePlaces,
+    is_library_name,
     beside_document,
     in_local_files,
     own_file_path,
@@ -79,7 +82,6 @@ except ImportError:  # pragma: no cover
     from gettext import gettext as _
 
 # The document of a folder that gets the files no document refers to.
-FILES_DOCUMENT_NAME = "files"
 
 IMAGE_EXTENSIONS = {
     "apng",
@@ -758,8 +760,8 @@ def files_added_since(
     :param since: When the importing side last got the files.
     :param exclude_re: The exclusion pattern of the sync, or None.
     :param user: The user who synchronizes.
-    :return: {path, document}, both relative to the folder: the file as
-        it would be in the folder of its document, and the document.
+    :return: {path, document}, both relative to the folder: the file where
+        an export would put it, and the document.
     """
     prefix = root_path + "/"
     rows = run_sql(
@@ -771,6 +773,9 @@ def files_added_since(
         .filter(Block.created > since)
         .order_by(DocEntry.name, Block.description)
     ).all()
+    places = FilePlaces(
+        libraries_of(root_path, {doc.name.removeprefix(prefix) for doc, _name in rows})
+    )
     found: list[dict[str, str]] = []
     for doc, name in rows:
         if not name or (exclude_re is not None and exclude_re.search(doc.name)):
@@ -779,7 +784,7 @@ def files_added_since(
             continue
         document = doc.name[len(prefix) :]
         item = {
-            "path": join_location(folder_of(document), name),
+            "path": places.place(document, name),
             "document": document,
         }
         if item not in found:
@@ -942,7 +947,8 @@ def missing_files(
     """Find the files that changed documents refer to but that are nowhere.
 
     A file is missing if the ZIP does not have it in the folder of the
-    document referred to, nor in its folder in local.files, and that document in TIM has no file of the name.
+    document referred to, nor in its folder in local.files, and that document
+    in TIM has no file of the name.
     A reference to a document or a folder, such as a macro for the start of
     addresses, is not a reference to a file.
 
@@ -953,8 +959,9 @@ def missing_files(
     :param index: Uploads read before.
     :param told: Paths of the files that the import tells about otherwise,
         such as those left out for their size.
-    :return: {document, path, reason} for each missing file, path relative to
-        the folder as the file would be in the ZIP.
+    :return: {document, path, target, reason} for each missing file: the
+        referring document, the file as if it were beside the document referred
+        to, and that document, all relative to the folder.
     """
     in_zip = {attachment.path for attachment in attachments} | (told or set())
     missing: list[dict[str, str]] = []
@@ -963,7 +970,7 @@ def missing_files(
             path = join_location(folder_of(target), name)
             if path in in_zip or own_file_path(target, name) in in_zip:
                 continue
-            doc = index.document(join_location(root_path, target))
+            doc = index.document(tim_item_path(root_path, target))
             if doc is not None and index.newest(doc.block, name):
                 continue
             item_path = join_location(root_path, f"{target}/{name}")
@@ -975,7 +982,14 @@ def missing_files(
                 reason = _("The document %(document)s has no file of this name.") % {
                     "document": target
                 }
-            missing.append({"document": doc_path, "path": path, "reason": reason})
+            missing.append(
+                {
+                    "document": doc_path,
+                    "path": path,
+                    "target": target,
+                    "reason": reason,
+                }
+            )
     return missing
 
 
@@ -1276,6 +1290,7 @@ class FileAttacher:
         references: set[tuple[str, str]],
         may_get_files: Callable[[str], bool],
         replaced_ids: dict[str, int],
+        shared: dict[str, list[str]],
     ) -> None:
         """Leave out the documents that must not get a file, and report them.
 
@@ -1285,6 +1300,7 @@ class FileAttacher:
         :param may_get_files: Tells whether a document is in the ZIP or left
             out of it on purpose, and not deleted on the other side.
         :param replaced_ids: As in attach_files.
+        :param shared: As in attach_files.
         """
         own = {(a.owner, a.name) for a in attachments if a.owner is not None}
         for attachment in attachments:
@@ -1317,6 +1333,13 @@ class FileAttacher:
                     _("There is no document %(document)s.") % {"document": owner},
                 )
                 continue
+            targets[path] += [
+                doc_path
+                for doc_path in shared.get(path, [])
+                if doc_path != owner
+                and may_get_files(doc_path)
+                and (doc_path, name) not in own
+            ]
             if old is None:
                 continue
             # The documents that share the file with its owner get the new one.
@@ -1324,7 +1347,7 @@ class FileAttacher:
                 doc_path
                 for doc_path, ref_name in sorted(references)
                 if ref_name == name
-                and doc_path != owner
+                and doc_path not in targets[path]
                 and (doc_path, name) not in own
                 and self.has_upload(doc_path, old)
             ]
@@ -1430,6 +1453,7 @@ def attach_files(
     told_ids: set[int] | None = None,
     told_paths: set[str] | None = None,
     replaced_ids: dict[str, int] | None = None,
+    shared: dict[str, list[str]] | None = None,
 ) -> AttachedFiles:
     """Attach the files of a ZIP to TIM documents.
 
@@ -1462,6 +1486,8 @@ def attach_files(
     :param replaced_ids: Ids here of the uploads that the files of the ZIP were
         before they were maybe changed, by path in the ZIP. A changed file does
         not replace a file of a document that did not have the old one.
+    :param shared: Other documents that share a file of local.files, by path in
+        the ZIP.
     :return: What was done to the files.
     """
     index = index or UploadIndex(root_path)
@@ -1493,6 +1519,7 @@ def attach_files(
         references,
         lambda path: path in documents or excluded_in_tim(path),
         replaced_ids or {},
+        shared or {},
     )
     attacher.attach_by_name(attachments, targets, left_out or set())
     result = attacher.result
@@ -1540,10 +1567,6 @@ class ExportedFiles:
     files: dict[str, UploadedFile] = field(default_factory=dict)
     """The files by their path in the ZIP."""
 
-    conflicts: list[dict[str, str]] = field(default_factory=list)
-    """{path, document} for each document whose own file of a name is left out
-    because another document of the folder has a different file of that name."""
-
     unavailable: list[dict[str, Any]] = field(default_factory=list)
     """{path, id, document} for each file that TIM has but whose content is
     missing from its disk; it is left out instead of failing the export."""
@@ -1562,12 +1585,11 @@ def files_to_export(
 ) -> ExportedFiles:
     """Find the files of exported documents that the documents refer to.
 
-    A file referred to by the path of an exported document goes to the
-    folder of that document with its name, or as <id>_<name> if a document or
-    a folder has that path. A file referred to by its id
-    goes to the folder of the exported document it belongs to, as
-    <id>_<name> if another file has the name there. One that belongs to no
-    exported document goes to the first document that refers to it, but only
+    A file goes once to the folder of a document in local.files (see
+    FilePlaces), with its name: that of the first document that has it as the
+    newest of its name. An older file, which is referred to by its id, goes to
+    its first document as <id>_<name> if the newer one is there. One that
+    belongs to no exported document goes to the first document that refers to it, but only
     if everyone may see it: in the other TIM, it shows to all who can view
     that document, and anyone who can edit the document could have written the
     id of a file that they may not see. The ZIP metadata lists the ids.
@@ -1575,70 +1597,38 @@ def files_to_export(
     :param root_path: TIM path of the exported folder.
     :param documents: Exported documents by path relative to the folder.
     :param items: The paths of the documents and folders in the ZIP.
-    :return: The files; the first reference wins when two files would get the
-        same path.
+    :return: The files.
     """
     found_files = ExportedFiles()
-    result, outside = found_files.files, found_files.outside
-    missing_ids: set[int] = set()
-
-    def readable(file: UploadedFile, path_in_zip: str, document: str) -> bool:
-        """Tell whether the content of a file is on disk, and note it if not.
-
-        :param file: The file.
-        :param path_in_zip: Its path in the ZIP.
-        :param document: Path of the exported document it belongs to.
-        :return: True if the file can be read.
-        """
-        if file.filesystem_path.is_file():
-            return True
-        if file.id not in missing_ids:
-            missing_ids.add(file.id)
-            found_files.unavailable.append(
-                {"path": path_in_zip, "id": file.id, "document": document}
-            )
-        return False
-
+    outside = found_files.outside
     host = this_host()
     shown: dict[int, bool] = {}
-    by_id_reference: list[tuple[str, UploadedFile, str]] = []
-    by_id = {doc.id: path for path, doc in documents.items()}
+    by_id: dict[int, str] = {}
+    for path, doc in sorted(documents.items()):
+        by_id.setdefault(doc.id, path)
     index = UploadIndex()
     index.load(doc.block for doc in documents.values())
-    # Names that differ only in case are the same file in Windows.
-    item_paths = {path.lower() for path in items}
+    names = set(documents)
+    # The files in the order in which they get their places.
+    by_path: dict[int, UploadedFile] = {}
+    by_id_only: dict[int, UploadedFile] = {}
     preambles: dict[tuple[str, str, str | None], list[DocInfo]] = {}
     for path, doc in sorted(documents.items()):
         found = file_references(doc, may_refer_to_file, preambles)
         for target, name in sorted(document_references(found.by_path, root_path, host)):
-            target_doc = documents.get(target)
+            target_doc = documents.get(zip_document_path(target, names))
             if target_doc is None:
                 continue
             upload = index.newest(target_doc.block, name)
-            if upload is None:
-                continue
-            folder = folder_of(target)
-            zip_path = join_location(folder, name)
-            if zip_path.lower() in item_paths:
-                zip_path = join_location(folder, f"{upload.id}_{name}")
-            if not readable(upload, zip_path, target):
-                continue
-            kept = result.setdefault(zip_path, upload)
-            conflict = {"path": zip_path, "document": target}
-            if (
-                kept.id != upload.id
-                and conflict not in found_files.conflicts
-                and (kept.size != upload.size or kept.sha1_digest != upload.sha1_digest)
-            ):
-                found_files.conflicts.append(conflict)
+            if upload is not None:
+                by_path.setdefault(upload.id, upload)
         for ref_host, block_id, name in found.by_id:
             if ref_host and ref_host != host:
                 continue
             upload = UploadedFile.find_by_id(int(block_id))
             if upload is None or upload.filename != name:
                 continue
-            owners = sorted(by_id[p.id] for p in upload.block.parents if p.id in by_id)
-            if not owners:
+            if not any(p.id in by_id for p in upload.block.parents):
                 if upload.id not in shown:
                     shown[upload.id] = is_shown_to_all(upload)
                 if not shown[upload.id]:
@@ -1650,74 +1640,106 @@ def files_to_export(
                     if note not in found_files.not_shown:
                         found_files.not_shown.append(note)
                     continue
-                referring = outside.setdefault(upload.id, set())
-                referring.add(path)
-                owners = sorted(referring)
-            if len(outside.get(upload.id, ())) > 1:
-                # One path, whatever the number of documents that refer to it.
-                continue
-            owner = path if path in owners else owners[0]
-            by_id_reference.append((owner, upload, name))
-    # After the files referred to by path, which keep their names.
-    path_of = {path.lower(): path for path in result}
-    for owner, upload, name in by_id_reference:
-        folder = folder_of(owner)
-        zip_path = join_location(folder, name)
-        taken = path_of.get(zip_path.lower())
-        if zip_path.lower() in item_paths or (
-            taken is not None and result[taken].id != upload.id
-        ):
-            name = f"{upload.id}_{name}"
-            zip_path = join_location(folder, name)
-        if readable(upload, zip_path, owner):
-            result.setdefault(zip_path, upload)
-            path_of.setdefault(zip_path.lower(), zip_path)
+                outside.setdefault(upload.id, set()).add(path)
+            by_id_only.setdefault(upload.id, upload)
+    places = FilePlaces(libraries_of(root_path, documents), items)
+    taken: set[str] = set()
+    for upload in (by_path | by_id_only).values():
+        name = upload.filename
+        owners = sorted(
+            by_id[p.id] for p in upload.block.parents if p.id in by_id
+        ) or sorted(outside[upload.id])
+        # The first whose references by the name mean this file.
+        owner = next(
+            (
+                path
+                for path in owners
+                if (newest := index.newest(documents[path].block, name)) is not None
+                and newest.id == upload.id
+            ),
+            owners[0],
+        )
+        zip_path = places.place(owner, name)
+        if zip_path.lower() in taken:
+            zip_path = places.place(owner, f"{upload.id}_{name}")
+        if not upload.filesystem_path.is_file():
+            found_files.unavailable.append(
+                {"path": zip_path, "id": upload.id, "document": owner}
+            )
+            continue
+        taken.add(zip_path.lower())
+        found_files.files[zip_path] = upload
     return found_files
+
+
+def libraries_of(root_path: str, documents: Iterable[str]) -> set[str]:
+    """Find the files documents that are the only documents of their folders.
+
+    :param root_path: TIM path of the transferred folder.
+    :param documents: Paths of documents relative to the folder.
+    :return: The paths of those that are. All the documents in TIM count, also
+        those that are not transferred, so that the place of a file does not
+        depend on what is.
+    """
+    libraries: set[str] = set()
+    for path in documents:
+        if not is_library_name(path):
+            continue
+        folder = Folder.find_by_path(folder_of(join_location(root_path, path)))
+        if folder is not None and all(
+            is_library_name(doc.path)
+            for doc in folder.get_all_documents(include_subdirs=False)
+        ):
+            libraries.add(path)
+    return libraries
 
 
 def folder_files(root_path: str, documents: Iterable[DocInfo]) -> dict[str, FileInfo]:
     """List the files of the documents of a folder for a files manifest.
 
     The files are those that find_known_upload finds: the newest upload of
-    each name in each document. If documents of one folder have different
-    files of one name, the first document in path order wins, as in an
-    export. The other uploads are listed as <id>_<name>, as an export names
-    them, so that a file that documents refer to by its id is known too.
+    each name in each document, where an export puts the files of the document;
+    a file of several documents is listed for each. The other uploads are listed
+    as <id>_<name>, so that a file that documents refer to by its id is known too.
 
     :param root_path: TIM path of the folder.
-    :param documents: Documents under the folder, also translations, whose
-        files are in the folder of the original.
+    :param documents: Documents under the folder, also translations.
     :return: SHA-1, size and id by path relative to the folder.
     """
     prefix = f"{root_path}/"
-    others: dict[int, tuple[str, UploadedFile]] = {}
-    newest: dict[str, UploadedFile] = {}
-    for doc in sorted(documents, key=lambda d: d.path):
+    by_path: dict[str, DocInfo] = {}
+    for doc in documents:
         path = doc.path.removeprefix(prefix)
         if isinstance(doc, Translation):
             # kissat/en-GB is the translation of kissat.
-            path = folder_of(path)
-        folder = folder_of(path)
-        of_document: dict[str, UploadedFile] = {}
+            path = translation_zip_path(folder_of(path), doc.lang_id)
+        by_path[path] = doc
+    places = FilePlaces(libraries_of(root_path, by_path), by_path)
+    others: dict[int, tuple[str, UploadedFile]] = {}
+    files: dict[str, UploadedFile] = {}
+    for path, doc in sorted(by_path.items()):
+        names: set[str] = set()
         # The newest first.
         for upload in UploadedFile.find_all_children(doc.block):
-            if upload.block.type_id in (BlockType.Image.value, BlockType.File.value):
-                of_document.setdefault(upload.filename, upload)
-                others.setdefault(upload.id, (folder, upload))
-        for name, upload in of_document.items():
-            file_path = join_location(folder, name)
-            if safe_relative_path(file_path):
-                newest.setdefault(file_path, upload)
-    listed = {upload.id for upload in newest.values()}
-    for file_id, (folder, upload) in others.items():
-        name = f"{file_id}_{upload.filename}"
-        file_path = join_location(folder, name)
-        if file_id not in listed and safe_relative_path(file_path):
-            newest.setdefault(file_path, upload)
+            if upload.block.type_id not in (
+                BlockType.Image.value,
+                BlockType.File.value,
+            ):
+                continue
+            if upload.filename in names:
+                others.setdefault(upload.id, (path, upload))
+                continue
+            names.add(upload.filename)
+            files[places.place(path, upload.filename)] = upload
+    listed = {upload.id for upload in files.values()}
+    for file_id, (path, upload) in others.items():
+        if file_id not in listed:
+            file_path = places.place(path, f"{file_id}_{upload.filename}")
+            files.setdefault(file_path, upload)
     return {
         path: FileInfo(upload.sha1_digest, upload.size, upload.id)
-        for path, upload in newest.items()
-        if upload.filesystem_path.is_file()
+        for path, upload in files.items()
+        if safe_relative_path(path) and upload.filesystem_path.is_file()
     }
 
 
@@ -1744,11 +1766,12 @@ def find_known_upload(
 ) -> Block | None:
     """Find an upload in TIM that a pushed file need not be sent for.
 
-    It is the newest upload of the name in a document of the file's folder (in
-    local.files, in the document that the file belongs to), or the upload of the same id in any document of the folder pushed to, as
-    many uploads can have the same name. It has the same content and is in a
-    document that the user can view. An upload that is only outside the folder
-    does not count: a copy in the same TIM must not share it.
+    It is the newest upload of the name in a document of the folder that the
+    file would be in beside its document, or the upload of the same id in any
+    document of the folder pushed to, as many uploads can have the same name.
+    It has the same content and is in a document that the user can view. An
+    upload that is only outside the folder does not count: a copy in the same
+    TIM must not share it.
 
     :param root_path: TIM path of the folder pushed to.
     :param path: Path of the file relative to the folder.
@@ -1757,18 +1780,9 @@ def find_known_upload(
     :param index: Uploads of the folder read before.
     :return: The block of the upload, or None.
     """
-    folder, name = folder_of(path), PurePosixPath(path).name
-    docs: list[DocInfo] | None
-    if in_local_files(path):
-        owner = owner_path(path)
-        if owner is None:
-            return None
-        owner_doc = index.document(tim_item_path(root_path, owner))
-        docs = [owner_doc] if owner_doc is not None else []
-    else:
-        docs = index.documents_in(
-            join_location(root_path, folder) if folder else root_path
-        )
+    name = PurePosixPath(path).name
+    folder = folder_of(beside_document(path))
+    docs = index.documents_in(join_location(root_path, folder) if folder else root_path)
     for doc in docs or []:
         if not user.has_view_access(doc):
             continue
