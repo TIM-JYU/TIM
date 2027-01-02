@@ -8,8 +8,17 @@ import type {IClipboardMeta} from "tim/document/editing/clipboard";
 import {ClipboardHandler} from "tim/document/editing/clipboard";
 import * as interceptor from "tim/document/interceptor";
 import {NotesHandler} from "tim/document/notes";
-import {getElementByParId, saveCurrentScreenPar} from "tim/document/parhelpers";
+import {
+    canEditPar,
+    getElementByParId,
+    saveCurrentScreenPar,
+} from "tim/document/parhelpers";
 import {ParmenuHandler} from "tim/document/parmenu";
+import {
+    handleBlockContextMenu,
+    handleBlockKey,
+    watchTwoFingerTap,
+} from "tim/document/editing/blockKeys";
 import {QuestionHandler} from "tim/document/question/questions";
 import {initReadings} from "tim/document/readings";
 import {setViewCtrl} from "tim/document/viewctrlinstance";
@@ -596,7 +605,7 @@ export class ViewCtrl implements IController {
         }
         return this.editingHandler
             .getEditorFunctions(par)
-            .find((f) => f.desc === this.defaultAction);
+            .find((f) => f.show && f.desc === this.defaultAction);
     }
 
     $postLink() {
@@ -853,6 +862,7 @@ export class ViewCtrl implements IController {
             this.editingHandler.insertHelpPar();
         }
         this.viewRangeInfo.loadRanges();
+        void this.editingHandler.openEditorFromUrl();
 
         if (this.teacherMode) {
             document.addEventListener("keydown", async (e) => {
@@ -897,6 +907,10 @@ export class ViewCtrl implements IController {
             });
         }
         window.addEventListener("keydown", this.keyEventHandler, true);
+        document.addEventListener("contextmenu", (ev) =>
+            handleBlockContextMenu(this, ev)
+        );
+        watchTwoFingerTap(this);
         this.instantUpdateTasks =
             (this.docSettings.form_mode ?? this.instantUpdateTasks) ||
             getViewName() === "review";
@@ -923,10 +937,10 @@ export class ViewCtrl implements IController {
      * @param ev KeyboardEvent
      */
     keyEventHandler = (ev: KeyboardEvent) => {
-        if (
-            !this.item.rights.editable ||
-            !this.isParagraph(document.activeElement as HTMLElement)
-        ) {
+        if (handleBlockKey(this, ev)) {
+            return;
+        }
+        if (!this.isParagraph(document.activeElement as HTMLElement)) {
             return;
         }
         const modifiers = [];
@@ -947,8 +961,9 @@ export class ViewCtrl implements IController {
 
         switch (keys) {
             case "CTRL+E":
-                ev.preventDefault(); // Prevent Chrome/ium from shifting focus to the address bar
-                this.openEditor();
+                if (this.openEditor()) {
+                    ev.preventDefault(); // Prevent Chrome/ium from shifting focus to the address bar
+                }
                 break;
             default:
                 return;
@@ -968,13 +983,20 @@ export class ViewCtrl implements IController {
 
     /**
      * Opens the paragraph editor on the currently active paragraph.
+     * @returns False if the user cannot edit the paragraph.
      */
-    openEditor() {
+    openEditor(): boolean {
         const par = document.activeElement as HTMLElement;
+        const selectedPar = createParContext($(par).closest(".par")[0]);
+        if (
+            !selectedPar.isActionable() ||
+            !canEditPar(this.item, selectedPar)
+        ) {
+            return false;
+        }
         if (this.editingHandler.getParEditor()) {
             this.editingHandler.goToEditor();
         }
-        const selectedPar = createParContext($(par).closest(".par")[0]);
         this.editingHandler.toggleParEditor(
             {
                 type: EditType.Edit,
@@ -982,6 +1004,7 @@ export class ViewCtrl implements IController {
             },
             {showDelete: true}
         );
+        return true;
     }
 
     /**

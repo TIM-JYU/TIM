@@ -35,6 +35,7 @@ import {ViewRangeNavigationComponent} from "tim/document/view-range-navigation.c
 import {HelpParContent} from "tim/document/editing/help-par-content.component";
 import {TimepickerActions} from "ngx-bootstrap/timepicker";
 import {CopyFolderComponent} from "tim/folder/copy-folder.component";
+import {ImportFolderComponent} from "tim/folder/import-folder.component";
 import {TimManageModule} from "tim/item/manage/manage.module";
 import {ParRefComponent} from "tim/document/par-ref.component";
 import {GamificationMapComponent} from "tim/gamification/gamification-map.component";
@@ -47,6 +48,7 @@ import {RoleInfoComponent} from "tim/header/role-info.component";
     declarations: [
         ErrorStateDirective,
         CopyFolderComponent,
+        ImportFolderComponent,
         HeaderComponent,
         LocationDirective,
         ShortNameDirective,

@@ -7,9 +7,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TypedDict, Any, DefaultDict, Literal, Sequence
 
-from sqlalchemy import func, select, Row
+from sqlalchemy import select, Row
 
-from timApp.answer.answer import Answer
+from timApp.answer.answer import Answer, newest_answer_id
 from timApp.answer.answers import get_global_answers
 from timApp.auth.accesshelper import (
     verify_user_create_right,
@@ -239,6 +239,24 @@ def save_fields(
     view_ctx: ViewContext | None = None,
     saver_plugin: Plugin | None = None,
 ) -> FieldSaveResult:
+    """
+    Saves the field values that a plugin (for example jsrunner or tableForm) gives for users.
+    A value is compared with the user's newest valid answer (by the answer time) to the field,
+    and a new answer is saved only if the value changed.
+
+    :param jsonresp: The request: the values to save per user, the groups and the options for missing fields.
+    :param curr_user: The user who saves the values.
+    :param current_doc: The document of the saving plugin; gives the document of task ids without one.
+    :param allow_non_teacher: Whether a user without teacher access may save the values.
+    :param add_users_to_group: If given, the users are added to this group.
+    :param overwrite_opts: Whether existing points and validity may be overwritten.
+    :param pr_data: If given, fields whose task id contains this text hold peer review changes.
+    :param view_ctx: The view context; the default if None.
+    :param saver_plugin: The saving plugin; needed for sending assessments to Sisu.
+    :return: The numbers of changed, unchanged and ignored fields and the created and missing users.
+    :raises AccessDenied: If the user lacks the needed access.
+    :raises RouteException: If a task id, a user or a value is invalid.
+    """
     overwrite_opts = overwrite_opts or AllowedOverwriteOptions()
     save_obj = jsonresp.get("savedata")
     ignore_missing = jsonresp.get("ignoreMissing", False)
@@ -427,7 +445,7 @@ def save_fields(
         .join(User, Answer.users)
         .filter(User.id.in_(user_map.keys()))
         .group_by(User.id, Answer.task_id)
-        .with_only_columns(func.max(Answer.id).label("aid"), User.id.label("uid"))
+        .with_only_columns(newest_answer_id().label("aid"), User.id.label("uid"))
         .subquery()
     )
     datas: Sequence[Row[tuple[int, Answer]]] = run_sql(

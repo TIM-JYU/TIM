@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Optional, TYPE_CHECKING, List
 
-from sqlalchemy import ForeignKey
+from sqlalchemy import BigInteger, ForeignKey
 from sqlalchemy.orm import mapped_column, Mapped, relationship
 
 from timApp.timdb.sqa import db
@@ -53,7 +53,7 @@ class Annotation(db.Model):
     as highlighted text in the corresponding location.
     """
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     """Annotation identifier."""
 
     velp_version_id: Mapped[int] = mapped_column(ForeignKey("velpversion.id"))

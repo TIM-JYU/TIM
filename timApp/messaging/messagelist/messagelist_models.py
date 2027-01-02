@@ -2,7 +2,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Optional, Any, TYPE_CHECKING, List
 
-from sqlalchemy import select, ForeignKey
+from sqlalchemy import BigInteger, select, ForeignKey
 from sqlalchemy.ext.hybrid import hybrid_property  # type: ignore
 from sqlalchemy.orm import mapped_column, Mapped, relationship
 from sqlalchemy.orm.exc import MultipleResultsFound, NoResultFound  # type: ignore
@@ -41,7 +41,7 @@ class MessageListModel(db.Model):
 
     __tablename__ = "messagelist"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
 
     manage_doc_id: Mapped[int] = mapped_column(ForeignKey("block.id"))
     """The document which manages a message list."""
@@ -275,7 +275,7 @@ class MessageListMember(db.Model):
 
     __tablename__ = "messagelist_member"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
 
     message_list_id: Mapped[Optional[int]] = mapped_column(ForeignKey("messagelist.id"))
     """What message list a member belongs to."""
@@ -509,7 +509,7 @@ class MessageListDistribution(db.Model):
 
     __tablename__ = "messagelist_distribution"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
 
     user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("messagelist_member.id"))
     """Message list member's id, if this row is about message list member's channel distribution."""

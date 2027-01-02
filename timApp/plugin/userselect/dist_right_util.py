@@ -3,9 +3,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, Callable
 
-from sqlalchemy import select, func
+from sqlalchemy import select
 
-from timApp.answer.answer import Answer
+from timApp.answer.answer import Answer, newest_answer_id
 from timApp.answer.answer_models import UserAnswer
 from timApp.item.distribute_rights import (
     RightOp,
@@ -86,6 +86,14 @@ RIGHT_TO_OP: dict[str, Callable[[DistributeRightAction, str], RightOp]] = {
 def apply_dist_right_actions(
     user_acc: User, dist_right: list[DistributeRightAction]
 ) -> list[str]:
+    """
+    Applies the distribution right actions for a user. If an action names a target field,
+    the target comes from the user's newest valid answer (by the answer time) to that field.
+
+    :param user_acc: The user whose rights are changed.
+    :param dist_right: The actions to apply.
+    :return: The error messages.
+    """
     errors = []
 
     task_ids = set(
@@ -95,7 +103,7 @@ def apply_dist_right_actions(
 
     if task_ids:
         sub = (
-            select(func.max(Answer.id).label("max_id"))
+            select(newest_answer_id().label("max_id"))
             .join(UserAnswer)
             .filter(
                 (UserAnswer.user_id == user_acc.id)

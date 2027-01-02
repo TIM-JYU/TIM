@@ -348,11 +348,12 @@ class QuestionTest(BrowserTest):
             move_to_element=True,
             attempts=2,
         )
+        # The preview comes from the server after every change, so the last one may take a while.
         self.assert_same_screenshot(
             answersheet,
             f"questions/answer_sheet_{questiontype}",
             move_to_element=True,
-            attempts=2,
+            attempts=10,
         )
         dialog.find_element(By.CSS_SELECTOR, ".saveButton").click()
         self.wait_until_hidden("tim-edit-question-dialog")

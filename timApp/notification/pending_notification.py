@@ -1,6 +1,6 @@
 from typing import Optional, TYPE_CHECKING
 
-from sqlalchemy import func, select, ForeignKey
+from sqlalchemy import BigInteger, func, select, ForeignKey
 from sqlalchemy.orm import mapped_column, Mapped, relationship
 
 from timApp.document.version import Version
@@ -16,7 +16,7 @@ GroupingKey = tuple[int, str]
 
 
 class PendingNotification(db.Model):
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("useraccount.id"))
     doc_id: Mapped[int] = mapped_column(ForeignKey("block.id"))
     discriminant: Mapped[str]

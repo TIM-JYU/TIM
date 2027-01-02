@@ -400,6 +400,54 @@ class SearchTest(TimRouteTest):
             },
         )
 
+    def test_search_text_beside_plugin(self):
+        """Ordinary text is found with view access and when plugins are ignored."""
+        self.make_admin(self.test_user_1)
+        self.login_test1()
+        d = self.create_doc(
+            initial_par="""
+sademetsa text
+
+``` {plugin="test"}
+question: sademetsa
+```
+""",
+            settings={"example": "sademetsa"},
+        )
+        assert d is not None
+        self.get("search/createContentFile")
+        text_id, plugin_id = (p.get_id() for p in d.document.get_paragraphs()[1:])
+        settings_id = d.document.get_paragraphs()[0].get_id()
+
+        def found(**options: str) -> set[str]:
+            """Search the word.
+
+            :param options: Other parameters of the search.
+            :return: The ids of the paragraphs found.
+            """
+            result = self.get(
+                "search",
+                query_string={
+                    "ignoreRelevance": "true",
+                    "folder": "",
+                    "query": "sademetsa",
+                    "searchContent": "true",
+                    **options,
+                },
+            )
+            return {
+                par["par_id"]
+                for item in result["content_results"]
+                for par in item["par_results"]
+            }
+
+        self.assertEqual({settings_id, text_id, plugin_id}, found())
+        self.assertEqual({text_id}, found(ignorePlugins="true"))
+        self.test_user_2.grant_access(d, AccessType.view)
+        db.session.commit()
+        self.login_test2()
+        self.assertEqual({text_id}, found())
+
     def test_title_search(self):
         self.make_admin(self.test_user_1)
         self.login_test1()

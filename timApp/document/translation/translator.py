@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 import pypandoc
-from sqlalchemy import select, ForeignKey
+from sqlalchemy import BigInteger, select, ForeignKey
 from sqlalchemy.orm import with_polymorphic, mapped_column, Mapped, relationship
 
 from timApp.document.docparagraph import DocParagraph
@@ -200,7 +200,7 @@ class TranslationServiceKey(db.Model):
     machine translator and that one or more users are in possession of.
     """
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     """Key identifier."""
 
     # TODO Come up with a better name?

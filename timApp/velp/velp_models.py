@@ -2,11 +2,12 @@
 from datetime import datetime
 from typing import Optional, TYPE_CHECKING, Dict, List
 
-from sqlalchemy import ForeignKey
+from sqlalchemy import BigInteger, ForeignKey
 from sqlalchemy.orm import mapped_column, Mapped, relationship, attribute_keyed_dict
 from sqlalchemy.orm.collections import attribute_mapped_collection  # type: ignore
 
 from timApp.item.block import Block
+from timApp.timdb.newest import newest_first
 from timApp.timdb.sqa import db
 from timApp.timdb.types import datetime_tz
 
@@ -30,7 +31,7 @@ class VelpContent(db.Model):
 class AnnotationComment(db.Model):
     """A comment in an Annotation."""
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     """Comment identifier."""
 
     annotation_id: Mapped[int] = mapped_column(ForeignKey("annotation.id"))
@@ -74,7 +75,7 @@ class VelpInGroup(db.Model):
 class Velp(db.Model):
     """A Velp is a kind of category for Annotations and is visually represented by a Post-it note."""
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     creator_id: Mapped[int] = mapped_column(ForeignKey("useraccount.id"))
     creation_time: Mapped[datetime_tz] = mapped_column(default=datetime.utcnow)
     default_points: Mapped[Optional[float]]
@@ -97,7 +98,7 @@ class Velp(db.Model):
         cascade="all",
     )
     velp_versions: Mapped[List["VelpVersion"]] = relationship(
-        order_by="VelpVersion.id.desc()"
+        order_by=lambda: list(newest_first(VelpVersion.modify_time, VelpVersion.id))
     )
 
     def to_json(self) -> dict:
@@ -157,7 +158,7 @@ class VelpGroupDefaults(db.Model):
 class VelpGroupLabel(db.Model):
     """Currently not used (0 rows in production DB as of 5th July 2018)."""
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     content: Mapped[str]
 
 
@@ -189,7 +190,7 @@ class VelpGroupsInDocument(db.Model):
 class VelpLabel(db.Model):
     """A label that can be assigned to a Velp."""
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     # TODO make not optional
     creator_id: Mapped[Optional[int]] = mapped_column(ForeignKey("useraccount.id"))
 
@@ -219,7 +220,7 @@ class VelpLabelContent(db.Model):
 
 
 class VelpVersion(db.Model):
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     velp_id: Mapped[int] = mapped_column(ForeignKey("velp.id"))
     modify_time: Mapped[datetime_tz] = mapped_column(default=datetime.utcnow)
 

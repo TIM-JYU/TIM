@@ -2,12 +2,15 @@ import re
 from copy import deepcopy
 from enum import Enum
 from textwrap import shorten
-from typing import Generator
+from typing import Any, Generator, Iterator, TypeAlias
 
 import yaml
 from yaml import YAMLError, CSafeLoader, Event, AliasEvent, NodeEvent
+from yaml.parser import ParserError
 from yaml.scanner import ScannerError
 
+from timApp.document.randutils import hashfunc
+from timApp.document.settingsources import SettingSource, SettingSources
 from timApp.util.utils import count_chars_from_beginning
 
 
@@ -36,17 +39,30 @@ class MergeStyle(Enum):
     Replace = "r"
     Append = "a"
     ReplaceIfNotExist = "r?"
+    ReplaceOnlyIfExists = "r!"
 
 
-YamlMergeInfo = dict[str, MergeStyle]
+# The longest first, so that r does not hide r? and r!.
+MERGE_HINT_PATTERN = "|".join(
+    re.escape(m.value) for m in sorted(MergeStyle, key=lambda m: -len(m.value))
+)
+
+YamlMergeInfo: TypeAlias = dict[str, MergeStyle]
 
 yaml_loader = CSafeLoader
 
 
 class YamlBlock:
-    def __init__(self, values: dict = None, merge_hints: YamlMergeInfo | None = None):
+    def __init__(
+        self, values: dict | None = None, merge_hints: YamlMergeInfo | None = None
+    ):
         self.values = values if values is not None else {}
         self.merge_hints = merge_hints
+        self.settings_hash = ""
+        self._recursive_settings = None
+        self.has_unresolved_macros = False
+        # Which blocks the values come from; None unless they are asked for.
+        self.sources: SettingSources | None = None
 
     def __eq__(self, o: object) -> bool:
         if isinstance(o, self.__class__):
@@ -72,40 +88,125 @@ class YamlBlock:
 
     @staticmethod
     def from_markdown(md: str):
-        md = strip_code_block(md)
-        values, hints = parse_yaml(md)
-        return YamlBlock(values=values, merge_hints=hints)
+        source_hash = hashfunc(md)
+        stripped = strip_code_block(md, preserve_lines=True)
+        values, hints = parse_yaml(stripped)
+        result = YamlBlock(values=values, merge_hints=hints)
+        result.settings_hash = source_hash
+        return result
 
-    def merge_with(self, other: "YamlBlock"):
+    def merge_with(self, other: "YamlBlock", combine: bool = False) -> "YamlBlock":
+        """
+        Merges another block over this one.
+
+        :param other: The block to merge. Its merge hints are used.
+        :param combine: Whether the result is still to be merged over other
+            blocks. Merging it gives then the same values as merging this and
+            the other block one after the other.
+        :return: The merged block. This block is not changed.
+        """
         new_vals = deepcopy(self.values)
-        merge(new_vals, other.values, other.merge_hints)
-        return YamlBlock(values=new_vals, merge_hints=other.merge_hints)
+        sources = None
+        if self.sources is not None or other.sources is not None:
+            sources = self.sources.copy() if self.sources else SettingSources()
+        _merge_values(
+            new_vals,
+            other.values,
+            other.merge_hints or {},
+            combine,
+            sources,
+            other.sources,
+        )
+        hints = _combine_hints(self, other) if combine else other.merge_hints
+        result = YamlBlock(values=new_vals, merge_hints=hints)
+        result.sources = sources
+        result.settings_hash = hashfunc(f"{self.settings_hash}:{other.settings_hash}")
+        result.has_unresolved_macros = (
+            self.has_unresolved_macros or other.has_unresolved_macros
+        )
+        return result
+
+    def set_source(self, source: SettingSource) -> None:
+        """
+        Tells which block all the values of this block come from.
+
+        Recursive settings remember it until their values are known.
+
+        :param source: The source of the values.
+        """
+        self.sources = SettingSources.of_value(self.values, source)
+        if self._recursive_settings:
+            self._recursive_settings["source"] = source
 
     def to_markdown(self):
         return yaml.dump(self.values, default_flow_style=False)
+
+    def set_recursive_settings(self, value):
+        self._recursive_settings = value
+
+    def pop_recursive_settings(self):
+        rec = self._recursive_settings
+        self._recursive_settings = None
+        return rec
 
 
 missing_space_after_colon = re.compile(
     "^[ \t]*[^ :[\\]()'\"]*:[^ /=:]"
 )  # kissa:istuu mutta ei http://koti tai a:=5
+# The comment of a normal multiline string, with its merge hint
+_multiline_comment = rf" +#(?:(?:{MERGE_HINT_PATTERN})(?: .*)?| .*)"
 multiline_unindented_string = re.compile(
-    r"""^( *)([^ :"']+): *(\|[+-]?)([0-9]*) *([^ 0-9+-]+[^ ]*)( (a|r|r\?))? *$"""
-)  # program: ||| or  program: |!!!
+    r"""^( *)([^ :"']+): *([|>][+-]?)([0-9]*)"""
+    rf"""(?!{_multiline_comment}$) *([^ 0-9+-]+[^ ]*)"""
+    rf"""(?: +#?({MERGE_HINT_PATTERN})(?: .*)?| +#.*)? *$"""
+)  # program: ||| or  program: |!!! or  program: |0!!! #a
 normal_multiline_indented_string = re.compile(
-    """^( *)([^ :"']+): *([|>][+-]?)([0-9]*) *$"""
-)  # program: | or  program: |+2
+    rf"""^( *)([^ :"']+): *([|>][+-]?)([0-9]*)(?:{_multiline_comment})? *$"""
+)  # program: | or  program: |+2 or  program: | #a
 multiline_unindented_obj_string = re.compile(
     """^( *)([^ :"']+): *@ *([^ 0-9+-]+[^ ]*)$"""
 )  # object: @|| or  object: @!!!
 
 
-def strip_code_block(md: str) -> str:
+merge_hint_comment = re.compile(rf"(?:^|\s)#({MERGE_HINT_PATTERN})(?:\s|$)")  # a: 1 #r
+quoted_string = re.compile(r""""(?:[^"\\]|\\.)*"|'[^']*'""")
+
+
+def strip_code_block(md: str, preserve_lines: bool = False) -> str:
+    """Strips surrounding code block fences (e.g. ```) from a Markdown block.
+
+    :param md: The Markdown text potentially wrapped in code block markers.
+    :param preserve_lines: If True, replaces stripped leading blank lines and the opening
+        fence with newlines so that line numbers match the original Markdown block.
+        The newline before the closing fence is kept too, so that a multiline
+        string is the same as the last attribute as elsewhere.
+    :return: The inner content of the code block, or the original string if no code block is found.
+    """
     code_block_marker = get_code_block_str(md)
     if len(code_block_marker) < 3:
         return md
-    # Strip only after verifying we have a code block, otherwise we might break YAML spacing
-    md = md.strip()
-    return md.split("\n", 1)[1].rstrip(f"\n{code_block_marker}")
+    if not preserve_lines:
+        # Strip only after verifying we have a code block, otherwise we might break YAML spacing
+        md = md.strip()
+        return md.split("\n", 1)[1].rstrip(f"\n{code_block_marker}")
+
+    # Preserve exact line numbers by replacing stripped leading lines and opening fence with newlines
+    lines = md.splitlines()
+    start_idx = 0
+    while start_idx < len(lines) and not lines[start_idx].strip():
+        start_idx += 1
+    end_idx = len(lines) - 1
+    while end_idx > start_idx and not lines[end_idx].strip():
+        end_idx -= 1
+    if end_idx > start_idx and lines[end_idx].strip() == code_block_marker:
+        end_idx -= 1
+        last_newline = "\n"
+    else:
+        last_newline = ""
+    leading_newlines = "\n" * (start_idx + 1)
+    return (
+        leading_newlines + "\n".join(lines[start_idx + 1 : end_idx + 1]) + last_newline
+    )
 
 
 def get_code_block_str(md: str) -> str:
@@ -133,12 +234,12 @@ def compare_same(s1: str, s2: str, n: int) -> bool:
 
 def correct_obj(text: str) -> str:
     """
-    Also gives an other way to write unindented object attributes, by starting
-    the attribute like: `object: @!!`  (`!!` could any combinations of chars except space
+    Also gives another way to write unindented object attributes, by starting
+    the attribute like: `object: @!!`  (`!!` could any combinations of chars except space)
     and ending it by `!!` in first column.
 
-    :param text: Text to convert to proper yaml.
-    :return: Text that is proper yaml obj
+    :param text: Text to convert to proper YAML.
+    :return: Text that is proper YAML obj
     """
     """
      Problem analyze:
@@ -197,7 +298,7 @@ def correct_obj(text: str) -> str:
         multiline = False
         multiline_string = False
         end_str = ""
-        indent = None
+        indent: str = ""
         multiline_first_indent = None
         original_indent_len = 0
         max_allowed_spaces = 0
@@ -207,7 +308,7 @@ def correct_obj(text: str) -> str:
             r2 = multiline_unindented_string.match(line)
             if (
                 r2 and not multiline
-            ):  # we have multiline string and we do nothing until it ends
+            ):  # we have multiline string, and we do nothing until it ends
                 end_str = r2.group(5)
                 indent = r2.group(1)
                 max_allowed_spaces = original_indent_len = len(indent)
@@ -266,38 +367,53 @@ def correct_obj(text: str) -> str:
     # until n = 0
 
 
-def correct_yaml(text: str) -> tuple[str, YamlMergeInfo]:
-    """Inserts missing spaces after `:` Like  `width:20` => `width: 20`
-    Also gives an other way to write multiline attributes, by starting
-    the multiline like: `program: |!!`  (`!!` could any combinations of chars except space
-    and ending it by `!!` in first column.
+def correct_yaml(text: str) -> tuple[str, YamlMergeInfo, list[int]]:
+    """Inserts missing spaces after `:` Like `width:20` => `width: 20`
+    Also gives another way to write multiline attributes, by starting
+    the multiline like: `program: |!!` (`!!` could any combinations of chars except space)
+    and ending it by `!!` in first column. With `|0!!` also the first line can
+    have spaces that belong to the text.
 
-    :param text: Text to convert to proper yaml.
-    :return: Text that is proper yaml.
+    A merge hint can be given after any key, as in `a: [1] #a`. See MergeStyle.
+
+    :param text: Text to convert to proper YAML.
+    :return: Tuple of (proper YAML text, merge hints, 1-based original line numbers).
     """
-    # don't use splitlines here - it loses the possible last trailing newline character, and we don't want that.
-    if (
-        text.find(":@") >= 0
-    ):  # we suppose that using this is so rare that it is cheaper to avoid
-        text = correct_obj(text)  # this call as much as possible
+    if text.find(":@") >= 0:
+        text = correct_obj(text)
     lines = text.split("\n")
-    s = ""
+    out_lines: list[str] = []
+    line_map: list[int] = []
     multiline = False
     end_str = ""
-    indent = None
+    indent: str = ""
     merge_hints = {}
     encountered_keys = set()
     multiline_first_indent = None
     original_indent_len = 0
     max_allowed_spaces = 0
-    lf = ""
     end_match = None
-    for line in lines:
+
+    def add_hint(hint_key: str, hint_text: str | None) -> None:
+        """
+        Saves the merge hint of a key.
+
+        :param hint_key: The key.
+        :param hint_text: The hint, or None if there is none.
+        :raises DuplicateKeyMergeHintError: If the key is already used.
+        """
+        if hint_text is None:
+            return
+        if hint_key in encountered_keys:
+            raise DuplicateKeyMergeHintError(hint_key)
+        merge_hints[hint_key] = MergeStyle(hint_text)
+
+    for orig_line_num, line in enumerate(lines, start=1):
         line = line.rstrip()
         if end_match:  # to protect : space insertion while in normal | or >
             if not end_match.match(line):
-                s = s + lf + line
-                lf = "\n"
+                out_lines.append(line)
+                line_map.append(orig_line_num)
                 continue
             end_match = None
         if missing_space_after_colon.match(line) and not multiline:
@@ -311,8 +427,10 @@ def correct_yaml(text: str) -> tuple[str, YamlMergeInfo]:
                 spacereg = " {0," + str(spaces) + "}"
             em = "^" + spacereg + "[^ ]+.*$"
             end_match = re.compile(em)
-            s = s + lf + line
-            lf = "\n"
+            m = merge_hint_comment.search(line)
+            add_hint(r.group(2), m.group(1) if m else None)
+            out_lines.append(line)
+            line_map.append(orig_line_num)
             continue
         r = multiline_unindented_string.match(line)
         if r and not multiline:
@@ -320,23 +438,22 @@ def correct_yaml(text: str) -> tuple[str, YamlMergeInfo]:
             indent = r.group(1)
             multiline_first_indent = None
             fls = 0
-            if r.group(4):
-                fls = int(r.group(4))
+            indicator = r.group(4)
+            if indicator:
+                fls = int(indicator)
+                if fls == 0:
+                    # Not allowed in YAML. One space is added to every line.
+                    indicator = "1"
                 multiline_first_indent = 0
-                needed_indent_length = max(original_indent_len - fls + 1, 0)
+                needed_indent_length = max(len(indent) - fls + 1, 0)
                 indent = " " * needed_indent_length
             original_indent_len = len(indent)
             max_allowed_spaces = original_indent_len + fls
             multiline = True
-            line, _ = line.split("|", 1)
             key = r.group(2)
-            hint = r.group(7)
-            if hint in ("a", "r", "r?"):
-                if key in encountered_keys:
-                    raise DuplicateKeyMergeHintError(key)
-                merge_hints[key] = MergeStyle(hint)
-            s = s + lf + line + r.group(3) + r.group(4)
-            lf = "\n"
+            add_hint(key, r.group(6))
+            out_lines.append(line[: r.start(3)] + r.group(3) + indicator)
+            line_map.append(orig_line_num)
             encountered_keys.add(key)
             continue
         if multiline:
@@ -357,16 +474,21 @@ def correct_yaml(text: str) -> tuple[str, YamlMergeInfo]:
                     raise InvalidIndentError(line)
             line = indent + line
         else:
-            key = line.split(":", 1)[0].strip()
-            if key:
+            key, _, rest = line.partition(":")
+            key = key.strip()
+            if key and not key.startswith("#"):
                 if key in encountered_keys and key in merge_hints:
                     raise DuplicateKeyMergeHintError(key)
+                # A hint inside quotes is a part of the value.
+                m = merge_hint_comment.search(quoted_string.sub("''", rest))
+                add_hint(key, m.group(1) if m else None)
                 encountered_keys.add(key)
-        s = s + lf + line
-        lf = "\n"
+        out_lines.append(line)
+        line_map.append(orig_line_num)
+
     if multiline:
         raise BlockEndMissingError(end_str)
-    return s, merge_hints
+    return "\n".join(out_lines), merge_hints, line_map
 
 
 def verify_anchor_depth(text: str, max_depth=3) -> None:
@@ -405,29 +527,59 @@ def parse_yaml(text: str) -> tuple[dict, YamlMergeInfo]:
     :return: The parsed YAML as a dict.
     """
 
-    text, hints = correct_yaml(text)
+    orig_rows = text.split("\n")
+    text, hints, line_map = correct_yaml(text)
 
     try:
         verify_anchor_depth(text)
         values = yaml.load(text, yaml_loader)
     except ValueError as e:
-        raise YAMLError("Invalid YAML: " + str(e)) from e
-    except ScannerError as e:
+        raise YAMLError(str(e)) from e
+    except (ScannerError, ParserError) as e:
         cm = e.context_mark
         pm = e.problem_mark
 
-        context_line = cm.line if cm else None
-        # context_col = cm.column if cm else None
-        problem_line = pm.line if pm else None
-        # problem_col = pm.column if pm else None
-        rows = text.split("\n")
-        row = ""
-        if context_line is not None and context_line < len(rows):
-            row += f"<br>\n{context_line + 1}: {rows[context_line]}"
+        context_line: int = (
+            cm.line if cm is not None and isinstance(cm.line, int) else -1
+        )
+        problem_line: int = (
+            pm.line if pm is not None and isinstance(pm.line, int) else -1
+        )
+        problem_col: int = (
+            pm.column if pm is not None and isinstance(pm.column, int) else -1
+        )
 
-        if problem_line is not None and problem_line < len(rows):
-            row += f"<br>\n{problem_line + 1}: {rows[problem_line]}"
-        raise YAMLError("Invalid YAML: " + str(e) + str(row)) from e
+        orig_ctx_line = (
+            line_map[context_line] if 0 <= context_line < len(line_map) else -1
+        )
+        orig_prob_line = (
+            line_map[problem_line] if 0 <= problem_line < len(line_map) else -1
+        )
+
+        loc = ""
+        if orig_prob_line > 0 and problem_col >= 0:
+            loc = f" (line {orig_prob_line}, column {problem_col + 1})"
+        elif orig_prob_line > 0:
+            loc = f" (line {orig_prob_line})"
+
+        problem = e.problem or str(e)
+        msg = f"{problem}{loc}"
+
+        if 0 < orig_ctx_line <= len(orig_rows) and orig_ctx_line != orig_prob_line:
+            msg += f"<br>\n{orig_ctx_line}: {orig_rows[orig_ctx_line - 1]}"
+
+        if 0 < orig_prob_line <= len(orig_rows):
+            problem_text = orig_rows[orig_prob_line - 1]
+            msg += f"<br>\n{orig_prob_line}: {problem_text}"
+            if (
+                0 <= problem_col < len(problem_text)
+                and problem_text[problem_col] == "%"
+            ):
+                msg += (
+                    "<br>\nHint: Values starting with '%' (like %%macro%%) "
+                    "must be enclosed in quotes, e.g. key: '%%macro%%'."
+                )
+        raise YAMLError(msg) from e
 
     if isinstance(values, str):
         raise YAMLError("Markup must not be a mere string.")
@@ -435,42 +587,137 @@ def parse_yaml(text: str) -> tuple[dict, YamlMergeInfo]:
     return (values or {}), hints
 
 
-def merge(a: dict, b: dict, merge_info: YamlMergeInfo | None = None):
+def merge(
+    a: dict,
+    b: dict,
+    merge_info: YamlMergeInfo | None = None,
+    a_sources: SettingSources | None = None,
+    b_sources: SettingSources | None = None,
+):
     """Merges two dictionaries recursively. Stores the result in the first dictionary.
 
     :param merge_info: The merge hints to use while merging.
     :param a: The first dictionary.
     :param b: The second dictionary.
+    :param a_sources: The sources of the first dictionary, if they are to be merged too.
+    :param b_sources: The sources of the second dictionary.
 
     """
-    return __merge_helper(a, b, 0, merge_info=merge_info)
+    _merge_values(a, b, merge_info or {}, False, a_sources, b_sources)
 
 
-default_append_keys = {"css", "themes"}
+default_append_keys = {"css", "themes", "ADDFOREVERY", "CADDFOREVERY"}
 
 
-def __merge_helper(
-    a: dict, b: dict, depth: int = 0, merge_info: YamlMergeInfo | None = None
-):
-    for key in b:
-        if key in a:
-            if isinstance(a[key], dict) and isinstance(b[key], dict):
-                __merge_helper(a[key], b[key], depth + 1, merge_info)
-            elif a[key] == b[key]:
-                pass
-            elif type(a[key]) != type(b[key]):
-                a[key] = b[key]
+def _merge_values(
+    a: dict[str, Any],
+    b: dict[str, Any],
+    hints: YamlMergeInfo,
+    combine: bool,
+    a_sources: SettingSources | None = None,
+    b_sources: SettingSources | None = None,
+) -> None:
+    """
+    Merges a dictionary into another one recursively, and their sources if given.
+
+    :param a: The dictionary that is changed.
+    :param b: The dictionary that is merged.
+    :param hints: The merge hints of b.
+    :param combine: Whether the result is still to be merged over others. The
+        keys that only replace others are then kept.
+    :param a_sources: The sources of a.
+    :param b_sources: The sources of b.
+    """
+    only_existing = not combine and MergeStyle.ReplaceOnlyIfExists in hints.values()
+    for key, value in b.items():
+        hint = hints.get(key)
+        a_src = a_sources.child(key) if a_sources is not None else None
+        b_src = b_sources.children.get(key) if b_sources is not None else None
+        # What happens to the earlier value
+        style = MergeStyle.Replace
+        if key not in a:
+            if only_existing and hint == MergeStyle.ReplaceOnlyIfExists:
+                style = MergeStyle.ReplaceIfNotExist
+            elif only_existing and isinstance(value, dict):
+                # The inner keys may have the hint.
+                a[key] = {}
+                _merge_values(a[key], value, hints, combine, a_src, b_src)
+                if a_src is not None and b_src is not None:
+                    a_src.definitions += b_src.definitions
+                continue
             else:
-                m = (
-                    MergeStyle.Append
-                    if key in default_append_keys
-                    else MergeStyle.Replace
-                )
-                if merge_info:
-                    m = merge_info.get(key, m)
-                if m == MergeStyle.Replace:
-                    a[key] = b[key]
-                elif m == MergeStyle.Append:
-                    a[key] += b[key]
+                a[key] = value
+        elif hint == MergeStyle.ReplaceIfNotExist:
+            style = MergeStyle.ReplaceIfNotExist
+        elif hint in (MergeStyle.Replace, MergeStyle.ReplaceOnlyIfExists):
+            a[key] = value
+        elif isinstance(a[key], dict) and isinstance(value, dict):
+            _merge_values(a[key], value, hints, combine, a_src, b_src)
+            if a_src is not None and b_src is not None:
+                a_src.definitions += b_src.definitions
+            continue
+        elif (
+            a[key] != value
+            and type(a[key]) is type(value)
+            and isinstance(value, (str, list, set))
+            and (hint == MergeStyle.Append or key in default_append_keys)
+        ):
+            style = MergeStyle.Append
+            if isinstance(value, set):
+                a[key] = a[key] | value
+            else:
+                a[key] = a[key] + value
         else:
-            a[key] = b[key]
+            # Also if the values are equal: changing the earlier one has no
+            # effect any more.
+            a[key] = value
+        if a_src is not None and b_src is not None:
+            if style == MergeStyle.Replace:
+                a_src.replace_with(b_src)
+            elif style == MergeStyle.Append:
+                a_src.add(b_src)
+            else:
+                a_src.add_overridden(b_src)
+
+
+def _all_items(values: dict[str, Any]) -> Iterator[tuple[str, Any]]:
+    """
+    Gets the keys of a dictionary and of the dictionaries in it.
+
+    :param values: The dictionary.
+    :return: The keys and their values.
+    """
+    for key, value in values.items():
+        yield key, value
+        if isinstance(value, dict):
+            yield from _all_items(value)
+
+
+def _combine_hints(first: YamlBlock, second: YamlBlock) -> YamlMergeInfo:
+    """
+    Gets the merge hints for two blocks that are merged into one.
+
+    :param first: The first block.
+    :param second: The block that is merged over the first one.
+    :return: The hints for merging the result over other blocks.
+    """
+    result = dict(first.merge_hints or {})
+    hints = second.merge_hints or {}
+    first_keys = {key for key, _ in _all_items(first.values)}
+    for key, value in _all_items(second.values):
+        hint = hints.get(key)
+        if key not in first_keys:
+            if hint:
+                result[key] = hint
+        elif hint in (MergeStyle.Append, MergeStyle.ReplaceIfNotExist):
+            # The first block decides what happens to the earlier values.
+            pass
+        elif hint is None:
+            if not isinstance(value, dict) and key not in default_append_keys:
+                result.pop(key, None)
+        elif (
+            hint == MergeStyle.Replace
+            or result.get(key) != MergeStyle.ReplaceOnlyIfExists
+        ):
+            result[key] = MergeStyle.Replace
+    return result

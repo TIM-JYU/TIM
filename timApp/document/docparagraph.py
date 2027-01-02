@@ -17,6 +17,7 @@ import flask
 from commonmark.node import Node
 from jinja2.sandbox import SandboxedEnvironment
 
+from timApp.document.conflict_notes import has_conflict_class, strip_conflict_notes
 from timApp.document.documentparser import DocumentParser
 from timApp.document.documentparseroptions import DocumentParserOptions
 from timApp.document.documentwriter import DocumentWriter
@@ -43,6 +44,7 @@ from timApp.markdown.markdownconverter import (
 from timApp.timdb.exceptions import TimDbException, InvalidReferenceException
 from timApp.user.special_group_names import ANONYMOUS_USERNAME
 from timApp.util.logger import log_error, log_warning
+from timApp.util.disk_sync import flush_or_postpone
 from timApp.util.rndutils import get_rands_as_dict, SeedType
 from timApp.util.utils import (
     count_chars_from_beginning,
@@ -103,7 +105,7 @@ def write_atomic(path: str, data: str, encoding: str = "utf-8") -> None:
     ) as tmp:
         tmp.write(data)
         tmp.flush()
-        os.fsync(tmp.fileno())
+        flush_or_postpone(tmp.fileno(), path)
         tmp_path = tmp.name
 
     # atomic replace of the original file with the new file
@@ -341,7 +343,7 @@ class DocParagraph:
             pars.append(par)
         return pars
 
-    def no_macros(self):
+    def no_macros(self) -> bool:
         nm = self.attrs.get("nomacros", None)
         if nm is not None:
             nm = nm.lower()
@@ -458,6 +460,17 @@ class DocParagraph:
             md=f"[Lost par {par_id}.]" + "{.red} Delete this and write again.",
             par_id=par_id,
         )
+
+    @classmethod
+    def is_stored(cls, doc: Document, par_id: str, t: str | None) -> bool:
+        """Tell whether the data store has a paragraph version.
+
+        :param doc: The Document object in which the paragraph resides.
+        :param par_id: The paragraph id.
+        :param t: The paragraph hash, or None if it is not known.
+        :return: False if get would give something else than the version.
+        """
+        return bool(t) and os.path.isfile(cls._get_path(doc, par_id, str(t)))
 
     @classmethod
     def _get_path(cls, doc, par_id: str, t: str) -> str:
@@ -633,6 +646,17 @@ class DocParagraph:
             return task_id
         return self.id
 
+    def get_markdown_without_conflict_notes(self) -> str:
+        """Return the Markdown without conflict notes, for rendering.
+
+        Only a block with the conflict class is searched for notes.
+
+        :return: The Markdown of this paragraph without its conflict notes.
+        """
+        if has_conflict_class(self.classes):
+            return strip_conflict_notes(self.md)
+        return self.md
+
     def get_expanded_markdown(
         self,
         macroinfo: MacroInfo,
@@ -646,7 +670,7 @@ class DocParagraph:
         :return: The expanded Markdown.
 
         """
-        md = self.md
+        md = self.get_markdown_without_conflict_notes()
         if self.get_nomacros():
             return md
         settings = self.doc.get_settings()
@@ -747,6 +771,7 @@ class DocParagraph:
 
     def __get_setting_html(self) -> str:
         """Returns the HTML for the settings paragraph."""
+        from markupsafe import escape
         from timApp.document.docsettings import DocSettings
 
         try:
@@ -754,7 +779,8 @@ class DocParagraph:
             if settings is not None:
                 settings.check_recursive_settings()
         except TimDbException as e:
-            return f'<div class="pluginError">Invalid settings: {e}</div>'
+            err_msg = str(e).replace("<br>\n", "\n")
+            return f'<div class="error" ng-non-bindable=""><strong>Invalid settings:</strong> <pre>{escape(err_msg)}</pre></div>'
         return se.from_string("<pre>{{yml}}</pre>").render(yml=self.md)
 
     def get_html(self, view_ctx: ViewContext, no_persist: bool = True) -> str:
@@ -1224,9 +1250,9 @@ class DocParagraph:
 
         can_recurse = True
 
-        prev_par: DocParagraph = self.doc.get_previous_par(self)
+        prev_par = self.doc.get_previous_par(self)
         if prev_par is not None:  # check for too deep recursion
-            if prev_par == self:
+            if prev_par.is_identical_to(self):
                 can_recurse = False
                 checked_pars.add(self.get_id())
             elif prev_par.get_id() in checked_pars:
@@ -1273,7 +1299,7 @@ class DocParagraph:
             heading_cache[self.get_id()] = []
             return prev_par_auto_values
 
-        md_expanded = prev_par.md
+        md_expanded = prev_par.get_markdown_without_conflict_notes()
         if not md_expanded and deref is not None:
             md_expanded = deref.md
         if not prev_par.get_nomacros():

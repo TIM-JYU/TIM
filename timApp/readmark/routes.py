@@ -200,7 +200,7 @@ def mark_all_unread(doc_id: int):
 
 @readings.get("/read/stats/<path:doc_path>")
 def get_statistics(doc_path):
-    d = DocEntry.find_by_path(doc_path, fallback_to_id=True)
+    d = DocEntry.find_by_url_path(doc_path)
     if not d:
         raise NotExist()
     verify_teacher_access(d)

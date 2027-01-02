@@ -10485,6 +10485,146 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
           <context context-type="linenumber">48,50</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="dirName" datatype="html">
+        <source>Name</source>
+        <target state="translated">Namn</target>
+      </trans-unit>
+      <trans-unit id="dirNameTitle" datatype="html">
+        <source>Item name</source>
+        <target state="translated">Objektets namn</target>
+      </trans-unit>
+      <trans-unit id="dirTime" datatype="html">
+        <source>Last modified</source>
+        <target state="translated">Senast ändrad</target>
+      </trans-unit>
+      <trans-unit id="dirTimeTitle" datatype="html">
+        <source>Date the item was last modified</source>
+        <target state="translated">När objektet senast ändrades</target>
+      </trans-unit>
+      <trans-unit id="dirTimePlaceholder" datatype="html">
+        <source>Local date/time</source>
+        <target state="translated">Lokal tid</target>
+      </trans-unit>
+      <trans-unit id="dirTimeFilter" datatype="html">
+        <source>Local time: YYYY-MM-DD HH:mm:ss (e.g. 2026-10-29 15:00); partial values such as 2026-10-29 15 match that hour</source>
+        <target state="translated">Lokal tid: ÅÅÅÅ-MM-DD TT:mm:ss (t.ex. 2026-10-29 15:00); även en del räcker, t.ex. 2026-10-29 15 ger hela timmen</target>
+      </trans-unit>
+      <trans-unit id="dirAccess" datatype="html">
+        <source>Access</source>
+        <target state="translated">Åtkomst</target>
+      </trans-unit>
+      <trans-unit id="dirAccessTitle" datatype="html">
+        <source>Access status for item</source>
+        <target state="translated">Vem som kan se objektet</target>
+      </trans-unit>
+      <trans-unit id="dirOwners" datatype="html">
+        <source>Owners</source>
+        <target state="translated">Ägare</target>
+      </trans-unit>
+      <trans-unit id="dirOwnersTitle" datatype="html">
+        <source>Owners of item</source>
+        <target state="translated">Objektets ägare</target>
+      </trans-unit>
+      <trans-unit id="dirRights" datatype="html">
+        <source>Rights</source>
+        <target state="translated">Rättigheter</target>
+      </trans-unit>
+      <trans-unit id="dirRightsTitle" datatype="html">
+        <source>Available item rights</source>
+        <target state="translated">Dina rättigheter till objektet</target>
+      </trans-unit>
+      <trans-unit id="dirRightsFilter" datatype="html">
+        <source>Filter by edit, manage, or teacher</source>
+        <target state="translated">Filtrera med edit, manage eller teacher</target>
+      </trans-unit>
+      <trans-unit id="dirTags" datatype="html">
+        <source>Tags</source>
+        <target state="translated">Taggar</target>
+      </trans-unit>
+      <trans-unit id="dirTagsTitle" datatype="html">
+        <source>Tags on item</source>
+        <target state="translated">Objektets taggar</target>
+      </trans-unit>
+      <trans-unit id="dirId" datatype="html">
+        <source>Id</source>
+        <target state="translated">Id</target>
+      </trans-unit>
+      <trans-unit id="dirIdTitle" datatype="html">
+        <source>Item ID</source>
+        <target state="translated">Objektets id</target>
+      </trans-unit>
+      <trans-unit id="dirTimeShort" datatype="html">
+        <source>◷</source>
+        <target state="translated">◷</target>
+      </trans-unit>
+      <trans-unit id="dirAccessShort" datatype="html">
+        <source>A</source>
+        <target state="translated">Å</target>
+      </trans-unit>
+      <trans-unit id="dirOwnersShort" datatype="html">
+        <source>O</source>
+        <target state="translated">Ä</target>
+      </trans-unit>
+      <trans-unit id="dirRightsShort" datatype="html">
+        <source>R</source>
+        <target state="translated">R</target>
+      </trans-unit>
+      <trans-unit id="dirTagsShort" datatype="html">
+        <source>T</source>
+        <target state="translated">T</target>
+      </trans-unit>
+      <trans-unit id="dirIdShort" datatype="html">
+        <source>Id</source>
+        <target state="translated">Id</target>
+      </trans-unit>
+      <trans-unit id="dirFilter" datatype="html">
+        <source>Filter</source>
+        <target state="translated">Filtrera</target>
+      </trans-unit>
+      <trans-unit id="dirFilterTitle" datatype="html">
+        <source>Regex filter (case-insensitive) or &lt;, &gt;, &lt;=, &gt;= to compare</source>
+        <target state="translated">Filtrera med reguljärt uttryck (oberoende av skiftläge) eller jämför med &lt;, &gt;, &lt;=, &gt;=</target>
+      </trans-unit>
+      <trans-unit id="dirItemType" datatype="html">
+        <source>Show all items, docs, or folders</source>
+        <target state="translated">Visa alla, dokument eller mappar</target>
+      </trans-unit>
+      <trans-unit id="dirAll" datatype="html">
+        <source>All</source>
+        <target state="translated">Alla</target>
+      </trans-unit>
+      <trans-unit id="dirDocs" datatype="html">
+        <source>Docs</source>
+        <target state="translated">Dokument</target>
+      </trans-unit>
+      <trans-unit id="dirFolders" datatype="html">
+        <source>Folders</source>
+        <target state="translated">Mappar</target>
+      </trans-unit>
+      <trans-unit id="dirParent" datatype="html">
+        <source>Go to parent folder</source>
+        <target state="translated">Gå till överordnad mapp</target>
+      </trans-unit>
+      <trans-unit id="dirTotal" datatype="html">
+        <source>Total number of items in this folder. Click to clear all filters.</source>
+        <target state="translated">Antal objekt i mappen. Klicka för att rensa alla filter.</target>
+      </trans-unit>
+      <trans-unit id="dirMatching" datatype="html">
+        <source>Number of items matching the filters</source>
+        <target state="translated">Antal objekt som matchar filtren</target>
+      </trans-unit>
+      <trans-unit id="dirClearFilter" datatype="html">
+        <source>Clear this filter</source>
+        <target state="translated">Rensa detta filter</target>
+      </trans-unit>
+      <trans-unit id="dirExpand" datatype="html">
+        <source>Expand column</source>
+        <target state="translated">Bredda kolumnen</target>
+      </trans-unit>
+      <trans-unit id="dirNarrow" datatype="html">
+        <source>Narrow column</source>
+        <target state="translated">Gör kolumnen smalare</target>
+      </trans-unit>
       <trans-unit id="4343307932975048814" datatype="html">
         <source>Item is visible publicly (ie. to everyone), including anonymous users.</source>
         <target state="translated">Objektet är synligt offentligt (dvs. för alla), inklusive anonyma användare.</target>
@@ -10833,14 +10973,6 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
           <context context-type="linenumber">51,52</context>
         </context-group>
       </trans-unit>
-      <trans-unit id="7259476176756479954" datatype="html">
-        <source>Copy preview... </source>
-        <target state="translated">Förhandsgranskning av kopiering... </target>
-        <context-group purpose="location">
-          <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
-          <context context-type="linenumber">59,60</context>
-        </context-group>
-      </trans-unit>
       <trans-unit id="5166214964122035544" datatype="html">
         <source>These are the items that will be copied. Select the items you want to exclude from being copied.</source>
         <target state="translated">Det här är de objekt som kommer att kopieras. Välj de objekt som du vill utesluta från att kopieras.</target>
@@ -10872,6 +11004,10 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
           <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
           <context context-type="linenumber">43,44</context>
         </context-group>
+      </trans-unit>
+      <trans-unit id="copyFolderDestinationChangeName" datatype="html">
+        <source>Destination (change the name to copy):</source>
+        <target state="translated">Målmapp (ändra namnet för att kopiera):</target>
       </trans-unit>
       <trans-unit id="3400430107547156831" datatype="html">
         <source> Copying, this might take a while...</source>
@@ -11453,6 +11589,86 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
           <context context-type="linenumber">313,312</context>
         </context-group>
       </trans-unit>
+      <trans-unit id="findMacro" datatype="html">
+        <source>Find macro</source>
+        <target state="translated">Sök makro</target>
+      </trans-unit>
+      <trans-unit id="findMacroHelp" datatype="html">
+        <source>Show the value of the selected macro or text, or of the macro at the cursor, and where the macros are defined</source>
+        <target state="translated">Visa värdet av den markerade makron eller texten, eller av makron vid markören, och var makrona är definierade</target>
+      </trans-unit>
+      <trans-unit id="macroNone" datatype="html">
+        <source>Select a macro or a text that has macros, or place the cursor on a macro.</source>
+        <target state="translated">Markera en makro eller en text med makron, eller placera markören på en makro.</target>
+      </trans-unit>
+      <trans-unit id="macroSavedSettings" datatype="html">
+        <source>The values are calculated for you with the saved settings.</source>
+        <target state="translated">Värdena är beräknade för dig med de sparade inställningarna.</target>
+      </trans-unit>
+      <trans-unit id="macroFunction" datatype="html">
+        <source>function</source>
+        <target state="translated">funktion</target>
+      </trans-unit>
+      <trans-unit id="macroNotFound" datatype="html">
+        <source>not found</source>
+        <target state="translated">hittades inte</target>
+      </trans-unit>
+      <trans-unit id="macroLocal" datatype="html">
+        <source>Defined in this block</source>
+        <target state="translated">Definierad i detta block</target>
+      </trans-unit>
+      <trans-unit id="macroBuiltin" datatype="html">
+        <source>Defined by TIM</source>
+        <target state="translated">Definierad av TIM</target>
+      </trans-unit>
+      <trans-unit id="macroThisDocument" datatype="html">
+        <source>This document</source>
+        <target state="translated">Detta dokument</target>
+      </trans-unit>
+      <trans-unit id="macroHiddenDocument" datatype="html">
+        <source>A document that you cannot view</source>
+        <target state="translated">Ett dokument som du inte kan visa</target>
+      </trans-unit>
+      <trans-unit id="macroLine" datatype="html">
+        <source>line</source>
+        <target state="translated">rad</target>
+      </trans-unit>
+      <trans-unit id="macroOverridden" datatype="html">
+        <source>overridden</source>
+        <target state="translated">åsidosatt</target>
+      </trans-unit>
+      <trans-unit id="expandedSource" datatype="html">
+        <source>Show source</source>
+        <target state="translated">Visa källan</target>
+      </trans-unit>
+      <trans-unit id="expandedSourceHelp" datatype="html">
+        <source>Show the block at the cursor or the selected blocks as they are after expanding the macros</source>
+        <target state="translated">Visa blocket vid markören eller de markerade blocken som de är efter att makrona har expanderats</target>
+      </trans-unit>
+      <trans-unit id="expandedSourceUpdate" datatype="html">
+        <source>Update</source>
+        <target state="translated">Uppdatera</target>
+      </trans-unit>
+      <trans-unit id="expandedSourceAuto" datatype="html">
+        <source>Update automatically</source>
+        <target state="translated">Uppdatera automatiskt</target>
+      </trans-unit>
+      <trans-unit id="expandedSourceWhitespace" datatype="html">
+        <source>Show white space</source>
+        <target state="translated">Visa blanksteg</target>
+      </trans-unit>
+      <trans-unit id="macroEdit" datatype="html">
+        <source>Edit the definition</source>
+        <target state="translated">Redigera definitionen</target>
+      </trans-unit>
+      <trans-unit id="editBlockNotFound" datatype="html">
+        <source>The block to edit is not on this page.</source>
+        <target state="translated">Blocket som ska redigeras finns inte på den här sidan.</target>
+      </trans-unit>
+      <trans-unit id="expandedSourceNotExpanded" datatype="html">
+        <source>TIM does not expand macros in this attribute</source>
+        <target state="translated">TIM expanderar inte makron i detta attribut</target>
+      </trans-unit>
       <trans-unit id="7427707969011543133" datatype="html">
         <source>Could not set helper qubits.</source>
         <target state="translated">Det gick inte att ange hjälpkvantbitar.</target>
@@ -11475,6 +11691,1637 @@ Mata in flera användares adresser på separata rader eller åtskilda med kommat
         <context-group purpose="location">
           <context context-type="sourcefile">static/scripts/tim/plugin/quantumcircuit/quantum-error.component.ts</context>
           <context context-type="linenumber">124</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="2758908399517907643" datatype="html">
+        <source> Zip preview... </source>
+        <target state="translated"> Förhandsgranska ZIP... </target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
+          <context context-type="linenumber">79</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="5410716157377593793" datatype="html">
+        <source> Copy preview... </source>
+        <target state="translated"> Förhandsgranskning av kopiering... </target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
+          <context context-type="linenumber">84</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="6366826113974033851" datatype="html">
+        <source>Zip folder </source>
+        <target state="translated">Packa mappen som ZIP </target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
+          <context context-type="linenumber">87,88</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="941338621670022643" datatype="html">
+        <source>When enabled, the generated URL includes autozip=1 and starts ZIP download automatically when the page opens.</source>
+        <target state="translated">När detta är aktiverat innehåller den skapade URL:en autozip=1 och ZIP-filen laddas ned automatiskt när sidan öppnas.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
+          <context context-type="linenumber">90,91</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="2636737771472659231" datatype="html">
+        <source>Autozip link</source>
+        <target state="translated">Länk för automatisk ZIP-nedladdning</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
+          <context context-type="linenumber">98,99</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="3246195011465705583" datatype="html">
+        <source>Instructions and limitations</source>
+        <target state="translated">Anvisningar och begränsningar</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">29,30</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipImportOlderZip" datatype="html">
+        <source>If a ZIP document without a common base is older than the document here, its new blocks are added, but the order of the blocks and the settings here are not changed.</source>
+        <target state="translated">Om ett ZIP-dokument utan gemensam bas är äldre än dokumentet här läggs dess nya stycken till, men styckenas ordning och inställningarna här ändras inte.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">49,51</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="570348644266638705" datatype="html">
+        <source>By default, paragraphs missing from the ZIP are retained and marked with a TODO. Selecting the delete option removes them instead, except for settings paragraphs, which are kept.</source>
+        <target state="translated">Som standard bevaras stycken som saknas i ZIP-filen och märks med en TODO. Raderingsvalet tar bort dem, utom inställningsstycken som bevaras.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">54,56</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="5072329875702643598" datatype="html">
+        <source>Existing documents require edit access; creating a document or folder requires edit access to its parent folder. Other access checks may also prevent import.</source>
+        <target state="translated">Befintliga dokument kräver redigeringsrätt; för att skapa ett dokument eller en mapp krävs redigeringsrätt till överordnad mapp. Även andra rättighetskontroller kan hindra importen.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">57,59</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="4382048232323788849" datatype="html">
+        <source>Existing rights are preserved. For new items, rights are restored for groups found by name; the importer remains an owner. Check group names carefully when importing from another TIM.</source>
+        <target state="translated">Befintliga rättigheter bevaras. För nya objekt återställs rättigheter för grupper som hittas med namn; importören förblir ägare. Kontrollera gruppnamnen noggrant vid import från en annan TIM.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">60,62</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="8559780714836031420" datatype="html">
+        <source>Only UTF-8 text files can be imported as documents. Folder and document names must be valid TIM paths.</source>
+        <target state="translated">Endast UTF-8-textfiler kan importeras som dokument. Mapp- och dokumentnamn måste vara giltiga TIM-sökvägar.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">65,66</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="6928462440649682972" datatype="html">
+        <source>Select or drop a ZIP file to import into this folder.</source>
+        <target state="translated">Välj eller släpp en ZIP-fil för att importera den till den här mappen.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">69,70</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="6265975425669146168" datatype="html">
+        <source>Items are imported individually; an error may leave earlier items imported.</source>
+        <target state="translated">Objekt importeras ett i taget; vid ett fel kan tidigare objekt redan ha importerats.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">70,71</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="9183162641550458771" datatype="html">
+        <source>Choose ZIP file</source>
+        <target state="translated">Välj ZIP-fil</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">75,76</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="6919591057251471535" datatype="html">
+        <source> No file selected</source>
+        <target state="translated"> Ingen fil vald</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">77</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipImportDropOrPaste" datatype="html">
+        <source>Or drop a ZIP file here, or copy it in the file manager and press Ctrl+V.</source>
+        <target state="translated">Eller släpp en ZIP-fil här, eller kopiera den i filhanteraren och tryck Ctrl+V.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">78,79</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="4189601472709385131" datatype="html">
+        <source>Delete paragraphs missing from the ZIP</source>
+        <target state="translated">Ta bort stycken som saknas i ZIP-filen</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">83</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="2152122290338591012" datatype="html">
+        <source>Import ZIP</source>
+        <target state="translated">Importera ZIP</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">86,87</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="5908128370284899614" datatype="html">
+        <source>Importing...</source>
+        <target state="translated">Importerar...</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">87,88</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="849213322223653546" datatype="html">
+        <source>Documents created: <x id="INTERPOLATION" equiv-text="{{ result.created_documents.length }}"/>; updated: <x id="INTERPOLATION_1" equiv-text="{{ result.updated_documents.length }}"/>; unchanged: <x id="INTERPOLATION_2" equiv-text="{{ result.unchanged_documents.length }}"/>. Folders created: <x id="INTERPOLATION_3" equiv-text="{{ result.created_folders.length }}"/>.</source>
+        <target state="translated">Skapade dokument: <x id="INTERPOLATION" equiv-text="{{ result.created_documents.length }}"/>; uppdaterade: <x id="INTERPOLATION_1" equiv-text="{{ result.updated_documents.length }}"/>; oförändrade: <x id="INTERPOLATION_2" equiv-text="{{ result.unchanged_documents.length }}"/>. Skapade mappar: <x id="INTERPOLATION_3" equiv-text="{{ result.created_folders.length }}"/>.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">89,93</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="6409787985403216658" datatype="html">
+        <source>Processed items</source>
+        <target state="translated">Behandlade objekt</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">94,95</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="3318232191130460028" datatype="html">
+        <source>Created documents:</source>
+        <target state="translated">Skapade dokument:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">95,96</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="4712684838056796731" datatype="html">
+        <source>Updated documents:</source>
+        <target state="translated">Uppdaterade dokument:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">99,100</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="6393073091996030920" datatype="html">
+        <source>Unchanged documents:</source>
+        <target state="translated">Oförändrade dokument:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">103,104</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="6854623501135457931" datatype="html">
+        <source>Created folders:</source>
+        <target state="translated">Skapade mappar:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">107,108</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="5121731704852589195" datatype="html">
+        <source>Partially imported documents:</source>
+        <target state="translated">Delvis importerade dokument:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">111,112</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="185252570015706106" datatype="html">
+        <source>Rights not restored:</source>
+        <target state="translated">Rättigheter som inte återställdes:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">117,118</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="5840613231524626217" datatype="html">
+        <source>Documents containing ZIP missing-block TODOs:</source>
+        <target state="translated">Dokument med TODO-markeringar för stycken som saknas i ZIP-filen:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">121,122</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="3272490062814527908" datatype="html">
+        <source>Skipped items:</source>
+        <target state="translated">Överhoppade objekt:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">127,128</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="8078578464897893937" datatype="html">
+        <source>Owners in ZIP metadata</source>
+        <target state="translated">Ägare i ZIP-filens metadata</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">135,136</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="252429958357558322" datatype="html">
+        <source>Remote TIM address</source>
+        <target state="translated">Adress till mål-TIM</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">151,152</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="5454318352922075859" datatype="html">
+        <source>Remote folder path</source>
+        <target state="translated">Sökväg till målmappen</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">156,157</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="remoteConnectionClearHelp" datatype="html">
+        <source>To remove the saved connection, empty all fields and save.</source>
+        <target state="translated">För att ta bort den sparade anslutningen, töm alla fält och spara.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="7546350941366473286" datatype="html">
+        <source>Remote TIM username</source>
+        <target state="translated">Användarnamn i mål-TIM</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">169,170</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="6982116749280178955" datatype="html">
+        <source>Save connection</source>
+        <target state="translated">Spara anslutning</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">183,184</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="6695751773578105996" datatype="html">
+        <source> Connection saved in this browser; the PIN was not saved. </source>
+        <target state="translated"> Anslutningen sparades i den här webbläsaren; PIN-koden sparades inte. </target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">186</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="3590173010016900581" datatype="html">
+        <source> Connection removed from this browser. </source>
+        <target state="translated"> Anslutningen togs bort från den här webbläsaren. </target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">189</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="3262160959059230146" datatype="html">
+        <source> Could not access the saved connection in this browser. </source>
+        <target state="translated"> Det gick inte att komma åt anslutningen som sparats i webbläsaren. </target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">192</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="3409922060863244867" datatype="html">
+        <source> — TIM folder path without /manage/ or /view/ and without leading or trailing slashes.</source>
+        <target state="translated"> — TIM-mappens sökväg utan /manage/ eller /view/ och utan inledande eller avslutande snedstreck.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">169,170</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysTitle" datatype="html">
+        <source>Personal TIM API keys</source>
+        <target state="translated">Personliga TIM API-nycklar</target>
+      </trans-unit>
+      <trans-unit id="deleteAccountSignIn" datatype="html">
+        <source>You are logged out at once, and you cannot log in with this account any more. Your password and API keys stop working.</source>
+        <target state="translated">Du loggas ut genast och kan inte längre logga in med det här kontot. Ditt lösenord och dina API-nycklar slutar fungera.</target>
+      </trans-unit>
+      <trans-unit id="deleteAccountContent" datatype="html">
+        <source>Your documents, answers and name are not removed from TIM. If you do not want your documents to stay, delete them before you delete the account.</source>
+        <target state="translated">Dina dokument, dina svar och ditt namn tas inte bort från TIM. Om du inte vill att dina dokument blir kvar, ta bort dem innan du tar bort kontot.</target>
+      </trans-unit>
+      <trans-unit id="deleteAccountRestore" datatype="html">
+        <source>You cannot restore the account yourself. A new account does not get the documents, answers or rights of the old one.</source>
+        <target state="translated">Du kan inte återställa kontot själv. Ett nytt konto får inte det gamla kontots dokument, svar eller rättigheter.</target>
+      </trans-unit>
+      <trans-unit id="deleteAccountEmailOnly" datatype="html">
+        <source>Only an account registered by email can be deleted here, not one that comes from your organization.</source>
+        <target state="translated">Här kan du bara ta bort ett konto som registrerats med e-post, inte ett konto från din organisation.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysEmpty" datatype="html">
+        <source>You have no personal TIM API keys.</source>
+        <target state="translated">Du har inga personliga TIM API-nycklar.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysDelete" datatype="html">
+        <source>Delete</source>
+        <target state="translated">Ta bort</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysCopy" datatype="html">
+        <source>Copy this key now. It cannot be shown again. Keep your PIN separately.</source>
+        <target state="translated">Kopiera nyckeln nu. Den kan inte visas igen. Förvara PIN-koden separat.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysDone" datatype="html">
+        <source>Done</source>
+        <target state="translated">Klar</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysCopyButton" datatype="html">
+        <source>Copy and close</source>
+        <target state="translated">Kopiera och stäng</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysCopyTransferButton" datatype="html">
+        <source>Copy for a transfer and close</source>
+        <target state="new">Copy for a transfer and close</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysCopyTransferHelp" datatype="html">
+        <source>Copies the address of the folder, your username and the key as one text. Paste it as the address in tim_sync --setup or in the TIM to TIM transfer of the manage page; then the other fields are filled in and only the PIN must be typed.</source>
+        <target state="new">Copies the address of the folder, your username and the key as one text. Paste it as the address in tim_sync --setup or in the TIM to TIM transfer of the manage page; then the other fields are filled in and only the PIN must be typed.</target>
+      </trans-unit>
+      <trans-unit id="zipSkipKeptDocuments" datatype="html">
+        <source>Documents (<x id="INTERPOLATION" equiv-text="{{group.kept.length}}"/>)</source>
+        <target state="new">Documents (<x id="INTERPOLATION" equiv-text="{{group.kept.length}}"/>)</target>
+      </trans-unit>
+      <trans-unit id="zipTransferAllowDeletions" datatype="html">
+        <source>Allow large deletions</source>
+        <target state="new">Allow large deletions</target>
+      </trans-unit>
+      <trans-unit id="zipTransferAllowDeletionsHelp" datatype="html">
+        <source>Without this, a transfer that would move more than a quarter of the documents of a folder (and more than 10) to the trash deletes nothing and lists them in the result. Check the list, and transfer again with this if the deletions are meant. Force always deletes.</source>
+        <target state="new">Without this, a transfer that would move more than a quarter of the documents of a folder (and more than 10) to the trash deletes nothing and lists them in the result. Check the list, and transfer again with this if the deletions are meant. Force always deletes.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysRenameHelp" datatype="html">
+        <source>Select a key to edit its name and folders. A change applies only on this TIM; copies of the key on other TIMs keep their folders.</source>
+        <target state="translated">Välj en nyckel för att ändra dess namn och mappar. Ändringen gäller bara denna TIM; kopior av nyckeln i andra TIM behåller sina mappar.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysRename" datatype="html">
+        <source>Save</source>
+        <target state="translated">Spara</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysCancel" datatype="html">
+        <source>Cancel</source>
+        <target state="translated">Avbryt</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysCopyError" datatype="html">
+        <source>Could not copy the key. Copy it manually before closing.</source>
+        <target state="translated">Nyckeln kunde inte kopieras. Kopiera den manuellt innan du stänger.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysName" datatype="html">
+        <source>Key name</source>
+        <target state="translated">Nyckelns namn</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysPin" datatype="html">
+        <source>PIN</source>
+        <target state="translated">PIN-kod</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysPinHelp" datatype="html">
+        <source>PIN must contain at least <x id="INTERPOLATION" equiv-text="{{keyInfo.minPinLength}}"/> characters; words are allowed.</source>
+        <target state="translated">PIN-koden måste innehålla minst <x id="INTERPOLATION" equiv-text="{{keyInfo.minPinLength}}"/> tecken; även ord är tillåtna.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysNoTarget" datatype="html">
+        <source>no target, does not work</source>
+        <target state="translated">inget mål, fungerar inte</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysScope" datatype="html">
+        <source>Use</source>
+        <target state="translated">Användning</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysCreate" datatype="html">
+        <source>Create key</source>
+        <target state="translated">Skapa nyckel</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysConfirmDelete" datatype="html">
+        <source>Delete this API key?</source>
+        <target state="translated">Ta bort denna API-nyckel?</target>
+      </trans-unit>
+      <trans-unit id="zipPushExistingFolder" datatype="html">
+        <source>The destination folder must already exist. Push uses ZIP import and can overwrite changes; check the result and keep a backup.</source>
+        <target state="translated">Målmappen måste redan finnas. Push använder ZIP-import och kan skriva över ändringar; kontrollera resultatet och behåll en säkerhetskopia.</target>
+      </trans-unit>
+      <trans-unit id="zipPushAddressHelp" datatype="html">
+        <source> — Server address including https://, without a document path; trailing slash optional.</source>
+        <target state="translated"> — Serveradress med https:// utan dokumentsökväg; avslutande snedstreck är valfritt.</target>
+      </trans-unit>
+      <trans-unit id="zipPushHttpWarning" datatype="html">
+        <source>HTTP is unencrypted: the key, PIN and ZIP may be visible on the network.</source>
+        <target state="translated">HTTP är okrypterat: nyckeln, PIN-koden och ZIP-filen kan synas i nätverket.</target>
+      </trans-unit>
+      <trans-unit id="zipPushKey" datatype="html">
+        <source>API key</source>
+        <target state="translated">API-nyckel</target>
+      </trans-unit>
+      <trans-unit id="zipPushPin" datatype="html">
+        <source>PIN (not saved)</source>
+        <target state="translated">PIN-kod (sparas inte)</target>
+      </trans-unit>
+      <trans-unit id="zipPushButton" datatype="html">
+        <source>Push to remote TIM</source>
+        <target state="translated">Överför till fjärr-TIM</target>
+      </trans-unit>
+      <trans-unit id="zipPushResult" datatype="html">
+        <source>Documents created: <x id="INTERPOLATION" equiv-text="{{t.result.created_documents.length}}"/>; updated: <x id="INTERPOLATION_1" equiv-text="{{t.result.updated_documents.length}}"/>; unchanged: <x id="INTERPOLATION_2" equiv-text="{{t.result.unchanged_documents.length}}"/>. Folders created: <x id="INTERPOLATION_3" equiv-text="{{t.result.created_folders.length}}"/>.</source>
+        <target state="translated">Skapade dokument: <x id="INTERPOLATION" equiv-text="{{t.result.created_documents.length}}"/>; uppdaterade: <x id="INTERPOLATION_1" equiv-text="{{t.result.updated_documents.length}}"/>; oförändrade: <x id="INTERPOLATION_2" equiv-text="{{t.result.unchanged_documents.length}}"/>. Skapade mappar: <x id="INTERPOLATION_3" equiv-text="{{t.result.created_folders.length}}"/>.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">249,250</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipPushStorageHelp" datatype="html">
+        <source>Saving stores the address, folder, username, and API key in this browser for this user and source folder. The PIN is not saved. The key is accessible to scripts on this TIM site and to other users of this browser profile.</source>
+        <target state="translated">Adressen, mappen, användarnamnet och API-nyckeln sparas i denna webbläsare för användaren och källmappen. PIN-koden sparas inte. Skript på denna TIM-webbplats och andra användare av webbläsarprofilen kan komma åt nyckeln.</target>
+      </trans-unit>
+      <trans-unit id="zipTransferConnectionTitle" datatype="html">
+        <source>Remote TIM transfer</source>
+        <target state="translated">Överföring till fjärr-TIM</target>
+      </trans-unit>
+      <trans-unit id="zipPullWarning" datatype="html">
+        <source>Pull imports the remote folder into this folder. It can overwrite changes here; check the result and keep a backup.</source>
+        <target state="translated">Pull importerar fjärrmappen till denna mapp. Ändringar här kan skrivas över; kontrollera resultatet och behåll en säkerhetskopia.</target>
+      </trans-unit>
+      <trans-unit id="zipPullButton" datatype="html">
+        <source>Pull from remote TIM</source>
+        <target state="translated">Hämta från fjärr-TIM</target>
+      </trans-unit>
+      <trans-unit id="zipTransferWorking" datatype="html">
+        <source>Transferring...</source>
+        <target state="translated">Överför...</target>
+      </trans-unit>
+      <trans-unit id="zipTransferIssues" datatype="html">
+        <source>Review these import warnings in the destination folder:</source>
+        <target state="translated">Kontrollera dessa importvarningar i målmappen:</target>
+      </trans-unit>
+      <trans-unit id="zipTransferFailed" datatype="html">
+        <source>Transfer failed. Check the connection and try again.</source>
+        <target state="translated">Överföringen misslyckades. Kontrollera anslutningen och försök igen.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysZipTransfer" datatype="html">
+        <source>These keys can be used for ZIP push and pull in the key's folder and its subfolders, with the key owner's normal permissions. Keep the key and PIN secret.</source>
+        <target state="translated">Dessa nycklar kan användas för ZIP-överföring åt båda hållen i nyckelns mapp och dess undermappar, med nyckelägarens vanliga behörigheter. Håll nyckeln och PIN-koden hemliga.</target>
+      </trans-unit>
+      <trans-unit id="195622268222032897" datatype="html">
+        <source>Include a local Python sync script (tim_sync.py) in the downloaded ZIP archive.</source>
+        <target state="new">Include a local Python sync script (tim_sync.py) in the downloaded ZIP archive.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
+          <context context-type="linenumber">90,91</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="7927609896647118881" datatype="html">
+        <source>Pack python script</source>
+        <target state="new">Pack python script</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/copy-folder.component.ts</context>
+          <context context-type="linenumber">97,98</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferForce" datatype="html">
+        <source>Force: make the destination exactly like the source</source>
+        <target state="new">Force: make the destination exactly like the source</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">222,223</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferForceHelp" datatype="html">
+        <source>Force does not merge. Documents get the source content, and documents and folders missing from the source are moved to the trash in the destination. Sync cannot be forced.</source>
+        <target state="new">Force does not merge. Documents get the source content, and documents and folders missing from the source are moved to the trash in the destination. Sync cannot be forced.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">224,226</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferLargeFiles" datatype="html">
+        <source>Transfer also large files</source>
+        <target state="new">Transfer also large files</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">257</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferLargeFilesHelp" datatype="html">
+        <source>Without this, files over the size limit of TIM (20 MB by default) are left out and listed in the result. Large files, such as videos, can take several minutes. A file that the destination already has is not sent again.</source>
+        <target state="new">Without this, files over the size limit of TIM (20 MB by default) are left out and listed in the result. Large files, such as videos, can take several minutes. A file that the destination already has is not sent again.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">259</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipSyncButton" datatype="html">
+        <source>Sync with remote TIM</source>
+        <target state="new">Sync with remote TIM</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">229,230</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipLastSync" datatype="html">
+        <source>Last synced with this remote folder <x id="INTERPOLATION" equiv-text="{{syncedAt | date:'short'}}"/>. Documents deleted on one side after that are deleted on the other too, unless they were edited there.</source>
+        <target state="translated">Senast synkroniserad med den här fjärrmappen <x id="INTERPOLATION" equiv-text="{{syncedAt | date:'short'}}"/>. Dokument som därefter raderats på ena sidan raderas också på den andra, om de inte har redigerats där.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipNeverSynced" datatype="html">
+        <source>Not synced with this remote folder before: the first sync deletes nothing.</source>
+        <target state="translated">Inte synkroniserad med den här fjärrmappen tidigare: den första synkroniseringen raderar ingenting.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipEmptyHere" datatype="html">
+        <source>Nothing was transferred yet. This folder has no documents left, but the remote folder has <x id="INTERPOLATION" equiv-text="{{emptySide.documents}}"/>. The folders were last synced <x id="INTERPOLATION_1" equiv-text="{{emptySide.synced_at | date:'short'}}"/>. What do you want to do?</source>
+        <target state="translated">Ingenting har överförts ännu. Den här mappen har inga dokument kvar, men fjärrmappen har <x id="INTERPOLATION" equiv-text="{{emptySide.documents}}"/>. Mapparna synkroniserades senast <x id="INTERPOLATION_1" equiv-text="{{emptySide.synced_at | date:'short'}}"/>. Vad vill du göra?</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipEmptyRemote" datatype="html">
+        <source>Nothing was transferred yet. The remote folder has no documents left, but this folder has <x id="INTERPOLATION" equiv-text="{{emptySide.documents}}"/>. The folders were last synced <x id="INTERPOLATION_1" equiv-text="{{emptySide.synced_at | date:'short'}}"/>. What do you want to do?</source>
+        <target state="translated">Ingenting har överförts ännu. Fjärrmappen har inga dokument kvar, men den här mappen har <x id="INTERPOLATION" equiv-text="{{emptySide.documents}}"/>. Mapparna synkroniserades senast <x id="INTERPOLATION_1" equiv-text="{{emptySide.synced_at | date:'short'}}"/>. Vad vill du göra?</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipEmptyHereRestore" datatype="html">
+        <source>Bring the documents back here</source>
+        <target state="translated">Hämta tillbaka dokumenten hit</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipEmptyHereDelete" datatype="html">
+        <source>Delete them on the remote TIM too</source>
+        <target state="translated">Radera dem också på fjärr-TIM</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipEmptyRemoteRestore" datatype="html">
+        <source>Send the documents to the remote TIM again</source>
+        <target state="translated">Skicka dokumenten till fjärr-TIM igen</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipEmptyRemoteDelete" datatype="html">
+        <source>Delete them here too</source>
+        <target state="translated">Radera dem också här</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipEmptyCancel" datatype="html">
+        <source>Cancel</source>
+        <target state="translated">Avbryt</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferTook" datatype="html">
+        <source>The transfer took <x id="INTERPOLATION" equiv-text="{{transferTook}}"/>.</source>
+        <target state="translated">Överföringen tog <x id="INTERPOLATION" equiv-text="{{transferTook}}"/>.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipSkipFiles" datatype="html">
+        <source>Files (<x id="INTERPOLATION" equiv-text="{{group.files.length}}"/>)</source>
+        <target state="translated">Filer (<x id="INTERPOLATION" equiv-text="{{group.files.length}}"/>)</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipSyncHelp" datatype="html">
+        <source>Sync pushes this folder to the remote TIM and then pulls the merged result back, so both folders end up the same.</source>
+        <target state="new">Sync pushes this folder to the remote TIM and then pulls the merged result back, so both folders end up the same.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">237,238</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferSummary" datatype="html">
+        <source>Merged changes by document:</source>
+        <target state="new">Merged changes by document:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">251,253</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferDeleted" datatype="html">
+        <source>Moved to the trash:</source>
+        <target state="new">Moved to the trash:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">257,258</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipForcePushConfirm" datatype="html">
+        <source>Make the remote folder exactly like this folder? Changes made only in the remote folder are lost, and remote documents and folders that are not in this folder are moved to the trash.</source>
+        <target state="new">Make the remote folder exactly like this folder? Changes made only in the remote folder are lost, and remote documents and folders that are not in this folder are moved to the trash.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">574,573</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipForcePullConfirm" datatype="html">
+        <source>Make this folder exactly like the remote folder? Changes made only in this folder are lost, and documents and folders that are not in the remote folder are moved to the trash.</source>
+        <target state="new">Make this folder exactly like the remote folder? Changes made only in this folder are lost, and documents and folders that are not in the remote folder are moved to the trash.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">575,572</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipForceConfirmTitle" datatype="html">
+        <source>Force transfer</source>
+        <target state="new">Force transfer</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">577,576</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipPushResultTitle" datatype="html">
+        <source>Push: remote TIM</source>
+        <target state="new">Push: remote TIM</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">623</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipPullResultTitle" datatype="html">
+        <source>Pull: this TIM</source>
+        <target state="new">Pull: this TIM</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">624</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferChangedDocs" datatype="html">
+        <source>Created and updated documents</source>
+        <target state="new">Created and updated documents</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">254,256</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferFilesResult" datatype="html">
+        <source>Files: <x id="INTERPOLATION" equiv-text="{{t.result.file_counts?.all}}"/>, of which attached now <x id="INTERPOLATION_1" equiv-text="{{t.result.file_counts?.attached}}"/>.</source>
+        <target state="new">Files: <x id="INTERPOLATION" equiv-text="{{t.result.file_counts?.all}}"/>, of which attached now <x id="INTERPOLATION_1" equiv-text="{{t.result.file_counts?.attached}}"/>.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">139</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipImportIdsInstruction" datatype="html">
+        <source>The files of the documents are transferred with them. When both TIMs have a machine id, documents, folders and files keep their ids and creation times, so references by id work in both TIMs. Import as a copy gives new ids, and the references between the imported items are changed to them. Aliases and document history are not transferred.</source>
+        <target state="translated">Dokumentens filer överförs med dem. När båda TIM har ett maskin-id behåller dokument, mappar och filer sina id:n och skapandetider, så att referenser med id fungerar i båda TIM. Import som kopia ger nya id:n, och referenserna mellan de importerade objekten ändras till dem. Alias och dokumenthistorik överförs inte.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipImportAsCopy" datatype="html">
+        <source>Import as a copy (new ids)</source>
+        <target state="translated">Importera som kopia (nya id:n)</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipImportAsCopyTitle" datatype="html">
+        <source>New ids for all items, also from another TIM, so that the ZIP can be imported beside the originals</source>
+        <target state="translated">Nya id:n för alla objekt, även från en annan TIM, så att ZIP-filen kan importeras bredvid originalen</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipMovedDocuments" datatype="html">
+        <source>Moved documents:</source>
+        <target state="translated">Flyttade dokument:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipRemappedDocuments" datatype="html">
+        <source>Documents whose id references were changed to the new ids:</source>
+        <target state="translated">Dokument vars id-referenser ändrades till de nya id:na:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipImportAdoptTitle" datatype="html">
+        <source>A document here at the path of a document of the ZIP with another id gets the id of the ZIP and keeps its answers.</source>
+        <target state="translated">Ett dokument här på samma sökväg som ett dokument i ZIP-filen men med annat id får ZIP-filens id och behåller sina svar.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipImportAdopt" datatype="html">
+        <source>Use the ids of the ZIP</source>
+        <target state="translated">Använd ZIP-filens id</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferAdopt" datatype="html">
+        <source>Match the same paths by id</source>
+        <target state="translated">Para ihop samma sökvägar efter id</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferAdoptHelp" datatype="html">
+        <source>Use this if a transfer stopped because the same paths have different documents. In a pull, the documents of this machine get the ids of the remote TIM, in a push the other way round, and they keep their answers. Does not work in a sync, and does not change the ids of an official TIM, such as tim.jyu.fi.</source>
+        <target state="translated">Använd detta om en överföring stannade för att samma sökvägar har olika dokument. Vid hämtning får den här maskinens dokument fjärr-TIM:s id, vid sändning tvärtom, och svaren behålls. Fungerar inte vid synkronisering och ändrar inte id i en officiell TIM, som tim.jyu.fi.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipAdoptedDocuments" datatype="html">
+        <source>Documents that got the ids of the other machine:</source>
+        <target state="translated">Dokument som fick den andra maskinens id:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipRestoredDocumentsCount" datatype="html">
+        <source>Documents restored from the trash: <x id="INTERPOLATION" equiv-text="{{t.result.restored_documents?.length}}"/></source>
+        <target state="translated">Dokument som återställts från papperskorgen: <x id="INTERPOLATION" equiv-text="{{t.result.restored_documents?.length}}"/></target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipAdoptedDocumentsCount" datatype="html">
+        <source>Documents that got the ids of the other machine: <x id="INTERPOLATION" equiv-text="{{t.result.adopted_documents?.length}}"/></source>
+        <target state="translated">Dokument som fick den andra maskinens id: <x id="INTERPOLATION" equiv-text="{{t.result.adopted_documents?.length}}"/></target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferMissingFiles" datatype="html">
+        <source>Files that the documents refer to but that are missing (<x id="INTERPOLATION" equiv-text="{{result.missing_files?.length}}"/>)</source>
+        <target state="new">Files that the documents refer to but that are missing (<x id="INTERPOLATION" equiv-text="{{result.missing_files?.length}}"/>)</target>
+      </trans-unit>
+      <trans-unit id="zipTransferUnreferencedFiles" datatype="html">
+        <source>Attached files that their documents do not refer to (<x id="INTERPOLATION" equiv-text="{{r.unreferenced_files?.length}}"/>)</source>
+        <target state="new">Attached files that their documents do not refer to (<x id="INTERPOLATION" equiv-text="{{r.unreferenced_files?.length}}"/>)</target>
+      </trans-unit>
+      <trans-unit id="zipTransferAttachedFiles" datatype="html">
+        <source>Attached files</source>
+        <target state="new">Attached files</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">141</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferSummaryCounts" datatype="html">
+        <source>changed <x id="INTERPOLATION" equiv-text="{{row.counts.changed}}"/>, added <x id="INTERPOLATION_1" equiv-text="{{row.counts.added}}"/>, deleted <x id="INTERPOLATION_2" equiv-text="{{row.counts.deleted}}"/>, moved <x id="INTERPOLATION_3" equiv-text="{{row.counts.moved}}"/>, conflicts <x id="INTERPOLATION_4" equiv-text="{{row.counts.conflicts}}"/></source>
+        <target state="new">changed <x id="INTERPOLATION" equiv-text="{{row.counts.changed}}"/>, added <x id="INTERPOLATION_1" equiv-text="{{row.counts.added}}"/>, deleted <x id="INTERPOLATION_2" equiv-text="{{row.counts.deleted}}"/>, moved <x id="INTERPOLATION_3" equiv-text="{{row.counts.moved}}"/>, conflicts <x id="INTERPOLATION_4" equiv-text="{{row.counts.conflicts}}"/></target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">266,267</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferMarked" datatype="html">
+        <source>contains conflict or missing-block markers</source>
+        <target state="new">contains conflict or missing-block markers</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">284,285</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferOpenSource" datatype="html">
+        <source>Open where it came from</source>
+        <target state="new">Open where it came from</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">347</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipSyncStateNotSaved" datatype="html">
+        <source>The times of the TIMs could not be read, so this sync was not saved as the starting point of the next one. Sync again.</source>
+        <target state="new">The times of the TIMs could not be read, so this sync was not saved as the starting point of the next one. Sync again.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">274,275</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferNotRecreated" datatype="html">
+        <source>Not created again, because they were deleted here after the last sync:</source>
+        <target state="new">Not created again, because they were deleted here after the last sync:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">284,285</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="2827076464150310892" datatype="html">
+        <source>Force push and force pull make the destination exactly like the source: changes in the destination are overwritten, and items missing from the source are moved to the trash.</source>
+        <target state="new">Force push and force pull make the destination exactly like the source: changes in the destination are overwritten, and items missing from the source are moved to the trash.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">74,76</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="2648417550282449860" datatype="html">
+        <source>In a sync, a document deleted on one side is deleted on the other side too, unless it was changed there after the last sync. Folders are not deleted.</source>
+        <target state="new">In a sync, a document deleted on one side is deleted on the other side too, unless it was changed there after the last sync. Folders are not deleted.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">77,79</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="641233474900009194" datatype="html">
+        <source>A ZIP upload on this page does not delete documents or folders.</source>
+        <target state="new">A ZIP upload on this page does not delete documents or folders.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">80,81</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysExport" datatype="html">
+        <source>Copy to another TIM</source>
+        <target state="new">Copy to another TIM</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/user/settings.component.ts</context>
+          <context context-type="linenumber">660,661</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysExportHelp" datatype="html">
+        <source>On the other TIM, paste this text in Settings, Personal TIM API keys, Add a key from another TIM. The key then works there with the same PIN. The text does not contain the key itself, but keep it to yourself.</source>
+        <target state="new">On the other TIM, paste this text in Settings, Personal TIM API keys, Add a key from another TIM. The key then works there with the same PIN. The text does not contain the key itself, but keep it to yourself.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/user/settings.component.ts</context>
+          <context context-type="linenumber">667,668</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysExportCopied" datatype="html">
+        <source>The text was copied to the clipboard.</source>
+        <target state="new">The text was copied to the clipboard.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/user/settings.component.ts</context>
+          <context context-type="linenumber">668,669</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysExportClose" datatype="html">
+        <source>Close</source>
+        <target state="new">Close</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/user/settings.component.ts</context>
+          <context context-type="linenumber">672,674</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysImport" datatype="html">
+        <source>Add a key from another TIM</source>
+        <target state="new">Add a key from another TIM</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/user/settings.component.ts</context>
+          <context context-type="linenumber">712,713</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysImportHelp" datatype="html">
+        <source>Paste the text from Copy to another TIM. The key name above is used if given; otherwise the copied name.</source>
+        <target state="new">Paste the text from Copy to another TIM. The key name above is used if given; otherwise the copied name.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/user/settings.component.ts</context>
+          <context context-type="linenumber">716,717</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysImportButton" datatype="html">
+        <source>Add key</source>
+        <target state="new">Add key</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/user/settings.component.ts</context>
+          <context context-type="linenumber">720,721</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysExportTitle" datatype="html">
+        <source>Copy to another TIM: gives a text that adds the same key to another TIM</source>
+        <target state="new">Copy to another TIM: gives a text that adds the same key to another TIM</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/user/settings.component.ts</context>
+          <context context-type="linenumber">663,664</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipPushAddressesHelp" datatype="html">
+        <source> Several addresses, such as exam machines, can be separated by commas; they get a force push.</source>
+        <target state="new"> Several addresses, such as exam machines, can be separated by commas; they get a force push.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">184,185</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipPushSeveralHelp" datatype="html">
+        <source>This connection has <x id="INTERPOLATION" equiv-text="{{remoteUrls().length}}"/> addresses, so only a force push to each of them is possible: the files would share a common base with at most one of them. To sync or pull, use one address.</source>
+        <target state="new">This connection has <x id="INTERPOLATION" equiv-text="{{remoteUrls().length}}"/> addresses, so only a force push to each of them is possible: the files would share a common base with at most one of them. To sync or pull, use one address.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">230,231</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipPushFailedTitle" datatype="html">
+        <source>Push failed: <x id="INTERPOLATION" equiv-text="{{failure.url}}"/></source>
+        <target state="new">Push failed: <x id="INTERPOLATION" equiv-text="{{failure.url}}"/></target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">255,256</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipForcePushSeveral" datatype="html">
+        <source>This is done on each of: <x id="urls" equiv-text="urls.join(
+                    &quot;, &quot;
+                )"/>.</source>
+        <target state="new">This is done on each of: <x id="urls" equiv-text="urls.join(
+                    &quot;, &quot;
+                )"/>.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">646,644</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipPushResultTitleUrl" datatype="html">
+        <source>Push: <x id="url" equiv-text="remoteUrl"/></source>
+        <target state="new">Push: <x id="url" equiv-text="remoteUrl"/></target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">745,744</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="manageMergedConflicts" datatype="html">
+        <source>The document was changed by someone else after you opened it, partly in the same blocks. Nothing was saved yet: the editor now has both changes, and the conflicts are marked in the text. Resolve them, delete the markings and save again.</source>
+        <target state="new">The document was changed by someone else after you opened it, partly in the same blocks. Nothing was saved yet: the editor now has both changes, and the conflicts are marked in the text. Resolve them, delete the markings and save again.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/item/manageCtrl.ts</context>
+          <context context-type="linenumber">659,658</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="manageMerged" datatype="html">
+        <source>The document was changed by someone else after you opened it. Your changes were merged with theirs.</source>
+        <target state="new">The document was changed by someone else after you opened it. Your changes were merged with theirs.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/item/manageCtrl.ts</context>
+          <context context-type="linenumber">656,653</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="parEditorMergedConflicts" datatype="html">
+        <source>Someone else changed these blocks after you opened the editor. Nothing was saved yet: the editor now has both changes, and the conflicts are marked in the text. Resolve them, delete the markings and save again.</source>
+        <target state="new">Someone else changed these blocks after you opened the editor. Nothing was saved yet: the editor now has both changes, and the conflicts are marked in the text. Resolve them, delete the markings and save again.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/editing.ts</context>
+          <context context-type="linenumber">664,663</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="parEditorConfirmDeleteTitle" datatype="html">
+        <source>Delete blocks added by others?</source>
+        <target state="new">Delete blocks added by others?</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/editing.ts</context>
+          <context context-type="linenumber">671,670</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="parEditorConfirmDelete" datatype="html">
+        <source>You are deleting blocks that someone else added or moved to this area while you were editing: <x id="blocks" equiv-text="notSaved.confirm_delete.join(
+                                &quot;, &quot;
+                            )"/>. Delete them?</source>
+        <target state="new">You are deleting blocks that someone else added or moved to this area while you were editing: <x id="blocks" equiv-text="notSaved.confirm_delete.join(
+                                &quot;, &quot;
+                            )"/>. Delete them?</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/editing.ts</context>
+          <context context-type="linenumber">672,670</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="parEditorChangedAgain" datatype="html">
+        <source>The blocks were changed again; try saving again.</source>
+        <target state="new">The blocks were changed again; try saving again.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/editing.ts</context>
+          <context context-type="linenumber">689</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="parEditorMerged" datatype="html">
+        <source>Someone else changed these blocks after you opened the editor. Your changes were merged with theirs.</source>
+        <target state="new">Someone else changed these blocks after you opened the editor. Your changes were merged with theirs.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/editing.ts</context>
+          <context context-type="linenumber">724,723</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="parEditorMergedReview" datatype="html">
+        <source>Someone else changed these blocks after you opened the editor. Nothing was saved yet: the editor now has your changes merged with theirs, and the difference shows what they changed. Check the text and save again.</source>
+        <target state="new">Someone else changed these blocks after you opened the editor. Nothing was saved yet: the editor now has your changes merged with theirs, and the difference shows what they changed. Check the text and save again.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/editing.ts</context>
+          <context context-type="linenumber">670,669</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="parEditorMergeDiffCaption" datatype="html">
+        <source>Changes saved by others meanwhile</source>
+        <target state="new">Changes saved by others meanwhile</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/pareditor.ts</context>
+          <context context-type="linenumber">293</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="manageMergedReview" datatype="html">
+        <source>The document was changed by someone else after you opened it. Nothing was saved yet: the editor now has your changes merged with theirs. Check the text and save again.</source>
+        <target state="new">The document was changed by someone else after you opened it. Nothing was saved yet: the editor now has your changes merged with theirs. Check the text and save again.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/item/manageCtrl.ts</context>
+          <context context-type="linenumber">660,657</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewCurrent" datatype="html">
+        <source>- current version</source>
+        <target state="new">- current version</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">103</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewOther" datatype="html">
+        <source>+ other version</source>
+        <target state="new">+ other version</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">104</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="parEditorConflictDiffCaption" datatype="html">
+        <source>Unresolved conflict</source>
+        <target state="new">Unresolved conflict</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/pareditor.ts</context>
+          <context context-type="linenumber">305</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="parEditorStoredConflict" datatype="html">
+        <source>The text has conflicts that were saved earlier. Pick the versions below, or edit the conflict lines in the editor, and save. They can be resolved one at a time: the ones not resolved may stay in the text until a later save.</source>
+        <target state="new">The text has conflicts that were saved earlier. Pick the versions below, or edit the conflict lines in the editor, and save. They can be resolved one at a time: the ones not resolved may stay in the text until a later save.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/pareditor.ts</context>
+          <context context-type="linenumber">2244,2243</context>
+        </context-group>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/item/manageCtrl.ts</context>
+          <context context-type="linenumber">762,761</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipImportMergeInfo" datatype="html">
+        <source> Changes are merged block by block. A ZIP exported from this TIM, a sync with another TIM, and tim_sync use the previous version as the common base. Without a common base, the history of the block here tells which side changed it, and if it does not, the block is a conflict. Conflicting lines are marked inside their block with Git&apos;s conflict lines (&lt;&lt;&lt;&lt;&lt;&lt;&lt;, =======, &gt;&gt;&gt;&gt;&gt;&gt;&gt;), and other conflicts with red TODO notes. Blocks missing from a ZIP without a common base are kept and marked. </source>
+        <target state="new"> Changes are merged block by block. A ZIP exported from this TIM, a sync with another TIM, and tim_sync use the previous version as the common base. Without a common base, the history of the block here tells which side changed it, and if it does not, the block is a conflict. Conflicting lines are marked inside their block with Git&apos;s conflict lines (&lt;&lt;&lt;&lt;&lt;&lt;&lt;, =======, &gt;&gt;&gt;&gt;&gt;&gt;&gt;), and other conflicts with red TODO notes. Blocks missing from a ZIP without a common base are kept and marked. </target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">63,68</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="4730962380747456912" datatype="html">
+        <source>Use “Sync with remote TIM” (or tim_sync) when both sides are edited. Then resolve the conflicts, delete their markings and sync again.</source>
+        <target state="new">Use “Sync with remote TIM” (or tim_sync) when both sides are edited. Then resolve the conflicts, delete their markings and sync again.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">74,75</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="parEditorMovedSaved" datatype="html">
+        <source>Others moved these blocks out of the area, and they were saved where they were moved: <x id="blocks" equiv-text="movedSaved"/>. Reload the page to see them there.</source>
+        <target state="new">Others moved these blocks out of the area, and they were saved where they were moved: <x id="blocks" equiv-text="movedSaved"/>. Reload the page to see them there.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/editing.ts</context>
+          <context context-type="linenumber">768</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="parEditorMovedOut" datatype="html">
+        <source>Others moved these blocks out of the area, and they stay where they were moved: <x id="blocks" equiv-text="notSaved.moved_out.join(
+                              &quot;, &quot;
+                          )"/>.</source>
+        <target state="new">Others moved these blocks out of the area, and they stay where they were moved: <x id="blocks" equiv-text="notSaved.moved_out.join(
+                              &quot;, &quot;
+                          )"/>.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/editing.ts</context>
+          <context context-type="linenumber">666,664</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewResult" datatype="html">
+        <source>= result</source>
+        <target state="new">= result</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">105</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewConflictHelp" datatype="html">
+        <source>Click a highlighted part to pick it. Shift- or Ctrl-click, or a long touch, adds it after the parts picked, or takes it away. A click on - or + picks the whole line. On a touch screen, the first touch shows the part and the second picks it.</source>
+        <target state="new">Click a highlighted part to pick it. Shift- or Ctrl-click, or a long touch, adds it after the parts picked, or takes it away. A click on - or + picks the whole line. On a touch screen, the first touch shows the part and the second picks it.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">106</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewAllCurrent" datatype="html">
+        <source>All current</source>
+        <target state="new">All current</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">107</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewAllOther" datatype="html">
+        <source>All other</source>
+        <target state="new">All other</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">108</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewApply" datatype="html">
+        <source>Put the picks in the editor</source>
+        <target state="new">Put the picks in the editor</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">109</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewLineTitle" datatype="html">
+        <source>Pick the whole line</source>
+        <target state="new">Pick the whole line</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">110</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewLineRemoved" datatype="html">
+        <source>(the line is left out)</source>
+        <target state="new">(the line is left out)</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">111</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewResolved" datatype="html">
+        <source>The conflicts are resolved. Check the text and save it.</source>
+        <target state="new">The conflicts are resolved. Check the text and save it.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">189</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewConflictTitle" datatype="html">
+        <source>Conflict <x id="number" equiv-text="n + 1"/> of <x id="total" equiv-text="total"/></source>
+        <target state="new">Conflict <x id="number" equiv-text="n + 1"/> of <x id="total" equiv-text="total"/></target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">128,130</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewOpenAll" datatype="html">
+        <source>Open all</source>
+        <target state="new">Open all</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">115</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewCloseAll" datatype="html">
+        <source>Close all</source>
+        <target state="new">Close all</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">116</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewOneLine" datatype="html">
+        <source>1 line</source>
+        <target state="new">1 line</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">142</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewLines" datatype="html">
+        <source><x id="count" equiv-text="count"/> lines</source>
+        <target state="new"><x id="count" equiv-text="count"/> lines</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">143</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewPickedCurrent" datatype="html">
+        <source>picked: current</source>
+        <target state="new">picked: current</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">150</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewPickedOther" datatype="html">
+        <source>picked: other</source>
+        <target state="new">picked: other</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">152</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewPickedMixed" datatype="html">
+        <source>picked: mixed</source>
+        <target state="new">picked: mixed</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">154</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="manageMoreActions" datatype="html">
+        <source>More actions</source>
+        <target state="translated">Fler åtgärder</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/item/manageCtrl.ts</context>
+          <context context-type="linenumber">132</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="manageMergeReviewClose" datatype="html">
+        <source>Close</source>
+        <target state="new">Close</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/item/manageCtrl.ts</context>
+          <context context-type="linenumber">120</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewShowInText" datatype="html">
+        <source>Show in the text</source>
+        <target state="new">Show in the text</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">134</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewLineNumber" datatype="html">
+        <source>line <x id="line" equiv-text="line"/></source>
+        <target state="new">line <x id="line" equiv-text="line"/></target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">164</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="parEditorChangesMade" datatype="html">
+        <source>Changes made:</source>
+        <target state="new">Changes made:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/editing.ts</context>
+          <context context-type="linenumber">758</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewNoLine" datatype="html">
+        <source>(no line)</source>
+        <target state="new">(no line)</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">152</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewSummary" datatype="html">
+        <source>The text to be saved:</source>
+        <target state="new">The text to be saved:</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">156</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewOriginMine" datatype="html">
+        <source>your change</source>
+        <target state="new">your change</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">159</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewOriginTheirs" datatype="html">
+        <source>change by others</source>
+        <target state="new">change by others</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">160</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewOriginEdited" datatype="html">
+        <source>edited after the merge</source>
+        <target state="new">edited after the merge</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">161</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewRemoved" datatype="html">
+        <source>struck out: removed</source>
+        <target state="new">struck out: removed</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">163</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewShowSummary" datatype="html">
+        <source>Show the text to be saved</source>
+        <target state="new">Show the text to be saved</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">178</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewHideSummary" datatype="html">
+        <source>Hide the text to be saved</source>
+        <target state="new">Hide the text to be saved</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">179</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewUnchanged" datatype="html">
+        <source>… <x id="count" equiv-text="count"/> unchanged lines …</source>
+        <target state="new">… <x id="count" equiv-text="count"/> unchanged lines …</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">240</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="manageShowConflicts" datatype="html">
+        <source>Show the conflicts</source>
+        <target state="new">Show the conflicts</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/item/manageCtrl.ts</context>
+          <context context-type="linenumber">782,781</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="manageShowMerge" datatype="html">
+        <source>Show the merge</source>
+        <target state="new">Show the merge</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/item/manageCtrl.ts</context>
+          <context context-type="linenumber">783,781</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewApplyOne" datatype="html">
+        <source>Put this in the editor</source>
+        <target state="new">Put this in the editor</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">185</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mergeReviewApplySeen" datatype="html">
+        <source>Put the opened ones in the editor (<x id="seen" equiv-text="seen"/> of <x id="total" equiv-text="total"/>)</source>
+        <target state="new">Put the opened ones in the editor (<x id="seen" equiv-text="seen"/> of <x id="total" equiv-text="total"/>)</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/merge-review.component.ts</context>
+          <context context-type="linenumber">489</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="personalApiKeysBorrowed" datatype="html">
+        <source>borrowed from <x id="INTERPOLATION" equiv-text="{{key.origin}}"/></source>
+        <target state="translated">lånad från <x id="INTERPOLATION" equiv-text="{{key.origin}}"/></target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysEnabled" datatype="html">
+        <source>Enabled</source>
+        <target state="translated">Aktiverad</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysDisabled" datatype="html">
+        <source>disabled</source>
+        <target state="translated">inaktiverad</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysEnabledTitle" datatype="html">
+        <source>A disabled key is refused until you enable it again. TIMs that borrow the key follow in about 10 minutes; disable other copies of the key on their own TIMs.</source>
+        <target state="translated">En inaktiverad nyckel avvisas tills du aktiverar den igen. TIM-servrar som lånar nyckeln följer efter inom cirka 10 minuter; inaktivera andra kopior av nyckeln i deras egna TIM.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysBorrowedEdit" datatype="html">
+        <source>This key is borrowed from <x id="INTERPOLATION" equiv-text="{{origin}}"/>. Change its folders there.</source>
+        <target state="translated">Nyckeln är lånad från <x id="INTERPOLATION" equiv-text="{{origin}}"/>. Ändra dess mappar där.</target>
+      </trans-unit>
+      <trans-unit id="personalApiKeysConfirmImport" datatype="html">
+        <source>Add the key <x id="name" equiv-text="copied.name"/> of the user <x id="owner" equiv-text="copied.owner"/>, which works in the folders <x id="folders" equiv-text="copied.target"/>, made on <x id="origin" equiv-text="copied.origin"/>? Add only a key that you made yourself.</source>
+        <target state="translated">Lägga till nyckeln <x id="name" equiv-text="copied.name"/> för användaren <x id="owner" equiv-text="copied.owner"/>, som fungerar i mapparna <x id="folders" equiv-text="copied.target"/> och skapades på <x id="origin" equiv-text="copied.origin"/>? Lägg bara till en nyckel som du själv har skapat.</target>
+      </trans-unit>
+      <trans-unit id="zipTransferSectionTitle" datatype="html">
+        <source>ZIP import and transfer between TIMs</source>
+        <target state="new">ZIP import and transfer between TIMs</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">65,66</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="1627747898512834862" datatype="html">
+        <source>Permanent link to paragraph</source>
+        <target state="new">Permanent link to paragraph</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">66,67</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferKeyHelp" datatype="html">
+        <source>Push, pull and sync need an API key made on the remote TIM for the remote folder. A key for this folder is needed by tim_sync and by other TIMs that connect here.</source>
+        <target state="new">Push, pull and sync need an API key made on the remote TIM for the remote folder. A key for this folder is needed by tim_sync and by other TIMs that connect here.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">190,191</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferLocalKey" datatype="html">
+        <source>Create an API key for this folder</source>
+        <target state="new">Create an API key for this folder</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">194,196</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="zipTransferRemoteKey" datatype="html">
+        <source>Create an API key for the remote folder on <x id="INTERPOLATION" equiv-text="{{hostOf(url)}}"/></source>
+        <target state="new">Create an API key for the remote folder on <x id="INTERPOLATION" equiv-text="{{hostOf(url)}}"/></target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/folder/import-folder.component.ts</context>
+          <context context-type="linenumber">199,200</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mirrorWindowCloseAll" datatype="html">
+        <source>Close all windows</source>
+        <target state="new">Close all windows</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/ui/mirrorWindow.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mirrorWindowCloseAllTitle" datatype="html">
+        <source>Close all windows (Shift+Esc). Esc closes this window.</source>
+        <target state="new">Close all windows (Shift+Esc). Esc closes this window.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/ui/mirrorWindow.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mirrorWindowOpen" datatype="html">
+        <source>Open a view-only copy in a separate window</source>
+        <target state="new">Open a view-only copy in a separate window</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/ui/draggable.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mirrorWindowBlocked" datatype="html">
+        <source>The browser blocked the window. Allow pop-ups for this site and try again.</source>
+        <target state="new">The browser blocked the window. Allow pop-ups for this site and try again.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/ui/draggable.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="previewInWindow" datatype="html">
+        <source>The preview is in a separate window.</source>
+        <target state="new">The preview is in a separate window.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/pareditor.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="previewInWindowShow" datatype="html">
+        <source>Show</source>
+        <target state="new">Show</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/editor/pareditor.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="spellMenuNotFound" datatype="html">
+        <source>The word was not found in the text.</source>
+        <target state="new">The word was not found in the text.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/spell-error.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="spellMenuKeys" datatype="html">
+        <source>Choose also with the number keys.</source>
+        <target state="new">Choose also with the number keys.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/spell-error.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="spellMenuNoSuggestions" datatype="html">
+        <source>No suggestions.</source>
+        <target state="new">No suggestions.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/spell-error.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="spellMenuIgnore" datatype="html">
+        <source>Ignore word</source>
+        <target state="new">Ignore word</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/spell-error.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="spellMenuIgnoreTitle" datatype="html">
+        <source>Do not mark the word from now on</source>
+        <target state="new">Do not mark the word from now on</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/spell-error.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="spellMenuCancel" datatype="html">
+        <source>Cancel</source>
+        <target state="new">Cancel</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/spell-error.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="spellMenuOwnWord" datatype="html">
+        <source>Write the right form and press Enter (key 0 moves here)</source>
+        <target state="new">Write the right form and press Enter (key 0 moves here)</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/spell-error.component.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="mirrorWindowBack" datatype="html">
+        <source>Bring back to the editor (closes the window)</source>
+        <target state="new">Bring back to the editor (closes the window)</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/ui/draggable.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="cutConfirmDontAsk" datatype="html">
+        <source>Do not ask again</source>
+        <target state="new">Do not ask again</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/confirmCut.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="cutConfirmTitleMany" datatype="html">
+        <source>Cut the blocks?</source>
+        <target state="new">Cut the blocks?</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/confirmCut.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="cutConfirmTitle" datatype="html">
+        <source>Cut the block?</source>
+        <target state="new">Cut the block?</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/confirmCut.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="cutConfirmText" datatype="html">
+        <source>The cut blocks go to the TIM clipboard, not to that of the device: Paste or Ctrl+V brings them back.</source>
+        <target state="new">The cut blocks go to the TIM clipboard, not to that of the device: Paste or Ctrl+V brings them back.</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/confirmCut.ts</context>
+          <context context-type="linenumber">1</context>
+        </context-group>
+      </trans-unit>
+      <trans-unit id="cutConfirmOk" datatype="html">
+        <source>Cut</source>
+        <target state="new">Cut</target>
+        <context-group purpose="location">
+          <context context-type="sourcefile">static/scripts/tim/document/editing/confirmCut.ts</context>
+          <context context-type="linenumber">1</context>
         </context-group>
       </trans-unit>
     </body>

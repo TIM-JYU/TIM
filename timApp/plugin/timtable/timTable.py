@@ -11,6 +11,7 @@ from timApp.auth.accesshelper import verify_edit_access
 from timApp.auth.sessioninfo import get_current_user_object
 from timApp.document.docentry import DocEntry
 from timApp.document.document import Document
+from timApp.document.editing.par_edit_access import verify_par_edit_access
 from timApp.document.viewcontext import default_view_ctx
 from timApp.plugin.plugin import Plugin
 from timApp.plugin.save_plugin import save_plugin
@@ -928,6 +929,7 @@ def get_plugin_from_paragraph(doc_id, par_id) -> (DocEntry, Plugin):
     :param doc_id: The document ID
     :param par_id: The paragraph ID
     :return: Tuple of a DocEntry and the plugin instance.
+    :raises AccessDenied: If the user cannot edit the document or the paragraph.
     """
     d = DocEntry.find_by_id(doc_id)
     if not d:
@@ -936,6 +938,7 @@ def get_plugin_from_paragraph(doc_id, par_id) -> (DocEntry, Plugin):
     par = d.document_as_current_user.get_paragraph(par_id)
     if par.is_reference():
         raise RouteException("This table is referenced from another document")
+    verify_par_edit_access(par)
     return d, Plugin.from_paragraph(par, default_view_ctx)
 
 

@@ -1,31 +1,27 @@
 """Routes for manage view."""
 
-import random
-import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
-from re import Pattern
-from typing import Generator
-from urllib.parse import urlparse, parse_qsl, urlencode, urlunparse
+from urllib.parse import urlparse, parse_qsl, urlencode
 
 from flask import redirect
 from flask import render_template, Response
 from flask import request
 from isodate import Duration
-from sqlalchemy import inspect, select
-from sqlalchemy.orm.state import InstanceState
+from sqlalchemy import select
 
 from timApp.auth.accesshelper import (
     verify_manage_access,
     verify_ownership,
     verify_view_access,
+    verify_logged_in,
     has_ownership,
     verify_edit_access,
     get_doc_or_abort,
     get_item_or_abort,
     get_folder_or_abort,
-    verify_copy_access,
     AccessDenied,
     get_single_view_access,
     has_edit_access,
@@ -33,22 +29,34 @@ from timApp.auth.accesshelper import (
 )
 from timApp.auth.accesstype import AccessType
 from timApp.auth.auth_models import AccessTypeModel, BlockAccess
-from timApp.auth.sessioninfo import get_current_user_group_object
-from timApp.auth.sessioninfo import get_current_user_object
-from timApp.document.create_item import copy_document_and_enum_translations
+from timApp.auth.sessioninfo import (
+    get_current_user_object,
+    get_current_user_group_object,
+)
 from timApp.document.docentry import DocEntry
 from timApp.document.docinfo import find_free_name, DocInfo
-from timApp.document.exceptions import ValidationException
-from timApp.folder.createopts import FolderCreationOptions
-from timApp.folder.folder import Folder, path_includes
-from timApp.item.block import BlockType, Block, copy_default_rights
-from timApp.item.copy_rights import copy_rights
+from timApp.document.editing.par_edit_access import (
+    can_see_history,
+    verify_history_access,
+)
+from timApp.document.history_search import search_history
+from timApp.document.version_page import get_block_text
+from timApp.folder.folder import Folder
+from timApp.item.block import BlockType, Block
 from timApp.item.deleting import soft_delete_document, get_trash_folder
-from timApp.item.item import Item, ItemBase
+from timApp.item.item import ItemBase
 from timApp.item.validation import (
     validate_item,
     validate_item_and_create_intermediate_folders,
     has_special_chars,
+)
+from timApp.item.zip_import import import_zip
+from timApp.item.zip_export import build_folder_zip, get_pattern, send_zip
+from timApp.item.folder_copy import (
+    CopyOptions,
+    collect_visible_copyable_items,
+    do_copy_folder,
+    get_copy_folder_params,
 )
 from timApp.plugin.jsrunner.util import (
     save_fields,
@@ -56,7 +64,7 @@ from timApp.plugin.jsrunner.util import (
     FieldSaveUserEntry,
 )
 from timApp.timdb.sqa import db, run_sql
-from timApp.user.user import User, ItemOrBlock
+from timApp.user.user import ItemOrBlock
 from timApp.user.usergroup import UserGroup
 from timApp.user.users import (
     remove_default_access,
@@ -67,7 +75,6 @@ from timApp.user.users import (
 from timApp.user.userutils import (
     grant_access,
     grant_default_access,
-    is_some_default_right_document,
     ReplaceAccessAction,
     expire_access,
 )
@@ -110,7 +117,7 @@ def manage(path: str) -> Response | str:
         return redirect(
             remove_path_special_chars(request.path) + (f"?{qs}" if qs else "")
         )
-    item = DocEntry.find_by_path(path, fallback_to_id=True)
+    item = DocEntry.find_by_url_path(path)
     if item is None:
         item = Folder.find_by_path(path, fallback_to_id=True)
         if item is None:
@@ -118,17 +125,21 @@ def manage(path: str) -> Response | str:
 
     verify_view_access(item)
 
-    is_folder = isinstance(item, Folder)
-    if not is_folder and has_edit_access(item):
-        item.serialize_content = True
-        item.changelog_length = get_option(request, "history", 100)
+    if isinstance(item, Folder):
+        translations = None
+    else:
+        if has_edit_access(item) and can_see_history(item):
+            item.serialize_content = True
+            item.changelog_length = get_option(request, "history", 100)
+        item.serialization_route = "manage"
+        translations = item.translations
 
-    item.metadata.info["route"] = "manage"
     # For the result going to browser, see DocInfo toJson()
+    # noinspection unresolved-references
     return render_template(
         "manage.jinja2",
         route="manage",
-        translations=item.translations if not is_folder else None,
+        translations=translations,
         item=item,
         js=["angular-ui-grid"],
         jsMods=get_grid_modules(),
@@ -141,14 +152,68 @@ def manage(path: str) -> Response | str:
 def get_complete_changelog(doc_id: int) -> Response:
     doc = get_doc_or_abort(doc_id)
     verify_manage_access(doc)
-    return json_response({"versions": doc.get_changelog_with_names(complete=True)})
+    versions, has_more = doc.get_changelog_with_names(complete=True)
+    return json_response({"versions": versions, "has_more": has_more})
 
 
 @manage_page.get("/changelog/<int:doc_id>/<int:length>")
 def get_changelog(doc_id: int, length: int) -> Response:
     doc = get_doc_or_abort(doc_id)
     verify_manage_access(doc)
-    return json_response({"versions": doc.get_changelog_with_names(length)})
+    versions, has_more = doc.get_changelog_with_names(length)
+    return json_response({"versions": versions, "has_more": has_more})
+
+
+@manage_page.get("/changelog/<int:doc_id>/block/<par_id>/<int:major>/<int:minor>")
+def get_block_of_version(doc_id: int, par_id: str, major: int, minor: int) -> Response:
+    """
+    Get the text that a block had in a version of a document.
+
+    :param doc_id: The id of the document.
+    :param par_id: The id of the block.
+    :param major: The major number of the version.
+    :param minor: The minor number of the version.
+    :return: The text.
+    """
+    doc = get_doc_or_abort(doc_id)
+    verify_history_access(doc)
+    return json_response({"text": get_block_text(doc.document, par_id, (major, minor))})
+
+
+@manage_page.post("/changelog/<int:doc_id>/search")
+def search_changelog(
+    doc_id: int,
+    text: str,
+    content: bool = False,
+    regexp: bool = False,
+    ignore_case: bool = True,
+) -> Response:
+    """
+    Search the history of a document.
+
+    This is a POST so that the searched text, which may be private, is not left in the
+    logs of the addresses.
+
+    :param doc_id: The id of the document.
+    :param text: The text to search.
+    :param content: Whether to search the contents of the paragraphs too.
+    :param regexp: Whether the text is a regular expression.
+    :param ignore_case: Whether the case of the letters does not matter.
+    :return: The found changes and paragraphs, and for administrators the files of the
+        found texts.
+    """
+    doc = get_doc_or_abort(doc_id)
+    verify_history_access(doc)
+    return json_response(
+        search_history(
+            doc.document,
+            text,
+            content,
+            regexp,
+            ignore_case,
+            list_files=verify_admin(require=False),
+        )
+    )
 
 
 class TimeType(Enum):
@@ -334,9 +399,9 @@ def parse_hours_minutes(value: str | int | float) -> tuple[int, int]:
 
 @manage_page.get("/permissions/add/<int:doc_id>/<username>")
 def add_permission_basic(
-    doc_id: int, username: str, type: str, duration: str
+    doc_id: int, username: str, vtype: str, duration: str
 ) -> Response:
-    if type != "view":
+    if vtype != "view":
         raise RouteException("Only 'view' is allowed to prevent misuse")
 
     i = get_item_or_abort(doc_id)
@@ -371,14 +436,10 @@ def add_permission_basic(
     res_message = ""
     if accs:
         a = accs[0]
-        states: list[InstanceState] = [inspect(a) for a in accs]
-        transient, pending, modified = (
-            any(s.transient for s in states),
-            any(s.pending for s in states),
-            any(s.modified for s in states),
-        )
+        is_new = any(access in db.session.new for access in accs)
+        modified = any(db.session.is_modified(access) for access in accs)
 
-        if transient or pending:
+        if is_new:
             log_right(f"added {a.info_str} for {username} in {i.path}")
             res_message = "Added right"
         elif modified:
@@ -415,7 +476,7 @@ def add_permission(m: PermissionSingleEditModel):
     return permission_response(m)
 
 
-def permission_response(m: PermissionEditModel):
+def permission_response(m: PermissionEditModelBase):
     return json_response({"not_exist": m.nonexistent_groups})
 
 
@@ -441,11 +502,10 @@ def get_group_and_doc(doc_id: int, username: str) -> tuple[UserGroup, DocInfo]:
 def raise_or_redirect(message: str, redir: str | None = None) -> Response:
     if not redir:
         raise RouteException(message)
-    url = list(urlparse(redir))
-    query = dict(parse_qsl(url[4]))
-    query |= {"error": message}
-    url[4] = urlencode(query)
-    return safe_redirect(urlunparse(url))
+    url = urlparse(redir)
+    query = dict(parse_qsl(url.query))
+    query["error"] = message
+    return safe_redirect(url._replace(query=urlencode(query)).geturl())
 
 
 def is_velp_group_in_document(vg: VelpGroup, d: DocInfo) -> bool:
@@ -609,7 +669,7 @@ def edit_permissions(m: PermissionMassEditModel) -> Response:
     nonexistent = set(m.groups) - {g.name for g in groups}
     if nonexistent:
         raise RouteException(f"Non-existent groups: {nonexistent}")
-    items: list[ItemOrBlock] = (
+    items: Sequence[ItemOrBlock] = (
         run_sql(
             select(Block)
             .filter(
@@ -660,7 +720,7 @@ def edit_permissions(m: PermissionMassEditModel) -> Response:
 
 
 def add_perm(
-    p: PermissionEditModel,
+    p: PermissionEditModel | PermissionSingleEditModel,
     item: ItemBase | Block,
     replace_active_duration: (
         bool | ReplaceAccessAction
@@ -673,24 +733,23 @@ def add_perm(
     accs = []
 
     doc = item.docentries[0] if isinstance(item, Block) and item.docentries else item
-    docs: list[DocInfo | Block] = []
+    docs: list[ItemOrBlock] = []
     if isinstance(doc, DocInfo) and p.edit_translation_perms:
         docs.extend(doc.translations)
     else:
         docs.append(doc)
 
-    if p.edit_velp_group_perms:
-        if isinstance(item, DocInfo):
-            vgs = get_groups_from_document_table(item.id, None)
-            for vg in vgs:
-                # Don't add permissions to users' personal velp groups,
-                # only add perms to document velp groups in the path:
-                # [doc_folder]/velp-groups/[doc-name]/[velp_group]
-                if (
-                    not vg.name == DEFAULT_PERSONAL_VELP_GROUP_NAME
-                    and is_velp_group_in_document(vg, doc)
-                ):
-                    docs.append(vg.block)
+    if p.edit_velp_group_perms and isinstance(doc, DocInfo):
+        vgs = get_groups_from_document_table(doc.id, None)
+        for vg in vgs:
+            # Don't add permissions to users' personal velp groups,
+            # only add perms to document velp groups in the path:
+            # [doc_folder]/velp-groups/[doc-name]/[velp_group]
+            if (
+                not vg.name == DEFAULT_PERSONAL_VELP_GROUP_NAME
+                and is_velp_group_in_document(vg, doc)
+            ):
+                docs.append(vg.block)
 
     for d in docs:
         for group in p.group_objects:
@@ -755,14 +814,14 @@ def clear_permissions(m: PermissionClearModel) -> Response:
         clear_doc_permissions(i, m.type)
 
         # Clear permissions from document's velp groups and translations
-        if m.edit_velp_group_perms and isinstance(i, DocInfo | DocEntry):
+        if m.edit_velp_group_perms and isinstance(i, DocInfo):
             vgs = get_groups_from_document_table(i.id, None)
             for vg in vgs:
                 # Only clear perms from velp groups attached to the document
                 if is_velp_group_in_document(vg, i):
                     clear_doc_permissions(vg, m.type)
 
-        if m.edit_translation_perms:
+        if m.edit_translation_perms and isinstance(i, DocInfo):
             for tr in i.translations:
                 clear_doc_permissions(tr, m.type)
 
@@ -770,10 +829,13 @@ def clear_permissions(m: PermissionClearModel) -> Response:
     return ok_response()
 
 
-def clear_doc_permissions(doc: DocInfo | DocEntry, a: AccessType) -> None:
-    doc.block.accesses = {
+def clear_doc_permissions(doc: DocInfo | Folder | VelpGroup, a: AccessType) -> None:
+    block = doc.block
+    if block is None:
+        raise RouteException(f"Cannot clear permissions for item without a block.")
+    block.accesses = {
         (ugid, permtype): v
-        for (ugid, permtype), v in doc.block.accesses.items()
+        for (ugid, permtype), v in block.accesses.items()
         if permtype != a.value
     }
 
@@ -820,7 +882,7 @@ def self_expire_permission(id: int, set_field: str | None = None) -> Response:
 
 def remove_perm(
     group: UserGroup,
-    b: Block,
+    b: ItemOrBlock,
     t: AccessType,
     process_translations: bool = True,
     process_velp_groups: bool = True,
@@ -837,18 +899,18 @@ def remove_perm(
     :return: List of removed permissions.
     """
 
-    item = b.docentries[0] if (isinstance(b, Block) and b.docentries) else b
-    items: list[Block] = (
-        item.translations
-        if (isinstance(item, DocInfo) and process_translations)
-        else [item]
-    )
+    item = b.docentries[0] if isinstance(b, Block) and b.docentries else b
+    items: list[ItemOrBlock] = []
+    if isinstance(item, DocInfo) and process_translations:
+        items.extend(item.translations)
+    else:
+        items.append(item)
 
-    if process_velp_groups and b.docentries:
-        vgs = get_groups_from_document_table(b.docentries[0].id, None)
+    if process_velp_groups and isinstance(item, DocInfo):
+        vgs = get_groups_from_document_table(item.id, None)
         for vg in vgs:
             # Remove perms only from velp groups attached to the document
-            if isinstance(b, DocInfo) and is_velp_group_in_document(vg, b):
+            if is_velp_group_in_document(vg, item):
                 items.append(vg.block)
 
     removed_perms = []
@@ -903,6 +965,8 @@ def change_alias(alias: str, new_name: str, public: bool = True) -> Response:
 
     if alias != new_alias:
         dst_f = Folder.find_first_existing(new_alias)
+        if dst_f is None:
+            raise NotExist("The destination folder does not exist.")
         if not get_current_user_object().can_write_to_folder(dst_f):
             raise AccessDenied(
                 "You don't have permission to write to the destination folder."
@@ -911,6 +975,8 @@ def change_alias(alias: str, new_name: str, public: bool = True) -> Response:
             new_alias, BlockType.Document, get_current_user_group_object()
         )
 
+    if not isinstance(doc, DocEntry):
+        raise NotExist("The document alias does not exist.")
     doc.name = new_alias
     doc.public = public
     if all(not a.public for a in doc.aliases):
@@ -935,6 +1001,8 @@ def remove_alias(alias: str) -> Response:
         raise AccessDenied("You can't delete the only name the document has.")
 
     f = Folder.find_first_existing(alias)
+    if f is None:
+        raise NotExist("The destination folder does not exist.")
     if not get_current_user_object().can_write_to_folder(f):
         raise AccessDenied("You don't have permission to write to that folder.")
 
@@ -1043,10 +1111,13 @@ def verify_permission_edit_access(i: ItemOrBlock, perm_type: AccessType) -> bool
         return False
 
 
-@manage_page.delete("/documents/<int:doc_id>")
-def del_document(doc_id: int) -> Response:
-    d = get_doc_or_abort(doc_id)
-    verify_ownership(d)
+def delete_document_to_trash(d: DocInfo) -> None:
+    """Move a document to the trash folder and delete its own velp groups.
+
+    The caller checks the access and commits.
+
+    :param d: Document to delete.
+    """
     soft_delete_document(d)
 
     # remove attached velp groups
@@ -1056,8 +1127,31 @@ def del_document(doc_id: int) -> Response:
         if is_velp_group_in_document(vg, d):
             vg.block.accesses.clear()
             # delete velp group and db references
-            delete_velp_group(vg)
+            delete_velp_group(vg.id)
 
+
+def delete_folder_to_trash(f: Folder) -> None:
+    """Move a folder with its contents to the trash folder.
+
+    The caller checks the access and commits.
+
+    :param f: Folder to delete.
+    :raises AccessDenied: If the folder is a personal folder.
+    :raises RouteException: If the folder is already in the trash.
+    """
+    if f.location == "users":
+        raise AccessDenied("Personal folders cannot be deleted.")
+    trash = get_trash_folder()
+    if f.location == trash.path:
+        raise RouteException("Folder is already deleted.")
+    f.rename_path(find_free_name(trash, f))
+
+
+@manage_page.delete("/documents/<int:doc_id>")
+def del_document(doc_id: int) -> Response:
+    d = get_doc_or_abort(doc_id)
+    verify_ownership(d)
+    delete_document_to_trash(d)
     db.session.commit()
     return ok_response()
 
@@ -1066,13 +1160,7 @@ def del_document(doc_id: int) -> Response:
 def delete_folder(folder_id: int) -> Response:
     f = get_folder_or_abort(folder_id)
     verify_ownership(f)
-    if f.location == "users":
-        raise AccessDenied("Personal folders cannot be deleted.")
-    trash = get_trash_folder()
-    if f.location == trash.path:
-        raise RouteException("Folder is already deleted.")
-    trash_path = find_free_name(trash, f)
-    f.rename_path(trash_path)
+    delete_folder_to_trash(f)
     db.session.commit()
     return ok_response()
 
@@ -1081,26 +1169,14 @@ def delete_folder(folder_id: int) -> Response:
 def change_title(item_id: int, new_title: str) -> Response:
     item = get_item_or_abort(item_id)
     verify_edit_access(item)
+    if isinstance(item, DocInfo) and not can_see_history(item):
+        raise AccessDenied(
+            "Only users who can edit the paragraphs of others can change "
+            "the title of this document."
+        )
     item.title = new_title
     db.session.commit()
     return ok_response()
-
-
-def get_copy_folder_params(folder_id: int, dest: str, exclude: str | None):
-    f = get_folder_or_abort(folder_id)
-    verify_copy_access(f, message=f"Missing copy access to folder {f.path}")
-    compiled = get_pattern(exclude)
-    if path_includes(dest, f.path):
-        raise AccessDenied("Cannot copy folder inside of itself.")
-    return f, dest, compiled
-
-
-@dataclass
-class CopyOptions:
-    copy_active_rights: bool = True
-    copy_expired_rights: bool = False
-    stop_on_errors: bool = True
-    apply_default_rights: bool = False
 
 
 @manage_page.post("/copy/<int:folder_id>")
@@ -1114,54 +1190,14 @@ def copy_folder_endpoint(
     return json_response({"new_folder": nf, "errors": [str(e) for e in errors]})
 
 
-def do_copy_folder(
-    folder_id: int,
-    destination: str,
-    exclude: str | None,
-    copy_options: CopyOptions = CopyOptions(),
-):
-    f, dest, compiled = get_copy_folder_params(folder_id, destination, exclude)
-    o = get_current_user_group_object()
-    nf = Folder.find_by_path(dest)
-    if not nf:
-        validate_item_and_create_intermediate_folders(
-            dest,
-            BlockType.Folder,
-            o,
-            apply_default_rights=copy_options.apply_default_rights,
-        )
-        nf = Folder.create(
-            dest,
-            o,
-            creation_opts=FolderCreationOptions(
-                apply_default_rights=copy_options.apply_default_rights
-            ),
-        )
-    u = get_current_user_object()
-    errors = copy_folder(f, nf, u, compiled, copy_options)
-    if errors and copy_options.stop_on_errors:
-        db.session.rollback()
-    else:
-        db.session.commit()
-    return nf, errors
-
-
-def get_pattern(exclude: str | None) -> Pattern[str]:
-    if not exclude:
-        exclude = "a^"
-    try:
-        return re.compile(exclude)
-    except:
-        raise RouteException(f"Wrong pattern format: {exclude}")
-
-
 @manage_page.post("/copy/<int:folder_id>/preview")
 def copy_folder_preview(
     folder_id: int, destination: str, exclude: str | None
 ) -> Response:
     f, dest, compiled = get_copy_folder_params(folder_id, destination, exclude)
     preview_list = []
-    for i in enum_items(f, compiled):
+    u = get_current_user_object()
+    for i in collect_visible_copyable_items(f, compiled, u):
         preview_list.append(
             {
                 "to": join_location(dest, i.get_relative_path(f.path)),
@@ -1176,135 +1212,59 @@ def copy_folder_preview(
     )
 
 
-def enum_items(folder: Folder, exclude_re: Pattern) -> Generator[Item, None, None]:
-    for d in folder.get_all_documents(include_subdirs=False):
-        if not exclude_re.search(d.path):
-            yield d
-    for f in folder.get_all_folders():
-        if not exclude_re.search(f.path):
-            yield f
-            yield from enum_items(f, exclude_re)
+@manage_page.post("/zip/<int:folder_id>/preview")
+def zip_folder_preview(
+    folder_id: int, destination: str = "", exclude: str | None = None
+) -> Response:
+    """Build preview rows for ZIP export using destination and exclude filters.
+
+    :param folder_id: Source folder id.
+    :param destination: Optional destination path for copy-style preview.
+    :param exclude: Exclude regex pattern.
+    :return: JSON response with preview rows.
+    """
+    verify_logged_in()
+    f = get_folder_or_abort(folder_id)
+    verify_view_access(f, message=f"Missing view access to folder {f.path}")
+    compiled = get_pattern(exclude)
+
+    preview_list = []
+    u = get_current_user_object()
+    for i in collect_visible_copyable_items(f, compiled, u):
+        rel = i.get_relative_path(f.path)
+        if destination and destination != f.path:
+            to_path = join_location(destination, rel)
+        else:
+            to_path = f"zip: {rel}"
+        preview_list.append({"from": i.path, "to": to_path})
+
+    return json_response({"preview": preview_list, "dest_exists": False})
 
 
-def copy_folder(
-    from_folder: Folder,
-    to_folder: Folder,
-    user_who_copies: User,
-    exclude_re: Pattern,
-    options: CopyOptions,
-) -> list[ValidationException]:
-    errors = []
-    process_queue: list[tuple[Folder, Folder]] = [(from_folder, to_folder)]
-    user_who_copies_group = user_who_copies.get_personal_group()
-    default_right_documents = []
-    folder_opts = FolderCreationOptions(
-        get_templates_rights_from_parent=False,
-        apply_default_rights=options.apply_default_rights,
-    )
+@manage_page.post("/zip/<int:folder_id>")
+def zip_folder(
+    folder_id: int, exclude: str | None = None, include_script: bool = False
+) -> Response:
+    """Create a ZIP archive from a folder using exclude filtering.
 
-    def do_copy_doc(doc: DocInfo, folder_to: Folder) -> bool | None:
-        if exclude_re.search(doc.path):
-            return False
-        if not user_who_copies.has_copy_access(doc):
-            raise AccessDenied(f"Missing copy access to document {doc.path}")
-        nd_path = join_location(folder_to.path, doc.short_name)
-        if DocEntry.find_by_path(nd_path):
-            raise AccessDenied(f"Document already exists at path {nd_path}")
-        nd = DocEntry.create(
-            nd_path,
-            title=doc.title,
-            folder_opts=folder_opts,
-        )
-        copy_rights(
-            doc,
-            nd,
-            new_owner=user_who_copies,
-            copy_active=options.copy_active_rights,
-            copy_expired=options.copy_expired_rights,
-        )
-        if options.apply_default_rights:
-            copy_default_rights(
-                nd, BlockType.Document, owners_to_skip=[user_who_copies_group]
-            )
-        nd.document.modifier_group_id = user_who_copies_group.id
-        try:
-            for tr, new_tr in copy_document_and_enum_translations(
-                doc, nd, copy_uploads=True
-            ):
-                copy_rights(
-                    tr,
-                    new_tr,
-                    new_owner=user_who_copies,
-                    copy_active=options.copy_active_rights,
-                    copy_expired=options.copy_expired_rights,
-                )
-                if options.apply_default_rights:
-                    copy_default_rights(
-                        new_tr,
-                        BlockType.Document,
-                        owners_to_skip=[user_who_copies_group],
-                    )
-        except ValidationException as e:
-            errors.append(e)
-            if options.stop_on_errors:
-                return None
-        return True
+    The versioned metadata file describes the exported root as path "" and
+    other items by their relative paths. Rights are null when unavailable.
+    Durations are stored as integer microseconds; dates use ISO 8601.
 
-    while process_queue:
-        f_from, f_to = process_queue.pop()
-        db.session.flush()
-        if not user_who_copies.can_write_to_folder(f_to):
-            raise AccessDenied(f"Missing edit access to folder {f_to.path}")
-        if not user_who_copies.has_copy_access(f_from):
-            raise AccessDenied(f"Missing copy access to folder {f_from.path}")
+    :param folder_id: Source folder id.
+    :param exclude: Exclude regex pattern.
+    :param include_script: Whether to include the local sync script in the archive.
+    :return: ZIP file response as attachment.
+    """
+    # Building a ZIP is heavy, so it is not offered to anonymous users.
+    verify_logged_in()
+    f = get_folder_or_abort(folder_id)
+    verify_view_access(f, message=f"Missing view access to folder {f.path}")
+    archive = build_folder_zip(f, exclude, include_script=include_script)
+    return send_zip(archive, f"{f.short_name}.zip")
 
-        for d in f_from.get_all_documents(include_subdirs=False):
-            if is_some_default_right_document(d):
-                default_right_documents.append((d, f_to))
-                continue
 
-            match do_copy_doc(d, f_to):
-                case False:
-                    continue
-                case None:
-                    return errors
-
-        for f in f_from.get_all_folders():
-            if exclude_re.search(f.path):
-                continue
-            nf_path = join_location(f_to.path, f.short_name)
-            nf = Folder.find_by_path(nf_path)
-            if nf:
-                pass
-            else:
-                nf = Folder.create(
-                    nf_path,
-                    title=f.title,
-                    creation_opts=folder_opts,
-                )
-                copy_rights(
-                    f,
-                    nf,
-                    new_owner=user_who_copies,
-                    copy_active=options.copy_active_rights,
-                    copy_expired=options.copy_expired_rights,
-                )
-                if options.apply_default_rights:
-                    copy_default_rights(
-                        nf,
-                        BlockType.Folder,
-                        owners_to_skip=[user_who_copies_group],
-                    )
-            process_queue.append((f, nf))
-
-    # Copy default permissions last to ensure they are not re-applied during copying, which
-    # can cause DB persistence errors
-    for d, f_to in default_right_documents:
-        db.session.flush()
-        match do_copy_doc(d, f_to):
-            case False:
-                continue
-            case None:
-                return errors
-
-    return errors
+@manage_page.post("/unzip/<int:folder_id>")
+def unzip_folder(folder_id: int) -> Response:
+    """Import a ZIP archive into a TIM folder."""
+    return import_zip(folder_id)

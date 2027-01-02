@@ -4,11 +4,10 @@ import json
 import os
 import shutil
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from difflib import SequenceMatcher
 from pathlib import Path
 from tempfile import mkstemp
-from time import time
 from typing import Iterable, Generator, Optional, NoReturn
 from typing import TYPE_CHECKING
 
@@ -16,9 +15,8 @@ from filelock import FileLock, BaseFileLock
 from flask import has_request_context, request
 from lxml import etree, html
 
-from timApp.document.docsettings import RECURSIVE_SETTINGS_KEY
 from timApp.document.changelog import Changelog
-from timApp.document.changelogentry import ChangelogEntry
+from timApp.document.changelogentry import ChangelogEntry, OperationType
 from timApp.document.docparagraph import DocParagraph
 from timApp.document.docsettings import DocSettings, resolve_settings_for_pars
 from timApp.document.documentparser import DocumentParser
@@ -60,6 +58,9 @@ def par_list_to_text(sect: list[DocParagraph], export_hashes=False):
         [par.dict() for par in sect], export_hashes=export_hashes
     ).get_text()
 
+
+MAX_CHANGES_PER_SAVE = 50
+"""How many changes are read on average for each save of the history at most."""
 
 MISSING_AREA_END_PAR_ID = "MISSING_END"
 """
@@ -153,7 +154,7 @@ class Document:
 
         return get_files_path() / "docs"
 
-    def get_doc_dir(self):
+    def get_doc_dir(self) -> Path:
         return self.get_documents_dir() / str(self.doc_id)
 
     def __repr__(self):
@@ -275,7 +276,7 @@ class Document:
         if not pars:
             current_settings = {}
         else:
-            current_settings = DocSettings.from_paragraph(pars[-1]).get_dict()
+            current_settings = DocSettings.from_paragraph(pars[-1]).get_yaml_block()
         current_settings[key] = value
         self.set_settings(current_settings)
 
@@ -333,14 +334,53 @@ class Document:
         cached = self.settings_cache
         if cached:
             return cached
-        settings_block = self.get_own_settings()
-        own_rec_settings = settings_block.pop(RECURSIVE_SETTINGS_KEY, None)
+        settings, complete = self._merge_settings(self.get_own_settings(), show_errors)
+        if complete:
+            self.settings_cache = settings
+        return settings
+
+    def get_settings_with_sources(self) -> DocSettings:
+        """
+        Gets the settings so that they also tell which block each value comes from.
+
+        The blocks are read again, because the cached settings do not have the
+        sources, and the recursive settings are gone from them after the first
+        use. The result is not cached, so the normal settings stay as they are.
+
+        :return: The settings, whose YAML block has the sources. If recursive
+            settings have errors, those that could be calculated.
+        """
+        self.ensure_par_ids_loaded()
+        own_settings = resolve_settings_for_pars(
+            self.get_settings_pars(), with_sources=True
+        )
+        settings, _ = self._merge_settings(own_settings, with_sources=True)
+        return settings
+
+    def _merge_settings(
+        self,
+        settings_block: YamlBlock,
+        show_errors: bool = False,
+        with_sources: bool = False,
+    ) -> tuple[DocSettings, bool]:
+        """
+        Merges the settings of the preambles and the own settings of the document.
+
+        :param settings_block: The own settings of the document.
+        :param show_errors: Whether to raise the errors of recursive settings.
+        :param with_sources: Whether to keep track of the blocks of the values.
+        :return: The settings, and whether they were calculated without errors.
+        :raises TimDbException: If show_errors is set and recursive settings have errors.
+        """
+        own_rec_settings = settings_block.pop_recursive_settings()
         rec_settings = []
         final_settings = YamlBlock()
         preambles = self.get_docinfo().get_preamble_docs()
         for p in preambles:
-            pre_settings = resolve_settings_for_pars(p.document.get_settings_pars())
-            rec = pre_settings.pop(RECURSIVE_SETTINGS_KEY, None)
+            pre_settings = resolve_settings_for_pars(
+                p.document.get_settings_pars(), with_sources
+            )
+            rec = pre_settings.pop_recursive_settings()
             if rec:
                 rec_settings.append(rec)
             final_settings = final_settings.merge_with(pre_settings)
@@ -348,16 +388,15 @@ class Document:
         if own_rec_settings:
             rec_settings.append(own_rec_settings)
         settings = DocSettings(self, settings_dict=final_settings)
-        self.settings_cache = settings
         if rec_settings:
             try:
                 settings.do_recursive_settings(rec_settings)
             except TimDbException as e:
                 if show_errors:
                     raise TimDbException(e)
-                pass
+                return settings, False
 
-        return settings
+        return settings, True
 
     def create(self, ignore_exists: bool = False):
         path = self.get_doc_dir()
@@ -548,11 +587,13 @@ class Document:
     ):
         logname = self.getlogfilename()
         src = logname.open("r") if logname.exists() else None
-        destfd, tmpname = mkstemp()
+        # Made in the same folder, so that it can replace the old changelog.
+        # Writing over the old one would make XFS write it to the disk each time.
+        destfd, tmpname = mkstemp(prefix="changelog.", dir=self.get_doc_dir())
         dest = os.fdopen(destfd, "w")
 
-        ts = time()
-        timestamp = datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
+        # Always UTC, because ChangelogEntry reads the naive timestamp as UTC.
+        timestamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")
         entry = {
             "group_id": self.modifier_group_id,
             "par_id": par_id,
@@ -573,8 +614,8 @@ class Document:
                 src = None
 
         dest.close()
-        shutil.copyfile(tmpname, logname)
-        os.unlink(tmpname)
+        os.chmod(tmpname, 0o664)
+        os.replace(tmpname, logname)
 
     def __increment_version(
         self, op: str, par_id: str, increment_major: bool, op_params: dict | None = None
@@ -691,13 +732,14 @@ class Document:
         p.store()
         p.set_latest()
         old_ver = self.get_version()
-        new_ver = self.__increment_version("Added", p.get_id(), increment_major=True)
-        old_path = self.get_version_path(old_ver)
-        new_path = self.get_version_path(new_ver)
-        if old_path.exists():
-            shutil.copyfile(old_path, new_path)
-
-        with new_path.open("a") as f:
+        # The file of the new version has already the lines of the old one.
+        new_ver = self.__increment_version(
+            "Added",
+            p.get_id(),
+            increment_major=True,
+            op_params={"hash": p.get_hash()},
+        )
+        with self.get_version_path(new_ver).open("a") as f:
             f.write(get_p_as_docline(p))
         if update_meta:
             self.__update_metadata([p], old_ver, new_ver)
@@ -726,10 +768,9 @@ class Document:
         """
         self.raise_if_not_exist(par_id)
         old_ver = self.get_version()
-        new_ver = self.__increment_version("Deleted", par_id, increment_major=True)
-        self.__update_metadata([], old_ver, new_ver)
         index = 0
         result = False
+        par_hash = None
 
         lines = self.get_doc_lines(old_ver)
         while index < len(lines):
@@ -742,10 +783,19 @@ class Document:
                 and (par_index == -1 or index == par_index)
             ):
                 result = True
+                par_hash = line.rstrip("\n").partition("/")[2]
                 lines[index] = ""  # remove the line by setting it to empty string
                 break
             else:
                 index += 1
+
+        new_ver = self.__increment_version(
+            "Deleted",
+            par_id,
+            increment_major=True,
+            op_params={"hash": par_hash} if par_hash else None,
+        )
+        self.__update_metadata([], old_ver, new_ver)
 
         """
         # with self.get_version_path(old_ver).open("r") as f_src:
@@ -842,11 +892,14 @@ class Document:
             "Inserted",
             p.get_id(),
             increment_major=True,
-            op_params=(
-                {"before_id": insert_before_id}
-                if insert_before_id
-                else {"after_id": insert_after_id}
-            ),
+            op_params={
+                **(
+                    {"before_id": insert_before_id}
+                    if insert_before_id
+                    else {"after_id": insert_after_id}
+                ),
+                "hash": p.get_hash(),
+            },
         )
 
         new_line = get_p_as_docline(p)
@@ -877,6 +930,74 @@ class Document:
         """
         self.__update_metadata([p], old_ver, new_ver)
         return p
+
+    def get_unsaved_par_ids(self, version: Version) -> list[str]:
+        """
+        Find the paragraphs whose text in a version is not saved.
+
+        A copy of a TIM may have only the newest text of each paragraph.
+
+        :param version: The version.
+        :return: The ids of the paragraphs.
+        """
+        pars = [line.rstrip("\n").split("/") for line in self.get_doc_lines(version)]
+        return [
+            par_id
+            for par_id, *par_hash in pars
+            if par_id
+            and not (par_hash and DocParagraph.is_stored(self, par_id, par_hash[0]))
+        ]
+
+    def restore_version(self, version: Version) -> DocumentEditResult:
+        """
+        Return the whole document to an earlier version.
+
+        This makes one new version, so it can be undone by returning to the version
+        before it.
+
+        :param version: The version to return to.
+        :return: The changed paragraphs. Empty if the document was already the same.
+        :raises TimDbException: If the version does not exist or some of its text is
+            not saved.
+        """
+        old_ver = self.get_version()
+        if not self.version_exists(self.doc_id, version):
+            raise TimDbException("This document version does not exist.")
+        if self.get_unsaved_par_ids(version):
+            raise TimDbException("The old text of some paragraphs is not saved.")
+        result = DocumentEditResult()
+        lines, old_lines = self.get_doc_lines(version), self.get_doc_lines(old_ver)
+        if lines == old_lines:
+            return result
+
+        def read_pars(doc_lines: list[str]) -> dict[str, DocParagraph]:
+            """
+            Read the paragraphs of a version.
+
+            :param doc_lines: The lines of the version.
+            :return: The paragraphs by id.
+            """
+            pairs = [line.rstrip("\n").split("/") for line in doc_lines if "/" in line]
+            return {i: DocParagraph.get(self, i, h) for i, h, *_ in pairs}
+
+        old_pars, pars = read_pars(old_lines), read_pars(lines)
+        for par_id, p in pars.items():
+            old = old_pars.get(par_id)
+            if old is None:
+                result.added.append(p)
+            elif old.get_hash() != p.get_hash():
+                result.changed.append(p)
+            p.set_latest()
+        result.deleted = [p for i, p in old_pars.items() if i not in pars]
+        new_ver = self.__increment_version(
+            OperationType.Restore.value,
+            "",
+            increment_major=True,
+            op_params={"ver": version},
+        )
+        with self.get_version_path(new_ver).open("w") as f:
+            f.write("".join(lines))
+        return result
 
     def ensure_free_par_id(self, lines, p: DocParagraph):
         """
@@ -1189,16 +1310,23 @@ class Document:
             return None, None, result
         return new_ids[0], new_ids[-1], result
 
-    def update(
-        self, text: str, original: str, strict_validation=True, regenerate_ids=False
-    ) -> tuple[str, str, DocumentEditResult]:
-        """Replaces the document's contents with the specified text.
+    def pars_for_update(
+        self,
+        text: str,
+        original: str,
+        strict_validation: bool = True,
+        regenerate_ids: bool = False,
+    ) -> tuple[list[DocParagraph], list[DocParagraph]]:
+        """
+        Parse the paragraphs that update compares.
 
         :param text: The new text for the document.
         :param original: The original text for the document.
         :param strict_validation: Whether to use stricter validation rules for areas etc.
         :param regenerate_ids: If True, paragraph IDs are regenerated for all blocks.
-
+        :return: The new and the original paragraphs. Duplicate ids of the new ones
+            are renamed.
+        :raises ValidationException: If the new text has errors.
         """
         dp = DocumentParser(text)
         dp.add_missing_attributes(force_new_ids=regenerate_ids)
@@ -1242,6 +1370,22 @@ class Document:
             raise ValidationException(get_duplicate_id_msg(conflicting_ids))
         """
         old_pars = DocParagraph.from_dicts(self, blocks)
+        return new_pars, old_pars
+
+    def update(
+        self, text: str, original: str, strict_validation=True, regenerate_ids=False
+    ) -> tuple[str, str, DocumentEditResult]:
+        """Replaces the document's contents with the specified text.
+
+        :param text: The new text for the document.
+        :param original: The original text for the document.
+        :param strict_validation: Whether to use stricter validation rules for areas etc.
+        :param regenerate_ids: If True, paragraph IDs are regenerated for all blocks.
+
+        """
+        new_pars, old_pars = self.pars_for_update(
+            text, original, strict_validation, regenerate_ids
+        )
         return self._perform_update(new_pars, old_pars, start_index=0)
 
     def find_insert_index(self, i2, old_ids):
@@ -1262,6 +1406,30 @@ class Document:
             if not par.is_dynamic()
         ]
         return get_index_from_html_list(html_list)
+
+    def get_changelog_of_saves(self, max_saves: int) -> tuple[Changelog, bool]:
+        """
+        Get the newest changes so that there are at most the given number of saves.
+
+        The saves that were undone by returning to a version are not counted, so the
+        version that was returned is not left out even if a lot was undone.
+
+        :param max_saves: The maximum number of saves.
+        :return: The changes and whether there are older ones.
+        """
+        log = Changelog()
+        logname = self.getlogfilename()
+        if not logname.is_file():
+            return log, False
+        with logname.open("r") as f:
+            for line in f:
+                self.append_to_log(line, log)
+                if log.num_saves > max_saves:
+                    log.entries.pop()
+                    return log, True
+                if len(log.entries) >= max_saves * MAX_CHANGES_PER_SAVE:
+                    return log, bool(f.readline())
+        return log, False
 
     def get_changelog(
         self, max_entries: int = 100, complete_history: bool = False
@@ -1460,9 +1628,32 @@ class Document:
                 self.ref_doc_cache[str(self.source_doc.doc_id)] = self.source_doc
         return self.source_doc
 
-    def get_last_par(self):
-        pars = [par for par in self]
-        return pars[-1] if pars else None
+    def get_last_par(self) -> DocParagraph | None:
+        """Return the last block of the document.
+
+        Without the blocks in memory, only the ids of the blocks are read
+        from the version file and then the last block itself, not every
+        block, which in a long document took seconds.
+
+        :return: The last block, as iterating over the document gives it, or
+            None if the document has no blocks.
+        """
+        if self.par_cache is not None:
+            return self.par_cache[-1] if self.par_cache else None
+        ids, hashes = self._get_par_ids_impl()
+        if not ids:
+            return None
+        par_id, t = ids[-1], hashes[-1]
+        if not t:
+            # The line has just the id (_get_par_ids_impl gives None as its
+            # hash); iterating uses the latest version then.
+            return DocParagraph.get_latest(self, par_id)
+        cached = self.single_par_cache.get(par_id)
+        if cached:
+            return cached
+        fetched = DocParagraph.get(self, par_id, t)
+        self.single_par_cache[par_id] = fetched
+        return fetched
 
     def get_par_ids(self, no_preamble=False) -> list[str]:
         self.ensure_par_ids_loaded()
@@ -1566,6 +1757,47 @@ class Document:
             self.is_incomplete_cache = True
         self.__update_par_map()
 
+    def replace_temporary_pars(
+        self, pars: list[DocParagraph], context_par: DocParagraph | None
+    ) -> None:
+        """Replaces existing paragraphs with matching IDs in par_cache for previewing,
+        and inserts any new paragraphs after context_par.
+
+        :param pars: List of temporary paragraphs to apply.
+        :param context_par: The paragraph after which new paragraphs should be inserted.
+        """
+        self.settings_cache = None
+        self.own_settings = None
+        self.ensure_pars_loaded()
+        temp_map = {p.get_id(): p for p in pars if p.get_id()}
+        new_cache = []
+        seen_ids = set()
+        for par in self.par_cache or []:
+            pid = par.get_id()
+            if pid in temp_map:
+                new_cache.append(temp_map[pid])
+                seen_ids.add(pid)
+            else:
+                new_cache.append(par)
+
+        remaining = [p for p in pars if p.get_id() not in seen_ids]
+        if remaining:
+            if context_par is None:
+                new_cache = remaining + new_cache
+            else:
+                idx = next(
+                    (
+                        i
+                        for i, p in enumerate(new_cache)
+                        if p.get_id() == context_par.get_id()
+                    ),
+                    -1,
+                )
+                new_cache = new_cache[: idx + 1] + remaining + new_cache[idx + 1 :]
+
+        self.par_cache = new_cache
+        self.__update_par_map()
+
     def clear_mem_cache(self) -> None:
         self.par_cache = None
         self.par_map = None
@@ -1594,9 +1826,13 @@ class Document:
             except ValueError:
                 from timApp.document.docentry import DocEntry
 
+                # A relative path is relative to the document that has the
+                # reference. A referenced document, whose reference is
+                # resolved through another one, has no DocInfo yet.
+                docinfo = self.get_docinfo()
                 ref_docid = DocEntry.find_id_by_path(
                     ref_docid_str,
-                    self.docinfo.location if self.docinfo else path,
+                    docinfo.location if docinfo else path or "",
                 )
                 if ref_docid == 0:
                     raise InvalidReferenceException(
@@ -1662,6 +1898,9 @@ class CacheIterator:
 
     def __next__(self) -> DocParagraph:
         return self.i.__next__()
+
+    def close(self) -> None:
+        """Do nothing: there is no open file, unlike in the other iterators."""
 
 
 def get_par_iterator(

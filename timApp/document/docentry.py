@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, List
 
 from sqlalchemy import select, ForeignKey, Index
@@ -75,10 +76,11 @@ class DocEntry(db.Model, DocInfo):
 
     @property
     def lang_id(self) -> str | None:
-        if not self.tr:
+        tr = self.tr
+        if not tr:
             return None
-        setattr(self, "lang_id", self.tr.lang_id)
-        return self.tr.lang_id if self.tr else None
+        setattr(self, "lang_id", tr.lang_id)
+        return tr.lang_id if self.tr else None
 
     @lang_id.setter
     def lang_id(self, value: str) -> None:
@@ -105,8 +107,11 @@ class DocEntry(db.Model, DocInfo):
     def find_all_by_id(doc_id: int) -> list[DocEntry]:
         return run_sql(select(DocEntry).filter_by(id=doc_id)).scalars().all()  # type: ignore
 
+    # noinspection PyMethodOverriding
     @staticmethod
-    def find_by_id(doc_id: int, docentry_load_opts: Any = None) -> DocInfo | None:
+    def find_by_id(
+        doc_id: int, docentry_load_opts: Sequence[Any] | None = None
+    ) -> DocInfo | None:
         """Finds a DocInfo by id.
 
         TODO: This method doesn't really belong in DocEntry class.
@@ -230,6 +235,91 @@ class DocEntry(db.Model, DocInfo):
         return d
 
     @staticmethod
+    def find_by_url_path(
+        path: str,
+        docentry_load_opts: Any = None,
+    ) -> DocInfo | None:
+        """Finds the document that the path of a URL such as /view/<path> means.
+
+        Local files often have the extension .md, which stays in the name of the
+        document in TIM. The extension may be left out of a URL. The first match
+        of this order is returned, so a document or folder that has exactly the
+        given path is never hidden by a .md document:
+
+        1. the document at the exact path, for example ``a/x``
+        2. the translation at the exact path: ``a/x/en`` is ``en`` of ``a/x``
+        3. the document whose id the path is: ``123``. The search ends here for
+           every number, so ``123.md`` cannot take the URL of an id.
+        4. None, if there is a folder at the exact path; the caller shows it
+        5. the document ``path.md``: ``a/x`` is ``a/x.md``. The path ``a/en`` can
+           mean the document ``a/en.md`` or a translation of ``a.md``; the
+           document wins, as in 1 and 2.
+        6. the translation of a .md document: ``a/x/en`` is ``en`` of
+           ``a/x.md``, if there is no document or folder ``a/x``
+
+        Use this only for paths that a user gives in a URL. Code that creates or
+        imports documents or changes their rights must use find_by_path, because
+        there ``x`` must never mean the different document ``x.md``.
+
+        :param path: The path from the URL, without the route.
+        :param docentry_load_opts: Load options for DocEntry.
+        :return: The document or translation, or None if not found.
+        """
+        # Steps 1-3: the exact path, its translation and the id.
+        d = DocEntry.find_by_path(
+            path, fallback_to_id=True, docentry_load_opts=docentry_load_opts
+        )
+        if d or is_int(path):
+            return d
+
+        from timApp.folder.folder import Folder
+
+        # Step 4: the callers look for a folder only after the document, so a
+        # match from the steps below would hide the folder. Only the existence is
+        # checked, because this query is extra for every view of a folder.
+        if Folder.exists_at_path(path):
+            return None
+
+        # Step 5: the extension is after the whole path.
+        d = DocEntry.find_by_path(
+            f"{path}.md",
+            try_translation=False,
+            docentry_load_opts=docentry_load_opts,
+        )
+        if d:
+            return d
+
+        # Step 6: the extension is before the language. If the base path is an
+        # item itself, the URL is about that item and not about the .md document.
+        base_path, lang = split_location(path)
+        if (
+            not base_path
+            or not lang
+            or DocEntry.find_by_path(base_path, try_translation=False)
+            or Folder.exists_at_path(base_path)
+        ):
+            return None
+        return DocEntry.find_by_path(
+            f"{base_path}.md/{lang}", docentry_load_opts=docentry_load_opts
+        )
+
+    @staticmethod
+    def try_find_by_path(
+        path: str,
+        fallback_to_id: bool = False,
+        try_translation: bool = True,
+        docentry_load_opts: Any = None,
+    ) -> DocInfo:
+        doc_entry = DocEntry.find_by_path(
+            path=path,
+            fallback_to_id=fallback_to_id,
+            try_translation=try_translation,
+            docentry_load_opts=docentry_load_opts,
+        )
+        assert doc_entry is not None
+        return doc_entry
+
+    @staticmethod
     def get_dummy(title: str) -> DocEntry:
         return DocEntry(id=-1, name=title)
 
@@ -239,9 +329,10 @@ class DocEntry(db.Model, DocInfo):
         owner_group: UserGroup | None = None,
         title: str | None = None,
         from_file: str | None = None,
-        initial_par: str | None = None,
+        initial_par: str | list[str] | None = None,
         settings: dict | None = None,
         folder_opts: FolderCreationOptions = FolderCreationOptions(),
+        block_id: int | None = None,
     ) -> DocEntry:
         """Creates a new document with the specified properties.
 
@@ -253,6 +344,8 @@ class DocEntry(db.Model, DocInfo):
          to the database; only Block and Document objects are created.
         :param owner_group: The owner group.
         :param folder_opts: Options for creating intermediate folders.
+        :param block_id: The id to give the document, such as its id in the TIM
+            that it was transferred from; None to take a new id.
         :returns: The newly created document object.
 
         """
@@ -262,7 +355,7 @@ class DocEntry(db.Model, DocInfo):
 
         Folder.create(location, owner_groups=owner_group, creation_opts=folder_opts)
 
-        document = create_document_and_block(owner_group, title or path)
+        document = create_document_and_block(owner_group, title or path, block_id)
 
         docentry = DocEntry(id=document.doc_id, name=path, public=True)
         docentry._doc = document
@@ -278,7 +371,12 @@ class DocEntry(db.Model, DocInfo):
             with open(from_file, encoding="utf-8") as f:
                 document.add_text(f.read())
         elif initial_par is not None:
-            document.add_text(initial_par)
+            if isinstance(initial_par, str):
+                document.add_text(initial_par)
+            elif isinstance(initial_par, list):
+                for text in initial_par:
+                    document.add_text(text)
+
         if settings is not None:
             document.set_settings(settings)
 
@@ -286,10 +384,19 @@ class DocEntry(db.Model, DocInfo):
 
 
 def create_document_and_block(
-    owner_group: UserGroup | None, desc: str | None = None
+    owner_group: UserGroup | None,
+    desc: str | None = None,
+    block_id: int | None = None,
 ) -> Document:
+    """Creates the block of a new document and the document on disk.
+
+    :param owner_group: The owner of the document, or None.
+    :param desc: The description of the block.
+    :param block_id: The id to give, or None to take a new id.
+    :return: The document.
+    """
     block = insert_block(
-        BlockType.Document, desc, [owner_group] if owner_group else None
+        BlockType.Document, desc, [owner_group] if owner_group else None, block_id
     )
     # Must flush because we need to know the document id in order to create the document in the filesystem.
     db.session.flush()
@@ -326,12 +433,12 @@ def get_documents(
     if not include_nonpublic:
         stmt = stmt.filter_by(public=True)
     if filter_folder is not None:
-        filter_folder = filter_folder.strip("/") + "/"
-        if filter_folder == "/":
-            filter_folder = ""
-        stmt = stmt.filter(DocEntry.name.like(filter_folder + "%"))
+        folder_prefix = filter_folder.strip("/") + "/"
+        if folder_prefix == "/":
+            folder_prefix = ""
+        stmt = stmt.filter(DocEntry.name.like(folder_prefix + "%"))
         if not search_recursively:
-            stmt = stmt.filter(DocEntry.name.notlike(filter_folder + "%/%"))
+            stmt = stmt.filter(DocEntry.name.notlike(folder_prefix + "%/%"))
     if custom_filter is not None:
         stmt = stmt.filter(custom_filter)
     if query_options is not None:

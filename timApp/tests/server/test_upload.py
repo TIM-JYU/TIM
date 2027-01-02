@@ -97,6 +97,19 @@ class UploadTest(TimRouteTest):
         db.session.commit()
         self.get_no_warn(f'/files/{j["file"]}', expect_content="test file")
 
+    def test_missing_file_is_not_found(self):
+        """A file whose block exists but whose file is gone answers 404, not 500."""
+        self.login_test1()
+        d = self.create_doc()
+        j = self.upload_file(d, b"<svg/>", "logo.svg")
+        file = j["image"]
+        up_id = int(file.split("/")[0])
+        path = UploadedFile.find_by_id(up_id).filesystem_path
+        path.unlink()
+        self.get(f"/files/{file}", expect_status=404)
+        self.get(f"/images/{file}", expect_status=404)
+        self.get(f"/files/{d.path}/logo.svg", expect_status=404)
+
     def test_upload_image(self):
         self.login_test1()
         di, j = self.create_doc_with_image()
@@ -263,3 +276,23 @@ texprint: "- %%selitys%% ([LIITE %%liiteNro%% / lista %%lista%%](%%server+linkki
 
         self.login_test2()
         self.json_req(f"/docUploads/{d.path}", expect_status=403)
+
+    def test_upload_unique_name(self):
+        """With unique_name, a name the document has already gets a number."""
+        self.login_test1()
+        d = self.try_create_doc()
+        png = b"\x89PNG\r\n\x1a\n" + b"\0" * 16
+
+        def upload(name: str, unique: bool = True) -> str:
+            data = {"doc_id": str(d.id), "file": (io.BytesIO(png), name)}
+            if unique:
+                data["unique_name"] = "true"
+            result = self.post("/upload/", data=data)
+            return (result.get("image") or result["file"]).split("/", 1)[1]
+
+        self.assertEqual("image.png", upload("image.png"))
+        self.assertEqual("image-2.png", upload("image.png"))
+        self.assertEqual("image-3.png", upload("image.png"))
+        self.assertEqual("image.png", upload("image.png", unique=False))
+        self.assertEqual("my_file", upload("my file"))
+        self.assertEqual("my_file-2", upload("my file"))

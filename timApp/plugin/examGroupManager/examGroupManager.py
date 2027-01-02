@@ -12,7 +12,7 @@ from marshmallow.fields import Field
 from numpy import sign
 from sqlalchemy import select, Row, delete, update, func
 
-from timApp.answer.answer import Answer
+from timApp.answer.answer import Answer, newest_answer_id
 from timApp.answer.answer_models import UserAnswer
 from timApp.auth.accesshelper import (
     get_doc_or_abort,
@@ -219,8 +219,14 @@ EXAM_GROUP_DATA_USER_FIELDS = {f.name for f in fields(ExamGroupDataUser)}
 
 
 def _get_latest_fields_any(task_fields: Iterable[str]) -> Sequence[Answer]:
+    """
+    Returns the newest answer (by the answer time) of each task, whoever answered it.
+
+    :param task_fields: The task ids (doc_id.name).
+    :return: The newest answers.
+    """
     latest_answers_sub = (
-        select(func.max(Answer.id))
+        select(newest_answer_id())
         .select_from(Answer)
         .filter(Answer.task_id.in_(task_fields))
         .group_by(Answer.task_id)
@@ -244,6 +250,15 @@ def _get_latest_fields_usergroup(
     user: User | None = None,
     user_group: UserGroup | None = None,
 ) -> dict[int, list[Answer]]:
+    """
+    Returns the newest answer (by the answer time) of each task for the user, or for each current member of the group.
+
+    :param task_fields: The task ids (doc_id.name).
+    :param user: The user; used if given.
+    :param user_group: The group whose members are used if no user is given.
+    :return: The newest answers by user id.
+    :raises ValueError: If neither a user nor a group is given.
+    """
     if not user and not user_group:
         raise ValueError("Either u or ug must be provided")
     if user:
@@ -256,7 +271,7 @@ def _get_latest_fields_usergroup(
     latest_answers_sub = (
         select(
             UserAnswer.user_id.label("user_id"),
-            func.max(Answer.id).label("answer_id"),
+            newest_answer_id().label("answer_id"),
         )
         .select_from(Answer)
         .join(UserAnswer, UserAnswer.answer_id == Answer.id)

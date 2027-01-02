@@ -155,7 +155,7 @@ class ReplaceTest(TimRouteTest):
 
     def test_skip_invalid_yaml(self):
         self.login_test1()
-        d = self.create_doc(
+        d = self.try_create_doc(
             settings={"macros": {"a": "foo", "b": "bar"}},
             initial_par="""
 ``` {plugin=csPlugin}
@@ -189,4 +189,6 @@ a: %%a%%
             "YAML would be invalid after replacement, so not doing anything",
             repls[2].error,
         )
-        self.assertEqual("bar", d.document.get_settings().get_dict()["macros"]["b"])
+        self.assertEqual(
+            "bar", d.document.get_settings().get_yaml_block()["macros"]["b"]
+        )

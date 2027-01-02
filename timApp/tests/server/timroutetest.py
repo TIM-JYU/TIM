@@ -35,6 +35,7 @@ import timApp.tim
 from timApp.answer.answer import Answer
 from timApp.auth.login import log_in_as_anonymous
 from timApp.document.docentry import DocEntry
+from timApp.folder.folder import Folder
 from timApp.document.docinfo import DocInfo
 from timApp.document.docparagraph import DocParagraph
 from timApp.document.document import Document
@@ -952,6 +953,7 @@ class TimRouteTestBase(TimDbTest):
         template: str | None = None,
         title: str | None = None,
         expect_status: int = 200,
+        edit: list[tuple[str, str]] | None = None,
         **kwargs: object,
     ) -> DocEntry | None:
         """Creates a new document.
@@ -965,6 +967,7 @@ class TimRouteTestBase(TimDbTest):
         :param template:
         :param title: document title. If None, a default title is generated.
         :param expect_status:
+        :param edit: A list of (paragraph_id, new_text) tuples to edit the document after creation.
         :return: The DocEntry object.
 
         """
@@ -1011,8 +1014,23 @@ class TimRouteTestBase(TimDbTest):
                 cite=cite,
             )
         doc = de.document
-        self.init_doc(doc, from_file, initial_par, settings)
+        self.init_doc(doc, from_file, initial_par, settings, edit)
         return de
+
+    @staticmethod
+    def folder_at(path: str) -> Folder:
+        """Return the folder at the path; the test fails if there is none."""
+        f = Folder.find_by_path(path)
+        assert f is not None, f"No folder at {path}"
+        return f
+
+    @staticmethod
+    def doc_markdown(path: str) -> str:
+        """Return the text of the document at the path, read from the database."""
+        d = DocEntry.find_by_path(path)
+        assert d is not None, f"No document at {path}"
+        d.document.clear_mem_cache()
+        return d.document.export_markdown()
 
     def try_create_doc(
         self,
@@ -1025,6 +1043,7 @@ class TimRouteTestBase(TimDbTest):
         template: str | None = None,
         title: str | None = None,
         expect_status: int = 200,
+        edit: list[tuple[str, str]] | None = None,
         **kwargs: object,
     ) -> DocEntry:
         de = self.create_doc(
@@ -1037,6 +1056,7 @@ class TimRouteTestBase(TimDbTest):
             template,
             title,
             expect_status,
+            edit,
             **kwargs,
         )
         assert de is not None, f"Document creation failed with status {expect_status}"
@@ -1193,6 +1213,7 @@ class TimRouteTestBase(TimDbTest):
         par_before: DocParagraph | None = None,
         par_after: DocParagraph | None = None,
         as_ref: bool = False,
+        ref_path: str | None = None,
         **kwargs,
     ):
         self.json_post(
@@ -1201,6 +1222,7 @@ class TimRouteTestBase(TimDbTest):
                 "par_before": par_before.get_id() if par_before else None,
                 "par_after": par_after.get_id() if par_after else None,
                 "as_ref": as_ref,
+                "ref_path": ref_path,
             },
             **kwargs,
         )
@@ -1404,6 +1426,7 @@ class TimRouteTestBase(TimDbTest):
         state=None,
         toplevel=None,
         info=None,
+        plugin_kind: str | None = None,
     ):
         if not toplevel:
             toplevel = {}
@@ -1428,6 +1451,7 @@ class TimRouteTestBase(TimDbTest):
             "current_user_id": self.current_user.name,
             "userPrint": False,
             "viewmode": True,
+            "plugin_kind": plugin_kind,
         }
         return expected_json
 
@@ -1441,6 +1465,8 @@ class TimRouteTestBase(TimDbTest):
 
     def assert_plugin_json(self, e: HtmlElement, content: dict[str, Any]):
         json_str = self.get_plugin_json(e)
+        if content["plugin_kind"] is None:
+            json_str["plugin_kind"] = None
         self.assertEqual(content, json_str)
 
     def get_state(self, aid: int, **kwargs):
@@ -1589,13 +1615,14 @@ class TimRouteTestBase(TimDbTest):
                 app.config[k] = v
 
     @staticmethod
-    def wait_for_url(url: str, wait_time: float = 1.0, timeout: float = 30.0) -> None:
+    def wait_for_url(url: str, wait_time: float = 1.0, timeout: float = 120.0) -> None:
         """
         Waits for a URL to become available. Useful for waiting for a container to start.
 
         :param url: URL to wait for
         :param wait_time: Time to wait between requests
-        :param timeout: Timeout in seconds. If None, uses default timeout.
+        :param timeout: Timeout in seconds. The default is long, because at its first start,
+                        as always in CI, csplugin downloads its libraries for up to a minute.
         """
         start_time = time.time()
         while True:

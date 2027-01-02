@@ -1,6 +1,5 @@
 """Routes for the clipboard."""
 from dataclasses import dataclass
-from typing import Optional
 
 from flask import current_app
 from flask import g
@@ -13,7 +12,11 @@ from timApp.document.docparagraph import DocParagraph
 from timApp.document.document import Document, par_list_to_text
 from timApp.document.editing.clipboard import Clipboard
 from timApp.document.editing.documenteditresult import DocumentEditResult
-from timApp.document.editing.routes import par_response, verify_par_edit_access
+from timApp.document.editing.par_edit_access import (
+    verify_par_edit_access,
+    verify_settings_edit,
+)
+from timApp.document.editing.routes import par_response
 from timApp.document.translation.synchronize_translations import (
     synchronize_translations,
 )
@@ -63,8 +66,10 @@ def cut_to_clipboard(doc_id, from_par, to_par, area_name: str | None = None):
     version_before = doc.get_version()
     clip = Clipboard().get(get_current_user_object())
     try:
-        for p in doc.get_section(from_par, to_par):
+        section = doc.get_section(from_par, to_par)
+        for p in section:
             verify_par_edit_access(p)
+        verify_settings_edit(doc, removed={p.get_id() for p in section})
         pars = clip.cut_pars(doc, from_par, to_par, area_name)
     except TimDbException as e:
         raise RouteException(str(e))
@@ -109,7 +114,18 @@ def paste_from_clipboard(
     par_before: str | None = None,
     par_after: str | None = None,
     as_ref: bool = False,
+    ref_path: str | None = None,
 ):
+    """Paste the clipboard before or after a paragraph.
+
+    :param doc_id: The document, also in wd.docentry.
+    :param par_before: Paste before this paragraph.
+    :param par_after: Paste after this paragraph, if par_before is not given.
+    :param as_ref: Paste references to the copied paragraphs.
+    :param ref_path: "relative" or "full" refers to the documents by a path
+        relative to this document or by their full path instead of id; see
+        Clipboard.UserClipboard.paste_before.
+    """
     verify_logged_in()
     verify_edit_access(wd.docentry)
 
@@ -129,10 +145,16 @@ def paste_from_clipboard(
         )
 
     try:
+        verify_settings_edit(
+            doc,
+            [DocParagraph.from_dict(doc, par) for par in clip.read(as_ref) or []],
+            before=par_before,
+            after=par_after,
+        )
         if par_before and not par_after:
-            pars = clip.paste_before(doc, par_before, as_ref)
+            pars = clip.paste_before(doc, par_before, as_ref, ref_path)
         elif not par_before and par_after:
-            pars = clip.paste_after(doc, par_after, as_ref)
+            pars = clip.paste_after(doc, par_after, as_ref, ref_path)
         else:
             raise RouteException(
                 "Missing required parameter in request: par_before or par_after (not both)"

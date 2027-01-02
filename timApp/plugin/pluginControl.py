@@ -11,7 +11,7 @@ import yaml
 import yaml.parser
 from sqlalchemy import func, select
 
-from timApp.answer.answer import Answer
+from timApp.answer.answer import Answer, newest_answer_id
 from timApp.answer.answers import valid_answers_query, valid_taskid_filter
 from timApp.auth.accesshelper import has_edit_access, verify_view_access
 from timApp.document.docentry import DocEntry
@@ -23,6 +23,7 @@ from timApp.document.randutils import hashfunc
 from timApp.document.usercontext import UserContext
 from timApp.document.viewcontext import ViewContext
 from timApp.document.yamlblock import YamlBlock
+from timApp.markdown.markdownconverter import fill_empty_links
 from timApp.plugin.containerLink import plugin_reqs, get_plugin
 from timApp.plugin.containerLink import render_plugin_multi, render_plugin, get_plugins
 from timApp.plugin.plugin import (
@@ -381,7 +382,16 @@ KeyType = tuple[int, Range]
 
 
 def get_answers(user: User, task_ids, answer_map):
-    col = func.max(Answer.id).label("col")
+    """
+    Adds the newest valid answer (by the answer time) of each task and the number of valid answers
+    to answer_map.
+
+    :param user: The user whose answers are wanted, or None for global tasks (all users' answers).
+    :param task_ids: The tasks to query.
+    :param answer_map: A dict where to add each taskID: (answer, count).
+    :return: The count of the last answer in the loop, and the list of (answer, count) pairs.
+    """
+    col = newest_answer_id().label("col")
     cnt = func.count(Answer.id).label("cnt")
     if user is None:
         sub = (
@@ -573,7 +583,7 @@ def pluginify(
                     ),
                 )
                 html_pars[idx].output = sanitize_html(
-                    htmls[0]
+                    fill_empty_links(htmls[0])
                 )  # to collect all together before dumbo
 
                 # taketime("answ", "markup", len(plugins))
@@ -767,6 +777,7 @@ def pluginify(
             dumbo_opts.items(),
         ):
             par = html_pars[idx]
+            h = fill_empty_links(h)
             for plugin_key, plugin_html in par.plugin_htmls.items():
                 h = h.replace(plugin_key, plugin_html)
             par.plugin_htmls = None

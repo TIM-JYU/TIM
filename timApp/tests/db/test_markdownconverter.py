@@ -36,6 +36,50 @@ class MarkdownConverterTest(TimDbTest):
     def check_conversion(self, html, md, macros=None):
         self.assertEqual(html, md_to_html(md, sanitize=True, macros=macros))
 
+    def test_empty_link(self):
+        """The text of a link is its address if the link has no address."""
+        for md, address, text in (
+            ("[uusin_sql.sh]()", "uusin_sql.sh", "uusin_sql.sh"),
+            ("[ohje]()", "ohje", "ohje"),
+            ("[`__init__.py`]()", "__init__.py", "<code>__init__.py</code>"),
+            ("[../muu/ohje#kohta]()", "../muu/ohje#kohta", "../muu/ohje#kohta"),
+            ("[a?b=1&c=2]()", "a?b=1&amp;c=2", "a?b=1&amp;c=2"),
+        ):
+            with self.subTest(md=md):
+                self.check_conversion(f'<p><a href="{address}">{text}</a></p>', md)
+
+    def test_other_links_are_kept(self):
+        """Code, links with attributes and other links do not change."""
+        for md, html in (
+            ("`[a.sh]()`", "<p><code>[a.sh]()</code></p>"),
+            ("```\n[a.sh]()\n```", "<pre><code>[a.sh]()</code></pre>"),
+            ("a[1] ja [x]", "<p>a[1] ja [x]</p>"),
+            ("[a](b)", '<p><a href="b">a</a></p>'),
+            ("[a](){.btn}", '<p><a href="" class="btn">a</a></p>'),
+            ("[](){#kohta}", '<p><a href="" id="kohta"></a></p>'),
+            ("[]()", '<p><a href=""></a></p>'),
+            ("[Luento 1]()", '<p><a href="">Luento 1</a></p>'),
+            ("[`a b`]()", '<p><a href=""><code>a b</code></a></p>'),
+        ):
+            with self.subTest(md=md):
+                self.check_conversion(html, md)
+
+    def test_empty_link_is_safe(self):
+        """The text cannot add attributes or a script to the link."""
+        script = md_to_html("[javascript:alert(1)]()")
+        self.assertNotIn('href="javascript', script)
+        quoted = md_to_html('[a"onclick="b]()')
+        self.assertIn('href="a%22onclick=%22b"', quoted)
+
+    def test_empty_link_in_document(self):
+        """The blocks of a document get the addresses."""
+        d = self.create_doc()
+        par = DocParagraph.create(d.document, md="- [a.sh](): x")
+        result = par_list_to_html_list(
+            [par], settings=d.document.get_settings(), view_ctx=default_view_ctx
+        )
+        self.assertIn('<a href="a.sh">a.sh</a>: x', result[0])
+
     def test_smart_punct(self):
         d = self.create_doc()
 

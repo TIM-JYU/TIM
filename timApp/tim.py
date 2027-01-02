@@ -92,6 +92,7 @@ from timApp.upload.upload import upload
 from timApp.user.contacts import contacts
 from timApp.user.groups import groups
 from timApp.user.settings.settings import settings_page
+from timApp.item.zip_push import zip_push
 from timApp.user.settings.styles import styles
 from timApp.user.verification.routes import verify
 from timApp.user_profile.routes import profile_blueprint
@@ -105,7 +106,7 @@ from timApp.util.flask.requesthelper import (
 from timApp.util.flask.responsehelper import json_response, ok_response
 from timApp.util.flask.search import search_routes
 from timApp.util.locale import get_locale
-from timApp.util.logger import log_info, log_debug
+from timApp.util.logger import log_info, log_debug, log_warning
 from timApp.util.testing import register_testing_routes
 from timApp.util.utils import get_current_time
 from timApp.velp.annotation import annotations
@@ -148,6 +149,7 @@ blueprints = [
     securitytxt,
     search_routes,
     settings_page,
+    zip_push,
     sisu,
     steps_plugin,
     tags_blueprint,
@@ -247,7 +249,7 @@ def get_angularscripts(index_file: str, locale: str | None = None):
 
 @app.context_processor
 def inject_user() -> dict:
-    """ "Injects user-related info to all templates."""
+    """Injects user-related info to all templates."""
     r = dict(
         current_user=get_current_user_object(),
         lecture_info=get_current_lecture_info(),
@@ -262,7 +264,7 @@ def inject_user() -> dict:
 
 
 @app.get("/js/<path:path>")
-def get_js_file(path: str):
+def get_js_file(_path: str):
     raise Exception("Angular scripts should be served by Caddy, not Flask")
 
 
@@ -299,7 +301,7 @@ def install_sql_hook():
     with app.app_context():
 
         @event.listens_for(db.engine, "before_execute")
-        def receive_before_execute(conn, clauseelement, multiparams, params):
+        def receive_before_execute(_conn, clauseelement, multiparams, params):
             nonlocal prev_exec_time
             curr = get_current_time()
             print(
@@ -309,7 +311,7 @@ def install_sql_hook():
             for r in traceback.format_stack():
                 if (
                     r.startswith('  File "/service/')
-                    and not receive_before_execute.__name__ in r
+                    and receive_before_execute.__name__ not in r
                 ):
                     print(r, end="")
             try:
@@ -366,12 +368,20 @@ def preprocess_request():
                 last_referrers.append(referrer_domain)
                 # Only leave the last 5 referrers.
                 session["last_referrers"] = last_referrers[-3:]
+    return None
 
 
-def should_log_request():
+def should_log_request() -> bool:
+    """
+    Check whether the current request is written to the log.
+
+    :return: True if the request should be logged.
+    """
     p = request.path
     if p.startswith("/static/"):
-        raise Exception("static files should be served by Caddy, not Flask")
+        # Not an exception: anyone can cause this, for example with
+        # /static/../../etc/passwd, which Caddy does not take as a static path.
+        log_warning(f"Static files should be served by Caddy, not Flask: {p!r}")
     if p == "/favicon.ico":
         return False
     return True
@@ -382,7 +392,12 @@ def log_request(response):
     if should_log_request():
         status_code = response.status_code
         log_info(get_request_message(status_code))
-        if request.method in ("PUT", "POST", "DELETE"):
+        if request.method in ("PUT", "POST", "DELETE") and not (
+            request.path.startswith("/settings/personalApiKeys")
+            or request.path.startswith("/api/zip-transfer")
+            or request.path.startswith("/api/personal-key")
+            or request.path.startswith("/manage/zip-push")
+        ):
             log_debug(str(request.get_json(silent=True)))
     return response
 

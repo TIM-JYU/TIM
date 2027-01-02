@@ -76,6 +76,52 @@ class VoikkoClient:
         return self.spelling[s][1]
 
 
+# Common Finnish abbreviations that end with a period. Voikko tokenizes
+# the period apart, so the word alone looks misspelled; Voikko suggests
+# some of them, such as "esim.", but not all.
+ABBREVIATIONS = {
+    "ao",
+    "eaa",
+    "em",
+    "esim",
+    "huom",
+    "jaa",
+    "jne",
+    "kpl",
+    "ks",
+    "lk",
+    "mm",
+    "ns",
+    "nk",
+    "nro",
+    "puh",
+    "s",
+    "tms",
+    "ts",
+    "v",
+    "vrt",
+    "vs",
+    "yms",
+    "ym",
+    "yo",
+}
+
+
+def is_abbreviation(word: str, next_text: str | None, suggestions: list[str]) -> bool:
+    """Tell whether a word that Voikko did not accept is an abbreviation
+    with its period, as "esim." or "em.".
+
+    :param word: The word without the period.
+    :param next_text: The text of the token after the word, if any.
+    :param suggestions: Voikko's suggestions for the word.
+    :return: True if the word is followed by a period and is a known
+        abbreviation or Voikko suggests it with the period.
+    """
+    if next_text != ".":
+        return False
+    return word.lower() in ABBREVIATIONS or f"{word}." in suggestions
+
+
 def process_spelling_errors(s: str) -> SpellCheckResult:
     bs = BeautifulSoup(s, "lxml")
     words = []
@@ -86,9 +132,17 @@ def process_spelling_errors(s: str) -> SpellCheckResult:
     for e in text_elements:  # type: PageElement
         parts = []
         has_errors = False
-        for word in voikko.tokens(str(e)):
+        tokens = voikko.tokens(str(e))
+        for i, word in enumerate(tokens):
+            next_text = tokens[i + 1].tokenText if i + 1 < len(tokens) else None
             # Token type 1 is word.
-            if word.tokenType == 1 and not voikko.spell(word.tokenText):
+            if (
+                word.tokenType == 1
+                and not voikko.spell(word.tokenText)
+                and not is_abbreviation(
+                    word.tokenText, next_text, voikko.suggest(word.tokenText)
+                )
+            ):
                 w = Word(
                     word=word.tokenText, suggestions=voikko.suggest(word.tokenText)
                 )

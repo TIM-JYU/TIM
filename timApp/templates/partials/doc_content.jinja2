@@ -2,7 +2,9 @@
 {% if dtm %}
 <p style="visibility: hidden;"><span class="math inline">\({{dtm}}\)</span></p>
 {% endif %}
-<div class="paragraphs">
+{# doc-editable shows the conflicts of the document only to its editors:
+   the HTML of the blocks is cached for all users alike. #}
+<div class="paragraphs{% if rights and rights.editable %} doc-editable{% endif %}">
     <tim-view-range-navigation></tim-view-range-navigation>
     {% if peer_review_start and peer_review_stop %}
     <div class="taskSummary">
@@ -16,7 +18,7 @@
     {% if task_info and task_info.show %}
     {% include 'partials/task_summary.jinja2' %}
     {% endif %}
-    <div id="pars" role="main" {% if lang_id %}lang="{{ lang_id }}"{% endif %}>
+    <div id="pars"{% if not rights.editable %} class="hideEditorButtons"{% endif %} role="main" {% if lang_id %}lang="{{ lang_id }}"{% endif %}>
         {% include 'partials/paragraphs.jinja2' %}
         <div ng-cloak class="addBottomContainer hidden-print" ng-show="$ctrl.item.rights.editable"
              ng-class="{'height-35': $ctrl.editing}">

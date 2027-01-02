@@ -55,7 +55,8 @@
         {%- if ai and ai.is_collapsed is none -%}
             {{ start_area(t) }}
         {%- endif -%}
-        <div class="{{ t.html_class }}{% if attrs.float and not preview %} draggable-block{% endif %}"
+        <div class="{{ t.html_class }}{% if attrs.float and not preview %} draggable-block{% endif %}{% if t.hide_edit_buttons %} hideEditButtons{% endif %}{% if t.button_group %} buttonGroup{% if t.button_group.is_deleted %} deletedBlock{% endif %}{% endif %}"
+             {% if t.button_group %}style="--block-level: {{ t.button_group.level }}"{% endif %}
              id="{{ t.id }}"
              t="{{ t.hash }}"
              attrs='{{ t.attrs_str }}'
@@ -103,21 +104,30 @@
             </span>
         {%- endif -%}
 
+        {% set is_deleted = t.button_group and t.button_group.is_deleted %}
         <div {% if not t.needs_angular and not attrs.allowangular %}ng-non-bindable{% endif %} tabindex="0" class="parContent"{% if task_id %} id="{{ task_id }}"{% endif %}>
                 {{ t.output|safe }}
+                {%- if is_deleted and t.authorinfo and not t.authorinfo.hide and t.authorinfo.deleter and 'noauthor' not in (attrs.classes or []) %}
+                <span class="deleter">({{ t.authorinfo.deleter.pretty_full_name }})</span>
+                {%- endif %}
         </div>
         {%- if t.authorinfo -%}
             <div class="authorinfo" data-usernames="{{ t.authorinfo.username_list }}">
-            <i class="glyphicon glyphicon-pencil"></i>
-            {%- if not t.authorinfo.hide -%}<span class="username">{{t.authorinfo.display_name}}</span>{%- endif -%}
+            {%- if not t.authorinfo.hide -%}<i class="glyphicon glyphicon-pencil"></i><span class="username">{{ t.authorinfo.writer.pretty_full_name if is_deleted else t.authorinfo.display_name }}</span>{%- endif -%}
 
-            {% if edit_buttons %}
-                {% if t.authorinfo.is_teacher and ("classes" in t.data.attrs and "chat" in t.data.attrs.classes) %}
-                    <span class="teacher-status">{{ teacher_text }}</span>
-                {% endif %}
+            {% if t.authorinfo.is_teacher and t.button_group %}
+                <span class="teacher-status">{{ gettext("Teacher") }}</span>
             {% endif %}
 
             {%- if not t.authorinfo.hide -%}<span class="timestamp">{{ t.authorinfo.time|datestr_to_relative }}</span>{%- endif -%}
+            </div>
+        {%- endif -%}
+
+        {%- if t.button_group and t.button_group.buttons -%}
+            <div class="blockButtons" ng-non-bindable>
+            {%- for name, label in t.button_group.buttons -%}
+                <button type="button" class="timButton {{ name }}">{{ label }}</button>
+            {%- endfor -%}
             </div>
         {%- endif -%}
 

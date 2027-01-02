@@ -1,4 +1,5 @@
 from dataclasses import dataclass, field
+from typing import Collection
 
 from timApp.auth.accesshelper import has_view_access
 from timApp.document.docentry import DocEntry
@@ -138,15 +139,33 @@ def get_pars_from_editor_text(
     blocks, _ = doc.text_to_paragraphs(
         text, break_on_elements, do_validation=do_validation
     )
-    for p in blocks:
-        if p.is_reference():
-            try:
-                refdoc = int(p.get_attr("rd"))
-            except (ValueError, TypeError):
-                continue
-            d = DocEntry.find_by_id(refdoc)
-            if not skip_access_check and d and not has_view_access(d):
-                raise ValidationException(
-                    f"You don't have view access to document {refdoc}"
-                )
+    if not skip_access_check:
+        verify_reference_access(doc, blocks)
     return blocks
+
+
+def verify_reference_access(
+    doc: Document, pars: list[DocParagraph], known: Collection[str] = ()
+) -> None:
+    """Require view access to the documents that references refer to.
+
+    A reference shows the text of another document to the readers of this
+    one, so the writer must be able to see that document.
+
+    :param doc: The document that the references are in.
+    :param pars: The paragraphs to check.
+    :param known: rd values that need no check, such as those that the
+        document already has.
+    :raises ValidationException: If the user cannot see a referred document.
+    """
+    location = doc.docinfo.location if doc.docinfo else ""
+    for p in pars:
+        if not p.is_reference():
+            continue
+        rd = p.get_attr("rd")
+        if not rd or str(rd) in known:
+            continue
+        # rd may be a document id or a path, also relative to the folder.
+        d = DocEntry.find_by_rd(str(rd), path=location)
+        if d and not has_view_access(d):
+            raise ValidationException(f"You don't have view access to document {rd}")

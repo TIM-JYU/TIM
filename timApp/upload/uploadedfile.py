@@ -15,6 +15,7 @@ from timApp.item.blockassociation import BlockAssociation
 from timApp.item.item import ItemBase
 from timApp.timdb.dbaccess import get_files_path
 from timApp.timdb.exceptions import TimDbException
+from timApp.timdb.newest import newest_first
 from timApp.timdb.sqa import db, run_sql
 from timApp.user.user import User
 from timApp.util.file_utils import compute_file_sha1
@@ -33,6 +34,71 @@ class PluginUploadInfo(NamedTuple):
     task_id_name: str
     doc: DocInfo
     user: User
+
+
+# SHA-1 digests of upload files by path, with the size and modification
+# time of the file that each was computed from.
+_sha1_cache: dict[Path, tuple[int, int, str]] = {}
+# The cache is emptied when it grows over this, so that it does not grow
+# without limit in a long-running worker.
+SHA1_CACHE_MAX = 100_000
+
+
+def cached_file_sha1(path: Path, cache_file: Path) -> str:
+    """Return the SHA-1 digest of a file, reading the file only if needed.
+
+    The digest is kept in memory and in cache_file, with the size and
+    modification time of the file. It is used while they are the same, so
+    a changed file is read again. The cache file can be deleted at any time;
+    it is then written again.
+
+    :param path: The file.
+    :param cache_file: Where the digest of the file is kept.
+    :return: The digest as hexadecimal text.
+    :raises OSError: If the file cannot be read.
+    """
+    stat = path.stat()
+    stamp = (stat.st_size, stat.st_mtime_ns)
+    kept = _sha1_cache.get(path)
+    if kept is not None and kept[:2] == stamp:
+        return kept[2]
+    try:
+        size, mtime, digest = cache_file.read_text(encoding="ascii").split()
+        if (int(size), int(mtime)) == stamp and len(digest) == 40:
+            _remember_sha1(path, stamp, digest)
+            return digest
+    except (OSError, ValueError):
+        pass
+    digest = compute_file_sha1(path)
+    _remember_sha1(path, stamp, digest)
+    try:
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        # Written whole under another name, so that another worker never
+        # reads half of it.
+        part = cache_file.with_name(f"{cache_file.name}.{os.getpid()}.part")
+        part.write_text(f"{stamp[0]} {stamp[1]} {digest}\n", encoding="ascii")
+        os.replace(part, cache_file)
+    except OSError:
+        # Without the cache file, the digest is computed again next time.
+        pass
+    return digest
+
+
+def forget_sha1_digests() -> None:
+    """Empty the digests kept in memory; the cache files are kept."""
+    _sha1_cache.clear()
+
+
+def _remember_sha1(path: Path, stamp: tuple[int, int], digest: str) -> None:
+    """Keep the digest of a file in memory.
+
+    :param path: The file.
+    :param stamp: Its size and modification time in nanoseconds.
+    :param digest: Its SHA-1 digest.
+    """
+    if len(_sha1_cache) >= SHA1_CACHE_MAX:
+        _sha1_cache.clear()
+    _sha1_cache[path] = (*stamp, digest)
 
 
 def get_storage_path(block_type: BlockType):
@@ -57,11 +123,17 @@ class UploadedFile(ItemBase):
 
     @staticmethod
     def get_all_children_query(block: Block) -> Select[Block]:
+        """
+        Returns a query for the child blocks (for example attachments) of a block, newest first by creation time.
+
+        :param block: The parent block.
+        :return: The query.
+        """
         return (
             select(Block)
             .join(BlockAssociation, BlockAssociation.child == Block.id)
             .filter((BlockAssociation.parent == block.id))
-            .order_by(Block.id.desc())
+            .order_by(*newest_first(Block.created, Block.id))
         )
 
     @staticmethod
@@ -85,6 +157,15 @@ class UploadedFile(ItemBase):
             .scalars()
             .first()
         )
+        return UploadedFile._wrap(b)
+
+    @staticmethod
+    def from_block(b: Block | None) -> Optional["UploadedFile"]:
+        """Return the upload of a block.
+
+        :param b: The block, or None.
+        :return: The upload, or None if the block is not one.
+        """
         return UploadedFile._wrap(b)
 
     @staticmethod
@@ -153,7 +234,7 @@ class UploadedFile(ItemBase):
         :param filename: File name, which may contain "_stamped".
         :return: UploadedFile, StampedPDF, or None, if neither was found.
         """
-        d = DocEntry.find_by_path(doc_path, fallback_to_id=True)
+        d = DocEntry.find_by_url_path(doc_path)
         if not d:
             return None
         f = UploadedFile.find_first_child(d.block, filename)
@@ -197,8 +278,19 @@ class UploadedFile(ItemBase):
         return os.path.getsize(self.filesystem_path)
 
     @property
-    def sha1_digest(self):
-        return compute_file_sha1(self.filesystem_path)
+    def sha1_digest(self) -> str:
+        """The SHA-1 digest of the file, read from the cache if it is there.
+
+        :return: The digest as hexadecimal text.
+        :raises OSError: If the file cannot be read.
+        """
+        return cached_file_sha1(
+            self.filesystem_path,
+            get_files_path()
+            / "sha1-cache"
+            / DIR_MAPPING[self.block_type]
+            / str(self.id),
+        )
 
     @property
     def content_mimetype(self):
@@ -217,7 +309,22 @@ class UploadedFile(ItemBase):
         original_file: Path | None = None,
         upload_info: PluginUploadInfo | None = None,
         forced_name: bool = False,
+        block_id: int | None = None,
     ) -> "UploadedFile":
+        """Saves a new uploaded file, image or answer upload.
+
+        :param file_filename: The file name, or for a forced name its path.
+        :param block_type: The kind of file: BlockType.File, Image or Upload.
+        :param file_data: The content, or None to copy original_file.
+        :param original_file: The file to copy, if file_data is None.
+        :param upload_info: The document, task and user of an answer upload.
+        :param forced_name: Whether file_filename is the path to save at.
+        :param block_id: The id to give, such as the id of the file in the TIM
+            that it was transferred from; None to take a new id.
+        :return: The saved file.
+        :raises TimDbException: If neither content is given or the type is wrong.
+        :raises RouteException: If a forced name has the form of a normal upload.
+        """
         if file_data is None and original_file is None:
             raise TimDbException(
                 "Either file data or original file location must be given"
@@ -258,11 +365,14 @@ class UploadedFile(ItemBase):
             file_block = insert_block(
                 block_type=block_type,
                 description=path.relative_to(base_path).as_posix(),
+                block_id=block_id,
             )
             au = AnswerUpload(block=file_block)
             db.session.add(au)
         else:
-            file_block = insert_block(block_type=block_type, description=secured_name)
+            file_block = insert_block(
+                block_type=block_type, description=secured_name, block_id=block_id
+            )
         db.session.flush()
         f = CLASS_MAPPING[block_type](file_block)
         p = f.filesystem_path

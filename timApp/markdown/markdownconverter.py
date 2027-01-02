@@ -6,6 +6,7 @@ import random
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from html import escape, unescape
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import isodate.duration
@@ -14,6 +15,7 @@ from re import Pattern
 from typing import TYPE_CHECKING, Iterable, Any
 from urllib.parse import quote_plus
 
+from flask import has_request_context, g
 from jinja2 import TemplateSyntaxError, pass_context
 from jinja2.runtime import Context
 from lxml import html, etree
@@ -22,6 +24,7 @@ from sqlalchemy.orm import load_only, lazyload
 from timApp.document.usercontext import UserContext
 from timApp.document.viewcontext import ViewContext, default_view_ctx
 from timApp.document.yamlblock import YamlBlock
+from timApp.item.plain_files import PLAIN_FILE_KEY, shown_markdown
 from timApp.markdown.autocounters import (
     AutoCounters,
     TimSandboxedEnvironment,
@@ -251,17 +254,49 @@ class HasRights:
         from timApp.auth.accesstype import AccessType
 
         acid = AccessType.from_str(accesstype)
-        from timApp.user.user import access_sets
+        from timApp.user.user import User, access_sets
 
         acset = access_sets[acid]
+
         if logged_user:
             user = self.user_ctx.logged_user
         else:
             user = self.user_ctx.user
-        ba = user.has_some_access(self.doc.docinfo, acset)
+
+        if not isinstance(user, User):
+            raise TypeError("User context does not contain a User")
+
+        doc = self.doc
+        if doc is None:
+            raise ValueError("Cannot check rights without a document")
+
+        docinfo = doc.get_docinfo()
+        if docinfo is None:
+            raise ValueError(f"Document {doc.doc_id} not found")
+
+        ba = user.has_some_access(docinfo, acset)
         b = ba is not None
         self.cache[key] = b
         return b
+
+
+def resolve_week(week_nr, year=None) -> tuple[int, int]:
+    """
+    Get the week and the year that the parameters of a week filter mean.
+
+    The current week may belong to another year than the current day: 1.1.2027 is
+    in the week 53 of 2026.
+
+    :param week_nr: The week number, or 0 for the current week.
+    :param year: The year. By default the year of the current week for the week 0,
+        otherwise the current year.
+    :return: The week number and the year.
+    """
+    today = date.today()
+    current_year, current_week, _ = today.isocalendar()
+    if week_nr <= 0:
+        return current_week, int(year or current_year)
+    return int(week_nr), int(year or today.year)
 
 
 def week_to_date(week_nr, daynr=1, year=None, frmt=None):
@@ -275,15 +310,8 @@ def week_to_date(week_nr, daynr=1, year=None, frmt=None):
     :param frmt: extended format string
     :return: date object or formatted string
     """
-    if week_nr <= 0:
-        week_nr = date.today().isocalendar()[1]
-    else:
-        week_nr = int(week_nr)
+    week_nr, year = resolve_week(week_nr, year)
     daynr = int(daynr)
-    if not year:
-        year = date.today().year
-    else:
-        year = int(year)
     d = date.fromisocalendar(year, week_nr, daynr)
     if frmt is None:
         return d
@@ -412,14 +440,7 @@ def week_to_text(
     :param first_day: from what weekday to start
     :return: string suitable for calendar header
     """
-    if week_nr <= 0:
-        week_nr = date.today().isocalendar()[1]
-    else:
-        week_nr = int(week_nr)
-    if not year:
-        year = date.today().year
-    else:
-        year = int(year)
+    week_nr, year = resolve_week(week_nr, year)
     s = ""
     beg = 0
     daynr = first_day
@@ -473,6 +494,203 @@ def timezone_filter(s: object, timezone: object | None = None) -> Any:
 # ------------------------ Jinja filters end ---------------------------------------------------------------
 
 
+def _has_macro_tokens(text: str, env: TimSandboxedEnvironment) -> bool:
+    """Checks if a string contains complete macro variable delimiters, block tags, or comments.
+
+    :param text: The string to inspect.
+    :param env: The Jinja2 environment providing delimiter strings.
+    :return: True if the string appears to contain macro syntax, False otherwise.
+    """
+    var_start = env.variable_start_string
+    var_end = env.variable_end_string
+    if var_start == var_end:
+        has_var = text.count(var_start) >= 2
+    else:
+        start_idx = text.find(var_start)
+        has_var = start_idx >= 0 and text.find(var_end, start_idx + len(var_start)) >= 0
+
+    return has_var or env.block_start_string in text or env.comment_start_string in text
+
+
+def has_unresolved_macros(value: object, env: TimSandboxedEnvironment) -> bool:
+    """Recursively checks if a macro value (str, dict, or list) still contains unresolved macros.
+
+    :param value: The macro value to inspect.
+    :param env: The Jinja2 environment providing delimiter strings.
+    :return: True if any nested string contains macro syntax, False otherwise.
+    """
+    if isinstance(value, str):
+        return _has_macro_tokens(value, env)
+    if isinstance(value, dict):
+        return any(has_unresolved_macros(v, env) for v in value.values())
+    if isinstance(value, list):
+        return any(has_unresolved_macros(item, env) for item in value)
+    return False
+
+
+def _resolve_value(
+    value: object,
+    macros: dict[str, object],
+    env: TimSandboxedEnvironment,
+) -> object:
+    """Recursively expands macro placeholders inside strings, dicts, and lists.
+
+    :param value: The macro value to expand.
+    :param macros: The complete macro dictionary for the current context.
+    :param env: The Jinja2 environment used for expansion.
+    :return: The expanded value.
+    """
+    if isinstance(value, str):
+        if _has_macro_tokens(value, env):
+            # noinspection PyBroadException
+            try:
+                return env.from_string(value).render(macros)
+            except Exception:
+                return value
+        return value
+    if isinstance(value, dict):
+        return {k: _resolve_value(v, macros, env) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_resolve_value(item, macros, env) for item in value]
+    return value
+
+
+def resolve_nested_macros(
+    macros: dict[str, object],
+    env: TimSandboxedEnvironment,
+    settings: DocSettings | None = None,
+) -> dict[str, object]:
+    """Resolves nested macro placeholders inside macro definitions using the full
+    runtime macro dictionary (including urlmacros, fieldmacros, and LOCAL macros).
+
+    :param macros: The complete macro dictionary for the current context.
+    :param env: The Jinja2 environment used for expansion.
+    :param settings: Optional document settings used to exclude untrusted user macros
+                     (fieldmacros and urlmacros) from Jinja template evaluation.
+    :return: Updated macro dictionary with nested placeholders resolved.
+    """
+    excluded_keys: set[str] = set()
+    if settings:
+        excluded_keys.update(settings.fieldmacros())
+        excluded_keys.update(settings.urlmacros().keys())
+
+    resolved = dict(macros)
+
+    # Neutralize macro delimiters inside untrusted user-provided values (fieldmacros, urlmacros)
+    # so they cannot trigger SSTI / Jinja evaluation when embedded into other macros.
+    placeholders = {
+        env.variable_start_string: "\0TIM_VAR_START\0",
+        env.block_start_string: "\0TIM_BLK_START\0",
+        env.comment_start_string: "\0TIM_CMT_START\0",
+    }
+
+    def _transform_untrusted_val(val: object, restore: bool = False) -> object:
+        """Recursively neutralizes or restores macro delimiters inside untrusted values.
+
+        :param val: The value to sanitize or restore (str, dict, list, or primitive).
+        :param restore: If True, restores original delimiters from placeholders; otherwise replaces them.
+        :return: The transformed value with delimiters neutralized or restored.
+        """
+        if isinstance(val, str):
+            s = val
+            for orig, ph in placeholders.items():
+                s = s.replace(ph, orig) if restore else s.replace(orig, ph)
+            return s
+        if isinstance(val, dict):
+            return {
+                sub_k: _transform_untrusted_val(sub_v, restore)
+                for sub_k, sub_v in val.items()
+            }
+        if isinstance(val, list):
+            return [_transform_untrusted_val(item, restore) for item in val]
+        return val
+
+    for k in excluded_keys:
+        if k in resolved:
+            resolved[k] = _transform_untrusted_val(resolved[k], restore=False)
+
+    for _ in range(3):
+        changed = False
+        for k, v in list(resolved.items()):
+            if k in excluded_keys:
+                continue
+            if has_unresolved_macros(v, env):
+                new_val = _resolve_value(v, resolved, env)
+                if new_val != v:
+                    resolved[k] = new_val
+                    changed = True
+        if not changed:
+            break
+
+    for k, v in list(resolved.items()):
+        resolved[k] = _transform_untrusted_val(v, restore=True)
+
+    return resolved
+
+
+def get_addforevery_exports(
+    settings: DocSettings | None,
+    env: TimSandboxedEnvironment,
+    source: str,
+    macros: dict,
+):
+    """
+    Get the function exports for the CADDFOREVERY macros.
+
+    Idea is to cache the exports for the CADDFOREVERY macros
+    so that they are not re-evaluated every time as
+    it is done for the ADDFOREVERY macros.
+    The original macros are cached also, so the CADDFOREVERY macros
+    are evaluated in the context of the original macros.
+    If current macros are needed in CADDFOREVERY functions,
+    they should be passed as a parameter to the functions,
+    not used from the "global" context.
+    That makes a difference to current ADDFOREVERY macros,
+    which are evaluated in the with the current macros.
+    The tex macro is an exception, it forces a new exports to be evaluated,
+    because it is used so heavily in the ADDFOREVERY macros and that
+    makes it easier to convert to use CADDFOREVERY.
+    Cache key is based on the settings yaml-block hash, that is calculeted
+    from the original md-text when yaml-block is created.
+    Then key includes also document id, tex macro and the context key of the
+    environment. The context key has the users, because the macros may depend
+    on them: the same request can expand a document first without a user and
+    then for one, and a value such as {% set x = 'group'|belongs %} must not
+    go from one user to another. The username macro tells further whether the
+    user macros are preserved for a later expansion.
+    Cache is done to global request g object if possible, that way it is
+    not dependent on the jinja environment that may change between calls
+    in the same request.
+    otherwise to the jinja environment.
+
+    :param settings: current document settings
+    :param env: environment to use for rendering
+    :param source: textual content of the caddforevery macro
+    :param macros: current macros to use for rendering
+    :return: computed exports for the addforevery macros
+    """
+    if has_request_context():
+        store = g.__dict__.setdefault("_caddforevery_cache", {})
+    else:
+        store = env.__dict__.setdefault("_caddforevery_cache", {})
+    ctx_key = (env.context_key, macros.get("username"))
+    if settings is not None:
+        key = (
+            settings.settings_hash,
+            ctx_key,
+            settings.doc.doc_id,
+            macros.get("tex", False),
+        )
+    else:
+        key = (source, ctx_key, macros.get("tex", False))
+    exports = store.get(key)
+    if exports is None:
+        module = env.from_string(source).make_module(dict(macros))
+        exports = {k: v for k, v in vars(module).items() if not k.startswith("_")}
+        store[key] = exports
+    return exports
+
+
 def expand_macros(
     text: str,
     macros,
@@ -482,7 +700,7 @@ def expand_macros(
 ):
     # return text  # comment out when want to take time if this slows things
     charmacros = settings.get_charmacros() if settings else None
-    if charmacros:
+    if isinstance(charmacros, dict):
         for cm_key, cm_value in charmacros.items():
             text = text.replace(cm_key, cm_value)
     if env.counters:
@@ -499,9 +717,18 @@ def expand_macros(
                 if pos >= 0:
                     gm = str(globalmacros.get(gmacro, ""))
                     text = text.replace(macrotext, gm)
-            gm = str(globalmacros.get("ADDFOREVERY", ""))
-            if gm:
-                text = gm + "\n" + text
+            addforevery = str(globalmacros.get("ADDFOREVERY", ""))
+            caddforevery = str(globalmacros.get("CADDFOREVERY", ""))
+            if addforevery:
+                text = addforevery + "\n" + text
+            if caddforevery:
+                base_macros = macros or {}
+                exports = get_addforevery_exports(
+                    settings, env, caddforevery, base_macros
+                )
+                macros = {**base_macros, **exports}
+
+        needs_nested_resolve = bool(settings and settings.has_unresolved_macros)
         startstr = env.comment_start_string + "LOCAL"
         beg = text.find(startstr)
         if beg >= 0:
@@ -512,9 +739,12 @@ def expand_macros(
                 local_macros = YamlBlock.from_markdown(local_macros_yaml).values
                 macros = {**macros, **local_macros}
         # TODO: should local macros be used in counters???
+        if needs_nested_resolve:
+            macros = resolve_nested_macros(macros, env, settings)
+
         if env.counters:
             env.counters.start_of_block()
-        conv = env.from_string(text).render(macros)
+        conv = env.compiled(text).render(macros)
         if env.counters and env.counters.need_update_labels:
             conv = env.counters.update_labels(conv)
         if env.counters:
@@ -522,7 +752,7 @@ def expand_macros(
         return conv
     except TemplateSyntaxError as e:
         if not ignore_errors:
-            err = check_autonumber_error(e.message)
+            err = check_autonumber_error(e.message or "")
             if err is not None:
                 return get_error_html(err)
             return get_error_html(f"Syntax error in macro template: {e}")
@@ -535,10 +765,12 @@ def expand_macros(
 
 
 def expand_macros_info(text: str, macro_info: "MacroInfo", ignore_errors: bool = False):
+    doc = macro_info.doc
+
     return expand_macros(
         text,
         macro_info.get_macros(),
-        macro_info.doc.get_settings(),
+        doc.get_settings() if doc else None,
         macro_info.jinja_env,
         ignore_errors,
     )
@@ -581,6 +813,8 @@ def get_document_path(doc_id: Any) -> str:
         doc_id_num = int(doc_id)
     else:
         return ""
+    # TODO: Check if interface can be improved to avoid using protected member _block
+    # noinspection PyProtectedMember
     doc = DocEntry.find_by_id(
         doc_id_num,
         docentry_load_opts=[load_only(DocEntry.name), lazyload(DocEntry._block)],
@@ -638,7 +872,10 @@ class GetDocumentSettingMacro:
                     return None
                 doc = self.doc
             else:
-                doc = DocEntry.find_by_id(doc_id).document
+                doc_entry = DocEntry.find_by_id(doc_id)
+                if not doc_entry:
+                    return None
+                doc = doc_entry.document
 
             doc_settings = doc.get_settings()
             allowed_attrs = doc_settings.allowed_docsetting_macro_attributes()
@@ -650,7 +887,7 @@ class GetDocumentSettingMacro:
                 for regex in regexes:
                     allowed_attr_patterns.append(re.compile(regex))
 
-            settings_dict = dict(doc.get_settings().get_dict().values)
+            settings_dict = dict(doc.get_settings().get_yaml_block().values)
             self._settings_cache[doc_id] = settings_dict
             self._allowed_docsetting_macro_attributes[doc_id] = allowed_attr_patterns
 
@@ -675,16 +912,16 @@ class GetDocumentSettingMacro:
 
         for part in parts:
             if isinstance(current_val, list) and part.isdigit():
-                part = int(part)
-                if 0 > part or part >= len(current_val):
+                index = int(part)
+                if index < 0 or len(current_val) <= index:
                     return None
+                current_val = current_val[index]
             elif isinstance(current_val, dict):
                 if part not in current_val:
                     return None
+                current_val = current_val[part]
             else:
                 return None
-
-            current_val = current_val[part]
 
         return current_val
 
@@ -795,6 +1032,12 @@ def create_environment(
     env.filters["isview"] = view_ctx.isview
     env.filters["docsetting"] = GetDocumentSettingMacro(doc).get_document_setting
 
+    env.globals["viewroute"] = view_ctx.viewroute
+    env.context_key = (
+        view_ctx,
+        (user_ctx.user.id, user_ctx.logged_user.id) if user_ctx else None,
+    )
+
     if macros:
         counters = AutoCounters(macros, doc)
         env.set_counters(counters)  # used in print.py
@@ -840,10 +1083,11 @@ def md_to_html(
         ignore_errors=ignore_errors,
     )
     raw = call_dumbo([text], options=dumbo_options)
+    result = fill_empty_links(str(raw[0]))
     if sanitize:
-        return sanitize_html(str(raw[0]))
+        return sanitize_html(result)
     else:
-        return raw[0]
+        return result
 
 
 def par_list_to_html_list(
@@ -882,11 +1126,31 @@ def par_list_to_html_list(
 
     texplain = settings.is_texplain()
     textplain = settings.is_textplain()
+    """
     if texplain or textplain:  # add pre-markers to tex paragraphs
         for i in range(0, len(texts)):
             text = texts[i]
             if text.find("```") != 0 and text.find("#") != 0:
                 texts[i] = "```\n" + text + "\n```"
+    """
+
+    if texplain or textplain:
+        for i, item in enumerate(texts):
+            text = item if isinstance(item, str) else item["content"]
+            if not text.startswith(("```", "#")):
+                wrapped = "```\n" + text + "\n```"
+                if isinstance(item, str):
+                    texts[i] = wrapped
+                else:
+                    item["content"] = wrapped
+
+    if settings.get(PLAIN_FILE_KEY):
+        for i, item in enumerate(texts):
+            if isinstance(item, str):
+                texts[i] = shown_markdown(item)
+            else:
+                item["content"] = shown_markdown(item["content"])
+
     raw = call_dumbo(texts, options=dumbo_opts)
 
     # Edit html after dumbo
@@ -923,12 +1187,43 @@ def par_list_to_html_list(
     return raw
 
 
+# A link without an address or any attributes, such as a class or an id, whose
+# text is one word, plain or code.
+EMPTY_LINK_RE = re.compile(r'<a href="">((<code>)?([^<>\s]+)(?(2)</code>))</a>')
+
+
+def fill_empty_links(html_text: str) -> str:
+    """Give the links without an address their text as the address.
+
+    So [script.sh]() is the same as [script.sh](script.sh). It is not checked
+    that the target exists, as it is not for other links either. Code is safe:
+    in it, Pandoc has not made a link of the brackets. A link with attributes,
+    such as [x](){.button}, may have a script for the click, so it is kept.
+    So is a text of many words, which is hardly a name: its link still leads
+    to the page itself and not to a page that does not exist.
+
+    :param html_text: HTML from Dumbo, before it is sanitized.
+    :return: The HTML with the addresses.
+    """
+
+    def fill(match: re.Match[str]) -> str:
+        """Make one link.
+
+        :param match: A match of EMPTY_LINK_RE.
+        :return: The link with the address.
+        """
+        address = escape(unescape(match.group(3)))
+        return f'<a href="{address}">{match.group(1)}</a>'
+
+    return EMPTY_LINK_RE.sub(fill, html_text)
+
+
 # Does changes to html after Dumbo and returns edited html
 def edit_html_with_own_syntax(raw: list) -> list:
     index = 0
     while index < len(raw):
         html_text = raw[index]
-        raw[index] = make_slide_fragments(html_text)
+        raw[index] = make_slide_fragments(fill_empty_links(html_text))
         # raw[index] = check_and_edit_html_if_surrounded_with(text, fragment_string, change_classes_to_fragment)
         index += 1
     return raw
@@ -1103,6 +1398,9 @@ def insert_heading_numbers(
             except KeyError:
                 e.set("id", f"{curr_id}-{hcount}")
         if auto_number_headings:
+            if heading_format is None:
+                continue
+
             e.text = format_heading(
                 e.text or "",
                 int(e.tag[1]),
@@ -1125,6 +1423,10 @@ def format_heading(
     counters: AutoCounters = None,
     initial_counts: dict[int, int] | None = None,
 ):
+    if initial_counts is None:
+        initial_counts = {}
+    if initial_counts is None:
+        return text  # to make pylint happy, but this should never happen
     counts[level] += 1
     for i in range(level + 1, 7):
         counts[i] = initial_counts.get(i, 0)

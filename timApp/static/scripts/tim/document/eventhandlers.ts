@@ -53,6 +53,12 @@ export function onClick(
 
     $(document).on(startEvent, className, (e) => {
         // touchstart
+        if (!isPrimaryPress(e.originalEvent)) {
+            // A right click or a tap with two fingers opens a menu; its
+            // release must not be taken as a click that closes the menu.
+            downEvent = undefined;
+            return;
+        }
         if (!overrideModalCheck && $(EDITOR_CLASS_DOT).length > 0) {
             // Disable while there are modal gui elements
             return;
@@ -134,6 +140,21 @@ export function onClick(
             });
         });
     }
+}
+
+/**
+ * Tells whether a press is of the primary button or of one finger, not a
+ * right click (on a Mac also Ctrl+click) or a touch of more fingers.
+ */
+function isPrimaryPress(e: Event | undefined): boolean {
+    if (typeof TouchEvent !== "undefined" && e instanceof TouchEvent) {
+        return e.touches.length <= 1;
+    }
+    if (e instanceof MouseEvent) {
+        const macCtrl = e.ctrlKey && navigator.userAgent.includes("Mac");
+        return e.button === 0 && !macCtrl;
+    }
+    return true;
 }
 
 export function onMouseOver(className: string, func: MouseFn) {

@@ -18,6 +18,7 @@ from timApp.document.validationresult import (
     IllegalId,
 )
 from timApp.util.utils import count_chars_from_beginning, is_valid_tim_indetifier
+from timApp.document.conflict_notes import has_conflict_class, note_end_line
 
 
 class DocReader:
@@ -119,14 +120,14 @@ class DocumentParser:
         :type doc_text: str
         """
         self._doc_text: str = doc_text
-        self._blocks: [dict] = []
+        self._blocks: list[dict] = []
         self._break_on_empty_line = False
         self._last_setting: DocumentParserOptions | None = None
         self.options: DocumentParserOptions = (
             options if options is not None else DocumentParserOptions()
         )
 
-    def get_blocks(self) -> [dict]:
+    def get_blocks(self) -> list[dict]:
         self._parse_document()
         return self._blocks
 
@@ -155,7 +156,7 @@ class DocumentParser:
         return True
 
     @staticmethod
-    def do_validate_structure(blocks: [dict]) -> ValidationResult:
+    def do_validate_structure(blocks: list[dict]) -> ValidationResult:
         found_ids = set()
         found_tasks = ErrorSet()
         found_areas = ErrorSet()
@@ -410,6 +411,15 @@ class DocumentParser:
         if not header_line.startswith("#-"):
             block_type = "header"
             block_lines.append(header_line[:start].strip())
+        elif (
+            has_conflict_class(tokens.get("classes"))
+            and doc.has_more_lines()
+            and doc.peek_line().startswith("#")
+            and not doc.peek_line().startswith("#-")
+        ):
+            # A resolved conflict leaves the attributes of a block that
+            # started with conflict notes before its heading.
+            block_lines.append(doc.get_line_and_advance())
         block_lines.append(self.parse_normal_block(doc)["md"])
         result = {"md": "\n".join(block_lines), "type": block_type}
         self.extract_attrs(result, tokens)
@@ -422,6 +432,13 @@ class DocumentParser:
         """
         block_lines = []
         while doc.has_more_lines():
+            # A conflict note may contain headings and code fences of the
+            # other version; they do not start a new block.
+            end = note_end_line(doc.lines, doc.current_line)
+            if end is not None:
+                while doc.current_line <= end:
+                    block_lines.append(doc.get_line_and_advance())
+                continue
             if (
                 self.is_beginning_of_header_block(doc)
                 or self.is_beginning_of_code_block(doc)[0]

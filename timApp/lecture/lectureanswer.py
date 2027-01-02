@@ -2,7 +2,7 @@ import json
 from json import JSONDecodeError
 from typing import Optional, TYPE_CHECKING
 
-from sqlalchemy import func, select, ForeignKey
+from sqlalchemy import BigInteger, func, select, ForeignKey
 from sqlalchemy.orm import lazyload, mapped_column, Mapped, relationship
 
 from timApp.lecture.lecture import Lecture
@@ -29,7 +29,7 @@ def unshuffle_lectureanswer(
 
 
 class LectureAnswer(db.Model):
-    answer_id: Mapped[int] = mapped_column(primary_key=True)
+    answer_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("useraccount.id"))
     question_id: Mapped[int] = mapped_column(ForeignKey("askedquestion.asked_id"))
     lecture_id: Mapped[int] = mapped_column(ForeignKey("lecture.lecture_id"))

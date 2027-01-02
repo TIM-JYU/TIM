@@ -71,6 +71,19 @@ class Folder(db.Model, Item):
         return f
 
     @staticmethod
+    def exists_at_path(path: str) -> bool:
+        """Checks if there is a folder at the path, without loading the folder.
+
+        :param path: The full path of the folder; the empty path is the root folder.
+        :return: True if the folder exists.
+        """
+        if path == "":
+            return True
+        location, name = split_location(path)
+        stmt = select(Folder.id).filter_by(name=name, location=location).limit(1)
+        return run_sql(stmt).scalars().first() is not None
+
+    @staticmethod
     def find_first_existing(path: str) -> Folder | None:
         """Finds the first existing folder for the given path.
 
@@ -283,6 +296,7 @@ class Folder(db.Model, Item):
         owner_groups: list[UserGroup] | UserGroup | None = None,
         title=None,
         creation_opts: FolderCreationOptions = FolderCreationOptions(),
+        block_id: int | None = None,
     ) -> Folder:
         """Creates a new folder with the specified name. If the folder already exists, it is returned.
 
@@ -290,6 +304,9 @@ class Folder(db.Model, Item):
         :param creation_opts: Additional folder creation options.
         :param path: The name of the folder to be created.
         :param owner_groups: The owner group.
+        :param block_id: The id to give the folder if it is created, such as its id
+            in the TIM that it was transferred from; None to take a new id.
+            Missing parent folders always get new ids.
         :returns: The created or existing folder.
 
         """
@@ -336,6 +353,7 @@ class Folder(db.Model, Item):
             BlockType.Folder,
             title or rel_name,
             owner_groups,
+            block_id,
         )
 
         f = Folder(_block=block, name=rel_name, location=rel_path)

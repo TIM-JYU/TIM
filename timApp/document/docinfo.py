@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from heapq import heappush, heappop
 from itertools import accumulate
-from typing import Iterable, Generator, TYPE_CHECKING, Optional
+from typing import Any, Iterable, Generator, TYPE_CHECKING, Optional
 
 import sqlalchemy
 from sqlalchemy import select, Result, String
@@ -29,8 +29,10 @@ from timApp.util.utils import get_current_time, partition
 from tim_common.utils import safe_parse_item_list
 
 if TYPE_CHECKING:
+    from timApp.document.changelog import Changelog
     from timApp.document.translation.translation import Translation
     from timApp.document.docentry import DocEntry
+    from timApp.user.user import User
 
 GROUP_PREAMBLE_PREFIX = "preamble"
 GROUP_PREAMBLE_PATTERN = re.compile(
@@ -40,6 +42,13 @@ GROUP_PREAMBLE_PATTERN = re.compile(
 
 class DocInfo(Item):
     """A base class for DocEntry and Translation."""
+
+    serialize_content: bool
+    changelog_length: int
+    serialization_route: str | None
+    # Caches set on first use; read with getattr because they may be unset.
+    _doc: Document | None
+    _preamble_docs: list[DocInfo] | None
 
     @property
     def path(self) -> str:
@@ -70,7 +79,9 @@ class DocInfo(Item):
             return self
         from timApp.document.docentry import DocEntry
 
-        return DocEntry.find_by_id(self.src_docid)
+        src = DocEntry.find_by_id(self.src_docid)
+        assert src is not None, f"Source document {self.src_docid} not found"
+        return src
 
     @property
     def aliases(self):
@@ -81,19 +92,23 @@ class DocInfo(Item):
     @property
     def document(self) -> Document:
         """Returns the corresponding Document object."""
-        if getattr(self, "_doc", None) is None:
-            self._doc = Document(self.id)
-            self._doc.docinfo = self
-        return self._doc
+        doc = getattr(self, "_doc", None)
+        if doc is None:
+            doc = Document(self.id)
+            doc.docinfo = self
+            self._doc = doc
+        return doc
 
     @property
     def document_as_current_user(self) -> Document:
-        if getattr(self, "_doc", None) is None:
-            from timApp.auth.sessioninfo import get_current_user_group
+        """Returns the corresponding Document object, whose changes are logged
+        as made by the current user."""
+        from timApp.auth.sessioninfo import get_current_user_group
 
-            self._doc = Document(self.id, modifier_group_id=get_current_user_group())
-            self._doc.docinfo = self
-        return self._doc
+        # The object may have been made before by the document property.
+        doc = self.document
+        doc.modifier_group_id = get_current_user_group()
+        return doc
 
     @property
     def last_modified(self):
@@ -115,16 +130,52 @@ class DocInfo(Item):
         """Gets the list of preamble documents for this document.
         The first document in the list is the nearest root.
         """
-        if getattr(self, "_preamble_docs", None) is None:
+        docs = getattr(self, "_preamble_docs", None)
+        if docs is None:
             preamble_setting = self.document.get_own_settings().get(
                 "preamble", DEFAULT_PREAMBLE_DOC
             )
-            self._preamble_docs = (
+            docs = (
                 self._get_preamble_docs_impl(preamble_setting)
                 if isinstance(preamble_setting, str)
                 else []
             )
-        return self._preamble_docs
+            self._preamble_docs = docs
+        return docs
+
+    def preamble_key(self) -> tuple[str, str, str | None] | None:
+        """Tell what the preamble documents of this document depend on.
+
+        Documents with the same key have the same preambles for the same
+        user, so the preambles found for one can be given to the others
+        with use_preamble_docs.
+
+        :return: The folder, the preamble setting and the language, or None
+            if the document has no preamble setting of text.
+        """
+        preamble_setting = self.document.get_own_settings().get(
+            "preamble", DEFAULT_PREAMBLE_DOC
+        )
+        if not isinstance(preamble_setting, str):
+            return None
+        folder = self.path_without_lang.rsplit("/", 1)[0]
+        return folder, preamble_setting, self.lang_id
+
+    def forget_preamble_docs(self) -> None:
+        """Find the preamble documents again when they are needed.
+
+        They are remembered from the first use, so after a change of the preamble
+        setting they would be those of the old setting.
+        """
+        self._preamble_docs = None
+
+    def use_preamble_docs(self, docs: list["DocInfo"]) -> None:
+        """Use these preamble documents instead of finding them again.
+
+        :param docs: The preamble documents of a document with the same
+            preamble_key.
+        """
+        self._preamble_docs = docs
 
     def get_preamble_pars_with_class(self, class_names: list[str]):
         """
@@ -399,10 +450,21 @@ class DocInfo(Item):
 
         return result
 
-    def get_changelog_with_names(self, length=None, complete: bool = False):
-        if not length:
-            length = getattr(self, "changelog_length", 100)
-        return self.document.get_changelog(length, complete)
+    def get_changelog_with_names(
+        self, length: int | None = None, complete: bool = False
+    ) -> tuple["Changelog", bool]:
+        """
+        Get the newest changes of the document for the manage page.
+
+        :param length: The maximum number of saves that have not been undone.
+        :param complete: Whether to get all the changes.
+        :return: The changes and whether there are older ones.
+        """
+        if complete:
+            return self.document.get_changelog(complete_history=True), False
+        return self.document.get_changelog_of_saves(
+            length or getattr(self, "changelog_length", 100)
+        )
 
     def get_notifications(self, condition) -> list[Notification]:
         items = set()
@@ -417,7 +479,7 @@ class DocInfo(Item):
             .filter(Notification.block_id.in_([f.id for f in items]))
         )
         stmt = stmt.filter(condition)
-        return run_sql(stmt).scalars().all()
+        return list(run_sql(stmt).scalars().all())
 
     def has_translation(self, lang_id):
         for t in self.translations:
@@ -425,26 +487,30 @@ class DocInfo(Item):
                 return True
         return False
 
-    def add_alias(self, new_name, is_public):
+    def add_alias(self, new_name: str, is_public: bool) -> None:
+        """Give the document another path; the caller commits.
+
+        :param new_name: The new path.
+        :param is_public: Whether the path is listed in its folder.
+        """
         from timApp.document.docentry import DocEntry
 
         d = DocEntry(id=self.src_docid, name=new_name, public=is_public)
         db.session.add(d)
 
-    def to_json(self, **kwargs):
+    def to_json(self, curr_user: User | None = None) -> dict[str, Any]:
         serialize_content = getattr(self, "serialize_content", False)
-        metadata_info = getattr(getattr(self, "metadata", None), "info", None) or {}
-        if not isinstance(metadata_info, dict):
-            metadata_info = {}
-        add_errors = metadata_info.get("route") == "manage" and serialize_content
+        add_errors = (
+            getattr(self, "serialization_route", None) == "manage" and serialize_content
+        )
 
-        result = {**super().to_json(**kwargs), "isFolder": False}
+        result: dict[str, Any] = {**super().to_json(curr_user), "isFolder": False}
 
         if serialize_content:
             do_validation = DoValidation.CHECK if add_errors else DoValidation.NONE
             result.update(
                 {
-                    "versions": self.get_changelog_with_names(),
+                    "versions": self.get_changelog_with_names()[0],
                     "fulltext": self.document.export_markdown(
                         do_validation=do_validation
                     ),

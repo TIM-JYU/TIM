@@ -34,7 +34,7 @@ from timApp.document.viewcontext import (
     default_view_ctx,
     ViewContext,
 )
-from timApp.document.yamlblock import strip_code_block
+from timApp.document.yamlblock import get_code_block_str, strip_code_block
 from timApp.folder.folder import Folder
 from timApp.item.partitioning import get_area_range, RequestedViewRange
 from timApp.item.routes import get_document
@@ -53,6 +53,7 @@ from timApp.printing.printeddoc import PrintedDoc
 from timApp.printing.printsettings import PrintFormat
 from timApp.tim_app import app
 from timApp.timdb.dbaccess import get_files_path
+from timApp.timdb.newest import newest_first
 from timApp.timdb.sqa import run_sql
 from timApp.user.user import User
 from timApp.util.flask.responsehelper import to_json_str
@@ -78,6 +79,23 @@ class LaTeXError(Exception):
         return repr(self.value)
 
 
+def strip_code_fence(md: str) -> str:
+    """Take the fence away from a code block, but keep the line ends beside it.
+
+    The first line may also have a language that colours the text on the page.
+
+    :param md: Markdown of a block.
+    :return: The content of the code block, or the same text for other blocks.
+    """
+    if not md.startswith("```"):
+        return md
+    first_line, line_end, _ = md.partition("\n")
+    fence = get_code_block_str(md)
+    if not line_end or not md.endswith("\n" + fence):
+        return md[3:-3]
+    return md[len(first_line) : -len(fence)]
+
+
 def add_nonumber(md: str) -> str:
     r"""
     Adds {.unnumbered} after every heading line that starts with #
@@ -90,8 +108,8 @@ def add_nonumber(md: str) -> str:
             - line starting with # may continue next line and have \ at the end
                  - undefined
 
-    :param md: markdown to be converted
-    :return: markdown with headings marked as unnumbered
+    :param md: Markdown to be converted
+    :return: Markdown with headings marked as unnumbered
     """
     mds = md.split("\n\n")
     result = ""
@@ -137,7 +155,8 @@ def get_tex_settings_and_macros(
         template_settings = template_doc.document.get_settings()
         pdoc_macros.update(template_settings.get_texmacroinfo(view_ctx).get_macros())
 
-    pdoc_macros.update(settings.get_texmacroinfo(view_ctx).get_macros())
+    if tformat == PrintFormat.LATEX or tformat == PrintFormat.PDF:
+        pdoc_macros.update(settings.get_texmacroinfo(view_ctx).get_macros())
 
     return (
         settings,
@@ -189,14 +208,14 @@ class DocumentPrinter:
     ) -> str:
         """
         Gets the content of the DocEntry assigned for this DocumentPrinter object.
-        Fetches the markdown for the documents paragraphs, checks whether the
+        Fetches the Markdown for the documents paragraphs, checks whether the
         paragraph should be printed determined by a boolean 'print'-attribute,
-        and returns the markdown for all the paragraphs that should be printed.
+        and returns the Markdown for all the paragraphs that should be printed.
 
-        Returns the (markdown) contents of the file as a single string, as that's the
+        Returns the (Markdown) contents of the file as a single string, as that's the
         format pypandoc likes to handle.
 
-        :return: The TIM documents contents in markdown format. Excludes the paragraphs that have attribute
+        :return: The TIM documents contents in Markdown format. Excludes the paragraphs that have attribute
                  print="false"
         """
 
@@ -258,7 +277,9 @@ class DocumentPrinter:
         if self.texfiles and self.texfiles is str:
             self.texfiles = [self.texfiles]
 
-        texmacros = get_tex_macros(self._doc_entry.document)
+        texmacros = None
+        if target_format == PrintFormat.LATEX or target_format == PrintFormat.PDF:
+            texmacros = get_tex_macros(self._doc_entry.document)
 
         if texmacros:
             view_ctx = view_ctx.copy(extramacros=json.dumps(texmacros))
@@ -281,7 +302,7 @@ class DocumentPrinter:
             )
         }
 
-        par_infos: [  # TODO: Why this was list[]
+        par_infos: list[  # TODO: Why this was list[]
             tuple[
                 DocParagraph,
                 DocSettings,
@@ -325,34 +346,45 @@ class DocumentPrinter:
                     )
                 except PluginException:
                     plugin_yaml = {}
-                plugin_yaml_beforeprint = get_value(plugin_yaml, "texbeforeprint")
-                if plugin_yaml_beforeprint is not None:
-                    bppar = DocParagraph.create(
-                        doc=self._doc_entry.document, md=plugin_yaml_beforeprint
-                    )
-                    par_infos.append(p_info)
-                    pars_to_print.append(bppar)
+                if (
+                    target_format == PrintFormat.LATEX
+                    or target_format == PrintFormat.PDF
+                ):
+                    plugin_yaml_beforeprint = get_value(plugin_yaml, "texbeforeprint")
+                    if plugin_yaml_beforeprint is not None:
+                        bppar = DocParagraph.create(
+                            doc=self._doc_entry.document, md=plugin_yaml_beforeprint
+                        )
+                        par_infos.append(p_info)
+                        pars_to_print.append(bppar)
 
-                plugin_yaml_print = get_value(plugin_yaml, "texprint")
-                if plugin_yaml_print is not None:
-                    ppar = DocParagraph.create(
-                        doc=self._doc_entry.document, md=plugin_yaml_print
-                    )
+                    plugin_yaml_print = get_value(plugin_yaml, "texprint")
+                    if plugin_yaml_print is not None:
+                        ppar = DocParagraph.create(
+                            doc=self._doc_entry.document, md=plugin_yaml_print
+                        )
                 par_infos.append(p_info)
                 pars_to_print.append(ppar)
 
-                plugin_yaml_afterprint = get_value(plugin_yaml, "texafterprint")
-                if plugin_yaml_afterprint is not None:
-                    appar = DocParagraph.create(
-                        doc=self._doc_entry.document, md=plugin_yaml_afterprint
-                    )
-                    par_infos.append(p_info)
-                    pars_to_print.append(appar)
+                if (
+                    target_format == PrintFormat.LATEX
+                    or target_format == PrintFormat.PDF
+                ):
+                    plugin_yaml_afterprint = get_value(plugin_yaml, "texafterprint")
+                    if plugin_yaml_afterprint is not None:
+                        appar = DocParagraph.create(
+                            doc=self._doc_entry.document, md=plugin_yaml_afterprint
+                        )
+                        par_infos.append(p_info)
+                        pars_to_print.append(appar)
 
             else:
                 par_infos.append(p_info)
                 pars_to_print.append(ppar)
 
+        plugin_output_format = PluginOutputFormat.MD
+        # if target_format == PrintFormat.LATEX or target_format == PrintFormat.PDF:
+        #    plugin_output_format = PluginOutputFormat.MD
         # render markdown for plugins
         presult = pluginify(
             doc=self._doc_entry.document,
@@ -360,7 +392,7 @@ class DocumentPrinter:
             user_ctx=user_ctx,
             view_ctx=view_ctx,
             pluginwrap=PluginWrap.Nothing,
-            output_format=PluginOutputFormat.MD,
+            output_format=plugin_output_format,
             user_print=plugins_user_print,
             target_format=tformat,
             protect_raw_inline_plugins=True,
@@ -414,11 +446,15 @@ class DocumentPrinter:
                         if cls == "nonumber":
                             nonumber = "{.unnumbered}"
                         else:
-                            if target_format == "html":
+                            if target_format == PrintFormat.HTML:
                                 beginraw += '<div class="' + cls + '">'
                                 endraw += "</div>"
-                            elif target_format == "plain":
+                            elif target_format == PrintFormat.PLAIN:
                                 beginraw = ""
+                                endraw = ""
+                            elif target_format == PrintFormat.MD:
+                                beginraw = ""
+                                endraw = ""
                             else:
                                 is_env = cls in environment_classes
                                 raw_type = "RAWTEXENV" if is_env else "RAWTEX"
@@ -432,8 +468,7 @@ class DocumentPrinter:
                     md = beginraw + md + endraw
 
                 if self.texplain or self.textplain:
-                    if md.startswith("```"):
-                        md = md[3:-3]
+                    md = strip_code_fence(md)
                 if (
                     not pdoc_macros.get("texautonumber")
                     and settings.auto_number_headings()
@@ -455,6 +490,25 @@ class DocumentPrinter:
                                          env=pdoc_macro_env,
                                          ignore_errors=True)
                 """
+            if p.is_plugin() and target_format == PrintFormat.MD:
+                # If plugin and md output, show the plugin output as a code block
+                # with macro expansion done, so that the user can see what the plugin output is.
+                # Better for example to TimTable would be to show the plugin
+                # output as a MarkDown table, but hat would require more work.
+                # Same for target_format == PrintFormat.plain,
+                # but that would require more work as well.  The plugin interface would need
+                # to be changed to allow for that.
+                # For now, just show the plugin output as a code block, this is better
+                # than showing it as LaTeX code, what happened before this change.
+                md = p.md
+                md = expand_macros(
+                    text=md,
+                    macros=pdoc_macros,
+                    settings=settings,
+                    env=pdoc_macro_env,
+                    ignore_errors=False,
+                )
+                md = "`````{plugin=" + p.attrs.get("plugin") + "}\n" + md + "}\n`````"
             if md.find("§") >= 0:  # check if slide fragments
                 md = md.replace("<§", "").replace("§>", "").replace("§§", "")
             if md.find("---") >= 0:  # check if slide separator
@@ -479,7 +533,7 @@ class DocumentPrinter:
         """
         Gets the content of the DocEntry assigned for this
         DocumentPrinter object. Builds autonumber counters
-        from %%"name"|c_????%% filters.
+        from %% "name"|c_????%% filters.
 
         :return: counters for autonumbering
         """
@@ -599,7 +653,7 @@ class DocumentPrinter:
         :param user_ctx: The user context.
         :param view_ctx: The view context.
         :param target_format: The target file format
-        :param plugins_user_print: Whether or not to print user input from plugins (instead of default values)
+        :param plugins_user_print: Whether to print user input from plugins (instead of default values)
         :param path:  filepath to write
         :param eol_type: EOL type. Allows same option as Pandoc (crlf, lf, native)
         :return: Converted document as bytearray
@@ -908,6 +962,15 @@ class DocumentPrinter:
         url_macros: dict[str, str] | None = None,
         urlparams: DocPrintParams | None = None,
     ) -> str | None:
+        """
+        Returns the path of the newest (by creation time) stored print of this document version and settings.
+
+        :param file_type: The print format.
+        :param plugins_user_print: Whether the print contains the current user's plugin answers.
+        :param url_macros: The URL macros that affect the print.
+        :param urlparams: The print parameters from the URL.
+        :return: The path, or None if there is no print or its file is missing.
+        """
         existing_print: PrintedDoc | None = (
             run_sql(
                 select(PrintedDoc)
@@ -921,7 +984,7 @@ class DocumentPrinter:
                         urlparams=urlparams,
                     ),
                 )
-                .order_by(PrintedDoc.id.desc())
+                .order_by(*newest_first(PrintedDoc.created, PrintedDoc.id))
                 .limit(1)
             )
             .scalars()
@@ -971,9 +1034,9 @@ def tim_convert_text(
     :param list filters: pandoc filters e.g. filters=['pandoc-citeproc']
     :param removethis: lines that contains this text are removed from generated LaTeX file
     :param texfiles: what files need to copy
-    :returns: converted string (unicode) or an empty string if an outputfile was given
+    :returns: converted string (Unicode) or an empty string if an outputfile was given
     :param eol_type: EOL type to use. Allowed values are same as Pandoc (crlf, lf, native)
-    :rtype: unicode
+    :rtype: Unicode
 
     :raises RuntimeError: if any of the inputs are not valid of if pandoc fails with an error
     :raises OSError: if pandoc is not found; make sure it has been installed and is available at
@@ -1012,7 +1075,7 @@ def tim_convert_input(
     is_pdf = outputfile and outputfile.find(".pdf") >= 0
     latex_file = outputfile
 
-    # To get access to pandoc-citeproc when we use a included copy of pandoc,
+    # To get access to pandoc-citeproc when we use an included copy of pandoc,
     # we need to add the pypandoc/files dir to the PATH
     new_env = os.environ.copy()
     files_path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "files")
@@ -1084,7 +1147,7 @@ def tim_convert_input(
         try:
             bsource = source.encode("utf-8")
         except (UnicodeDecodeError, UnicodeEncodeError):
-            # assume that it is already a utf-8 encoded string
+            # assume that it is already an utf-8 encoded string
             bsource = source
         try:
             stdout, stderr = p.communicate(bsource if string_input else None)

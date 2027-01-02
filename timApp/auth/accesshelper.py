@@ -11,7 +11,7 @@ from flask_babel import gettext
 from marshmallow import missing
 from sqlalchemy import inspect, select
 
-from timApp.answer.answer import Answer
+from timApp.answer.answer import Answer, NEWEST_ANSWER_FIRST
 from timApp.auth.accesstype import AccessType
 from timApp.auth.auth_models import BlockAccess
 from timApp.auth.session.util import (
@@ -764,6 +764,15 @@ def verify_route_access(
 def check_access_from_field(
     context_user: UserContext, access_field: AccessField, task_id: TaskId
 ):
+    """
+    Checks the access limit given by a field: the value of the user's newest valid answer
+    (by the answer time) to the field must be below the limit.
+
+    :param context_user: The user context; its logged-in user is checked.
+    :param access_field: The field and its limit.
+    :param task_id: The task being accessed; gives the document if the field has no document id.
+    :return: False if the field value reaches the limit, otherwise True.
+    """
     current_user = context_user.logged_user
     field_to_check = access_field.field
     tid = TaskId.parse(field_to_check, require_doc_id=False)
@@ -771,7 +780,7 @@ def check_access_from_field(
         tid = TaskId.parse(str(task_id.doc_id) + "." + field_to_check)
     prev = (
         current_user.answers.filter_by(task_id=tid.doc_task, valid=True)
-        .order_by(Answer.id.desc())
+        .order_by(*NEWEST_ANSWER_FIRST)
         .first()
     )
     if not prev:

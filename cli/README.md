@@ -54,6 +54,28 @@ python3 -m cli.tim
 > Therefore, if you are running the CLI manually from a different directory, you must first change to the TIM root directory.
 > It is *recommended* to use the helper `tim` script as it automatically sets the current working directory correctly.
 
+### Caddy behind an external reverse proxy
+
+An instance's Caddy can join an existing Docker network used by a front reverse
+proxy. Set the following in the instance's `tim.conf`:
+
+```ini
+[caddy]
+proxy_network = tim_default
+```
+
+The network must already exist. Caddy is reachable on it using the alias
+`<compose.project_name>-caddy`, and remains connected to its own default
+network. Configure the front proxy separately, and configure the instance's
+Caddy ports and `is_proxied` as appropriate for the deployment. Run `./tim up`
+to regenerate the Compose configuration and apply the network change.
+
+To disable automatic startup of an instance's Caddy, set `is_enabled = no` in
+the same section. If Caddy is already running, stop it explicitly with
+`./tim dc stop caddy`; changing the setting alone does not stop an existing
+container. Tests that require Caddy will not work without another suitable
+proxy. The service can still be started explicitly using Docker Compose.
+
 
 ## Development
 

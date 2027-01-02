@@ -30,6 +30,7 @@ from timApp.document.docviewparams import DocPrintParams, PrintModelSchema
 from timApp.document.usercontext import UserContext
 from timApp.document.viewcontext import default_view_ctx, ViewRoute, ViewContext
 from timApp.document.yamlblock import YamlBlock
+from timApp.item.plain_files import plain_content
 from timApp.markdown.autocounters import (
     REMOTE_REFS_KEY,
     AUTOCNTS_KEY,
@@ -79,7 +80,7 @@ def pull_doc_path(endpoint: str | None, values: dict[str, str] | None) -> None:
         if doc_path is None:
             raise RouteException()
         g.doc_path = doc_path
-        g.doc_entry = DocEntry.find_by_path(doc_path)
+        g.doc_entry = DocEntry.find_by_url_path(doc_path)
         if not g.doc_entry:
             raise NotExist("Document not found")
         verify_view_access(g.doc_entry)
@@ -261,6 +262,42 @@ def print_document(
     return json_response({"success": True, "url": print_access_url}, status_code=201)
 
 
+def plain_file_response(doc: DocInfo, file_type: str | None) -> Response | None:
+    """Return a pure text file (see plain_files) exactly as it is in a ZIP.
+
+    Pandoc would add empty lines, which breaks a script that must start with
+    #!, and would need a LaTeX template for formats such as SVG. Conflict
+    notes are kept: neither version may be taken for a working file.
+
+    :param doc: The document.
+    :param file_type: The requested format; without it, the extension of an
+        SVG or ICS file gives the content type.
+    :return: The file, or None if the document must be printed: an ordinary
+        document, another format, or by default a .tex file, whose setting
+        texplain means a PDF.
+    """
+    settings = doc.document.get_settings()
+    wanted = (file_type or "").lower()
+    if wanted not in ("", PrintFormat.PLAIN.value) or (
+        not wanted and not settings.is_textplain()
+    ):
+        return None
+    content = plain_content([par.dict() for par in doc.document.get_paragraphs()])
+    if content is None:
+        return None
+    mime = "text/plain"
+    if not wanted and not doc.lang_id:
+        extension = Path(doc.path).suffix[1:].lower()
+        if extension in (PrintFormat.SVG.value, PrintFormat.ICS.value):
+            mime = get_mimetype_for_format(PrintFormat(extension))
+    response = make_response(content)
+    response.headers["Content-Type"] = f"{mime}; charset=utf-8"
+    add_no_cache_headers(response)
+    # The sandbox stops the scripts of an SVG image that is opened alone.
+    add_csp_if_not_script_safe(response, mime, "sandbox")
+    return response
+
+
 @print_blueprint.get("/<path:doc_path>")
 def get_printed_document(
     doc_path: str,
@@ -271,6 +308,9 @@ def get_printed_document(
     showerror: bool = False,
 ) -> Response:
     doc: DocInfo = g.doc_entry
+    plain_file = plain_file_response(doc, file_type)
+    if plain_file is not None:
+        return plain_file
     doc_settings = doc.document.get_settings()
     def_file_type = "pdf"
     textplain = None
@@ -279,15 +319,16 @@ def get_printed_document(
         textplain = urlparams.textplain
     elif doc_settings.is_textplain():
         textplain = doc_settings.is_textplain()
-    if textplain:
-        if textplain is True:
-            suffix = Path(doc_path).suffix
-            if suffix:
-                def_file_type = suffix[1:].lower()
-            else:
-                def_file_type = "plain"
-        elif isinstance(textplain, str):
-            def_file_type = textplain.strip().lower()
+    if isinstance(textplain, str) and textplain:
+        # The format itself. For example, "plain" gives an HTML page with its scripts.
+        def_file_type = textplain.strip().lower()
+    elif textplain:
+        # The URL may lack the extension of the document.
+        suffix = Path(doc.path).suffix
+        if suffix:
+            def_file_type = suffix[1:].lower()
+        else:
+            def_file_type = "plain"
 
     file_type = file_type or def_file_type
     # if doc_path != doc.name and doc_path.rfind('.') >= 0:  # name have been changed because . in name
@@ -295,7 +336,7 @@ def get_printed_document(
 
     line = request.args.get("line")
 
-    if file_type.lower() not in (f.value for f in PrintFormat):
+    if file_type is None or file_type.lower() not in (f.value for f in PrintFormat):
         file_type = "plain"
         # raise RouteException("The supplied query parameter 'file_type' was invalid.")
 
@@ -310,6 +351,7 @@ def get_printed_document(
         print_type != PrintFormat.PLAIN
         and print_type != PrintFormat.RST
         and print_type != PrintFormat.ICS
+        and print_type != PrintFormat.MD
     ):
         template_doc, template_doc_id, template_error, _ = get_template_doc(
             doc, template_doc_id
@@ -556,7 +598,7 @@ def handle_doc_numbering(
     remote_counter_macros = ""
 
     for remote_ref in remote_refs:
-        remote_doc_path = remote_refs.get(remote_ref).get("doc", None)
+        remote_doc_path = remote_refs[remote_ref].get("doc")
         if not remote_doc_path:
             continue
         if remote_doc_path.startswith("/"):
@@ -613,13 +655,13 @@ def get_numbering(doc_path: str, recurse: bool = False) -> Response:
     :param recurse: Should the referenced documents be renumbered as well?
     :return: ok-response
     """
-    doc_entry = DocEntry.find_by_path(doc_path)
+    doc_entry = DocEntry.find_by_url_path(doc_path)
     if doc_entry is None:
         raise NotExist(doc_path)
     verify_edit_access(doc_entry)  # throws exception
     used_names = None
     if recurse:
-        used_names = [doc_path]
+        used_names = [doc_entry.path]
     view_ctx = view_ctx_with_urlmacros(ViewRoute.View)
     errors = handle_doc_numbering(view_ctx, doc_entry, used_names)
 
@@ -691,7 +733,7 @@ def check_print_cache(
         url_macros=url_macros,
         urlparams=urlparams,
     )
-    if path is not None and os.path.exists(path):
+    if path is not None and Path(path).exists():
         return path
 
     return None
@@ -718,7 +760,7 @@ def create_printed_doc(
     Adds a marking for a printed document to the db
 
     :param doc_entry: Document that is being printed
-    :param template_doc: printing template used
+    :param template_doc: printing-template used
     :param file_type: File type for the document
     :param temp: Is the document stored only temporarily (gets deleted after some time)
     :param user_ctx: The user context.
@@ -777,7 +819,7 @@ def create_printed_doc(
 
     if pdferror:
         raise LaTeXError(pdferror)
-    return p_doc.path_to_file
+    return p_doc.path_to_file or ""
 
 
 NOT_FOUND_SVG = (
@@ -810,7 +852,7 @@ def pull_doc_path_svg(endpoint: str | None, values: dict[str, str] | None) -> No
             g.setdefault("error", "Docname is missing")
             return
         g.doc_path = doc_path
-        g.doc_entry = DocEntry.find_by_path(doc_path)
+        g.doc_entry = DocEntry.find_by_url_path(doc_path)
         if not g.doc_entry:
             g.setdefault("error", "Doc not found")
             return
@@ -819,7 +861,6 @@ def pull_doc_path_svg(endpoint: str | None, values: dict[str, str] | None) -> No
 
 @svg_blueprint.get("/<path:doc_path>")
 def svg_document(
-    doc_path: str,
     task_id: str | None = field(metadata={"data_key": "taskid"}, default=None),
     pid: str | None = field(metadata={"data_key": "id"}, default=None),
     ftype: str | None = field(metadata={"data_key": "fileType"}, default=None),
@@ -843,7 +884,7 @@ def svg_document(
         nonlocal file_type
         # nonlocal url_macros
 
-        if file_type.lower() not in [f.value for f in PrintFormat]:
+        if file_type is None or file_type.lower() not in [f.value for f in PrintFormat]:
             return "", "Invalid file type"
         err = g.pop("error", "")
 
@@ -877,7 +918,7 @@ def svg_document(
         if attrs.get("plugin", "") != "csPlugin":
             return "", f"{task_id} not csPlugin"
 
-        js = YamlBlock.from_markdown(task.md).values
+        js = YamlBlock.from_markdown(task.get_markdown_without_conflict_notes()).values
         if js.get("type", "") != "drawio":
             return "", f"{task_id} is not drawio"
 

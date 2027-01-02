@@ -459,6 +459,9 @@ def upload_file():
         raise RouteException("Missing doc_id")
     d = DocEntry.find_by_id(int(doc_id))
     verify_edit_access(d)
+    if request.form.get("unique_name") == "true" and file.filename:
+        taken = {f.filename for f in UploadedFile.find_all_children(d.block)}
+        file.filename = free_file_name(secure_filename(file.filename), taken)
     try:
         attachment_params = json.loads(request.form.get("attachmentParams"))
         autostamp = attachment_params[len(attachment_params) - 1]
@@ -624,6 +627,28 @@ def upload_and_stamp_attachment(
     return json_response({"file": f"{str(f.id)}/{stamped_filename}"})
 
 
+def free_file_name(name: str, taken: set[str]) -> str:
+    """Return the name, or with a number added if a file has it already.
+
+    A reference without an id, such as /images/%%docpath%%/name, gives the
+    newest file of the name, so a new file of an old name would replace an
+    older image in the document.
+
+    :param name: Name of the new file, such as image.png.
+    :param taken: Names of the files of the document.
+    :return: A name not in taken, such as image-2.png.
+    """
+    if name not in taken:
+        return name
+    stem, dot, extension = name.rpartition(".")
+    if not stem:
+        stem, dot, extension = name, "", ""
+    number = 2
+    while f"{stem}-{number}{dot}{extension}" in taken:
+        number += 1
+    return f"{stem}-{number}{dot}{extension}"
+
+
 def upload_image_or_file(d: DocInfo, file):
     f, type_str = upload_image_or_file_impl(d, file)
     db.session.commit()
@@ -657,6 +682,10 @@ def get_file(file_id: str, file_filename: str) -> Response:
     user = current_token.user if current_token else None
 
     verify_view_access(f, check_parents=True, user=user)
+    if not f.filesystem_path.is_file():
+        # The block exists but its file is missing, for example in a database
+        # copied without all its files: that is not an error of TIM.
+        raise NotExist("File not found")
     file_path = f.filesystem_path.as_posix()
     send_plain = get_option(request, "plain", False)
     if send_plain:
@@ -765,7 +794,7 @@ def get_image(image_id: str, image_filename: str) -> Response:
     user = current_token.user if current_token else None
 
     verify_view_access(f, check_parents=True, user=user)
-    if image_filename != f.filename:
+    if image_filename != f.filename or not f.filesystem_path.is_file():
         raise NotExist("Image not found")
     imgtype = guess_image_mime(f.filesystem_path)
     # Redirect if we can't deduce the image type
@@ -786,7 +815,7 @@ class GetDocumentUploadsArgs:
 @upload.get("/docUploads/<path:doc_path>")
 @use_model(GetDocumentUploadsArgs)
 def get_document_uploads(args: GetDocumentUploadsArgs, doc_path: str) -> Response:
-    doc = DocEntry.find_by_path(doc_path, fallback_to_id=True, try_translation=True)
+    doc = DocEntry.find_by_url_path(doc_path)
     if not doc:
         raise NotExist("Document not found")
     verify_manage_access(doc)

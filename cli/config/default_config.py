@@ -7,8 +7,9 @@ Default configuration for TIM.
 from enum import Enum
 
 
-CURRENT_REVISION = 1
+CURRENT_REVISION = 3
 
+# noinspection HttpUrlsUsage
 DEFAULT_CONFIG = {
     "__meta__": {
         "revision": (
@@ -46,10 +47,27 @@ With this, you can self-host custom images if need-be.
         ),
     },
     "tim": {
+        "is_healthcheck_enabled": (
+            "yes",
+            """
+Enable the Docker healthcheck for the TIM container.
+""",
+        ),
         "host": (
             "http://localhost",
             """
 Hostname for the TIM instance.
+""",
+        ),
+        "machine_id": (
+            "-1",
+            """
+Machine id of this TIM in global ids: id = machine_id * 10^11 + number.
+Production is 0. -1: the ids are not global yet.
+90000-90070 may be used by anyone without asking, for practice: such TIMs can
+exchange documents with each other, but others take their documents only as copies.
+TIM refuses to start if the id sequences of the database are not in the range
+of this machine. Change it only as told in the TIM development docs.
 """,
         ),
         "status_page_url": (
@@ -87,6 +105,19 @@ The maximum jitter to add to the gunicorn_max_requests setting.
         ),
     },
     "caddy": {
+        "is_enabled": (
+            "yes",
+            """
+Start this instance's Caddy service with the normal Compose profiles.
+""",
+        ),
+        "proxy_network": (
+            "",
+            """
+Optional existing external Docker network for a front reverse proxy.
+Caddy joins it with the alias <compose.project_name>-caddy.
+""",
+        ),
         "domains": (
             "http://",
             """
@@ -152,6 +183,28 @@ Size for /dev/shm for PostgreSQL container in bytes.
         ),
     },
     "csplugin": {
+        "uhome_mount": (
+            "",
+            """
+Optional Docker bind mount for csplugin's /tmp, including mount options.
+When empty, use the project-specific directory under /tmp.
+""",
+        ),
+        "uhome_base": (
+            "",
+            """
+Optional Docker host path used for task container home directories.
+This must refer to the same directory as the source of uhome_mount.
+When empty, use the project-specific directory under /tmp.
+""",
+        ),
+        "is_seccomp_unconfined": (
+            "no",
+            """
+Disable the default seccomp profile for csplugin. This weakens container
+isolation and should only be enabled when necessary.
+""",
+        ),
         "is_cassandra_enabled": (
             "no",
             """

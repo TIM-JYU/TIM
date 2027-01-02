@@ -30,7 +30,17 @@ import {setCurrentEditor} from "tim/editor/editorScope";
 import {markAsUsed, TimStorage, to, to2} from "tim/util/utils";
 import {DialogController} from "tim/ui/dialogController";
 import {showRestampDialog} from "tim/editor/showRestampDialog";
+import {showMacroDialog} from "tim/editor/showMacroDialog";
+import {showSourceDialog} from "tim/editor/showSourceDialog";
+import type {IEditorState} from "tim/editor/editorState";
 import {showMessageDialog} from "tim/ui/showMessageDialog";
+import {conflictVersions, lineOffsets} from "tim/editor/conflictnotes";
+import type {IMergeTexts} from "tim/editor/lineorigin";
+import type {DraggableController} from "tim/ui/draggable";
+import type {
+    IConflictApply,
+    ILineRange,
+} from "tim/editor/merge-review.component";
 import {
     fullscreenSupported,
     getFullscreenElement,
@@ -63,6 +73,8 @@ import type {SelectionRange} from "tim/editor/BaseParEditor";
 import {EditorType} from "tim/editor/BaseParEditor";
 import type {IPluginInfoResponse} from "tim/editor/parCompiler";
 import {ParCompiler} from "tim/editor/parCompiler";
+import {getMirrorWindow} from "tim/ui/mirrorWindow";
+import {blockIndexAt, splitBlocks} from "tim/editor/blockAtCursor";
 import {RestampDialogClose} from "tim/editor/restamp-dialog.component";
 import {TextAreaParEditor} from "tim/editor/TextAreaParEditor";
 import type {FormulaEvent} from "../../../../modules/cs/js/editor/math-editor/symbol-button-menu.component";
@@ -97,8 +109,11 @@ export interface IEditorParams {
         caption: string;
         localSaveTag: string;
         showDelete: boolean;
+        // Whether Save may keep the editor open on the saved blocks.
+        allowStayOpen?: boolean;
         showPlugins: boolean;
         showSettings: boolean;
+        startSimple?: boolean;
         showUpload: boolean;
         showImageUpload: boolean;
         showDocumentImport: boolean;
@@ -111,7 +126,26 @@ export interface IEditorParams {
         text: string,
         proofread: boolean
     ) => Promise<IPluginInfoResponse>;
-    saveCb: (text: string, data: IExtraData) => Promise<{error?: string}>;
+    // A result with text replaces the editor text and keeps the editor open,
+    // with a panel that shows the error or message and the difference. Without
+    // text, an error or a message is shown in a dialog and keeps the editor
+    // open, and so does keepOpen.
+    // With stayOpen, a save that is done returns savedText: the saved
+    // blocks as the editor edits them next, with a message if the save was
+    // merged or changed. A merge comes with its texts, for showing whose
+    // each line of the text is.
+    saveCb: (
+        text: string,
+        data: IExtraData,
+        stayOpen: boolean
+    ) => Promise<{
+        savedText?: string;
+        error?: string;
+        message?: string;
+        text?: string;
+        merge?: IMergeTexts;
+        keepOpen?: boolean;
+    }>;
     deleteCb: () => Promise<{error?: string}>;
     unreadCb: () => Promise<void>;
 }
@@ -120,6 +154,10 @@ interface IEditorMenuItem {
     title: string;
     func: (e: Event) => void;
     name: string;
+    // The group of the item in its menu; the heading of the group opens and
+    // closes it, as a submenu that works by a tap too.
+    group?: string;
+    header?: boolean;
 }
 
 interface IEditorMenu {
@@ -230,6 +268,126 @@ class DocumentImportHelp {
     images: string = $localize`Images embedded in the document are automatically uploaded. You will find the appropriate image references at the end of the imported content.`;
 }
 
+// The options in view by default with the editor options closed, and the
+// preview, which is in view only if pinned. Save and Cancel always are.
+// Until plugins can say where their menus go, the plugin menus that have
+// only a few items are groups in the Others menu, so that the Plugins tab
+// has fewer buttons: whole menus by their title, and the items of Others
+// by the start of their name.
+const OTHERS_MENU = "Others";
+const OTHERS_GROUPS_BY_NAME = ["DrawIO", "GeoGebra"];
+const MENUS_IN_OTHERS = [
+    "Calendar",
+    "JSAV",
+    "Pali",
+    "QuantumCircuit",
+    ...OTHERS_GROUPS_BY_NAME,
+];
+
+/**
+ * Moves the small plugin menus of a tab into its Others menu as groups
+ * with headings, after the items of Others that are in no group.
+ */
+function groupPluginMenus(entries: EditorEntry[]): EditorEntry[] {
+    const isMenu = (e: EditorEntry): e is IEditorMenu => "items" in e;
+    const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+    const others = entries.filter(
+        (e): e is IEditorMenu => isMenu(e) && same(e.title, OTHERS_MENU)
+    );
+    if (others.length === 0) {
+        return entries;
+    }
+    const groups = new Map<string, IEditorMenuItem[]>();
+    const addToGroup = (title: string, items: IEditorMenuItem[]) =>
+        groups.set(title, [...(groups.get(title) ?? []), ...items]);
+    const rest: EditorEntry[] = [];
+    for (const e of entries) {
+        const moved = isMenu(e)
+            ? MENUS_IN_OTHERS.find((m) => same(m, e.title))
+            : undefined;
+        if (moved && isMenu(e)) {
+            addToGroup(moved, e.items);
+        } else if (!others.includes(e as IEditorMenu)) {
+            rest.push(e);
+        }
+    }
+    const ungrouped: IEditorMenuItem[] = [];
+    for (const item of others.flatMap((o) => o.items)) {
+        const group = OTHERS_GROUPS_BY_NAME.find((g) =>
+            item.name.toLowerCase().startsWith(g.toLowerCase())
+        );
+        if (group) {
+            addToGroup(group, [item]);
+        } else {
+            ungrouped.push(item);
+        }
+    }
+    const items = [...ungrouped];
+    for (const title of [...groups.keys()].sort((a, b) => a.localeCompare(b))) {
+        items.push(
+            {
+                title: "",
+                name: title,
+                func: () => {},
+                header: true,
+                group: title,
+            },
+            ...groups.get(title)!.map((item) => ({...item, group: title}))
+        );
+    }
+    const at = entries.indexOf(others[0]);
+    const before = rest.filter((e) => entries.indexOf(e) < at);
+    const after = rest.filter((e) => entries.indexOf(e) > at);
+    return [...before, {title: others[0].title, items}, ...after];
+}
+
+// The sizes of the toolbar and of the buttons of the editor.
+const EditorSize = t.keyof({
+    xsmall: null,
+    small: null,
+    normal: null,
+    large: null,
+});
+
+// The toolbar is small by default on a wide screen, where it need not
+// draw the eye, and normal on a phone, to be easy to hit.
+// A screen narrower than this is that of a phone.
+function isPhoneScreen() {
+    return !window.matchMedia("(min-width: 768px)").matches;
+}
+
+function defaultToolbarSize(): t.TypeOf<typeof EditorSize> {
+    return isPhoneScreen() ? "normal" : "small";
+}
+
+// The fewest lines that the editor has, also with little space.
+const MIN_EDITOR_LINES = 5;
+// The most lines that the editor has before it scrolls, where the dialog
+// follows its content.
+const BASIC_EDITOR_MAX_LINES = 28;
+
+const DEFAULT_PINNED_OPTIONS: Record<string, string[]> = {
+    basic: ["advanced", "autocomplete", "unread"],
+    advanced: [
+        "delete",
+        "advanced",
+        "ace",
+        "maximize",
+        "spellcheck",
+        "autocomplete",
+        "wrap",
+        "wrapsettings",
+        "unread",
+        "preview",
+    ],
+};
+
+// The name of the separate window of the preview, as in parEditor.html.
+const PREVIEW_MIRROR_WINDOW = "Current Block";
+// Over this many blocks, the preview shows only the block at the cursor:
+// a preview of a whole long document can freeze the page.
+const LARGE_EDIT_BLOCKS = 30;
+
 export class PareditorController extends DialogController<
     {params: IEditorParams},
     IEditorResult
@@ -247,6 +405,53 @@ export class PareditorController extends DialogController<
     private parCount: number;
     private proeditor!: boolean; // $onInit
     private saving: boolean = false;
+    // Whether Save keeps the editor open, remembered for all editors.
+    private stayOpenStorage = new TimStorage("editorStayOpen", t.boolean);
+    stayOpen = this.stayOpenStorage.get() ?? false;
+    // Whether the dialog fills the browser window, remembered for all
+    // editors; unlike the fullscreen of the browser it is not left by
+    // accident, as by Esc or by going back on a phone.
+    private maximizedStorage = new TimStorage("editorMaximized", t.boolean);
+    // On a phone the dialog is maximized by default, as there is no room
+    // to move it.
+    maximized = this.maximizedStorage.get() ?? isPhoneScreen();
+    // Whether the toolbar is hidden to have more room for writing; not
+    // remembered, so that the toolbar is not lost and forgotten.
+    toolbarHidden = false;
+    // Whether the editor is in the fullscreen of the browser.
+    fullscreen = false;
+    private onWindowResize = () => {
+        if (this.maximized) {
+            void this.fitDialog();
+        }
+    };
+    // Whether the text is as it was saved by a save that kept the editor
+    // open, so that Cancel has nothing to cancel and is Close.
+    savedUnchanged = false;
+    // A notice next to Save that a save kept the editor open, for a while:
+    // "conflicts" when the saved text has conflicts that were saved as such.
+    savedNotice?: "saved" | "conflicts";
+    private savedNoticeCount = 0;
+    // Whether the editor options are shown; they are settings made once,
+    // so they are hidden by default.
+    private optionsOpenStorage = new TimStorage("editorOptionsOpen", t.boolean);
+    optionsOpen = this.optionsOpenStorage.get() ?? false;
+    // The options that are in view also with the options closed, chosen
+    // by the user for the basic and the advanced view; the pins to choose
+    // them are shown only while customizing.
+    private pinStorage = new TimStorage(
+        "editorPinnedOptions",
+        t.record(t.string, t.record(t.string, t.boolean))
+    );
+    private pinned = this.pinStorage.get() ?? {};
+    customizing = false;
+    private toolbarSizeStorage = new TimStorage(
+        "editorToolbarSize",
+        EditorSize
+    );
+    toolbarSize = this.toolbarSizeStorage.get() ?? defaultToolbarSize();
+    private buttonSizeStorage = new TimStorage("editorButtonSize", EditorSize);
+    buttonSize = this.buttonSizeStorage.get() ?? "normal";
     private scrollPos?: number;
     private storage!: {
         noteAccess: TimStorage<string>;
@@ -255,6 +460,7 @@ export class PareditorController extends DialogController<
         autocomplete: TimStorage<boolean>;
         askFilename: TimStorage<boolean>;
         useDocumentName: TimStorage<boolean>;
+        useDocpath: TimStorage<boolean>;
         proeditor: TimStorage<boolean>;
         spellcheck: TimStorage<boolean>;
         editortab: TimStorage<string>;
@@ -267,7 +473,9 @@ export class PareditorController extends DialogController<
     private autocomplete!: boolean; // $onInit
     private askFilename!: boolean;
     private useDocumentName!: boolean;
+    private useDocpath!: boolean;
     private citeText!: string; // $onInit
+    private citePathText!: string; // $onInit
     private docSettings?: IDocSettings;
     private memoMinutesSettings?: IMeetingMemoSettings;
     private uploadedFile?: string;
@@ -276,13 +484,45 @@ export class PareditorController extends DialogController<
     private activeTab?: string;
     private lastTab?: string;
     private tabs: IEditorTab[];
+    // The last answer of TIM for the preview, for its separate window.
+    private lastPreview?: IPluginInfoResponse;
+    // With a large text, the index of the block at the cursor that the
+    // preview shows; undefined when the preview shows the whole text.
+    private previewedBlock?: number;
+    // Counts the updates of the preview, so that only the last one asks
+    // TIM and shows its answer: one change may come as two events.
+    private previewRound = 0;
+    // Whether the spell check was on for the last preview.
+    private previewSpellCheck = false;
     private trdiff?: {old: string; new: string};
+    // Why the merge panel is shown, the texts of a merge, for showing
+    // whose each line of the editor text is, and the editor text, which
+    // the panel follows.
+    mergeReview?: {
+        message: string;
+        merge?: IMergeTexts;
+        // The panel was opened for the conflicts of the text, not for a save.
+        conflict?: boolean;
+        text: string;
+    };
+    private mergeCaption = $localize`:@@parEditorMergeDiffCaption:Changes saved by others meanwhile`;
+    private conflictCaption = $localize`:@@parEditorConflictDiffCaption:Unresolved conflict`;
+
+    get mergeDiffCaption() {
+        return this.mergeReview?.conflict
+            ? this.conflictCaption
+            : this.mergeCaption;
+    }
     private activeAttachments?: IAttachmentData[]; // Attachments (with stamps) currently in the editor.
     private liiteMacroStringBegin = "%%liite("; // Attachment macro with stamping.
     private liiteMacroStringEnd = ")%%"; // TODO: May be confused with other macro endings.
     private perusliiteMacroStringBegin = "%%perusliite("; // Attachment macro without stamping.
     private perusliiteMacroStringEnd = ")%%";
     private lastKnownDialogHeight?: number;
+    // The height of the dialog in the advanced view, where the editor fills
+    // what the other parts leave; in the basic view the dialog follows its
+    // content and the editor has its own height.
+    private advancedDialogHeight?: number;
     private sourceLanguages: ILanguage[] = [];
     private targetLanguages: ILanguage[] = [];
     private documentLanguages: ILanguage[] = [];
@@ -475,6 +715,19 @@ ${backTicks}
                         title: "Toggle insert mode on or off",
                         name: "Ins",
                         func: () => this.editor!.insertClicked(),
+                    },
+                    {
+                        title: $localize`:@@findMacroHelp:Show the value of the selected macro or text, or of the macro at the cursor, and where the macros are defined`,
+                        name: $localize`:@@findMacro:Find macro`,
+                        func: () => showMacroDialog(this.getEditorState()),
+                    },
+                    {
+                        title: $localize`:@@expandedSourceHelp:Show the block at the cursor or the selected blocks as they are after expanding the macros`,
+                        name: $localize`:@@expandedSource:Show source`,
+                        func: () =>
+                            showSourceDialog(() =>
+                                this.closed ? undefined : this.getEditorState()
+                            ),
                     },
                 ],
                 name: "Navigation",
@@ -1115,9 +1368,11 @@ ${backTicks}
             "webkitfullscreenchange fullscreenchange MSFullscreenChange",
             (event) => {
                 const editor = element[0];
+                this.fullscreen = getFullscreenElement() === editor;
                 if (!getFullscreenElement()) {
                     editor.removeAttribute("style");
                 }
+                scope.$evalAsync();
             }
         );
 
@@ -1205,6 +1460,14 @@ ${backTicks}
 
     $onInit() {
         super.$onInit();
+        // The separate window of the preview shows a preview of its own,
+        // built from the same answer of TIM, so that plugins work there.
+        const mirror = getMirrorWindow(PREVIEW_MIRROR_WINDOW);
+        mirror.buildContent(
+            () => void this.previewWindowReady(),
+            // When the window closes, the preview is shown here again.
+            () => void this.buildPanelPreview()
+        );
         this.docSettings = documentglobals().docSettings;
 
         this.createTemplateButtons();
@@ -1219,6 +1482,7 @@ ${backTicks}
                 "useDocumentName" + saveTag,
                 t.boolean
             ),
+            useDocpath: new TimStorage("useDocpath" + saveTag, t.boolean),
             editortab: new TimStorage("editortab" + saveTag, t.string),
             noteAccess: new TimStorage("noteAccess", t.string), // No saveTag here.
             oldMode: new TimStorage("oldMode" + saveTag, t.string),
@@ -1244,12 +1508,16 @@ ${backTicks}
         this.autocomplete = this.storage.autocomplete.get() ?? false;
         this.askFilename = this.storage.askFilename.get() ?? false;
         this.useDocumentName = this.storage.useDocumentName.get() ?? false;
+        this.useDocpath = this.storage.useDocpath.get() ?? false;
+        if (this.useDocpath) {
+            this.useDocumentName = false;
+        }
         this.proeditor =
             this.storage.proeditor.get() ??
             (saveTag === "par" || saveTag === TIM_TABLE_CELL);
-        // start pareditor in simple form for chat messages
-        // unless user has changed it to advanced view manually
-        if (documentglobals().docSettings.edit_buttons) {
+        // Start in the simple form for the blocks that have edit_buttons, such as
+        // chat messages, unless the user has changed it to the advanced view.
+        if (this.getOptions().startSimple) {
             if (!this.storage.proeditor.get()) {
                 this.proeditor = false;
             }
@@ -1262,6 +1530,7 @@ ${backTicks}
         this.changePositioning();
         this.lastTab = this.activeTab;
         this.citeText = this.getCiteText();
+        this.citePathText = this.getCitePathText();
         const sn = this.storage.wrap.get();
         let n = parseInt(sn ?? "-90", 10);
         if (isNaN(n)) {
@@ -1283,9 +1552,14 @@ ${backTicks}
             if (!params.state.down || params.h == null) {
                 return;
             }
+            if (!this.proeditor || this.maximized) {
+                return;
+            }
+            this.advancedDialogHeight = params.h;
             this.lastKnownDialogHeight = params.h;
             this.refreshEditorSize();
         });
+        window.addEventListener("resize", this.onWindowResize);
         const oldMode =
             this.storage.oldMode.get() ??
             (this.getOptions().touchDevice ? "text" : "ace");
@@ -1368,7 +1642,10 @@ ${backTicks}
     }
 
     private refreshEditorSize() {
-        if (this.lastKnownDialogHeight == null) {
+        if (
+            (!this.proeditor && !this.maximized) ||
+            this.lastKnownDialogHeight == null
+        ) {
             return;
         }
         const cont = this.getEditorContainer()[0];
@@ -1385,21 +1662,92 @@ ${backTicks}
                 lh = 15;
             } // TODO: get a better value here
             const lines = remainingSpace / lh;
+            // At least 5 lines, also when there is little space, as on a
+            // phone.
             ace.editor.setOptions({
                 maxLines: Math.max(lines, 10),
-                minLines: Math.min(lines, 5),
+                minLines: MIN_EDITOR_LINES,
             });
         } else if (this.editor?.type == EditorType.Textarea) {
             this.editor.editor.height(Math.max(remainingSpace, 100));
         }
     }
 
-    $postLink() {
-        this.initCustomTabs();
+    /**
+     * Fits the dialog to the view, as the parts of the advanced view change
+     * its height: there the dialog has the height dragged for it and the
+     * editor fills the rest, and in the basic view the dialog follows its
+     * content, so that the resize handle is below the content in both.
+     * Maximized, the dialog fills the window and the editor the rest of it.
+     */
+    async fitDialog() {
+        await $timeout();
+        const dialog = this.element.closest(".modal-dialog");
+        dialog.toggleClass("editor-maximized", this.maximized);
+        if (this.maximized) {
+            this.lastKnownDialogHeight = dialog[0].clientHeight;
+            this.refreshEditorSize();
+            return;
+        }
+        if (!this.proeditor) {
+            dialog.css("height", "auto");
+            const ace = this.isAce();
+            if (ace) {
+                ace.editor.setOptions({
+                    maxLines: BASIC_EDITOR_MAX_LINES,
+                    minLines: MIN_EDITOR_LINES,
+                });
+            } else if (this.editor?.type == EditorType.Textarea) {
+                this.editor.editor.css("height", "");
+            }
+            return;
+        }
+        if (this.advancedDialogHeight != null) {
+            dialog.css("height", this.advancedDialogHeight);
+            this.lastKnownDialogHeight = this.advancedDialogHeight;
+        }
+        this.refreshEditorSize();
     }
 
+    $postLink() {
+        this.initCustomTabs();
+        this.element[0].addEventListener("keydown", this.onModeKey, true);
+    }
+
+    /**
+     * Ctrl+F10 switches between the basic and the advanced view. F10 keys
+     * are those of menus: F10 the menu bar and Shift+F10 the context menu.
+     */
+    private onModeKey = (ev: KeyboardEvent) => {
+        if (
+            ev.key === "F10" &&
+            (ev.ctrlKey || ev.metaKey) &&
+            !ev.altKey &&
+            !ev.shiftKey
+        ) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            this.proeditor = !this.proeditor;
+            void this.fitDialog();
+            this.scope.$applyAsync();
+        }
+    };
+
     $onDestroy() {
+        this.element[0].removeEventListener("keydown", this.onModeKey, true);
         setCurrentEditor(undefined);
+        window.removeEventListener("resize", this.onWindowResize);
+    }
+
+    private getEditorState(): IEditorState {
+        const data = this.getExtraData();
+        return {
+            docId: data.docId,
+            text: this.editor!.getEditorText(),
+            selection: this.editor!.getPosition(),
+            area: data.area_start != null && data.area_end != null,
+            parId: data.par?.originalPar.id,
+        };
     }
 
     getCiteText(): string {
@@ -1408,6 +1756,16 @@ ${backTicks}
             return "";
         }
         return getCitePar(this.getExtraData().docId, par);
+    }
+
+    /** The citation by the document's path, if the paragraph is in this page's document. */
+    getCitePathText(): string {
+        const par = this.getExtraData().par;
+        const item = documentglobals().curr_item;
+        if (!par || item.id !== this.getExtraData().docId) {
+            return "";
+        }
+        return getCitePar(item.path, par);
     }
 
     selectAllText(evt: Event) {
@@ -1512,6 +1870,9 @@ ${backTicks}
                 });
             }
         }
+        for (const tab of this.tabs) {
+            tab.entries = groupPluginMenus(tab.entries);
+        }
     }
 
     getInitialText() {
@@ -1574,9 +1935,107 @@ ${backTicks}
         });
         this.editor.setEditorText(text);
         textarea.on("input", () => this.editorChanged());
+        textarea.on("click keyup", () => this.cursorMoved());
         textarea.on("paste", (e) => this.onPaste(e));
         textarea.on("drop", (e) => this.onDrop(e));
         textarea.on("dragover", (e) => this.allowDrop(e));
+    }
+
+    /**
+     * Builds the last preview into the separate window of the preview, if
+     * it is open.
+     *
+     * @returns The number of blocks in the window, or undefined if it is
+     *     not open.
+     */
+    private async buildPreviewWindow(): Promise<number | undefined> {
+        const data = this.lastPreview;
+        const mirror = getMirrorWindow(PREVIEW_MIRROR_WINDOW);
+        const target = mirror.contentTarget(".previewcontent");
+        if (!data || !target) {
+            return undefined;
+        }
+        await mirror.keepScroll(() =>
+            ParCompiler.compileAndAppendTo(
+                $(target),
+                data,
+                this.scope,
+                this.resolve.params.viewCtrl
+            )
+        );
+        this.compileSpellErrors($(target));
+        // The compile may have added the styles of new plugins to the page.
+        mirror.copyNewStyles();
+        return target.children.length;
+    }
+
+    /**
+     * Builds the preview into its window when the window is ready, and
+     * tells in the editor that the preview is there.
+     */
+    private async previewWindowReady() {
+        const inWindow = await this.buildPreviewWindow();
+        if (inWindow !== undefined) {
+            this.showPreviewInWindowNote(angular.element(".previewcontent"));
+            this.parCount = inWindow;
+            this.scope.$applyAsync();
+        }
+    }
+
+    /**
+     * Makes the marks of the spell check in a built preview work, if the
+     * spell check was on for the preview.
+     */
+    private compileSpellErrors(root: JQuery) {
+        if (!this.previewSpellCheck) {
+            return;
+        }
+        root.find(".parContent[ng-non-bindable] tim-spell-error").each(
+            (i, e) => {
+                $compile(e)(this.scope);
+            }
+        );
+    }
+
+    /**
+     * Builds the last preview into the preview of the editor, as when its
+     * window has closed.
+     */
+    private async buildPanelPreview() {
+        const data = this.lastPreview;
+        if (!data) {
+            return;
+        }
+        const previewDiv = angular.element(".previewcontent");
+        await ParCompiler.compileAndAppendTo(
+            previewDiv,
+            data,
+            this.scope,
+            this.resolve.params.viewCtrl
+        );
+        this.compileSpellErrors(previewDiv);
+        this.parCount = previewDiv.children().length;
+        this.scope.$applyAsync();
+    }
+
+    /**
+     * Tells in the preview of the editor that the preview is in its window,
+     * with a button that brings the window to the front.
+     */
+    private showPreviewInWindowNote(previewDiv: JQuery) {
+        const button = $("<button>", {
+            type: "button",
+            class: "timButton",
+            text: $localize`:@@previewInWindowShow:Show`,
+        }).on("click", () => getMirrorWindow(PREVIEW_MIRROR_WINDOW).show());
+        previewDiv.empty().append(
+            $("<p>")
+                .text(
+                    $localize`:@@previewInWindow:The preview is in a separate window.` +
+                        " "
+                )
+                .append(button)
+        );
     }
 
     isFinnishDoc() {
@@ -1587,23 +2046,69 @@ ${backTicks}
         return item.lang_id == null || item.lang_id == "fi";
     }
 
+    /**
+     * Shows the preview of another block when the cursor moves to it, if
+     * the preview shows only the block at the cursor.
+     */
+    private cursorMoved() {
+        const editor = this.editor;
+        if (!editor || this.previewedBlock === undefined) {
+            return;
+        }
+        const blocks = splitBlocks(editor.getEditorText());
+        if (
+            blockIndexAt(blocks, editor.getPosition()[0]) !==
+            this.previewedBlock
+        ) {
+            void this.editorChanged();
+        }
+    }
+
+    /**
+     * Returns the text to preview: all of it, or with a large text only the
+     * block at the cursor, whose index is kept in previewedBlock.
+     */
+    private previewText(text: string): string {
+        const blocks = splitBlocks(text);
+        if (blocks.length <= LARGE_EDIT_BLOCKS || !this.editor) {
+            this.previewedBlock = undefined;
+            return text;
+        }
+        const i = blockIndexAt(blocks, this.editor.getPosition()[0]);
+        this.previewedBlock = i;
+        return text.slice(blocks[i].start, blocks[i].end);
+    }
+
     async editorChanged() {
         const editor = this.editor!;
+        const round = ++this.previewRound;
         this.outofdate = true;
         const text = editor.getEditorText();
+        if (this.savedUnchanged && text !== this.resolve.params.initialText) {
+            this.savedUnchanged = false;
+            this.savedNotice = undefined;
+        }
         this.scope.$applyAsync();
         await $timeout(500);
-        if (text !== editor.getEditorText()) {
+        if (round !== this.previewRound || text !== editor.getEditorText()) {
             return;
+        }
+        if (this.mergeReview) {
+            // The panel follows the text and its conflict notes.
+            this.mergeReview = {...this.mergeReview, text};
         }
         const previewDiv = angular.element(".previewcontent");
         this.scrollPos = previewDiv.scrollTop() ?? this.scrollPos;
         this.outofdate = true;
         const spellCheckInEffect = this.spellcheck && this.isFinnishDoc();
         const data = await this.resolve.params.previewCb(
-            text,
+            this.previewText(text),
             spellCheckInEffect
         );
+        if (round !== this.previewRound) {
+            // A newer update is on its way; this answer is out of date.
+            return;
+        }
         if (data.warnings && data.warnings.length > 0) {
             const clean = DOMPurify.sanitize(data.warnings);
             this.warnings = $sce.trustAsHtml(
@@ -1618,29 +2123,36 @@ ${backTicks}
                     .spellModule.name,
             ]);
         }
-        await ParCompiler.compileAndAppendTo(
-            previewDiv,
-            data,
-            this.scope,
-            this.resolve.params.viewCtrl
-        );
+        this.lastPreview = data;
+        this.previewSpellCheck = spellCheckInEffect;
+        // With an open window of the preview, the preview is built only
+        // there, not twice.
+        const inWindow = await this.buildPreviewWindow();
+        if (inWindow !== undefined) {
+            this.showPreviewInWindowNote(previewDiv);
+        } else {
+            await ParCompiler.compileAndAppendTo(
+                previewDiv,
+                data,
+                this.scope,
+                this.resolve.params.viewCtrl
+            );
+        }
         if (data.trdiff) {
             const module = await import("angular-diff-match-patch");
             $injector.loadNewModules([module.default]);
         }
         this.trdiff = data.trdiff;
         this.outofdate = false;
-        this.parCount = previewDiv.children().length;
-        if (spellCheckInEffect) {
-            previewDiv
-                .find(".parContent[ng-non-bindable] tim-spell-error")
-                .each((i, e) => {
-                    $compile(e)(this.scope);
-                });
+        this.parCount = inWindow ?? previewDiv.children().length;
+        if (inWindow === undefined) {
+            this.compileSpellErrors(previewDiv);
         }
         if (this.trdiff != undefined) {
             await this.compileOriginalPreview();
         }
+        // The preview takes its space from the editor.
+        this.refreshEditorSize();
         this.getEditorContainer().resize();
         this.scope.$applyAsync();
     }
@@ -1903,6 +2415,32 @@ ${backTicks}
      * and opens formula editor. Closes editor if it was open.
      * @param event mouse click event
      */
+    /**
+     * Returns the index of the editor text where the previewed text starts:
+     * 0, or the start of the block at the cursor in a long edit.
+     */
+    private previewStart(): number {
+        if (this.previewedBlock === undefined || !this.editor) {
+            return 0;
+        }
+        const blocks = splitBlocks(this.editor.getEditorText());
+        return blocks[this.previewedBlock]?.start ?? 0;
+    }
+
+    /**
+     * Returns the part of the editor text that the preview shows, if it
+     * shows only the block at the cursor of a long edit.
+     */
+    previewRange(): {start: number; end: number} | undefined {
+        if (this.previewedBlock === undefined || !this.editor) {
+            return undefined;
+        }
+        const block = splitBlocks(this.editor.getEditorText())[
+            this.previewedBlock
+        ];
+        return block ? {start: block.start, end: block.end} : undefined;
+    }
+
     async handleSelectFormulaFromPreview(event: MouseEvent) {
         if (this.activeTab !== "tex" || !this.editor) {
             return;
@@ -1931,7 +2469,8 @@ ${backTicks}
             const success = selectFormulaFromPreview(
                 event,
                 this.editor,
-                previewRoot
+                previewRoot,
+                this.previewStart()
             );
             // open formula editor again
             if (success) {
@@ -1942,7 +2481,8 @@ ${backTicks}
             const success = selectFormulaFromPreview(
                 event,
                 this.editor,
-                previewRoot
+                previewRoot,
+                this.previewStart()
             );
             if (success) {
                 this.toggleFormulaEditor(false);
@@ -2089,15 +2629,275 @@ ${backTicks}
         }
         const result = await this.resolve.params.saveCb(
             text,
-            this.getExtraData()
+            this.getExtraData(),
+            this.canStayOpen() && this.stayOpen
         );
-        if (result.error) {
-            await showMessageDialog(result.error);
-            this.saving = false;
+        const message = result.error ?? result.message;
+        if (result.savedText !== undefined) {
+            await this.stayAfterSave(
+                text,
+                result.savedText,
+                message,
+                result.merge
+            );
+            return;
+        }
+        if (result.text !== undefined) {
+            // The save was returned to the editor: the panel tells why and
+            // shows whose each line is, so no dialog needs to be closed.
+            this.editor!.setEditorText(result.text);
+            await this.showMergeReview(message ?? "", result.merge);
+            this.stopSaving();
+            return;
+        }
+        if (message && this.mergeReview) {
+            // The merge panel is open, maybe minimized, and a dialog could
+            // hide it, so the panel tells the message and is shown.
+            this.mergeReview = {...this.mergeReview, message};
+            this.scope.$applyAsync();
+            this.revealMergeReview();
+            this.stopSaving();
+            return;
+        }
+        if (message) {
+            await showMessageDialog(message);
+            this.stopSaving();
+            return;
+        } else if (result.keepOpen) {
+            this.stopSaving();
             return;
         } else {
             this.close({type: "save", text});
         }
+    }
+
+    /**
+     * Shows why a save was returned to the editor, and the editor text with
+     * whose each line is and its conflict notes to pick from.
+     *
+     * @param message Why the panel is shown.
+     * @param merge The texts of a merge, if the save was merged.
+     * @param conflict Whether the panel is for the conflicts of the text.
+     */
+    private async showMergeReview(
+        message: string,
+        merge?: IMergeTexts,
+        conflict = false
+    ) {
+        $injector.loadNewModules([
+            (await import("./merge-review.component")).mergeReviewModule.name,
+        ]);
+        // A new panel, so that it is not minimized even if an earlier one was.
+        this.mergeReview = undefined;
+        this.scope.$applyAsync();
+        await $timeout();
+        this.mergeReview = {
+            message,
+            merge,
+            conflict,
+            text: this.editor?.getEditorText() ?? "",
+        };
+        this.scope.$applyAsync();
+    }
+
+    /** Restores the merge panel if it is minimized and brings it to view. */
+    private revealMergeReview() {
+        const element = document.getElementById("mergereview");
+        if (!element) {
+            return;
+        }
+        // The panel's directive, which has no other handle here; AngularJS
+        // adds controller() to the elements that it wraps.
+        const wrapped = angular.element(element) as unknown as {
+            controller(name: string): DraggableController | undefined;
+        };
+        const panel = wrapped.controller("timDraggableFixed");
+        if (panel?.isMinimized()) {
+            panel.toggleMinimize();
+        }
+        element.scrollIntoView({block: "nearest"});
+    }
+
+    /**
+     * Shows the conflict that a merge left in the opened text, so that it is
+     * seen before editing.
+     */
+    private async showStoredConflict() {
+        const text = this.editor?.getEditorText();
+        if (!text || !conflictVersions(text)) {
+            return;
+        }
+        await this.showMergeReview(
+            $localize`:@@parEditorStoredConflict:The text has conflicts that were saved earlier. Pick the versions below, or edit the conflict lines in the editor, and save. They can be resolved one at a time: the ones not resolved may stay in the text until a later save.`,
+            undefined,
+            true
+        );
+    }
+
+    /**
+     * Puts the versions picked in the panel in the editor.
+     * The picks were made of the text that the panel last got; if the text
+     * changed after that, the panel gets the new text and nothing is done.
+     */
+    applyConflictChoices(change: IConflictApply) {
+        const editor = this.editor;
+        if (!editor || !this.mergeReview) {
+            return;
+        }
+        if (editor.getEditorText() === change.source) {
+            const ace = this.isAce();
+            if (ace) {
+                ace.replaceEditorText(change.text);
+            } else {
+                editor.setEditorText(change.text);
+            }
+        }
+        this.mergeReview = {
+            ...this.mergeReview,
+            text: editor.getEditorText(),
+        };
+        this.scope.$applyAsync();
+        void this.editorChanged();
+        // The button that was clicked may go with the notes, and the text
+        // is checked and saved next.
+        editor.focus();
+    }
+
+    /** Selects the lines of a conflict note in the editor and shows them. */
+    showConflictInText(range: ILineRange) {
+        const editor = this.editor;
+        if (!editor) {
+            return;
+        }
+        const text = editor.getEditorText();
+        editor.setPosition(lineOffsets(text, range.start, range.end));
+        editor.focus();
+    }
+
+    canStayOpen() {
+        return this.getOptions().allowStayOpen ?? false;
+    }
+
+    stayOpenChanged() {
+        this.stayOpenStorage.set(this.stayOpen);
+    }
+
+    toggleOptions() {
+        this.optionsOpen = !this.optionsOpen;
+        this.optionsOpenStorage.set(this.optionsOpen);
+        this.customizing = false;
+        void this.fitDialog();
+        if (!this.optionsOpen) {
+            // Closing the options goes on with the text, and does not leave
+            // the keys to the gear.
+            void this.focusEditor();
+        }
+    }
+
+    sizeChanged() {
+        this.toolbarSizeStorage.set(this.toolbarSize);
+        this.buttonSizeStorage.set(this.buttonSize);
+        void this.fitDialog();
+    }
+
+    private pinMode() {
+        return this.proeditor ? "advanced" : "basic";
+    }
+
+    isPinned(option: string) {
+        const mode = this.pinMode();
+        return (
+            this.pinned[mode]?.[option] ??
+            DEFAULT_PINNED_OPTIONS[mode].includes(option)
+        );
+    }
+
+    /**
+     * Whether an option is in view: all are while the options are open.
+     */
+    showOption(option: string) {
+        return this.optionsOpen || this.isPinned(option);
+    }
+
+    togglePin(option: string) {
+        const mode = this.pinMode();
+        this.pinned = {
+            ...this.pinned,
+            [mode]: {...this.pinned[mode], [option]: !this.isPinned(option)},
+        };
+        this.pinStorage.set(this.pinned);
+        void this.fitDialog();
+    }
+
+    /**
+     * Keeps editing after a save: the text saved becomes the text that the
+     * editor compares with on closing. If the saved text differs from the
+     * text sent, because the save was merged with changes of others or the
+     * blocks got ids, the editor gets it and the panel shows the difference.
+     *
+     * @param sent Text that the user saved.
+     * @param saved The saved blocks as the editor edits them next.
+     * @param message Why the save was merged or changed, if it was.
+     * @param merge The texts of the merge, if the save was merged.
+     */
+    private async stayAfterSave(
+        sent: string,
+        saved: string,
+        message?: string,
+        merge?: IMergeTexts
+    ) {
+        const editor = this.editor!;
+        // The blocks exist now, so they can be deleted.
+        this.getOptions().showDelete = true;
+        // The server's text may end differently, which is no change.
+        const changed = saved.trimEnd() !== sent.trimEnd();
+        if (changed) {
+            const ace = this.isAce();
+            if (ace) {
+                ace.replaceEditorText(saved);
+            } else {
+                editor.setEditorText(saved);
+            }
+        }
+        const hasConflicts = conflictVersions(saved) !== undefined;
+        void this.showSavedNotice(hasConflicts ? "conflicts" : "saved");
+        if (hasConflicts) {
+            await this.showStoredConflict();
+        } else if (message) {
+            await this.showMergeReview(message, changed ? merge : undefined);
+        } else {
+            this.mergeReview = undefined;
+        }
+        // Closing asks about unsaved changes only after new edits.
+        this.resolve.params.initialText = editor.getEditorText();
+        this.savedUnchanged = true;
+        this.stopSaving();
+        void this.editorChanged();
+    }
+
+    /**
+     * Tells for a while that a save kept the editor open, as the editor
+     * looks the same after it; a save with conflicts is told longer.
+     * @param notice Which notice to show.
+     */
+    private async showSavedNotice(notice: "saved" | "conflicts") {
+        const count = ++this.savedNoticeCount;
+        this.savedNotice = notice;
+        this.scope.$applyAsync();
+        await $timeout(notice === "conflicts" ? 8000 : 3000);
+        if (count === this.savedNoticeCount) {
+            this.savedNotice = undefined;
+            this.scope.$applyAsync();
+        }
+    }
+
+    /**
+     * Enables the buttons again after a save that kept the editor open.
+     * The view must be updated, because typing in Ace does not update it.
+     */
+    private stopSaving() {
+        this.saving = false;
+        this.scope.$applyAsync();
     }
 
     isAce(): AceParEditor | undefined {
@@ -2213,6 +3013,22 @@ ${backTicks}
         }
     }
 
+    /**
+     * The reference of an upload is by id, by document name and id, or by
+     * %%docpath%%, so at most one of the two check boxes is on.
+     */
+    useDocumentNameChanged() {
+        if (this.useDocumentName) {
+            this.useDocpath = false;
+        }
+    }
+
+    useDocpathChanged() {
+        if (this.useDocpath) {
+            this.useDocumentName = false;
+        }
+    }
+
     async onFileSelect(file: File) {
         const editor = this.editor!;
         await this.focusEditor();
@@ -2244,7 +3060,12 @@ ${backTicks}
             // User canceled
             return;
         }
-        const trimmedName = chosenName.trim();
+        let trimmedName = chosenName.trim();
+        // Keep the extension of the file, so that the name tells the type.
+        const extension = /\.[^./]+$/.exec(suggestedName)?.[0];
+        if (extension && !/\.[^./]+$/.test(trimmedName)) {
+            trimmedName += extension;
+        }
         file = new File([file], trimmedName, {type: file.type});
         this.file = file;
 
@@ -2293,6 +3114,9 @@ ${backTicks}
                     attachmentParams: JSON.stringify(attachmentParams),
                     doc_id: this.getExtraData().docId.toString(),
                     file,
+                    // A reference without an id gives the newest file of
+                    // the name, so the name must be new in the document.
+                    unique_name: this.useDocpath ? "true" : "false",
                 },
                 method: "POST",
                 url: "/upload/",
@@ -2378,7 +3202,10 @@ ${backTicks}
                             savename.split("/").pop();
                     }
                     let mdUrl = this.uploadedFile;
-                    if (this.useDocumentName) {
+                    if (this.useDocpath) {
+                        const name = savename.split("/").pop() ?? savename;
+                        mdUrl = `${savedir}%%docpath%%/${name}`;
+                    } else if (this.useDocumentName) {
                         mdUrl = this.fileURL;
                     }
                     ed.insertTemplate(`${start}${mdUrl}${end}`);
@@ -2495,6 +3322,16 @@ ${backTicks}
         return fullscreenSupported(this.element[0]);
     }
 
+    toggleToolbar() {
+        this.toolbarHidden = !this.toolbarHidden;
+        void this.fitDialog();
+    }
+
+    toggleMaximized() {
+        this.maximizedStorage.set(this.maximized);
+        void this.fitDialog();
+    }
+
     goFullScreen() {
         const wentFullscreen = toggleFullScreen(this.element[0]);
         if (wentFullscreen) {
@@ -2529,8 +3366,11 @@ ${backTicks}
         }
         let oldeditor;
         const h = (await this.draggable.getSizeAsNum()).h;
-        if (h != null) {
-            this.lastKnownDialogHeight = h;
+        if (h != null && this.advancedDialogHeight == null) {
+            this.advancedDialogHeight = h;
+        }
+        if (this.advancedDialogHeight != null) {
+            this.lastKnownDialogHeight = this.advancedDialogHeight;
         }
         if (this.isAce() || initialMode === "text") {
             oldeditor = this.element.find("#ace_editor");
@@ -2572,6 +3412,9 @@ ${backTicks}
             neweditor.getSession().on("change", () => {
                 this.editorChanged();
             });
+            neweditor.getSelection().on("changeCursor", () => {
+                this.cursorMoved();
+            });
             this.editor.addContainerEventListener("paste", (e) =>
                 this.onPaste(e)
             );
@@ -2587,7 +3430,7 @@ ${backTicks}
             neweditor
                 .getSession()
                 .setUseWrapMode(this.storage.acewrap.get() ?? false);
-            neweditor.setOptions({maxLines: 28});
+            neweditor.setOptions({maxLines: BASIC_EDITOR_MAX_LINES});
             this.editor.setEditorText(text);
             this.refreshEditorSize();
 
@@ -2650,12 +3493,14 @@ ${backTicks}
         }
         if (initialMode != null) {
             await this.setInitialText();
+            await this.showStoredConflict();
         } else if (this.editor && oldPosition) {
             this.editor.setPosition(oldPosition);
         }
         await this.focusEditor();
         this.getEditorContainer().removeClass("editor-loading");
         this.adjustPreview();
+        await this.fitDialog();
     }
 
     private getEditorContainer() {
@@ -2668,7 +3513,9 @@ ${backTicks}
 
     getPreviewCaption() {
         let str;
-        if (this.parCount === 0) {
+        if (this.previewedBlock !== undefined) {
+            str = "Preview (block at cursor)";
+        } else if (this.parCount === 0) {
             str = "Preview (empty)";
         } else if (this.parCount === 1) {
             str = "Preview (1 paragraph)";
@@ -2727,6 +3574,7 @@ ${backTicks}
         this.storage.autocomplete.set(this.autocomplete);
         this.storage.askFilename.set(this.askFilename);
         this.storage.useDocumentName.set(this.useDocumentName);
+        this.storage.useDocpath.set(this.useDocpath);
         const ace = this.isAce();
         this.storage.oldMode.set(ace ? "ace" : "text");
         this.storage.wrap.set("" + this.wrapValue());
@@ -2910,8 +3758,21 @@ parEditorModule.component("timEditorMenu", {
         uib-dropdown-menu
         role="menu"
         aria-labelledby="single-button">
-        <li ng-repeat="item in $ctrl.data.items" role="menuitem">
-            <a title="{{ item.title }}"
+        <li ng-repeat="item in $ctrl.data.items"
+            ng-class="{'editor-menu-group': item.header, 'editor-menu-group-item': item.group && !item.header}"
+            ng-show="item.header || !item.group || $ctrl.openGroups[item.group]"
+            role="menuitem">
+            <a ng-if="item.header"
+               href="#"
+               ng-attr-aria-expanded="{{ !!$ctrl.openGroups[item.group] }}"
+               ng-click="$ctrl.openGroups = $ctrl.openGroups || {};
+                         $ctrl.openGroups[item.group] = !$ctrl.openGroups[item.group];
+                         $event.preventDefault(); $event.stopPropagation()"><span
+                    class="glyphicon"
+                    ng-class="$ctrl.openGroups[item.group] ? 'glyphicon-triangle-bottom' : 'glyphicon-triangle-right'"></span>
+                <span ng-bind-html="item.name"></span></a>
+            <a ng-if="!item.header"
+               title="{{ item.title }}"
                href="#"
                ng-click="item.func($event); $event.preventDefault()"
                ng-bind-html="item.name"></a>

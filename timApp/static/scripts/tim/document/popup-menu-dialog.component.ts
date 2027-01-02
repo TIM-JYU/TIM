@@ -1,6 +1,12 @@
 import $ from "jquery";
 import {AngularDialogComponent} from "tim/ui/angulardialog/angular-dialog-component.directive";
-import {Component, NgModule, NgZone} from "@angular/core";
+import {
+    Component,
+    ElementRef,
+    HostListener,
+    NgModule,
+    NgZone,
+} from "@angular/core";
 import {watchEditMode} from "tim/document/editing/editmode";
 import {DialogModule} from "tim/ui/angulardialog/dialog.module";
 import {TimUtilityModule} from "tim/ui/tim-utility.module";
@@ -53,19 +59,30 @@ enum RefStyle {
                     <div class="error" *ngIf="vctrl.notification" [innerText]="vctrl.notification"></div>
                     <div class="paragraphs pastePreview" *ngIf="content" [innerHtml]="content | purify"></div>
 
-                    <div class="flex rw align-center"
-                         *ngFor="let f of actions; let first = first"
+                    <ng-container *ngFor="let f of actions">
+                    <div *ngIf="f.heading" class="menu-heading">{{ f.heading }}</div>
+                    <label *ngIf="f.choice as choice" class="menu-choice"
+                           [title]="f.title ?? ''"
+                           [style.margin-top.px]="f.spacingBefore">
+                        <input type="radio" [name]="choice.group"
+                               [checked]="choice.checked"
+                               (change)="pick(f)">
+                        {{ f.desc }}
+                    </label>
+                    <div *ngIf="!f.choice" class="flex rw align-center"
                          [style.margin-top.px]="f.spacingBefore">
                         <button class="timButton btn-sm flex-grow-5"
                                 focusMe
-                                [enable]="first"
+                                [enable]="f === firstButton"
                                 [innerText]="f.desc"
+                                [title]="f.title ?? ''"
                                 (click)="callFunc($event, f)">
                         </button>
 
                         <input *ngIf="(save && (f.allowAsDefault === undefined || f.allowAsDefault)); else emptyMargin"
                                [checked]="getChecked(f.desc)"
                                (click)="clicked(f)"
+                               tabindex="-1"
                                style="margin: 5px 0 5px 15px;"
                                title="{{ getInputTitle(f) }}"
                                type="radio">
@@ -73,6 +90,7 @@ enum RefStyle {
                             <input type="radio" disabled style="margin: 5px 0 5px 15px; visibility: hidden">
                         </ng-template>
                     </div>
+                    </ng-container>
 
                     <div class="flex rw btn-group"
                          style="padding-top: 10px; margin-right: 28px"
@@ -89,6 +107,20 @@ enum RefStyle {
             </ng-container>
         </tim-dialog-frame>
     `,
+    styles: [
+        `
+            .menu-heading {
+                font-weight: bold;
+                margin: 4px 0 2px;
+            }
+
+            .menu-choice {
+                display: block;
+                margin: 0 0 2px 0.5em;
+                font-weight: normal;
+            }
+        `,
+    ],
 })
 export class PopupMenuDialogComponent extends AngularDialogComponent<
     IPopupParams,
@@ -104,8 +136,54 @@ export class PopupMenuDialogComponent extends AngularDialogComponent<
     };
     private p!: IPopupParams;
 
-    constructor(private http: HttpClient, private zone: NgZone) {
+    constructor(
+        private http: HttpClient,
+        private zone: NgZone,
+        private el: ElementRef<HTMLElement>
+    ) {
         super();
+    }
+
+    /**
+     * Moves the focus between the entries with the arrows, Home and End,
+     * so that the menu works without a mouse. In a group of radio buttons
+     * the arrows choose as usual.
+     */
+    @HostListener("keydown", ["$event"])
+    onMenuKey(ev: KeyboardEvent) {
+        if (ev.ctrlKey || ev.metaKey || ev.altKey || ev.shiftKey) {
+            return;
+        }
+        const keys = ["ArrowDown", "ArrowUp", "Home", "End"];
+        const target = ev.target;
+        if (
+            !keys.includes(ev.key) ||
+            (target instanceof HTMLInputElement && target.type === "radio")
+        ) {
+            return;
+        }
+        const buttons = Array.from(
+            this.el.nativeElement.querySelectorAll<HTMLButtonElement>(
+                "button.timButton:not([disabled])"
+            )
+        );
+        if (buttons.length === 0) {
+            return;
+        }
+        const i = buttons.findIndex((b) => b === target);
+        const n = buttons.length;
+        let next: number;
+        if (ev.key === "Home") {
+            next = 0;
+        } else if (ev.key === "End") {
+            next = n - 1;
+        } else if (ev.key === "ArrowDown") {
+            next = i < 0 ? 0 : (i + 1) % n;
+        } else {
+            next = i < 0 ? n - 1 : (i - 1 + n) % n;
+        }
+        ev.preventDefault();
+        buttons[next].focus();
     }
 
     updateAttrs(p: Partial<IPopupParams>) {
@@ -125,6 +203,21 @@ export class PopupMenuDialogComponent extends AngularDialogComponent<
         return this.p.editbutton;
     }
 
+    /** The first entry that is a button, which gets the focus. */
+    get firstButton() {
+        return this.actions.find((a) => !a.choice);
+    }
+
+    /** Pick a radio button entry: the menu stays open. */
+    pick(f: IMenuFunctionEntry) {
+        for (const a of this.p.actions) {
+            if (a.choice && a.choice.group === f.choice?.group) {
+                a.choice.checked = a === f;
+            }
+        }
+        void f.func(new MouseEvent("click"));
+    }
+
     get actions() {
         return this.p.actions.filter((a) => a.show);
     }
@@ -135,6 +228,58 @@ export class PopupMenuDialogComponent extends AngularDialogComponent<
 
     ngOnInit() {
         this.p = this.data;
+    }
+
+    // Keeps the menu in view while it gets its size after opening. The
+    // position is set in the zone of Angular: a ResizeObserver runs
+    // outside it, and the change would show only at the next touch.
+    private fitObserver?: ResizeObserver;
+    private static readonly FIT_MS = 1500;
+    private static readonly FIT_MARGIN = 4;
+
+    ngAfterViewInit() {
+        super.ngAfterViewInit();
+        const el = this.frame.dragelem.nativeElement;
+        const fit = () => this.zone.run(() => this.fitInView(el));
+        // Before the menu is painted the first time.
+        window.requestAnimationFrame(fit);
+        this.fitObserver = new ResizeObserver(fit);
+        this.fitObserver.observe(el);
+        // Later the user may move the menu; it is not moved back then.
+        window.setTimeout(
+            () => this.fitObserver?.disconnect(),
+            PopupMenuDialogComponent.FIT_MS
+        );
+    }
+
+    ngOnDestroy() {
+        this.fitObserver?.disconnect();
+        super.ngOnDestroy();
+    }
+
+    /**
+     * Moves the menu up or left if a part of it would be outside the view,
+     * as the menu of a block near the bottom of the view. On a phone the
+     * visible part of a zoomed page is that of the visual viewport.
+     */
+    private fitInView(el: HTMLElement) {
+        const m = PopupMenuDialogComponent.FIT_MARGIN;
+        const r = el.getBoundingClientRect();
+        const vv = window.visualViewport;
+        const top = vv?.offsetTop ?? 0;
+        const left = vv?.offsetLeft ?? 0;
+        const bottom = top + (vv?.height ?? window.innerHeight);
+        const right = left + (vv?.width ?? window.innerWidth);
+        const dy = Math.min(r.bottom - (bottom - m), r.top - (top + m));
+        const dx = Math.min(r.right - (right - m), r.left - (left + m));
+        if (dy <= 0 && dx <= 0) {
+            return;
+        }
+        const pos = this.frame.getPos();
+        this.frame.setPos({
+            x: pos.x - Math.max(dx, 0),
+            y: pos.y - Math.max(dy, 0),
+        });
     }
 
     ngDoCheck() {

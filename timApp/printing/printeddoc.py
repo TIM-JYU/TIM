@@ -1,6 +1,6 @@
 from typing import Optional
 
-from sqlalchemy import func, ForeignKey
+from sqlalchemy import BigInteger, func, ForeignKey
 from sqlalchemy.orm import mapped_column, Mapped
 
 from timApp.timdb.sqa import db
@@ -13,7 +13,7 @@ class PrintedDoc(db.Model):
 
     __tablename__ = "printed_doc"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     doc_id: Mapped[int] = mapped_column(ForeignKey("block.id"))
     """Id of the printed document."""
 

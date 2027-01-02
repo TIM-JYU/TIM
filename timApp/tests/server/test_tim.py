@@ -118,7 +118,9 @@ class TimTest(TimRouteTest):
         self.post_par(
             doc, edit_text, first_id, expect_contains=par_html, json_key="texts"
         )
-        self.get(f"/getBlock/{doc_id}/{first_id}", expect_content={"text": edit_text})
+        self.get(
+            f"/getBlock/{doc_id}/{first_id}", json_key="text", expect_content=edit_text
+        )
         self.post_par(
             doc, edit_text, first_id, expect_contains=par_html, json_key="texts"
         )
@@ -213,7 +215,9 @@ class TimTest(TimRouteTest):
         notes = get_notes(ug, Document(doc_id), include_public=True)
         self.assertEqual(1, len(notes))
 
-        self.get(f"/getBlock/{doc_id}/{first_id}", expect_content={"text": edit_text})
+        self.get(
+            f"/getBlock/{doc_id}/{first_id}", json_key="text", expect_content=edit_text
+        )
 
         self.get(
             f"/getBlock/{doc_id}/{first_id}",
@@ -222,9 +226,8 @@ class TimTest(TimRouteTest):
                 "area_start": first_id,
                 "area_end": second_par_id,
             },
-            expect_content={
-                "text": Document(doc_id).export_section(first_id, second_par_id)
-            },
+            json_key="text",
+            expect_content=Document(doc_id).export_section(first_id, second_par_id),
         )
 
         self.login_test2()

@@ -1,6 +1,6 @@
 from typing import Optional, TYPE_CHECKING
 
-from sqlalchemy import func, ForeignKey
+from sqlalchemy import BigInteger, func, ForeignKey
 from sqlalchemy.orm import mapped_column, Mapped, relationship
 
 from timApp.timdb.sqa import db
@@ -16,7 +16,7 @@ class UserNote(db.Model):
 
     __tablename__ = "usernotes"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     """Comment id."""
 
     usergroup_id: Mapped[int] = mapped_column(ForeignKey("usergroup.id"))

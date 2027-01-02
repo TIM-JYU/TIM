@@ -2,7 +2,7 @@ import json
 from copy import deepcopy
 from typing import Any, TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import BigInteger, select
 from sqlalchemy.orm import mapped_column, Mapped, relationship
 
 from timApp.timdb.sqa import run_sql, db
@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
 
 class AskedJson(db.Model):
-    asked_json_id: Mapped[int] = mapped_column(primary_key=True)
+    asked_json_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     json: Mapped[str]
     hash: Mapped[str]
 

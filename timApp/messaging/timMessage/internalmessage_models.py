@@ -2,7 +2,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Any, Optional, TYPE_CHECKING, List
 
-from sqlalchemy import func, select, ForeignKey
+from sqlalchemy import BigInteger, func, select, ForeignKey
 from sqlalchemy.orm import mapped_column, Mapped, relationship
 
 from timApp.timdb.sqa import run_sql, db
@@ -24,7 +24,7 @@ class InternalMessage(db.Model):
 
     __tablename__ = "internalmessage"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     """Message identifier."""
 
     created: Mapped[datetime_tz] = mapped_column(default=func.now())
@@ -48,7 +48,7 @@ class InternalMessage(db.Model):
     expires: Mapped[Optional[datetime]]
     """"When the message display will disappear."""
 
-    replies_to: Mapped[Optional[int]]
+    replies_to: Mapped[Optional[int]] = mapped_column(BigInteger)
     """Id of the message which this messages is a reply to"""
 
     displays: Mapped[List["InternalMessageDisplay"]] = relationship(
@@ -78,7 +78,7 @@ class InternalMessageDisplay(db.Model):
 
     __tablename__ = "internalmessage_display"
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     """Message display identifier."""
 
     message_id: Mapped[int] = mapped_column(ForeignKey("internalmessage.id"))

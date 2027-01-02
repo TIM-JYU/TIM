@@ -140,7 +140,7 @@ class TranslationTest(TimTranslationRouteTest):
         doc_title = "test"
         t = self.create_translation(doc, doc_title, lang)
         d = t.document
-        self.assertEqual("b", d.get_settings().get_dict()["a"])
+        self.assertEqual("b", d.get_settings().get_yaml_block()["a"])
         self.get(t.url)
 
     def test_translation_content(self):
@@ -153,7 +153,7 @@ class TranslationTest(TimTranslationRouteTest):
         tr_pars = tr_doc.get_paragraphs()
         plugin_tr_par = tr_pars[1]
         old_md = self.get(f"/getBlock/{tr_doc.doc_id}/{plugin_tr_par.get_id()}")
-        self.assertEqual({}, tr_doc.get_settings().get_dict())
+        self.assertEqual({}, tr_doc.get_settings().get_yaml_block())
 
         self.assertFalse(tr_pars[0].is_setting())
         for p in tr_pars:  # type DocParagraph
@@ -240,6 +240,24 @@ class TranslationTest(TimTranslationRouteTest):
         self.update_whole_doc(doc, "")
         self.assert_translation_synced(tr_doc, doc)
 
+    def test_translation_sync_area_reference_by_path(self):
+        """An area reference with a document path does not break the sync."""
+        self.login_test1()
+        lib = self.try_create_doc(initial_par='#- {area="a"}\nA\n#- {area_end="a"}')
+        doc = self.try_create_doc(initial_par=f'0\n#- {{rd="{lib.id}" ra="a"}}')
+        tr = self.try_create_translation(doc)
+        # A translator writes the reference with the path of the document.
+        par = tr.document.get_paragraphs()[1]
+        par.set_attr("rd", lib.path)
+        tr.document.modify_paragraph_obj(par.get_id(), par)
+        self.new_par(doc.document, "1")
+        tr.document.clear_mem_cache()
+        refs = [p.get_attr("rd") for p in tr.document.get_paragraphs()]
+        self.assertEqual(3, len(refs))
+        found = DocEntry.find_by_rd(str(refs[1]))
+        assert found is not None
+        self.assertEqual(lib.id, found.id)
+
     def test_translation_extraneous_pars(self):
         """Any extraneous blocks (those without "rp" attribute) in translation documents are retained after syncing."""
         self.login_test1()
@@ -294,8 +312,8 @@ class TranslationTest(TimTranslationRouteTest):
 
     def test_translation_settings(self):
         self.login_test1()
-        d = self.create_doc(initial_par="hello")
-        t = self.create_translation(d)
+        d = self.try_create_doc(initial_par="hello")
+        t = self.try_create_translation(d)
         d.document.set_settings({"a": "b"})
         self.new_par(d.document, "test")
         tr_pars = t.document.get_paragraphs()
@@ -303,13 +321,15 @@ class TranslationTest(TimTranslationRouteTest):
         settings_id = orig_pars[0].get_id()
         self.assertEqual(tr_pars[0].get_attr("rp"), settings_id)
         tr_settings = DocSettings.from_paragraph(tr_pars[0])
-        self.assertEqual(tr_settings.get_dict(), {})
-        self.assertEqual(t.document.get_settings().get_dict(), {"a": "b"})
+        self.assertEqual(tr_settings.get_yaml_block(), {})
+        self.assertEqual(t.document.get_settings().get_yaml_block(), {"a": "b"})
 
         d.document.set_settings({"a": "b", "c": "d"})
         tr_pars[0].set_markdown(YamlBlock(values={"c": "x"}).to_markdown())
         tr_pars[0].save()
-        self.assertEqual(t.document.get_settings().get_dict(), {"a": "b", "c": "x"})
+        self.assertEqual(
+            t.document.get_settings().get_yaml_block(), {"a": "b", "c": "x"}
+        )
 
     def test_translation_ignored_src_doc(self):
         self.login_test1()
@@ -528,6 +548,63 @@ Baz
             {"doc_title": "title"},
             expect_status=403,
         )
+
+    def test_paragraph_machine_translation_needs_right_to_paragraph(self):
+        """The edit right of the document is not enough for a limited paragraph."""
+        self.login_test1()
+        d = self.create_doc(
+            initial_par="Foo\n#- {edit=manage}\nBar",
+            settings={"parAuthorOnlyEdit": "testuser3"},
+        )
+        assert d is not None
+        for user in (self.test_user_2, self.test_user_3):
+            user.grant_access(d, AccessType.edit)
+            user.grant_access(d, AccessType.copy)
+        db.session.commit()
+        tr = self.create_translation(d)
+        by_author, by_attr = [
+            p.get_id() for p in tr.document.get_paragraphs() if not p.is_setting()
+        ]
+        # The attributes of a translated paragraph are its own.
+        par = tr.document.get_paragraph(by_attr)
+        par.set_attr("edit", "manage")
+        tr.document_as_current_user.modify_paragraph_obj(by_attr, par)
+
+        def translate(par_id: str, text: str, error: str | None = None) -> None:
+            """
+            Translate a paragraph and check its text.
+
+            :param par_id: The id of the paragraph.
+            :param text: The text of the paragraph after the request.
+            :param error: The expected error, or None if translating is allowed.
+            """
+            expected = (
+                {"expect_status": 403, "expect_content": f"{error} ({par_id})."}
+                if error
+                else {}
+            )
+            self.json_post(
+                f"/translate/paragraph/{tr.id}/{par_id}"
+                f"/{self.reverselang.lang_code}/Reversing",
+                **expected,
+            )
+            tr.document.clear_mem_cache()
+            self.assertEqual(text, tr.document.get_paragraph(par_id).md.strip())
+
+        only_author = "Only the author can edit this paragraph"
+        only_manage = "Only users with manage access can edit this paragraph"
+        self.login_test2()
+        translate(by_author, "", only_author)
+        translate(by_attr, "", only_manage)
+        self.login_test3()
+        translate(by_author, "ooF")
+        translate(by_attr, "", only_manage)
+        self.login_test1()
+        translate(by_attr, "raB")
+        # The translated paragraphs are still limited.
+        self.login_test2()
+        translate(by_author, "ooF", only_author)
+        translate(by_attr, "raB", only_manage)
 
     def test_paragraph_machine_translation_route(self):
         lang = self.reverselang

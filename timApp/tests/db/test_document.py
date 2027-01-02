@@ -25,6 +25,25 @@ class DocumentTest(TimDbTest):
         self.assertEqual((num_docs, 0), d.get_version())
         return pars
 
+    def test_files_after_adding_paragraphs(self):
+        """Every version has the blocks added until then, the changelog has all
+        the changes, and no temporary files are left. A block added meanwhile
+        through another object is not lost."""
+        d = self.create_doc().document
+        other = Document(d.doc_id)
+        other.get_version()
+        ids = [d.add_paragraph(f"par {i}").get_id() for i in range(3)]
+        ids.append(other.add_paragraph("other").get_id())
+        for i in range(1, 5):
+            lines = d.get_doc_lines((i, 0))
+            self.assertEqual(ids[:i], [line.split("/")[0].strip() for line in lines])
+        entries = d.get_changelog().entries
+        self.assertEqual(ids[::-1], [e.par_id for e in entries])
+        self.assertEqual(
+            {"1", "2", "3", "4", "changelog"},
+            {f.name for f in d.get_doc_dir().iterdir()},
+        )
+
     def test_document_create(self):
         d = self.create_doc().document
         self.assertTrue(d.exists())
@@ -85,6 +104,24 @@ class DocumentTest(TimDbTest):
         self.assertListEqual(
             [p.get_hash() for p in pars], [par.get_hash() for par in d]
         )
+
+    def test_get_last_par(self):
+        """The last block is the one that iterating over the document gives
+        last, with the blocks in memory or not, and None without blocks."""
+        d = self.create_doc(initial_par=None).document
+        self.assertIsNone(d.get_last_par())
+        for i in range(5):
+            d.add_paragraph(f"kappale {i}")
+        for in_memory in (False, True):
+            d.clear_mem_cache()
+            if in_memory:
+                d.ensure_pars_loaded()
+            last = d.get_last_par()
+            if last is None:
+                self.fail("No last block")
+            expected = list(d)[-1]
+            self.assertEqual(expected.get_id(), last.get_id(), in_memory)
+            self.assertEqual("kappale 4", last.get_markdown(), in_memory)
 
     def test_delparagraph(self):
         d = self.create_doc().document
@@ -256,7 +293,7 @@ class DocumentTest(TimDbTest):
                 "macros": {"testmacro": "testvalue", "year": "2015"},
                 "macro_delimiter": "%%",
             },
-            d.get_settings().get_dict(),
+            d.get_settings().get_yaml_block(),
         )
 
         # User-specific macros should be preserved
@@ -477,11 +514,12 @@ a: 1
         d = self.create_doc().document
         d.set_settings({"x": 1})
         s1 = d.get_settings()
-        self.assertEqual({"x": 1}, s1.get_dict())
+        self.assertEqual({"x": 1}, s1.get_yaml_block())
         src1 = d.get_source_document()
         d.set_settings({"x": 2, "source_document": 10})
         s2 = d.get_settings()
         src2 = d.get_source_document()
-        self.assertEqual({"x": 2, "source_document": 10}, s2.get_dict())
+        self.assertEqual({"x": 2, "source_document": 10}, s2.get_yaml_block())
         self.assertIsNone(src1)
+        assert src2 is not None
         self.assertEqual(10, src2.doc_id)

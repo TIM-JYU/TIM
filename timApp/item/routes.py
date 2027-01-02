@@ -77,6 +77,8 @@ from timApp.document.document import (
     Document,
 )
 from timApp.document.docviewparams import DocViewParams, ViewModelSchema
+from timApp.document.editing.block_buttons import get_button_errors
+from timApp.document.editing.par_edit_access import can_change_settings
 from timApp.document.hide_names import is_hide_names, force_hide_names
 from timApp.document.post_process import (
     post_process_pars,
@@ -98,7 +100,7 @@ from timApp.folder.folder_view import try_return_folder
 from timApp.item.block import BlockType, Block
 from timApp.item.blockrelevance import BlockRelevance
 from timApp.item.item import Item
-from timApp.item.manage import do_copy_folder, CopyOptions
+from timApp.item.folder_copy import do_copy_folder, CopyOptions
 from timApp.item.partitioning import (
     get_piece_size_from_cookie,
     decide_view_range,
@@ -300,7 +302,7 @@ def par_info(doc_id, par_id):
 
 @view_page.get("/docViewInfo/<path:doc_name>")
 def doc_access_info(doc_name: str, require_valid_session: bool = True):
-    doc_info = DocEntry.find_by_path(doc_name, fallback_to_id=True)
+    doc_info = DocEntry.find_by_url_path(doc_name)
     if not doc_info:
         raise NotExist()
 
@@ -407,7 +409,7 @@ def gen_cache(
     :param force: Whether to force cache generation even if the existing cache seems up-to-date.
     """
 
-    doc_info = DocEntry.find_by_path(doc_path, fallback_to_id=True)
+    doc_info = DocEntry.find_by_url_path(doc_path)
     if not doc_info:
         raise NotExist("Document not found")
     verify_manage_access(doc_info)
@@ -561,9 +563,8 @@ def view(item_path: str, route: ViewRoute, render_doc: bool = True) -> FlaskView
 
     save_last_page()
 
-    doc_info = DocEntry.find_by_path(
+    doc_info = DocEntry.find_by_url_path(
         item_path,
-        fallback_to_id=True,
         docentry_load_opts=[
             defaultload(DocEntry._block)
             .defaultload(Block.accesses)
@@ -817,6 +818,11 @@ def render_doc_view(
         total_tasks = len(points_sum_rule.groups)
     else:
         total_tasks = len(task_ids)
+    if current_user.has_edit_access(doc_info) and can_change_settings(doc):
+        for error in get_button_errors(
+            doc_settings.get_safe_dict().get("edit_buttons")
+        ):
+            flash(error)
     if points_sum_rule and points_sum_rule.scoreboard_error:
         flash(f"Error in point_sum_rule scoreboard: {points_sum_rule.scoreboard_error}")
     usergroups = m.group if m.group is not None else None
@@ -1140,10 +1146,7 @@ def render_doc_view(
         else ["doc_head.jinja2", "doc_content.jinja2"]
     )
 
-    teacher_text = gettext("Teacher")
     tmpl_params = dict(
-        edit_buttons=doc_settings.get_edit_buttons(),
-        teacher_text=teacher_text,
         hide_links=should_hide_links(doc_settings, rights),
         hide_top_buttons=should_hide_top_buttons(doc_settings, rights),
         pars_only=m.pars_only or should_hide_paragraphs(doc_settings, rights),
@@ -1399,9 +1402,9 @@ def get_task_summary_html(doc_id: int) -> Response:
 
 @view_page.get("/itemInfo/<path:item_path>")
 def get_doc_basic_info(item_path: str) -> Response:
-    item: Item | None = DocEntry.find_by_path(
+    item: Item | None = DocEntry.find_by_url_path(item_path) or Folder.find_by_path(
         item_path, fallback_to_id=True
-    ) or Folder.find_by_path(item_path, fallback_to_id=True)
+    )
     if item is None:
         raise NotExist("Document does not exist")
     verify_view_access(item)
@@ -1455,7 +1458,7 @@ def create_item_direct(
             index_page.title = item_title
         preamble = DocEntry.find_by_path(df.path + "/templates/preambles/preamble")
         if preamble:
-            macros = preamble.document.get_settings().get_dict().get("macros", {})
+            macros = preamble.document.get_settings().get_yaml_block().get("macros", {})
             macros["homepath"] = df.path
             preamble.document.add_setting("macros", macros)
         db.session.commit()

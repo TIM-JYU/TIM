@@ -1,5 +1,6 @@
 import "tim/loadJQueryAndMomentGlobals";
 import "reflect-metadata";
+import "tim/util/blockBrowserSave";
 
 import {enableProdMode} from "@angular/core";
 import angular from "angular";
@@ -60,6 +61,7 @@ import {RelevanceEditComponent} from "tim/item/relevance-edit.component";
 import {TimMessageViewComponent} from "tim/messaging/tim-message-view.component";
 import {ManageReadReceiptComponent} from "tim/messaging/manage-read-receipt.component";
 import {CopyFolderComponent} from "tim/folder/copy-folder.component";
+import {ImportFolderComponent} from "tim/folder/import-folder.component";
 import {NotificationOptionsComponent} from "tim/item/manage/notification-options.component";
 import {ParRefComponent} from "tim/document/par-ref.component";
 import {SearchButtonComponent} from "tim/search/search-button.component";
@@ -111,6 +113,7 @@ function createDowngradedAppModule() {
     doDowngrade(dg, "timHeader", HeaderComponent);
     doDowngrade(dg, "createItem", CreateItemComponent);
     doDowngrade(dg, "timCopyFolder", CopyFolderComponent);
+    doDowngrade(dg, "timImportFolder", ImportFolderComponent);
     doDowngrade(dg, "timAlert", TimAlertComponent);
     doDowngrade(dg, "timMarkupError", MarkupErrorComponent);
     doDowngrade(dg, "timLoading", LoadingComponent);

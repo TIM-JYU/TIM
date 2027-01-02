@@ -118,6 +118,36 @@
   cursor: default;
 }
 
+.personal-key-name {
+  padding: 0;
+  text-align: left;
+  // Long names wrap on narrow screens instead of pushing the buttons out.
+  white-space: normal;
+}
+
+// The state is also told in words after the name.
+.personal-key-disabled {
+  opacity: 0.65;
+}
+
+.personal-key-enabled {
+  margin: 0;
+  font-weight: normal;
+}
+
+// One row per key; the buttons of all keys line up in their own columns.
+.personal-key-list {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) repeat(3, max-content);
+  gap: 0.25em 0.5em;
+  align-items: center;
+  margin-bottom: 0.5em;
+}
+
+.personal-key-import {
+  margin-top: 1.5em;
+}
+
 .button-panel {
   margin-top: 1em;
   display: flex;
@@ -262,4 +292,11 @@ textarea#custom_css {
 
 .select-option {
   display: flex;
+}
+
+.personal-key-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5em;
+  margin: 0.5em 0;
 }

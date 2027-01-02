@@ -1,6 +1,6 @@
 from typing import Optional
 
-from sqlalchemy import ForeignKey
+from sqlalchemy import BigInteger, ForeignKey
 from sqlalchemy.orm import mapped_column, Mapped
 
 from timApp.timdb.sqa import db
@@ -12,7 +12,7 @@ class RowOwnerInfo(db.Model):
     id for determining the TimTable instance.
     """
 
-    doc_id: Mapped[int] = mapped_column(primary_key=True)
+    doc_id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     par_id: Mapped[str] = mapped_column(primary_key=True)
     unique_row_id: Mapped[int] = mapped_column(primary_key=True)
     usergroup_id: Mapped[Optional[int]] = mapped_column(ForeignKey("usergroup.id"))

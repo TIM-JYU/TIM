@@ -35,6 +35,18 @@ msgstr ""
 msgid "Sorry, you don't have permission to use this resource."
 msgstr "Pahoittelut, sinulla ei ole tarvittavia oikeuksia tähän kohteeseen."
 
+#: document/editing/block_buttons.py
+msgid "Reply"
+msgstr "Vastaa"
+
+#: document/editing/block_buttons.py
+msgid "Edit"
+msgstr "Muokkaa"
+
+#: document/editing/block_buttons.py
+msgid "Delete"
+msgstr "Poista"
+
 #: item/routes.py:1143
 msgid "Teacher"
 msgstr "Opettaja"
@@ -169,3 +181,595 @@ msgstr "tehtyjä tehtäviä"
 #: templates/partials/task_summary.jinja2:23
 msgid "Refresh (F5) to recount"
 msgstr "Virkistä laskenta painamalla F5-näppäintä"
+
+msgid "Unexpected 3-way merge state combination (this should not occur). Inspect the details below and remove this red block."
+msgstr "Odottamaton 3-way-yhdistämisen tilojen yhdistelmä (tätä ei pitäisi tapahtua). Tarkista alla olevat tiedot ja poista tämä punainen lohko."
+
+msgid "TIM"
+msgstr "TIM"
+
+msgid "the ZIP"
+msgstr "ZIP"
+
+#, python-format
+msgid "TODO: Conflict: the block %(block)s was changed on both sides. It now has the version of %(here)s; the version of %(there)s is below. Combine them, or keep one of them, and delete this note."
+msgstr "TODO: Ristiriita: lohkoa %(block)s muutettiin molemmilla puolilla. Siinä on nyt kohteen %(here)s versio, ja alla on kohteen %(there)s versio. Yhdistä muutokset tai jätä niistä toinen, ja poista tämä huomautus."
+
+#, python-format
+msgid "TODO: Conflict: the block %(block)s was deleted in %(here)s but changed in %(there)s, so it was restored. If it should be deleted, delete it and this note."
+msgstr "TODO: Ristiriita: lohko %(block)s poistettiin kohteessa %(here)s, mutta sitä muutettiin kohteessa %(there)s, joten se palautettiin. Jos se pitää poistaa, poista se ja tämä huomautus."
+
+#, python-format
+msgid "TODO: Conflict: the block %(block)s was deleted in %(there)s but changed in %(here)s, so it was kept. If it should be deleted, delete it and this note."
+msgstr "TODO: Ristiriita: lohko %(block)s poistettiin kohteessa %(there)s, mutta sitä muutettiin kohteessa %(here)s, joten se säilytettiin. Jos se pitää poistaa, poista se ja tämä huomautus."
+
+#, python-format
+msgid "plugin %(plugin)s, task %(task)s"
+msgstr "plugin %(plugin)s, tehtävä %(task)s"
+
+#, python-format
+msgid "plugin %(plugin)s"
+msgstr "plugin %(plugin)s"
+
+msgid "settings"
+msgstr "asetukset"
+
+msgid "go to block"
+msgstr "siirry lohkoon"
+
+#, python-format
+msgid "TODO: The block %(block)s is missing from %(there)s. If it should be deleted, delete it and this note."
+msgstr "TODO: Lohko %(block)s puuttuu kohteesta %(there)s. Jos se pitää poistaa, poista se ja tämä huomautus."
+
+#, python-format
+msgid "after the block %(block)s"
+msgstr "lohkon %(block)s jälkeen"
+
+msgid "at the beginning of the document"
+msgstr "dokumentin alussa"
+
+#, python-format
+msgid "TODO: Conflict: the block %(block)s was moved on both sides. It is now where it is in %(here)s; in %(there)s it was %(position)s. Move it if needed and delete this note."
+msgstr "TODO: Ristiriita: lohkoa %(block)s siirrettiin molemmilla puolilla. Se on nyt samassa kohdassa kuin kohteessa %(here)s; kohteessa %(there)s se oli %(position)s. Siirrä sitä tarvittaessa ja poista tämä huomautus."
+
+msgid "ZIP has no rights for this item."
+msgstr "ZIPissä ei ole oikeuksia tälle kohteelle."
+
+#, python-format
+msgid "Groups not found: %(groups)s"
+msgstr "Ryhmiä ei löydy: %(groups)s"
+
+#, python-format
+msgid "Cannot grant %(access)s to %(group)s."
+msgstr "Oikeutta %(access)s ei voi antaa ryhmälle %(group)s."
+
+msgid "Not deleted: the sync would have moved %(count)s of the %(total)s documents of the folder to the trash. If that is meant, delete them in TIM, or transfer again allowing large deletions (tim_sync --allow-deletions, or the option of the manage page)."
+msgstr "Ei poistettu: synkronointi olisi siirtänyt roskakoriin %(count)s kansion %(total)s dokumentista. Jos se on tarkoitus, poista ne TIMissä tai siirrä uudelleen suuret poistot sallien (tim_sync --allow-deletions tai hallintasivun valinta)."
+
+msgid "Not deleted: the other side left out items that its user may not copy, so this may still be there."
+msgstr "Ei poistettu: toinen puoli jätti pois kohteita, joita sen käyttäjä ei saa kopioida, joten tämä voi yhä olla siellä."
+
+msgid "You can read this folder, but synchronizing needs manage access to it. Get its content with tim_sync --pull."
+msgstr "Voit lukea tätä hakemistoa, mutta synkronointi vaatii siihen hallintaoikeuden. Hae sisältö komennolla tim_sync --pull."
+
+msgid "The folder has items that you may not copy; not deleted."
+msgstr "Hakemistossa on kohteita, joita et saa kopioida; ei poistettu."
+
+msgid "Missing owner access; not deleted."
+msgstr "Ei omistajan oikeutta; ei poistettu."
+
+msgid "Deleted on the other side but changed here after the last sync; not deleted."
+msgstr "Poistettu toisella puolella, mutta muutettu täällä viimeisen synkronoinnin jälkeen; ei poistettu."
+
+msgid ""
+"The name of a folder in TIM can have only letters a-z, numbers and the "
+"characters - and _. The folder and its contents were skipped."
+msgstr ""
+"Kansion nimessä voi TIMissä olla vain kirjaimia a-z, numeroita ja merkkejä - "
+"ja _. Kansio ja sen sisältö ohitettiin."
+
+msgid ""
+"A name in TIM can have only letters a-z, numbers and the characters - _ and "
+". and cannot begin or end with a dot."
+msgstr ""
+"Nimessä voi TIMissä olla vain kirjaimia a-z, numeroita ja merkkejä - _ ja . "
+"eikä se voi alkaa tai loppua pisteeseen."
+
+#, python-format
+msgid "Rename it, for example to %(name)s"
+msgstr "Anna sille uusi nimi, esimerkiksi %(name)s"
+
+msgid "Parent folder was skipped."
+msgstr "Yläkansio ohitettiin."
+
+msgid "The push of this sync skipped this, so it was kept as it is here."
+msgstr "Synkronoinnin push ohitti tämän, joten se pidettiin täällä ennallaan."
+
+msgid "Missing view access to folder."
+msgstr "Ei katseluoikeutta kansioon."
+
+msgid "Missing edit access to parent folder."
+msgstr "Ei muokkausoikeutta yläkansioon."
+
+msgid "A document exists at this path."
+msgstr "Tässä polussa on jo dokumentti."
+
+msgid "Missing edit access to document."
+msgstr "Ei muokkausoikeutta dokumenttiin."
+
+msgid "A folder exists at this path."
+msgstr "Tässä polussa on jo kansio."
+
+msgid "ZIP is older and contains blocks without IDs; cannot safely import additions."
+msgstr "ZIP on vanhempi ja sisältää lohkoja ilman tunnisteita; lisäyksiä ei voi tuoda turvallisesti."
+
+msgid "ZIP is older; only new blocks were imported. Existing blocks were not modified or removed."
+msgstr "ZIP on vanhempi; vain uudet lohkot tuotiin. Olemassa olevia lohkoja ei muutettu eikä poistettu."
+
+msgid "The text of %(count)s blocks at the last transfer is missing from the disk of this TIM. Their differences are marked as conflicts, and a block deleted on one side was kept."
+msgstr "%(count)s lohkon teksti edellisen siirron ajalta puuttuu tämän TIMin levyltä. Niiden erot merkittiin konflikteiksi, ja toisella puolella poistettu lohko säilytettiin."
+
+msgid "The document is in the trash of this TIM, and you do not have the right to restore it."
+msgstr "Dokumentti on tämän TIMin roskakorissa, eikä sinulla ole oikeutta palauttaa sitä."
+
+msgid "References to the old ids were not changed: %(error)s"
+msgstr "Viittauksia vanhoihin ID:ihin ei muutettu: %(error)s"
+
+msgid "Missing from the ZIP, but the ZIP was not exported from this document; not deleted."
+msgstr "Puuttuu ZIPistä, mutta ZIPiä ei ole viety tästä dokumentista; ei poistettu."
+
+msgid "Deleted in the ZIP but changed here after the export; not deleted."
+msgstr "Poistettu ZIPistä, mutta muutettu täällä viennin jälkeen; ei poistettu."
+
+msgid "your editor"
+msgstr "”tämä editori”"
+
+msgid "The document changed during the save; try again."
+msgstr "Dokumentti muuttui tallennuksen aikana; yritä uudelleen."
+
+#, python-format
+msgid "The text has unresolved notes, starting at “%(line)s”. Combine the changes and delete the notes before saving. If the notes are an example in a code fence, make the outer fence longer than the inner ones, for example ````` around ```."
+msgstr "Tekstissä on ratkaisemattomia huomautuksia, alkaen kohdasta “%(line)s”. Yhdistä muutokset ja poista huomautukset ennen tallennusta. Jos huomautukset ovat esimerkki koodiaitauksen sisällä, tee ulommasta aitauksesta pidempi kuin sisemmistä, esimerkiksi ````` aitauksen ``` ympärille."
+
+msgid "the saved document"
+msgstr "”tallennettu dokumentti”"
+
+#, python-format
+msgid "CONFLICT: the lines up to ||||||| are the version of %(here)s, the lines after ======= the version of %(there)s, and the lines between them the original text. Keep the lines you want or combine them, and delete the conflict lines."
+msgstr "RISTIRIITA: rivit |||||||-riviin asti ovat kohteen %(here)s versio, =======-rivin jälkeiset kohteen %(there)s versio ja niiden välissä alkuperäinen teksti. Jätä haluamasi rivit tai yhdistä ne, ja poista ristiriitarivit."
+
+#, python-format
+msgid "The conflict lines are incomplete at “%(line)s”. A conflict needs its start line, one ======= line and its end line: keep them together or delete them all."
+msgstr "Ristiriitarivit ovat vajaat kohdassa ”%(line)s”. Ristiriita tarvitsee alkurivinsä, yhden =======-rivin ja loppurivinsä: pidä ne yhdessä tai poista ne kaikki."
+
+msgid "The block of the plugin has an unresolved conflict. Resolve it in the editor first."
+msgstr "Pluginin lohkossa on ratkaisematon ristiriita. Ratkaise se ensin editorissa."
+
+msgid "original:"
+msgstr "alkuperäinen:"
+
+msgid "ZIP synchronization"
+msgstr "ZIP-synkronointi"
+
+msgid "Folder"
+msgstr "Hakemisto"
+
+msgid "The key works only in these folders and their subfolders. Separate several folders with commas. The key gives no more rights than you have in them. You can also paste the address of a folder."
+msgstr "Avain toimii vain näissä hakemistoissa ja niiden alihakemistoissa. Erota useat hakemistot pilkuilla. Avain ei anna niihin enempää oikeuksia kuin sinulla on. Voit myös liittää hakemiston osoitteen."
+
+msgid "Invalid folder for the API key."
+msgstr "Virheellinen hakemisto API-avaimelle."
+
+#, python-format
+msgid "Folder %(folder)s not found, or you do not have access to it."
+msgstr "Hakemistoa %(folder)s ei löydy, tai sinulla ei ole siihen oikeutta."
+
+msgid "This API key is disabled. Its owner can enable it again in the TIM settings."
+msgstr "Tämä API-avain on poistettu käytöstä. Avaimen omistaja voi ottaa sen uudelleen käyttöön TIMin asetuksissa."
+
+#, python-format
+msgid "%(folder)s is a document, not a folder. Give the folder that contains it, or move the document into a folder of its own."
+msgstr "%(folder)s on dokumentti eikä hakemisto. Anna hakemisto, jossa se on, tai siirrä dokumentti omaan hakemistoonsa."
+
+msgid "Left out by the source TIM: the file is larger than its limit for one file."
+msgstr "Lähde-TIM jätti pois: tiedosto on suurempi kuin sen raja yhdelle tiedostolle."
+
+msgid "Left out by the source TIM: the files of the transfer together exceed its limit."
+msgstr "Lähde-TIM jätti pois: siirron tiedostot ylittävät yhdessä sen rajan."
+
+msgid "Left out by the source TIM: the file is missing from its disk. Ask its administrator to restore it."
+msgstr "Lähde-TIM jätti pois: tiedosto puuttuu sen levyltä. Pyydä sen ylläpitäjää palauttamaan se."
+
+msgid "Merging the changes would break the structure of the document. Edit it on either side so that the changes do not overlap, and transfer again."
+msgstr "Muutosten yhdistäminen rikkoisi dokumentin rakenteen. Muokkaa sitä jommallakummalla puolella niin, etteivät muutokset mene päällekkäin, ja siirrä uudelleen."
+
+msgid "The document has errors in its structure. Fix them where it came from, and transfer again."
+msgstr "Dokumentin rakenteessa on virheitä. Korjaa ne lähteessä ja siirrä uudelleen."
+
+msgid "The document already has a translation in this language."
+msgstr "Dokumentilla on jo käännös tällä kielellä."
+
+msgid "The file is larger than the limit of the remote TIM."
+msgstr "Tiedosto on suurempi kuin etä-TIMin raja."
+
+msgid "The file is larger than the limit of this TIM."
+msgstr "Tiedosto on suurempi kuin tämän TIMin raja."
+
+#, python-format
+msgid "Could not send the file to the remote TIM: %(error)s"
+msgstr "Tiedostoa ei voitu lähettää etä-TIMiin: %(error)s"
+
+#, python-format
+msgid "Could not fetch the file from the source TIM: %(error)s"
+msgstr "Tiedostoa ei voitu hakea lähde-TIMistä: %(error)s"
+
+#, python-format
+msgid "Remote TIM returned HTTP %(status)s."
+msgstr "Etä-TIM vastasi HTTP-virheellä %(status)s."
+
+#, python-format
+msgid "Remote TIM returned HTTP %(status)s: %(reason)s"
+msgstr "Etä-TIM vastasi HTTP-virheellä %(status)s: %(reason)s"
+
+msgid "Remote TIM response is too large."
+msgstr "Etä-TIMin vastaus on liian suuri."
+
+msgid "Remote TIM did not answer in %(seconds)s seconds. It may still finish the transfer; sync again later."
+msgstr "Etä-TIM ei vastannut %(seconds)s sekunnissa. Se voi silti saada siirron valmiiksi; synkronoi myöhemmin uudelleen."
+
+msgid "Could not connect to remote TIM."
+msgstr "Etä-TIMiin ei saatu yhteyttä."
+
+msgid "The file was not received whole."
+msgstr "Tiedostoa ei saatu kokonaan."
+
+#, python-format
+msgid "Not attached to %(document)s: it has its own file of this name, but another document of the folder has a different one. Rename one of them in TIM."
+msgstr "Ei liitetty dokumenttiin %(document)s: sillä on oma tämänniminen tiedosto, mutta kansion toisella dokumentilla on eri tiedosto samalla nimellä. Nimeä toinen niistä uudelleen TIMissä."
+
+msgid "Left out of the ZIP: a document or folder has the same path."
+msgstr "Jätetty pois ZIPistä: dokumentilla tai kansiolla on sama polku."
+
+msgid "The original document of the translation is not in TIM."
+msgstr "Käännöksen alkuperäistä dokumenttia ei ole TIMissä."
+
+msgid "Unknown language of the translation."
+msgstr "Käännöksen kieli on tuntematon."
+
+msgid "Missing manage access to the original document of the translation."
+msgstr "Käännöksen alkuperäiseen dokumenttiin ei ole manage-oikeutta."
+
+msgid "The file was fetched from another document than the one now at this path in TIM. Pull first, or push with --force."
+msgstr "Tiedosto on haettu eri dokumentista kuin se, joka on nyt tässä polussa TIMissä. Tee ensin pull, tai push valitsimella --force."
+
+msgid "TIM cannot keep the text of this file exactly as it is, for example because of mixed line ends or control characters."
+msgstr "TIM ei voi säilyttää tämän tiedoston tekstiä täsmälleen sellaisenaan, esimerkiksi sekalaisten rivinvaihtojen tai ohjausmerkkien takia."
+
+msgid "Deleted on the other side, but it has files that no other document has; not deleted. Delete it in TIM if that is meant."
+msgstr "Poistettu toisella puolella, mutta siinä on tiedostoja, joita millään muulla dokumentilla ei ole; ei poistettu. Poista se TIMissä, jos se on tarkoitus."
+
+msgid "On the other side this is another path of %(document)s, but here another document is at it; not changed."
+msgstr "Toisella puolella tämä on dokumentin %(document)s toinen polku, mutta täällä siinä on toinen dokumentti; ei muutettu."
+
+msgid "Could not add this path to %(document)s: the folder is missing, a folder is at the path, or edit or manage access is missing."
+msgstr "Tätä polkua ei voitu lisätä dokumentille %(document)s: hakemisto puuttuu, polussa on hakemisto tai muokkaus- tai omistusoikeus puuttuu."
+
+msgid "Here this is another path of the document at %(other)s, which was imported already; not imported again."
+msgstr "Täällä tämä on polussa %(other)s olevan dokumentin toinen polku, ja se tuotiin jo; ei tuotu uudelleen."
+
+msgid "Importing folders"
+msgstr "Tuodaan hakemistoja"
+
+msgid "Importing documents: %(done)s/%(total)s"
+msgstr "Tuodaan dokumentteja: %(done)s/%(total)s"
+
+msgid "Attaching files"
+msgstr "Liitetään tiedostoja"
+
+msgid "Checking what was deleted on the other side"
+msgstr "Tarkistetaan, mitä toisella puolella poistettiin"
+
+msgid "Building the ZIP: %(count)s documents"
+msgstr "Kootaan ZIPiä: %(count)s dokumenttia"
+
+msgid "Sending the ZIP to the other TIM, which imports it"
+msgstr "Lähetetään ZIP toiseen TIMiin, joka tuo sen"
+
+msgid "Sending the large files"
+msgstr "Lähetetään suuria tiedostoja"
+
+msgid "The other TIM builds its ZIP and sends it"
+msgstr "Toinen TIM kokoaa ZIPinsä ja lähettää sen"
+
+#, python-format
+msgid "%(path)s and %(other)s are the same document in the ZIP."
+msgstr "%(path)s ja %(other)s ovat ZIPissä sama dokumentti."
+
+#, python-format
+msgid "%(path)s: its id %(id)s is something else than a document here."
+msgstr "%(path)s: sen id %(id)s on täällä jokin muu kuin dokumentti."
+
+#, python-format
+msgid "%(path)s is here at %(other)s."
+msgstr "%(path)s on täällä kohdassa %(other)s."
+
+msgid ""
+"The ZIP is from a TIM without a machine id, so its ids may mean other "
+"documents here. Make the ZIP again in a TIM that has a machine id. In a "
+"folder of tim_sync, run first: python tim_sync.py --pull"
+msgstr ""
+"ZIP on tehty TIMissä, jolla ei ole konetunnusta, joten sen id:t voivat "
+"tarkoittaa täällä muita dokumentteja. Tee ZIP uudelleen TIMissä, jolla on "
+"konetunnus. tim_syncin kansiossa aja ensin: python tim_sync.py --pull"
+
+msgid ""
+"The ZIP has ids of a TIM whose machine id is 90000 or more. Anyone may use "
+"those machine ids, so the ids cannot be kept here. Import the ZIP with the "
+"option Import as a copy, or ask for a machine id of its own for that TIM."
+msgstr ""
+"ZIPissä on id:itä TIMistä, jonka konetunnus on 90000 tai suurempi. Niitä "
+"tunnuksia saa käyttää kuka vain, joten id:itä ei voi säilyttää täällä. Tuo "
+"ZIP valinnalla Tuo kopiona tai pyydä sille TIMille oma konetunnus."
+
+msgid "Another transfer is changing the document; try again."
+msgstr "Toinen siirto muuttaa dokumenttia juuri nyt; yritä uudelleen."
+
+msgid ""
+"TIM has on its disk the files of another document with the same id. Ask the "
+"administrator of TIM to remove them."
+msgstr ""
+"TIMin levyllä on toisen dokumentin tiedostot samalla ID:llä. Pyydä TIMin "
+"ylläpitäjää poistamaan ne."
+
+#, python-format
+msgid ""
+"%(path)s is here at %(other)s, and you do not have the right to move it."
+msgstr ""
+"%(path)s on täällä kohdassa %(other)s, eikä sinulla ole oikeutta siirtää "
+"sitä."
+
+#, python-format
+msgid "…and %(count)s more."
+msgstr "…ja %(count)s muuta."
+
+msgid "Nothing was imported."
+msgstr "Mitään ei tuotu."
+
+#, python-format
+msgid "%(count)s documents are on both machines at the same path, but they are not the same documents: each machine made its own, for example when the folder was imported as a copy."
+msgstr "%(count)s dokumenttia on kummallakin koneella samassa polussa, mutta ne eivät ole samoja dokumentteja: kumpikin kone on tehnyt omansa, esimerkiksi kun kansio on tuotu kopiona."
+
+msgid "If they are different documents, transfer to another folder, or rename the documents on one of the machines."
+msgstr "Jos ne ovat eri dokumentteja, siirrä toiseen kansioon tai nimeä dokumentit uudelleen toisella koneella."
+
+msgid "If each pair is meant to be one document, pull the folder from this machine on the other machine with the option Match the same paths by id, or push it from here with the same option. The documents there keep their answers and get the ids of this machine, and transfers work both ways after that."
+msgstr "Jos kunkin parin pitäisi olla yksi ja sama dokumentti, hae kansio tältä koneelta toisella koneella valinnalla Yhdistä samat polut ID:n mukaan tai lähetä se täältä samalla valinnalla. Siellä dokumentit säilyttävät vastauksensa ja saavat tämän koneen ID:t, ja sen jälkeen siirrot toimivat kumpaankin suuntaan."
+
+msgid "If each pair is meant to be one document, pull the folder from the other machine or push it from there with the option Match the same paths by id, or import its ZIP with the option Use the ids of the ZIP. The documents here keep their answers and get the ids of the other machine."
+msgstr "Jos kunkin parin pitäisi olla yksi ja sama dokumentti, hae kansio toiselta koneelta tai lähetä se sieltä valinnalla Yhdistä samat polut ID:n mukaan, tai tuo sen ZIP valinnalla Käytä ZIPin ID:tä. Täällä dokumentit säilyttävät vastauksensa ja saavat toisen koneen ID:t."
+
+#, python-format
+msgid "%(count)s documents here cannot get the ids of the other machine:"
+msgstr "%(count)s täkäläistä dokumenttia ei voi saada toisen koneen ID:itä:"
+
+#, python-format
+msgid "%(path)s: its id in the ZIP is used here by %(other)s."
+msgstr "%(path)s: sen ZIPissä oleva ID on täällä käytössä kohteella %(other)s."
+
+#, python-format
+msgid ""
+"%(path)s: its id %(id)s in the ZIP belongs to this machine, but no document "
+"has it here."
+msgstr ""
+"%(path)s: sen ZIPissä oleva ID %(id)s kuuluu tälle koneelle, mutta millään "
+"täkäläisellä dokumentilla ei ole sitä."
+
+#, python-format
+msgid "%(path)s: you do not have the right to manage it here."
+msgstr "%(path)s: sinulla ei ole täällä siihen omistajan oikeutta."
+
+msgid "This machine is an official TIM, so its ids are the right ones: it does not take the ids of another machine. Pull the folder from this machine on the other machine with the option Match the same paths by id, or push it from here with the same option."
+msgstr "Tämä kone on virallinen TIM, joten sen ID:t ovat oikeat: se ei ota toisen koneen ID:itä. Hae kansio tältä koneelta toisella koneella valinnalla Yhdistä samat polut ID:n mukaan, tai lähetä se täältä samalla valinnalla."
+
+msgid "The option Match the same paths by id works in a pull and in a push, not in a sync, which transfers both ways. Pull or push first, then sync."
+msgstr "Valinta Yhdistä samat polut ID:n mukaan toimii haussa ja lähetyksessä, ei synkronoinnissa, joka siirtää kumpaankin suuntaan. Hae tai lähetä ensin, synkronoi sitten."
+
+#, python-format
+msgid "Documents: %(paths)s"
+msgstr "Dokumentit: %(paths)s"
+
+#, python-format
+msgid "%(count)s documents of the ZIP are already in this TIM at another place:"
+msgstr "ZIPin %(count)s dokumenttia on jo tässä TIMissä toisessa paikassa:"
+
+msgid "To import the ZIP as a copy with new ids, choose Import as a copy."
+msgstr "Jos haluat tuoda ZIPin kopiona uusilla id:illä, valitse Tuo kopiona."
+
+msgid "To make a copy with new ids, download the ZIP and import it in the folder with the option Import as a copy."
+msgstr "Jos haluat kopion uusilla id:illä, lataa ZIP ja tuo se kansioon valinnalla Tuo kopiona."
+
+msgid "Imported, but the document has errors in its structure, as it has where it came from. Fix them there."
+msgstr "Tuotu, mutta dokumentin rakenteessa on virheitä, samat kuin siellä, mistä se tuli. Korjaa ne siellä."
+
+msgid "There is no file with this id here, and the transfer did not have it."
+msgstr "Tällä ID:llä ei ole tiedostoa täällä, eikä sitä ollut siirrossa."
+
+#, python-format
+msgid "There is no document %(document)s."
+msgstr "Dokumenttia %(document)s ei ole."
+
+msgid "The file has changed, but documents refer to it by its id, which always gives the old file. Give the file a new name and refer to it as /images/%%docpath%%/name."
+msgstr "Tiedosto on muuttunut, mutta dokumentit viittaavat siihen id:llä, joka antaa aina vanhan tiedoston. Anna tiedostolle uusi nimi ja viittaa siihen muodossa /images/%%docpath%%/nimi."
+
+msgid "The document has another file of this name in TIM, which was not replaced."
+msgstr "Dokumentilla on TIMissä toinen tämänniminen tiedosto, jota ei korvattu."
+
+msgid "The id of the file is something else here."
+msgstr "Tiedoston id on täällä jokin muu kohde."
+
+msgid "The documents that refer to the file have their own file of this name in local.files, so this one was not used."
+msgstr "Tiedostoon viittaavilla dokumenteilla on hakemistossa local.files oma tämänniminen tiedosto, joten tätä ei käytetty."
+
+msgid "A file in local.files must be right in the folder of a document, as local.files/document/image.png."
+msgstr "Hakemiston local.files tiedoston pitää olla suoraan jonkin dokumentin hakemistossa, esimerkiksi local.files/dokumentti/kuva.png."
+
+msgid "The file is not in the ZIP and TIM does not have it; push again."
+msgstr "Tiedosto ei ole ZIPissä eikä TIMissä. Lähetä uudelleen."
+
+#, python-format
+msgid "The document %(document)s has no file of this name."
+msgstr "Dokumentissa %(document)s ei ole tämännimistä tiedostoa."
+
+msgid "Left out by the source TIM: the file belongs only to documents outside the folder, and everyone may not see it. To transfer it, add it to the document that uses it."
+msgstr "Lähde-TIM jätti pois: tiedosto kuuluu vain kansion ulkopuolisiin dokumentteihin, eikä se näy kaikille. Jos haluat siirtää sen, lisää se dokumenttiin, joka käyttää sitä."
+
+msgid "The document of the file was skipped."
+msgstr "Tiedoston dokumenttia ei tuotu."
+
+#: templates/document_version.jinja2:9
+msgid "version"
+msgstr "versio"
+
+#: templates/document_version.jinja2:33
+msgid "The document was changed after you opened this page, so nothing was returned. Check the differences and try again."
+msgstr "Dokumenttia on muutettu sen jälkeen, kun avasit tämän sivun, joten mitään ei palautettu. Tarkista erot ja yritä uudelleen."
+
+#: templates/document_version.jinja2:36
+msgid "The old text of some blocks is no longer saved, so it is not possible to return to this version. Those blocks are left out of the text."
+msgstr "Joidenkin lohkojen vanhaa tekstiä ei ole enää tallessa, joten tähän versioon ei voi palata. Nämä lohkot puuttuvat tekstistä."
+
+#: templates/document_version.jinja2:39
+msgid "Previous version"
+msgstr "Edellinen versio"
+
+#: templates/document_version.jinja2:40
+msgid "Next version"
+msgstr "Seuraava versio"
+
+#: templates/document_version.jinja2:43
+msgid "Copy text"
+msgstr "Kopioi teksti"
+
+#: templates/document_version.jinja2:44
+msgid "Download"
+msgstr "Lataa"
+
+#: templates/document_version.jinja2:46
+msgid "This is the current version."
+msgstr "Tämä on nykyinen versio."
+
+#: templates/document_version.jinja2:48
+msgid "Someone with the manage right can return the document to this version."
+msgstr "Dokumentin hallinnoija (manage-oikeus) voi palauttaa tämän version. Pyydä palautusta häneltä."
+
+#: templates/document_version.jinja2:53
+msgid "Return to this version"
+msgstr "Palaa tähän versioon"
+
+#: templates/document_version.jinja2:59
+msgid "Compare with version"
+msgstr "Vertaa versioon"
+
+#: templates/document_version.jinja2:64
+msgid "current"
+msgstr "nykyinen"
+
+#: templates/document_version.jinja2:69
+msgid "Compare"
+msgstr "Vertaa"
+
+#: templates/document_version.jinja2:72
+msgid "Differences"
+msgstr "Erot"
+
+#: templates/document_version.jinja2:73
+msgid "only in version"
+msgstr "vain versiossa"
+
+#: templates/document_version.jinja2:86
+msgid "No differences."
+msgstr "Ei eroja."
+
+#: templates/document_version.jinja2:90
+msgid "Whole text"
+msgstr "Koko teksti"
+
+#: templates/document_version.jinja2:102
+msgid "Copied."
+msgstr "Kopioitu."
+
+#: templates/document_version.jinja2:107
+msgid "Press Ctrl+C to copy the selected text."
+msgstr "Kopioi valittu teksti painamalla Ctrl+C."
+
+#: templates/document_version.jinja2
+msgid "Added"
+msgstr "Lisätty"
+
+#: templates/document_version.jinja2
+msgid "Deleted"
+msgstr "Poistettu"
+
+#: templates/document_version.jinja2
+msgid "Modified"
+msgstr "Muokattu"
+
+#: templates/document_version.jinja2
+msgid "Returned to version"
+msgstr "Palautettu versioon"
+
+#: templates/document_version.jinja2
+msgid "show the whole text in the differences"
+msgstr "näytä eroissa koko teksti"
+
+#: templates/document_version.jinja2
+msgid "Show version"
+msgstr "Näytä versio"
+
+#: templates/document_version.jinja2
+msgid "Return to version"
+msgstr "Palataanko versioon"
+
+#: templates/document_version.jinja2
+msgid "In the current version"
+msgstr "Nykyisessä versiossa"
+
+#: templates/document_version.jinja2
+msgid "blocks that come back"
+msgstr "takaisin tulevia lohkoja"
+
+#: templates/document_version.jinja2
+msgid "blocks that disappear"
+msgstr "poistuvia lohkoja"
+
+#: templates/document_version.jinja2
+msgid "blocks whose text changes"
+msgstr "lohkoja, joiden teksti muuttuu"
+
+#: templates/document_version.jinja2
+msgid "Changes made after the version to return to"
+msgstr "Palautettavan version jälkeen tehtyjä muutoksia"
+
+#: templates/document_version.jinja2
+msgid "You can undo this by returning to version"
+msgstr "Voit perua tämän palaamalla versioon"
+
+#: templates/document_version.jinja2
+msgid "Cancel"
+msgstr "Peruuta"
+
+#: templates/document_version.jinja2
+msgid "The document was changed after you opened this page."
+msgstr "Dokumenttia on muutettu sen jälkeen, kun avasit tämän sivun."
+
+#: templates/document_version.jinja2
+msgid "This version has been undone by returning to version"
+msgstr "Tämä versio on kumottu palaamalla versioon"
+
+#: templates/document_version.jinja2
+msgid "same text"
+msgstr "sama teksti"
+
+#: templates/document_version.jinja2
+msgid "The change only updated the stored data of the block, not its text."
+msgstr "Muutos päivitti vain lohkon tallennustietoja, ei sen tekstiä."

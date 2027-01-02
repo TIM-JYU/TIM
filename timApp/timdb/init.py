@@ -29,6 +29,14 @@ from timApp.item.block import BlockType
 from timApp.messaging.messagelist.messagelist_utils import MESSAGE_LIST_DOC_PREFIX
 from timApp.plugin.calendar.models import EnrollmentType
 from timApp.tim_app import app
+from timApp.timdb.machine_id import (
+    apply_sequence_changes,
+    plan_machine_sequences,
+    sequence_problems,
+    sequence_states,
+    sequence_warnings,
+    NO_MACHINE_ID,
+)
 from timApp.timdb.sqa import db, get_tim_main_engine
 from timApp.user.settings.style_utils import (
     OFFICIAL_STYLES_PATH,
@@ -41,7 +49,7 @@ from timApp.user.usergroup import UserGroup, ORG_GROUP_SUFFIX
 from timApp.user.users import create_special_usergroups
 from timApp.user.userutils import grant_default_access
 from timApp.util.error_handlers import ERROR_CODES_FOLDER
-from timApp.util.logger import log_info, enable_loggers, log_error
+from timApp.util.logger import log_info, enable_loggers, log_error, log_warning
 from timApp.util.utils import static_tim_doc, get_static_tim_doc_path
 
 
@@ -80,6 +88,14 @@ def initialize_database(create_docs: bool = True) -> None:
         else:
             log_info("Creating database tables...")
             db.create_all()
+            machine = app.config["TIM_MACHINE_ID"]
+            if machine != NO_MACHINE_ID:
+                # Before the first rows, so that even they get ids of this machine.
+                conn = sess.connection()
+                apply_sequence_changes(
+                    conn,
+                    plan_machine_sequences(conn, machine, sequence_states(conn)),
+                )
             if not app.config["TESTING"]:
                 with app.app_context():
                     flask_migrate.stamp()
@@ -199,6 +215,7 @@ def initialize_database(create_docs: bool = True) -> None:
 
     if not app.config["TESTING"]:
         exit_if_not_db_up_to_date()
+        exit_if_sequences_not_of_machine()
 
 
 def create_style_docs() -> tuple[list[Folder], list[DocInfo]]:
@@ -262,6 +279,37 @@ def exit_if_not_db_up_to_date():
             script.run_env()
         logging.getLogger("alembic").level = prev_level
         enable_loggers()
+
+
+def exit_if_sequences_not_of_machine() -> None:
+    """Stops TIM if the id sequences are not in the range of TIM_MACHINE_ID.
+
+    Otherwise TIM could give ids that belong to another machine,
+    for example after restoring a database from another machine.
+    Also warns about ranges that are nearly full.
+    """
+    machine = app.config["TIM_MACHINE_ID"]
+    with app.app_context():
+        states = sequence_states(db.session.connection())
+        db.session.rollback()
+    for warning in sequence_warnings(states):
+        log_warning(warning)
+    problems = sequence_problems(states, machine)
+    if not problems:
+        return
+    for problem in problems:
+        log_error(problem)
+    if machine == NO_MACHINE_ID:
+        log_error(
+            "The database belongs to another machine. "
+            "Set TIM_MACHINE_ID to the machine id of this TIM."
+        )
+    else:
+        log_error(
+            f"The id sequences are not in the range of machine {machine}. "
+            "Check TIM_MACHINE_ID, then run: ./tim run flask machine-id set"
+        )
+    sys.exit(-1)
 
 
 def create_enrollment_types(sess):

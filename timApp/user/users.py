@@ -1,13 +1,14 @@
 from collections import defaultdict
 from typing import Sequence
 
-from sqlalchemy import func, select, Row
+from sqlalchemy import select, Row
 from sqlalchemy.orm import selectinload, joinedload
 
 from timApp.auth.accesstype import AccessType
 from timApp.auth.auth_models import BlockAccess
 from timApp.folder.folder import Folder
 from timApp.item.block import Block, BlockType
+from timApp.timdb.machine_id import temp_user_id_sequence
 from timApp.timdb.sqa import db, run_sql
 from timApp.user.special_group_names import (
     ANONYMOUS_USERNAME,
@@ -110,7 +111,7 @@ def create_anonymous_user(
 
     """
 
-    next_id = db.session.scalar(select(func.min(User.id))) - 1
+    next_id = db.session.scalar(select(temp_user_id_sequence.next_value()))
     full_name = real_name if not add_id_to_real_name else f"{real_name} {abs(next_id)}"
     u, _ = User.create_with_group(
         UserInfo(username=f"{name}{str(abs(next_id))}", full_name=full_name),

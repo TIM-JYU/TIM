@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import func, ForeignKey, Index
+from sqlalchemy import BigInteger, func, ForeignKey, Index
 from sqlalchemy.orm import mapped_column, Mapped, relationship
 
 from timApp.readmark.readparagraphtype import ReadParagraphType
@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 class ReadParagraph(db.Model):
     """Denotes that a User(Group) has read a specific paragraph in some way."""
 
-    id: Mapped[int] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     """Readmark id."""
 
     usergroup_id: Mapped[int] = mapped_column(ForeignKey("usergroup.id"))

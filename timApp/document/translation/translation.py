@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import UniqueConstraint, ForeignKey
 from sqlalchemy.orm import mapped_column, Mapped, relationship
@@ -10,6 +10,7 @@ from timApp.timdb.sqa import db
 if TYPE_CHECKING:
     from timApp.item.block import Block
     from timApp.document.docentry import DocEntry
+    from timApp.user.user import User
 
 
 class Translation(db.Model, DocInfo):
@@ -60,10 +61,10 @@ class Translation(db.Model, DocInfo):
     def translations(self) -> list["Translation"]:
         return self.docentry.trs
 
-    def to_json(self, **kwargs):
+    def to_json(self, curr_user: "User | None" = None) -> dict[str, Any]:
         lang = Language.query_by_code(self.lang_id)
         return {
-            **super().to_json(**kwargs),
+            **super().to_json(curr_user),
             "src_docid": self.src_docid,
             "lang_id": self.lang_id,
             "lang_name": lang.autonym if lang else None,
