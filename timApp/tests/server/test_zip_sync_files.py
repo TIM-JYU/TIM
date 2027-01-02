@@ -412,3 +412,63 @@ class SyncFilesTest(TimRouteTest):
         self.assertEqual(
             {new: PNG + b"1", "local.files/a/image.png": PNG + b"2"}, self.files()
         )
+
+    def change_layout(self, layout: str) -> None:
+        """Move the local files, and check that a sync then moves nothing.
+
+        :param layout: tim_sync.FLAT or tim_sync.FOLDERS.
+        """
+        with redirect_stdout(io.StringIO()) as out:
+            tim_sync.change_layout(self.root, layout)
+        moved, files = out.getvalue(), self.files()
+        self.sync()
+        self.assertIn("Pull completed: 0 files", self.printed)
+        self.assertEqual(files, self.files())
+        self.printed = moved
+
+    def test_change_layout(self):
+        """The files can be moved back and forth, and TIM does not change."""
+        first = self.add_to_tim("a", PNG + b"a")
+        second = self.add_to_tim("b", PNG + b"b")
+        shot = self.add_shot(1)
+        self.sync(pull=True)
+        folders = self.files()
+        name = f"{shot}_image.png"
+        self.assertEqual(
+            {
+                "local.files/a/k.png",
+                "local.files/b/k.png",
+                f"local.files/a/{name}",
+            },
+            set(folders),
+        )
+        self.change_layout(tim_sync.FLAT)
+        self.assertEqual(
+            {"k.png": PNG + b"a", "local.files/b/k.png": PNG + b"b", name: PNG + b"1"},
+            self.files(),
+        )
+        self.assertIn("Not moved", self.printed)
+        # A new file goes where the layout tells.
+        third = self.add_to_tim("c", PNG + b"c", "c.png")
+        doc = DocEntry.find_by_path(f"{self.path}/c")
+        assert doc is not None
+        doc.document.add_paragraph("![c](/images/%%docpath%%/c.png)")
+        db.session.commit()
+        self.sync_twice()
+        self.assertEqual(PNG + b"c", self.files()["c.png"])
+        # An edit that is not sent yet goes with the file.
+        self.write({"k.png": PNG + b"edited"})
+        with redirect_stdout(io.StringIO()):
+            tim_sync.change_layout(self.root, tim_sync.FOLDERS)
+        expected = {
+            **folders,
+            "local.files/a/k.png": PNG + b"edited",
+            "local.files/c/c.png": PNG + b"c",
+        }
+        self.assertEqual(expected, self.files())
+        self.assertEqual([third], [u.id for u in uploads(f"{self.path}/c")])
+        self.assertEqual([second], [u.id for u in uploads(f"{self.path}/b")])
+        self.sync_twice()
+        self.assertEqual(expected, self.files())
+        self.assertEqual(PNG + b"edited", self.newest("a"))
+        self.assertIn(first, [u.id for u in uploads(f"{self.path}/a")])

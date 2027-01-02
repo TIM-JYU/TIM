@@ -48,7 +48,7 @@ keyring_failed = False
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 68
+SCRIPT_VERSION = 69
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -60,6 +60,10 @@ LOCAL_FILES_FOLDER = "local.files"
 # folders of the documents. This is the key in the metadata.
 LAYOUT_KEY = "files_layout"
 FLAT, FOLDERS = "flat", "folders"
+LAYOUT_TEXTS = {
+    FLAT: "beside the documents",
+    FOLDERS: f"in {LOCAL_FILES_FOLDER}/<document>/, each document in its own folder",
+}
 # The push result in the ZIP that a sync returns (timApp.item.zip_push).
 SYNC_RESULT_NAME = ".tim-push-result.json"
 SCRIPT_FILE = Path(__file__).name
@@ -2632,6 +2636,214 @@ def place_files(root: Path, zip_bytes: bytes) -> tuple[bytes, dict[str, str]]:
     return buffer.getvalue(), moved
 
 
+def layout_here(root: Path, metadata: dict[str, Any]) -> str:
+    """Tell where the files of the documents are in the local folder.
+
+    :param root: Root directory of the local TIM folder.
+    :param metadata: The local metadata.
+    :return: FLAT or FOLDERS, see files_layout.
+    """
+    return files_layout(
+        metadata, [rel for rel, _ in candidate_files(root)], documents_of(metadata)
+    )
+
+
+def documents_of(metadata: dict[str, Any]) -> list[str]:
+    """List the documents of a metadata.
+
+    :param metadata: The metadata.
+    :return: Their relative paths.
+    """
+    return [
+        path
+        for item, path in items_with_paths(metadata)
+        if item.get("type") == "document"
+    ]
+
+
+def in_layout(path: str, layout: str, documents: Iterable[str]) -> bool:
+    """Tell whether a file is where its layout puts it.
+
+    :param path: Relative path of the file.
+    :param layout: FLAT or FOLDERS.
+    :param documents: Relative paths of all documents.
+    :return: True if it is. The files of a files document that is the only
+        document of its folder are beside it in both.
+    """
+    if layout == FLAT:
+        return owner_path(path) is None
+    folder = path.rpartition("/")[0]
+    names = {d.rsplit("/", 1)[-1] for d in documents if d.rpartition("/")[0] == folder}
+    return owner_path(path) is not None or names == {"files"}
+
+
+class LayoutChange:
+    """Moves the files of the documents to the places of the other layout."""
+
+    def __init__(self, root: Path, layout: str) -> None:
+        """Read what is here.
+
+        :param root: Root directory of the local TIM folder.
+        :param layout: FLAT or FOLDERS.
+        """
+        self.root = root
+        self.layout = layout
+        self.metadata = read_metadata(root)
+        self.documents = documents_of(self.metadata)
+        self.cache = read_hash_cache(root)
+        self.items = {path.lower() for _, path in items_with_paths(self.metadata)}
+        self.listed: dict[str, list[dict[str, Any]]] = {}
+        for item in attachments_of(self.metadata):
+            self.listed.setdefault(item["path"], []).append(item)
+        self.moved: dict[str, str] = {}
+        """The new path of each file by the old one; the last, if it has several."""
+        self.failed: list[str] = []
+
+    def run(self) -> None:
+        """Move the files that TIM has, and remember the layout.
+
+        What is moved before an interruption is saved, and a new run does the rest.
+        """
+        try:
+            for path, items in list(self.listed.items()):
+                if in_layout(path, self.layout, self.documents):
+                    continue
+                if not is_ignored_by_rules(self.root, path):
+                    self.move(path, items)
+        finally:
+            self.metadata[LAYOUT_KEY] = self.layout
+            for key in ("left_out_files", "unavailable_files"):
+                for item in dicts_in(self.metadata, key):
+                    path = str(item.get("path"))
+                    item["path"] = self.moved.get(path, item.get("path"))
+            save_metadata(self.root, self.metadata)
+            save_hash_cache(self.root, self.cache)
+            remove_empty_file_folders(self.root)
+
+    def move(self, path: str, items: list[dict[str, Any]]) -> None:
+        """Move a file. If it is several files in TIM, each gets a copy.
+
+        :param path: The old path.
+        :param items: The attachments in the metadata that have the path.
+        """
+        source = self.root / path
+        # If it is not here, maybe an interrupted run moved it.
+        sha1 = file_sha1(source) if source.is_file() else None
+        stays = False
+        for item in items:
+            place = self.new_place(item, sha1)
+            if place is None:
+                stays = True
+                continue
+            target = self.root / place
+            try:
+                if sha1 is not None and not target.exists():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    part = target.with_name(target.name + ".tim.part")
+                    try:
+                        shutil.copy2(source, part)
+                        os.replace(part, target)
+                    finally:
+                        part.unlink(missing_ok=True)
+            except OSError as e:
+                print(f"{path}: {e}")
+                stays = True
+                continue
+            # The cache tells also whether the file was edited after it was sent.
+            if path in self.cache:
+                self.cache[place] = self.cache[path]
+            item["path"] = place
+            self.moved[path] = place
+        if stays:
+            self.failed.append(path)
+            return
+        self.cache.pop(path, None)
+        try:
+            source.unlink(missing_ok=True)
+        except OSError as e:
+            print(f"{path}: {e}")
+            self.failed.append(path)
+
+    def new_place(self, item: dict[str, Any], sha1: str | None) -> str | None:
+        """Choose the place of a file in the new layout.
+
+        :param item: The attachment in the metadata.
+        :param sha1: SHA-1 of the file, or None if it is not in the old place.
+        :return: The place, or None if the file must stay where it is.
+        """
+        path = item["path"]
+        folder, _, name = path.rpartition("/")
+        if self.layout == FLAT:
+            places = [beside_document(path)]
+        else:
+            owners = sorted(
+                item["documents"], key=lambda d: d.rpartition("/")[0] != folder
+            )
+            places = [
+                own_file_path(owner, a_name)
+                for owner in owners[:1]
+                for a_name in (name, f"{item['id']}_{name}")
+            ]
+        for place in places:
+            target = self.root / place
+            if place.lower() in self.items or is_ignored_by_rules(self.root, place):
+                continue
+            if sha1 is None:
+                if target.is_file() and place not in self.listed:
+                    return place
+            elif target.is_file():
+                if file_sha1(target) == sha1:
+                    return place
+            elif not target.exists() and place not in self.listed:
+                return place
+        return None
+
+
+def change_layout(root: Path, layout: str) -> None:
+    """Move the files of the documents to another layout and tell what was done.
+
+    :param root: Root directory of the local TIM folder.
+    :param layout: FLAT or FOLDERS.
+    """
+    change = LayoutChange(root, layout)
+    change.run()
+    print(f"Files of the documents: {LAYOUT_TEXTS[layout]}. Moved: {len(change.moved)}")
+    tell_list(None, [f"{old} -> {new}" for old, new in sorted(change.moved.items())])
+    kept = [path for path in sorted(change.failed) if (root / path).exists()]
+    tell_list(
+        "Not moved, as the new place is taken or the file could not be moved:", kept
+    )
+    others = [
+        rel
+        for rel, _ in candidate_files(root)
+        if rel not in kept
+        and rel.lower() not in change.items
+        and rel not in {item["path"] for item in attachments_of(change.metadata)}
+        and not in_layout(rel, layout, change.documents)
+    ]
+    tell_list("Not moved, as these are not files of the documents in TIM:", others)
+
+
+def ask_layout(root: Path) -> None:
+    """Ask in a setup where the files of the documents are put, and move them.
+
+    :param root: Root directory of the local TIM folder.
+    """
+    metadata = read_metadata(root)
+    current = layout_here(root, metadata)
+    print("Images and other files of the documents can be")
+    for name, text in LAYOUT_TEXTS.items():
+        print(f"  {name}: {text}")
+    answer = ""
+    while answer not in LAYOUT_TEXTS:
+        answer = prompt_value("Place of the files, flat or folders", current).lower()
+    if answer != current:
+        change_layout(root, answer)
+    elif metadata.get(LAYOUT_KEY) != answer:
+        metadata[LAYOUT_KEY] = answer
+        save_metadata(root, metadata)
+
+
 def remove_moved_files(root: Path, moved: dict[str, str]) -> None:
     """Remove the files that a pull put in another place, from the old place.
 
@@ -3899,6 +4111,7 @@ def print_status(root: Path, metadata: dict) -> int:
     items = metadata.get("items")
     if isinstance(items, list):
         print(f"  Tracked items: {len(items)}")
+    print(f"  Files:         {LAYOUT_TEXTS[layout_here(root, metadata)]}")
 
     if config:
         urls = split_urls(config["url"])
@@ -4253,6 +4466,13 @@ def make_parser() -> argparse.ArgumentParser:
         f"no API key. Edited files are first copied to {LOCAL_BACKUP_DIR}/",
     )
     parser.add_argument(
+        "--files",
+        choices=(FLAT, FOLDERS),
+        help="Only move the images and other files of the documents here, and "
+        "remember the choice: flat puts them beside the documents, folders to "
+        f"{LOCAL_FILES_FOLDER}/<document>/. Changes nothing in TIM",
+    )
+    parser.add_argument(
         "--no-self-update",
         action="store_true",
         help="Do not replace this script with a newer version from TIM",
@@ -4266,7 +4486,7 @@ def make_parser() -> argparse.ArgumentParser:
 
 
 def run_offline(root: Path, args: argparse.Namespace) -> None:
-    """Do --to-zip, --clip or --from-zip, which need no connection.
+    """Do --to-zip, --clip, --from-zip or --files, which need no connection.
 
     :param root: Root directory of the local TIM folder.
     :param args: The command line.
@@ -4274,10 +4494,17 @@ def run_offline(root: Path, args: argparse.Namespace) -> None:
     """
     to_zip = args.clip or args.to_zip is not None
     others = ("documents", "status", "setup", "push", "pull", "force", "url", "fast")
-    if (to_zip and args.from_zip) or any(getattr(args, name) for name in others):
+    chosen = [to_zip, bool(args.from_zip), bool(args.files)]
+    if sum(chosen) > 1 or any(getattr(args, name) for name in others):
         raise SystemExit(
-            "Use --to-zip, --clip or --from-zip without documents and other options."
+            "Use --to-zip, --clip, --from-zip or --files without documents and "
+            "other options."
         )
+    if args.files:
+        if not (root / METADATA_FILE).is_file():
+            raise SystemExit(f"No {METADATA_FILE} here, so this is not a TIM folder.")
+        change_layout(root, args.files)
+        return
     if not to_zip:
         read_zip_file(root, args.from_zip)
         return
@@ -4311,7 +4538,7 @@ def main() -> None:
         metadata = read_metadata(root)
         found = get_source_config(metadata)
         to_zip = early.clip or early.to_zip is not None
-        offline = early.status or to_zip or early.from_zip
+        offline = early.status or to_zip or early.from_zip or early.files
         if found is not None and not early.no_self_update and not offline:
             check_url = split_urls(found["url"])[0]
             if early.url:
@@ -4325,7 +4552,7 @@ def main() -> None:
 
         if root != start:
             print(f"Folder: {root}")
-        if to_zip or args.from_zip:
+        if to_zip or args.from_zip or args.files:
             run_offline(root, args)
             return
 
@@ -4365,6 +4592,7 @@ def main() -> None:
 
         if found is None or args.setup:
             config, creds = setup_sync(root, metadata)
+            ask_layout(root)
             if not args.push and not args.pull and not args.force:
                 answer = input("Setup complete. Synchronize now? [y/N]: ")
                 if answer.strip().lower() != "y":

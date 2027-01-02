@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import shutil
 import sys
 import tempfile
 import time
@@ -2877,3 +2878,210 @@ class TimSyncProgressTest(unittest.TestCase):
         self.assertTrue(asked)
         self.assertEqual(progress, asked[0]["progress"])
         self.assertEqual("k", asked[0]["key"])
+
+
+class LayoutTest(unittest.TestCase):
+    """Moving the files of the documents from one layout to the other."""
+
+    def setUp(self) -> None:
+        """Make a local folder."""
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def make(self, attachments: list[tuple[str, int, list[str]]], **files: str) -> None:
+        """Write the metadata and the files.
+
+        :param attachments: Path, id and documents of each file in TIM.
+        :param files: The content of files that differs from their names.
+        """
+        documents = ["a", "b", "kuvat/files", "sub/c"]
+        metadata = {
+            "version": 1,
+            "items": [{"type": "document", "path": d} for d in documents],
+            "attachments": [
+                {"path": path, "id": file_id, "documents": docs}
+                for path, file_id, docs in attachments
+            ],
+        }
+        tim_sync.save_metadata(self.root, metadata)
+        for name in [*documents, *(path for path, _, _ in attachments)]:
+            self.write(name, files.get(name, name))
+
+    def write(self, name: str, content: str) -> None:
+        """Write a file.
+
+        :param name: Relative path.
+        :param content: The content.
+        """
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    def change(self, layout: str) -> str:
+        """Change the layout.
+
+        :param layout: The new one.
+        :return: What was printed.
+        """
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            tim_sync.change_layout(self.root, layout)
+        metadata = tim_sync.read_metadata(self.root)
+        self.assertEqual(layout, metadata[tim_sync.LAYOUT_KEY])
+        for item in metadata["attachments"]:
+            self.assertTrue((self.root / item["path"]).is_file(), item)
+        return out.getvalue()
+
+    def files(self) -> dict[str, str]:
+        """Read the images.
+
+        :return: Content by relative path.
+        """
+        return {
+            path.relative_to(self.root).as_posix(): path.read_text(encoding="utf-8")
+            for path in self.root.rglob("*.png")
+        }
+
+    def test_to_folders(self):
+        """Each file goes to its document; what TIM does not have is told."""
+        self.make(
+            [
+                ("x.png", 1, ["a", "b"]),
+                ("sub/y.png", 2, ["a", "sub/c"]),
+                ("kuvat/z.png", 3, ["kuvat/files"]),
+                ("5_s.png", 5, ["b"]),
+                ("t.png", 6, ["b"]),
+            ]
+        )
+        self.write("new.png", "new")
+        self.write("local.files/b/t.png", "other")
+        os.utime(self.root / "x.png", (1000000000, 1000000000))
+        tim_sync.local_files(self.root)
+        self.write("5_s.png", "edited after it was sent")
+        before = tim_sync.read_hash_cache(self.root)
+        printed = self.change(tim_sync.FOLDERS)
+        self.assertEqual(
+            {
+                "local.files/a/x.png": "x.png",
+                "sub/local.files/c/y.png": "sub/y.png",
+                "kuvat/z.png": "kuvat/z.png",
+                "local.files/b/5_s.png": "edited after it was sent",
+                "local.files/b/t.png": "other",
+                "local.files/b/6_t.png": "t.png",
+                "new.png": "new",
+            },
+            self.files(),
+        )
+        moved = self.root / "local.files/a/x.png"
+        self.assertEqual(1000000000, int(moved.stat().st_mtime))
+        after = tim_sync.read_hash_cache(self.root)
+        self.assertEqual(before["5_s.png"], after["local.files/b/5_s.png"])
+        self.assertNotIn("5_s.png", after)
+        self.assertIn("Moved: 4", printed)
+        self.assertIn("not files of the documents in TIM:\n  new.png\n", printed)
+        # Nothing is left to do.
+        files = self.files()
+        self.assertIn("Moved: 0", self.change(tim_sync.FOLDERS))
+        self.assertEqual(files, self.files())
+
+    def test_to_flat(self):
+        """Only the first of different files of one name fits beside the documents."""
+        self.make(
+            [
+                ("local.files/a/x.png", 1, ["a"]),
+                ("local.files/b/x.png", 2, ["b"]),
+                ("local.files/a/same.png", 3, ["a"]),
+                ("local.files/b/same.png", 4, ["b"]),
+                ("sub/local.files/c/y.png", 5, ["sub/c"]),
+            ],
+            **{"local.files/a/same.png": "same", "local.files/b/same.png": "same"},
+        )
+        printed = self.change(tim_sync.FLAT)
+        flat = {
+            "x.png": "local.files/a/x.png",
+            "local.files/b/x.png": "local.files/b/x.png",
+            "same.png": "same",
+            "sub/y.png": "sub/local.files/c/y.png",
+        }
+        self.assertEqual(flat, self.files())
+        self.assertFalse((self.root / "sub/local.files").exists())
+        self.assertIn("could not be moved:\n  local.files/b/x.png\n", printed)
+        # One file here is two in TIM, so both documents get their own again.
+        self.change(tim_sync.FOLDERS)
+        self.assertEqual(
+            {"local.files/a/same.png", "local.files/b/same.png"},
+            {path for path, content in self.files().items() if content == "same"},
+        )
+
+    def test_interrupted(self):
+        """A new run does the rest, also if the metadata was not saved."""
+        self.make([("x.png", 1, ["a"]), ("y.png", 2, ["b"]), ("z.png", 3, ["b"])])
+        (self.root / "local.files/a").mkdir(parents=True)
+        (self.root / "x.png").rename(self.root / "local.files/a/x.png")
+        real = shutil.copy2
+
+        def copy(source: Path, part: Path) -> None:
+            """Copy y.png, and be interrupted in the others.
+
+            :param source: The file.
+            :param part: The copy.
+            :raises KeyboardInterrupt: As Ctrl+C does.
+            """
+            if source.name != "y.png":
+                raise KeyboardInterrupt
+            real(source, part)
+
+        with (
+            mock.patch.object(tim_sync.shutil, "copy2", side_effect=copy),
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaises(KeyboardInterrupt),
+        ):
+            tim_sync.change_layout(self.root, tim_sync.FOLDERS)
+        self.assertEqual(
+            {"local.files/a/x.png", "local.files/b/y.png", "z.png"}, set(self.files())
+        )
+        self.change(tim_sync.FOLDERS)
+        self.assertEqual(
+            {"local.files/a/x.png", "local.files/b/y.png", "local.files/b/z.png"},
+            set(self.files()),
+        )
+
+    def test_setup_asks(self):
+        """The layout of now is the default, and another answer moves the files."""
+        self.make([("x.png", 1, ["a"])])
+        for answers, path in (
+            ([""], "x.png"),
+            (["y", "Folders"], "local.files/a/x.png"),
+            ([""], "local.files/a/x.png"),
+            (["flat"], "x.png"),
+        ):
+            with (
+                self.subTest(answers=answers),
+                mock.patch("builtins.input", side_effect=answers),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                tim_sync.ask_layout(self.root)
+                self.assertEqual({path: "x.png"}, self.files())
+                layout = tim_sync.read_metadata(self.root)[tim_sync.LAYOUT_KEY]
+                self.assertEqual(path == "x.png", layout == tim_sync.FLAT)
+
+    def test_command_line(self):
+        """--files needs no connection, and goes with no other action."""
+        self.make([("x.png", 1, ["a"])])
+        for extra in ([], ["--push"], ["a"], ["--to-zip", "x.zip"]):
+            with (
+                self.subTest(extra=extra),
+                mock.patch("sys.argv", ["tim_sync.py", *extra, "--files", "folders"]),
+                mock.patch.object(Path, "cwd", return_value=self.root),
+                mock.patch.object(tim_sync, "change_layout") as change,
+                mock.patch.object(tim_sync, "update_script") as update,
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                if extra:
+                    with self.assertRaises(SystemExit):
+                        tim_sync.main()
+                    change.assert_not_called()
+                else:
+                    tim_sync.main()
+                    change.assert_called_once_with(self.root, "folders")
+                update.assert_not_called()
