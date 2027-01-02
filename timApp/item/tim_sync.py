@@ -48,7 +48,9 @@ keyring_failed = False
 
 # Raise this whenever this script changes, so that TIM can update older
 # copies (see update_script).
-SCRIPT_VERSION = 69
+SCRIPT_VERSION = 70
+# Seconds to wait for a TIM that is asked for a newer version of this script.
+UPDATE_CHECK_TIMEOUT = 15
 T = TypeVar("T")
 METADATA_FILE = ".tim-metadata.json"
 # The same as in timApp.item.zip_attachments, which the script cannot import.
@@ -4031,7 +4033,10 @@ def update_script(base_url: str, yes: bool = False) -> bool:
     """
     try:
         status, body = post_multipart(
-            base_url, "/api/zip-transfer/script", {"version": str(SCRIPT_VERSION)}
+            base_url,
+            "/api/zip-transfer/script",
+            {"version": str(SCRIPT_VERSION)},
+            timeout=UPDATE_CHECK_TIMEOUT,
         )
         if status != 200:
             raise ValueError(f"HTTP {status}")
@@ -4088,6 +4093,7 @@ def print_status(root: Path, metadata: dict) -> int:
     :return: Process exit code.
     """
     metadata_path = root / METADATA_FILE
+    print(f"{Path(__file__).name}: version {SCRIPT_VERSION}")
     print(f"Local folder: {root.resolve()}")
     if not metadata_path.exists():
         print(f"Metadata ({METADATA_FILE}): not found")
@@ -4387,7 +4393,8 @@ def make_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--status",
         action="store_true",
-        help="Show configured sync target, user, and keyring status",
+        help="Show the version of this script, and the configured sync target, "
+        "user, and keyring status; synchronizes nothing",
     )
     parser.add_argument(
         "--setup", action="store_true", help="Reconfigure connection and credentials"
@@ -4538,7 +4545,7 @@ def main() -> None:
         metadata = read_metadata(root)
         found = get_source_config(metadata)
         to_zip = early.clip or early.to_zip is not None
-        offline = early.status or to_zip or early.from_zip or early.files
+        offline = to_zip or early.from_zip or early.files
         if found is not None and not early.no_self_update and not offline:
             check_url = split_urls(found["url"])[0]
             if early.url:

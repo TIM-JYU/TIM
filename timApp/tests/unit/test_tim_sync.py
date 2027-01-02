@@ -1408,6 +1408,54 @@ class TimSyncSelfUpdateTest(unittest.TestCase):
         command = run.call_args.args[0]
         self.assertEqual(["--pull", "--no-self-update"], command[2:])
 
+    def test_status_offers_a_newer_script(self):
+        """--status shows the version, and updates the script as a sync does."""
+        metadata = {"source": {"url": "https://a.example", "folder": "f", "user": "u"}}
+        for extra, key, updated, asked in (
+            ([], ("k", "p"), False, True),
+            ([], ("k", "p"), True, True),
+            ([], None, False, False),
+            (["--no-self-update"], ("k", "p"), False, False),
+        ):
+            with (
+                self.subTest(extra=extra, key=key, updated=updated),
+                mock.patch("sys.argv", ["tim_sync.py", "--status", *extra]),
+                mock.patch.object(tim_sync, "read_metadata", return_value=metadata),
+                mock.patch.object(tim_sync, "load_credentials", return_value=key),
+                mock.patch.object(
+                    tim_sync, "update_script", return_value=updated
+                ) as update,
+                mock.patch.object(
+                    tim_sync, "rerun_script", side_effect=SystemExit(0)
+                ) as rerun,
+                mock.patch.object(tim_sync, "do_sync") as sync,
+                contextlib.redirect_stdout(io.StringIO()) as out,
+            ):
+                if updated:
+                    with self.assertRaises(SystemExit):
+                        tim_sync.main()
+                else:
+                    tim_sync.main()
+                self.assertEqual(asked, update.called)
+                self.assertEqual(updated, rerun.called)
+                sync.assert_not_called()
+                # The newer script shows the status after an update.
+                self.assertEqual(
+                    not updated, f"version {tim_sync.SCRIPT_VERSION}" in out.getvalue()
+                )
+
+    def test_script_check_does_not_wait_long(self):
+        """A TIM that does not answer does not stop the script."""
+        with (
+            mock.patch.object(
+                tim_sync, "post_multipart", side_effect=TimeoutError("timed out")
+            ) as post,
+            contextlib.redirect_stdout(io.StringIO()) as out,
+        ):
+            self.assertFalse(tim_sync.update_script("https://a.example"))
+        self.assertLessEqual(post.call_args.kwargs["timeout"], 15)
+        self.assertIn("Could not check for a newer", out.getvalue())
+
     def test_main_updates_before_it_reads_an_option_of_a_newer_script(self):
         metadata = {"source": {"url": "https://a.example", "folder": "f", "user": "u"}}
         with (
